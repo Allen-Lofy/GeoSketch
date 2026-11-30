@@ -7,13 +7,15 @@ struct ContentView: View {
     @Environment(\.undoManager) private var undoManager
     @State private var showInspector = true
     @State private var inspectorTab = 0
+    @State private var showingHelp = false
 
+    /// ? 按钮：打开 / 关闭说明（关闭后回到原来的 属性 / 模板 页）
     private func showHelp() {
-        if showInspector && inspectorTab == 2 {
-            showInspector = false
+        if showInspector && showingHelp {
+            showingHelp = false
         } else {
             showInspector = true
-            inspectorTab = 2
+            showingHelp = true
         }
     }
 
@@ -43,11 +45,12 @@ struct ContentView: View {
                 case .transformParam(let r, let src, let c):
                     TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
                 case .tikz: TikZSheet(editor: editor)
+                case .workspace: WorkspaceSheet()
                 }
             }
         }
         .inspector(isPresented: $showInspector) {
-            InspectorView(editor: editor, tab: $inspectorTab)
+            InspectorView(editor: editor, tab: $inspectorTab, showingHelp: $showingHelp)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
         }
         .toolbar {
@@ -147,6 +150,10 @@ struct EditorCommands: Commands {
             Button("导出 TikZ…") { editor?.activeSheet = .tikz }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(editor == nil)
+        }
+        CommandGroup(after: .windowArrangement) {
+            Divider()
+            WorkspaceMenu(editor: editor)
         }
         CommandGroup(replacing: .help) {
             Button("GeoSketch 使用说明") { editor?.helpRequest += 1 }

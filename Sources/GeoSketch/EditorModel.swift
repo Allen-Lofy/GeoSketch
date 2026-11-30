@@ -16,6 +16,7 @@ enum ActiveSheet: Identifiable {
     case slider(at: Vec2)
     case transformParam(rotate: Bool, sources: [UUID], center: UUID)
     case tikz
+    case workspace
     var id: String {
         switch self {
         case .function(let e): return "fn-\(e?.uuidString ?? "new")"
@@ -23,6 +24,7 @@ enum ActiveSheet: Identifiable {
         case .slider(let p): return "slider-\(p.x)-\(p.y)"
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
         case .tikz: return "tikz"
+        case .workspace: return "workspace"
         }
     }
 }

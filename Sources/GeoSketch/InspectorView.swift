@@ -4,22 +4,39 @@ import GeoKernel
 struct InspectorView: View {
     @ObservedObject var editor: EditorModel
     @Binding var tab: Int
+    /// 说明页只在点了右上角的 ? 时显示，盖在 属性 / 模板 上面
+    @Binding var showingHelp: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                Text("属性").tag(0)
-                Text("模板").tag(1)
-                Text("说明").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(10)
-            Divider()
-            switch tab {
-            case 0: PropertiesView(editor: editor)
-            case 1: TemplateLibraryView(editor: editor)
-            default: HelpView(editor: editor)
+            if showingHelp {
+                HStack {
+                    Label("说明", systemImage: "questionmark.circle").font(.headline)
+                    Spacer()
+                    Button { showingHelp = false } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("关闭说明")
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 44)
+                Divider()
+                HelpView(editor: editor)
+            } else {
+                Picker("", selection: $tab) {
+                    Text("属性").tag(0)
+                    Text("模板").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(10)
+                Divider()
+                if tab == 1 {
+                    TemplateLibraryView(editor: editor)
+                } else {
+                    PropertiesView(editor: editor)
+                }
             }
         }
     }
@@ -86,7 +103,8 @@ struct PropertiesView: View {
                     Text("• 双击对象编辑 LaTeX 标注，拖动标注可调整位置")
                     Text("• Esc 取消当前构造，Delete 删除所选")
                     Text("• 空格 / 右键拖动平移，捏合或 ⌘+滚轮缩放")
-                    Text("• 不知道某个工具怎么用？看右上角的“说明”")
+                    Text("• 不知道某个工具怎么用？点右上角的 ? 看说明")
+                    Text("• 工具太多：窗口 → 工作区，只显示常用的工具")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)

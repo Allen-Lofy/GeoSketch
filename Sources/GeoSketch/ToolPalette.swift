@@ -3,12 +3,19 @@ import GeoKernel
 
 struct ToolPalette: View {
     @ObservedObject var editor: EditorModel
+    @ObservedObject var workspaces = WorkspaceStore.shared
     private let columns = [GridItem(.fixed(34), spacing: 4), GridItem(.fixed(34), spacing: 4)]
+
+    /// 当前工作区里的工具（按分组，空组不显示）
+    private var groups: [[Tool]] {
+        let w = workspaces.current
+        return Tool.groups.map { $0.filter(w.contains) }.filter { !$0.isEmpty }
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 4) {
-                ForEach(Array(Tool.groups.enumerated()), id: \.offset) { i, group in
+                ForEach(Array(groups.enumerated()), id: \.offset) { i, group in
                     if i > 0 { Divider().frame(width: 64).padding(.vertical, 3) }
                     LazyVGrid(columns: columns, spacing: 4) {
                         ForEach(group) { tool in
@@ -25,14 +32,32 @@ struct ToolPalette: View {
                             }
                             .buttonStyle(.plain)
                             .help(tool.title + (tool.shortcut.map { "（\(String($0).uppercased())）" } ?? ""))
+                            .contextMenu {
+                                if tool != .select {
+                                    Button("在工具栏中隐藏“\(tool.title)”") { workspaces.hide(tool) }
+                                }
+                                workspaceItems
+                            }
                         }
                     }
                 }
             }
             .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 300, alignment: .top)
+            .contentShape(Rectangle())
+            .contextMenu { workspaceItems }
         }
         .frame(width: 84)
         .background(.background)
+    }
+
+    /// 右键菜单：切换 / 编辑工作区（与“窗口 → 工作区”相同）
+    @ViewBuilder
+    private var workspaceItems: some View {
+        Picker("工作区", selection: $workspaces.currentID) {
+            ForEach(workspaces.all) { Text($0.name).tag($0.id) }
+        }
+        Button("编辑工作区…") { editor.activeSheet = .workspace }
     }
 }
 
