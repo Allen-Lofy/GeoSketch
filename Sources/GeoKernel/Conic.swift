@@ -1,0 +1,400 @@
+import Foundation
+
+// MARK: - 圆锥曲线
+
+public enum ConicKind: String, Codable, CaseIterable, Sendable {
+    case ellipse, hyperbola, parabola
+
+    public var title: String {
+        switch self {
+        case .ellipse: return "椭圆"
+        case .hyperbola: return "双曲线"
+        case .parabola: return "抛物线"
+        }
+    }
+}
+
+/// 圆锥曲线（局部坐标：X 沿 axis，Y 沿 axis 的左法向）
+/// - 椭圆：X²/a² + Y²/b² = 1
+/// - 双曲线：X²/a² − Y²/b² = 1
+/// - 抛物线：顶点为 center，Y² = 4fX，其中 f = a 为焦距（顶点到焦点）
+public struct ConicGeom: Equatable, Sendable {
+    public var kind: ConicKind
+    public var center: Vec2
+    public var axis: Vec2
+    public var a: Double
+    public var b: Double
+
+    public init(kind: ConicKind, center: Vec2, axis: Vec2, a: Double, b: Double) {
+        self.kind = kind; self.center = center; self.axis = axis.normalized; self.a = a; self.b = b
+    }
+
+    public var normal: Vec2 { axis.perp }
+
+    /// 半焦距 c（抛物线为焦距 f）
+    public var c: Double {
+        switch kind {
+        case .ellipse: return max(0, a * a - b * b).squareRoot()
+        case .hyperbola: return (a * a + b * b).squareRoot()
+        case .parabola: return a
+        }
+    }
+
+    public var eccentricity: Double {
+        switch kind {
+        case .ellipse, .hyperbola: return c / a
+        case .parabola: return 1
+        }
+    }
+
+    public var foci: [Vec2] {
+        switch kind {
+        case .ellipse, .hyperbola: return [center + axis * c, center - axis * c]
+        case .parabola: return [center + axis * a]
+        }
+    }
+
+    func local(_ p: Vec2) -> (X: Double, Y: Double) {
+        let d = p - center
+        return (d.dot(axis), d.dot(normal))
+    }
+
+    func world(_ X: Double, _ Y: Double) -> Vec2 { center + axis * X + normal * Y }
+
+    /// 隐式方程的值（在曲线上为 0）
+    public func implicit(_ p: Vec2) -> Double {
+        let (X, Y) = local(p)
+        switch kind {
+        case .ellipse: return X * X / (a * a) + Y * Y / (b * b) - 1
+        case .hyperbola: return X * X / (a * a) - Y * Y / (b * b) - 1
+        case .parabola: return Y * Y - 4 * a * X
+        }
+    }
+
+    /// 参数方程。椭圆 t∈[0,2π)；双曲线 t∈(−π/2,π/2) 为右支、(π/2,3π/2) 为左支；抛物线 t 为纵向坐标 Y
+    public func point(at t: Double) -> Vec2? {
+        switch kind {
+        case .ellipse:
+            return world(a * cos(t), b * sin(t))
+        case .hyperbola:
+            let ct = cos(t)
+            guard abs(ct) > 1e-9 else { return nil }
+            return world(a / ct, b * tan(t))
+        case .parabola:
+            return world(t * t / (4 * a), t)
+        }
+    }
+
+    /// 点对应的参数（点不必恰好在曲线上）
+    public func parameter(of p: Vec2) -> Double {
+        let (X, Y) = local(p)
+        switch kind {
+        case .ellipse:
+            return atan2(Y / b, X / a)
+        case .hyperbola:
+            let s = X == 0 ? 1e-9 : X
+            return atan2(Y * a / (b * s), a / s)
+        case .parabola:
+            return Y
+        }
+    }
+
+    /// 参数分段（抛物线取 ±range）
+    public func domains(range: Double = 200) -> [ClosedRange<Double>] {
+        switch kind {
+        case .ellipse: return [0...(2 * .pi)]
+        case .hyperbola:
+            let e = 1e-3
+            return [(-Double.pi / 2 + e)...(Double.pi / 2 - e), (Double.pi / 2 + e)...(3 * Double.pi / 2 - e)]
+        case .parabola: return [(-range)...range]
+        }
+    }
+
+    /// 曲线上离 w 最近的参数（先取近似参数，再局部细化）
+    public func closestParameter(to w: Vec2) -> Double {
+        var best = parameter(of: w)
+        var bd = point(at: best)?.distance(to: w) ?? .infinity
+        var span: Double = kind == .parabola ? max(1, abs(best)) : 0.6
+        for _ in 0..<5 {
+            for i in -20...20 {
+                let t = best + span * Double(i) / 20
+                if kind == .hyperbola, abs(cos(t)) < 1e-6 { continue }
+                if let p = point(at: t) {
+                    let d = p.distance(to: w)
+                    if d < bd { bd = d; best = t }
+                }
+            }
+            span /= 6
+        }
+        return best
+    }
+
+    /// 在矩形 [lo, hi]（世界坐标）可见部分采样，返回若干段折线（世界坐标）
+    public func samples(in lo: Vec2, _ hi: Vec2, count: Int = 360) -> [[Vec2]] {
+        switch kind {
+        case .ellipse:
+            return [(0...count).compactMap { point(at: 2 * .pi * Double($0) / Double(count)) }]
+        case .hyperbola, .parabola:
+            // 可见部分的 Y（局部纵坐标）一定在四个角的 Y 范围内
+            let corners = [lo, hi, Vec2(lo.x, hi.y), Vec2(hi.x, lo.y)].map { local($0).Y }
+            let margin = (hi - lo).length * 0.1
+            let y0 = (corners.min() ?? -1) - margin, y1 = (corners.max() ?? 1) + margin
+            if kind == .parabola {
+                return [(0...count).compactMap { point(at: y0 + (y1 - y0) * Double($0) / Double(count)) }]
+            }
+            let th0 = atan(y0 / b), th1 = atan(y1 / b)
+            let right = (0...count).compactMap { point(at: th0 + (th1 - th0) * Double($0) / Double(count)) }
+            let left = (0...count).compactMap { point(at: .pi - th0 - (th1 - th0) * Double($0) / Double(count)) }
+            return [right, left]
+        }
+    }
+
+    /// 双曲线的渐近线方向
+    public var asymptotes: [Vec2] {
+        guard kind == .hyperbola else { return [] }
+        return [(axis * a + normal * b).normalized, (axis * a - normal * b).normalized]
+    }
+
+    /// 由两个焦点和曲线上一点确定椭圆
+    public static func ellipse(f1: Vec2, f2: Vec2, through p: Vec2) -> ConicGeom? {
+        let a = (p.distance(to: f1) + p.distance(to: f2)) / 2
+        let c = f1.distance(to: f2) / 2
+        guard a > c + 1e-12, c >= 0 else { return nil }
+        let axis = c > 1e-12 ? (f1 - f2).normalized : Vec2(1, 0)
+        return ConicGeom(kind: .ellipse, center: (f1 + f2) / 2, axis: axis, a: a, b: (a * a - c * c).squareRoot())
+    }
+
+    /// 由两个焦点和曲线上一点确定双曲线
+    public static func hyperbola(f1: Vec2, f2: Vec2, through p: Vec2) -> ConicGeom? {
+        let a = abs(p.distance(to: f1) - p.distance(to: f2)) / 2
+        let c = f1.distance(to: f2) / 2
+        guard c > 1e-12, a > 1e-12, a < c - 1e-12 else { return nil }
+        return ConicGeom(kind: .hyperbola, center: (f1 + f2) / 2, axis: (f1 - f2).normalized, a: a, b: (c * c - a * a).squareRoot())
+    }
+
+    /// 由焦点和准线确定抛物线
+    public static func parabola(focus: Vec2, directrix l: LineGeom) -> ConicGeom? {
+        let full = LineGeom(p: l.p, q: l.q, kind: .line)
+        let foot = full.closestPoint(to: focus)
+        let d = focus.distance(to: foot)
+        guard d > 1e-12 else { return nil }
+        let axis = (focus - foot).normalized
+        return ConicGeom(kind: .parabola, center: (focus + foot) / 2, axis: axis, a: d / 2, b: 0)
+    }
+}
+
+// MARK: - 圆弧 / 扇形
+
+public struct ArcGeom: Equatable, Sendable {
+    public var center: Vec2
+    public var radius: Double
+    /// 起始角（弧度）与逆时针转过的角度（0, 2π]
+    public var start: Double
+    public var sweep: Double
+    public var sector: Bool
+
+    public init(center: Vec2, radius: Double, start: Double, sweep: Double, sector: Bool) {
+        self.center = center; self.radius = radius; self.start = start; self.sweep = sweep; self.sector = sector
+    }
+
+    public func point(at angle: Double) -> Vec2 { center + Vec2(cos(angle), sin(angle)) * radius }
+    public var startPoint: Vec2 { point(at: start) }
+    public var endPoint: Vec2 { point(at: start + sweep) }
+
+    /// 角度是否落在弧上
+    public func contains(angle: Double, tolerance: Double = 1e-9) -> Bool {
+        var d = (angle - start).truncatingRemainder(dividingBy: 2 * .pi)
+        if d < 0 { d += 2 * .pi }
+        return d <= sweep + tolerance || d >= 2 * .pi - tolerance
+    }
+
+    public func contains(point p: Vec2) -> Bool {
+        let d = p - center
+        return contains(angle: atan2(d.y, d.x), tolerance: 1e-7)
+    }
+
+    /// 把角度夹到弧的范围内（取较近的端点）
+    public func clamp(angle: Double) -> Double {
+        if contains(angle: angle) {
+            var d = (angle - start).truncatingRemainder(dividingBy: 2 * .pi)
+            if d < 0 { d += 2 * .pi }
+            return start + min(d, sweep)
+        }
+        let p = point(at: angle)
+        return p.distance(to: startPoint) < p.distance(to: endPoint) ? start : start + sweep
+    }
+
+    public var length: Double { radius * sweep }
+    public var sectorArea: Double { radius * radius * sweep / 2 }
+}
+
+// MARK: - 一般曲线求交（数值）
+
+extension GeoMath {
+    /// 参数化表示：点函数 + 参数区间
+    struct Param {
+        var point: (Double) -> Vec2?
+        var domains: [ClosedRange<Double>]
+        var samples: Int
+        var bounded: Bool
+    }
+
+    /// 隐式表示：值为 0 的点在曲线上；valid 判断交点是否在对象的有效范围内
+    struct Implicit {
+        var value: (Vec2) -> Double
+        var valid: (Vec2) -> Bool
+    }
+
+    static func param(_ g: Geometry) -> Param? {
+        switch g {
+        case .line(let l):
+            let dom: ClosedRange<Double>
+            switch l.kind {
+            case .segment: dom = 0...1
+            case .ray: dom = 0...400
+            case .line: dom = -400...400
+            }
+            return Param(point: { l.point(at: $0) }, domains: [dom], samples: l.kind == .segment ? 200 : 4000, bounded: l.kind == .segment)
+        case .circle(let c, let r):
+            return Param(point: { c + Vec2(cos($0), sin($0)) * r }, domains: [0...(2 * .pi)], samples: 720, bounded: true)
+        case .arc(let a):
+            return Param(point: { a.point(at: $0) }, domains: [a.start...(a.start + a.sweep)], samples: 360, bounded: true)
+        case .conic(let k):
+            let n = k.kind == .ellipse ? 720 : 3000
+            return Param(point: { k.point(at: $0) }, domains: k.domains(), samples: n, bounded: k.kind == .ellipse)
+        case .function(let f):
+            if f.isGraph {
+                let lo = max(f.tMin ?? -60, -60), hi = min(f.tMax ?? 60, 60)
+                guard hi > lo else { return nil }
+                return Param(point: { f.point(at: $0) }, domains: [lo...hi], samples: 4000, bounded: false)
+            }
+            guard let a = f.tMin, let b = f.tMax else { return nil }
+            return Param(point: { f.point(at: $0) }, domains: [a...b], samples: 3000, bounded: true)
+        default:
+            return nil
+        }
+    }
+
+    static func implicit(_ g: Geometry) -> Implicit? {
+        switch g {
+        case .line(let l):
+            let d = l.direction.normalized
+            return Implicit(value: { ($0 - l.p).cross(d) }, valid: { l.contains(parameter: l.parameter(of: $0), tolerance: 1e-7) })
+        case .circle(let c, let r):
+            return Implicit(value: { ($0 - c).lengthSquared - r * r }, valid: { _ in true })
+        case .arc(let a):
+            return Implicit(value: { ($0 - a.center).lengthSquared - a.radius * a.radius }, valid: { a.contains(point: $0) })
+        case .conic(let k):
+            return Implicit(value: { k.implicit($0) }, valid: { _ in true })
+        case .function(let f) where f.isGraph:
+            return Implicit(value: { p in
+                guard let q = f.point(at: p.x) else { return .nan }
+                return p.y - q.y
+            }, valid: { p in
+                if let a = f.tMin, p.x < a - 1e-9 { return false }
+                if let b = f.tMax, p.x > b + 1e-9 { return false }
+                return true
+            })
+        default:
+            return nil
+        }
+    }
+
+    /// 数值求交：在 P 的参数上找 F(P(t)) 的变号点，再二分细化。返回按参数排序的交点（最多 8 个，不足补 nil）
+    static func numericIntersections(_ p: Param, _ f: Implicit, selfValid: (Vec2) -> Bool = { _ in true }) -> [Vec2?] {
+        var found: [Vec2] = []
+        for dom in p.domains {
+            let n = p.samples
+            var prevT = dom.lowerBound
+            var prevV: Double? = p.point(prevT).map(f.value)
+            for i in 1...n {
+                let t = dom.lowerBound + (dom.upperBound - dom.lowerBound) * Double(i) / Double(n)
+                let v: Double? = p.point(t).map(f.value)
+                if let a = prevV, let b = v, a.isFinite, b.isFinite {
+                    if a == 0 {
+                        if let q = p.point(prevT) { found.append(q) }
+                    } else if a * b < 0 {
+                        // 二分
+                        var lo = prevT, hi = t, flo = a
+                        for _ in 0..<60 {
+                            let mid = (lo + hi) / 2
+                            guard let fm = p.point(mid).map(f.value), fm.isFinite else { break }
+                            if (fm < 0) == (flo < 0) { lo = mid; flo = fm } else { hi = mid }
+                        }
+                        let tm = (lo + hi) / 2
+                        // 排除渐近线等不连续处：根附近的值应该很小
+                        if let q = p.point(tm), abs(f.value(q)) < max(abs(a), abs(b)) {
+                            found.append(q)
+                        }
+                    }
+                }
+                prevT = t
+                prevV = v
+            }
+        }
+        var out: [Vec2?] = []
+        for q in found where f.valid(q) && selfValid(q) {
+            if !out.contains(where: { $0.map { $0.distance(to: q) < 1e-7 } ?? false }) { out.append(q) }
+        }
+        out = Array(out.prefix(8))
+        while out.count < 8 { out.append(nil) }
+        return out
+    }
+
+    /// 任意两条曲线（直线、圆、圆弧、圆锥曲线、函数图像）的交点
+    static func generalIntersections(_ a: Geometry, _ b: Geometry) -> [Vec2?] {
+        // 选择“有界的参数曲线 + 另一条的隐式方程”
+        let pa = param(a), pb = param(b), fa = implicit(a), fb = implicit(b)
+        if let pa, let fb, pa.bounded || pb == nil || fa == nil {
+            return numericIntersections(pa, fb, selfValid: implicit(a)?.valid ?? { _ in true })
+        }
+        if let pb, let fa {
+            return numericIntersections(pb, fa, selfValid: implicit(b)?.valid ?? { _ in true })
+        }
+        if let pa, let fb {
+            return numericIntersections(pa, fb)
+        }
+        return []
+    }
+
+    /// 直线与圆锥曲线：代入得到关于 t 的二次方程（精确）
+    public static func lineConic(_ l: LineGeom, _ k: ConicGeom) -> [Vec2?] {
+        // 在局部坐标中：P(t) = P0 + t·D
+        let (X0, Y0) = k.local(l.p)
+        let d = l.direction
+        let DX = d.dot(k.axis), DY = d.dot(k.normal)
+        var A = 0.0, B = 0.0, C = 0.0
+        switch k.kind {
+        case .ellipse:
+            let ia = 1 / (k.a * k.a), ib = 1 / (k.b * k.b)
+            A = DX * DX * ia + DY * DY * ib
+            B = 2 * (X0 * DX * ia + Y0 * DY * ib)
+            C = X0 * X0 * ia + Y0 * Y0 * ib - 1
+        case .hyperbola:
+            let ia = 1 / (k.a * k.a), ib = 1 / (k.b * k.b)
+            A = DX * DX * ia - DY * DY * ib
+            B = 2 * (X0 * DX * ia - Y0 * DY * ib)
+            C = X0 * X0 * ia - Y0 * Y0 * ib - 1
+        case .parabola:
+            A = DY * DY
+            B = 2 * Y0 * DY - 4 * k.a * DX
+            C = Y0 * Y0 - 4 * k.a * X0
+        }
+        var ts: [Double] = []
+        let scale = max(abs(A), abs(B), abs(C), 1e-300)
+        if abs(A) < 1e-12 * scale {
+            // 与渐近线 / 抛物线轴平行：只有一个交点
+            if abs(B) > 1e-12 * scale { ts = [-C / B] }
+        } else {
+            var disc = B * B - 4 * A * C
+            if disc < 0 && disc > -1e-9 * max(1, B * B) { disc = 0 }
+            if disc >= 0 {
+                let s = disc.squareRoot()
+                ts = [(-B - s) / (2 * A), (-B + s) / (2 * A)].sorted()
+            }
+        }
+        var out: [Vec2?] = ts.map { l.contains(parameter: $0) ? l.point(at: $0) : nil }
+        while out.count < 2 { out.append(nil) }
+        return out
+    }
+}

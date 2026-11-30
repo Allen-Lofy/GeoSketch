@@ -1,0 +1,406 @@
+import Foundation
+
+/// 立体图形中的点：所属立体 + 内部三维坐标（用于空间长度、空间角度、截面）
+public struct SpacePoint: Equatable, Sendable {
+    public var solid: UUID
+    public var p: Vec3
+}
+
+public struct SolveResult: Sendable {
+    public var geometry: [UUID: Geometry]
+    /// 滑块变量
+    public var variables: [String: Double]
+    public var space: [UUID: SpacePoint]
+
+    public init(geometry: [UUID: Geometry], variables: [String: Double], space: [UUID: SpacePoint]) {
+        self.geometry = geometry; self.variables = variables; self.space = space
+    }
+}
+
+/// 根据构造定义计算所有对象的实际几何。对象数组本身是拓扑序，顺序计算即可；轨迹最后单独计算。
+public enum Solver {
+    public static func evaluate(_ sketch: Sketch) -> [UUID: Geometry] { solve(sketch).geometry }
+
+    public static func solve(_ sketch: Sketch) -> SolveResult {
+        var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
+        for obj in sketch.objects where !obj.isLocus {
+            ctx.evaluate(obj, obj.definition)
+        }
+        for obj in sketch.objects where obj.isLocus {
+            if case .locus(let tracer, let driver, let n) = obj.definition {
+                ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: n, sketch: sketch, base: ctx)
+            }
+        }
+        return SolveResult(geometry: ctx.geometry, variables: ctx.variables, space: ctx.space)
+    }
+
+    /// 所有滑块的当前值（名字 → 值）
+    public static func variables(of sketch: Sketch) -> [String: Double] {
+        var v: [String: Double] = [:]
+        for o in sketch.objects {
+            if case .slider(let value, let lo, let hi, _, _, _) = o.definition {
+                v[o.name] = min(max(value, min(lo, hi)), max(lo, hi))
+            }
+        }
+        return v
+    }
+
+    // MARK: 轨迹
+
+    /// 驱动对象的参数范围
+    static func parameterRange(_ driver: GeoObject, _ ctx: SolverContext) -> ClosedRange<Double>? {
+        switch driver.definition {
+        case .pointOnLine(let l, _):
+            guard let lg = ctx.g(l).asLine else { return nil }
+            switch lg.kind {
+            case .segment: return 0...1
+            case .ray: return 0...20
+            case .line: return -10...10
+            }
+        case .pointOnCircle: return 0...(2 * .pi)
+        case .solidEdgePoint: return 0...1
+        case .slider(_, let lo, let hi, _, _, _): return min(lo, hi)...max(lo, hi)
+        case .pointOnCurve(let c, let t):
+            switch ctx.g(c) {
+            case .function(let f):
+                if f.isGraph { return (f.tMin ?? -10)...(f.tMax ?? 10) }
+                guard let a = f.tMin, let b = f.tMax else { return nil }
+                return a...b
+            case .conic(let k):
+                switch k.kind {
+                case .ellipse: return 0...(2 * .pi)
+                case .parabola: return -10...10
+                case .hyperbola:
+                    let doms = k.domains()
+                    let cur = (t > .pi / 2 && t < 3 * .pi / 2) ? 1 : 0
+                    return doms[cur]
+                }
+            case .arc(let a): return a.start...(a.start + a.sweep)
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
+    static func withParameter(_ def: Definition, _ t: Double) -> Definition {
+        switch def {
+        case .pointOnLine(let l, _): return .pointOnLine(line: l, t: t)
+        case .pointOnCircle(let c, _): return .pointOnCircle(circle: c, angle: t)
+        case .pointOnCurve(let c, _): return .pointOnCurve(curve: c, t: t)
+        case .solidEdgePoint(let s, let i, let j, _): return .solidEdgePoint(solid: s, i: i, j: j, t: t)
+        case .slider(_, let lo, let hi, let st, let x, let y): return .slider(value: t, min: lo, max: hi, step: st, x: x, y: y)
+        default: return def
+        }
+    }
+
+    static func locus(tracer: UUID, driver: UUID, samples: Int, sketch: Sketch, base: SolverContext) -> Geometry {
+        guard let drv = sketch.object(driver), let range = parameterRange(drv, base) else { return .undefined }
+        let isSlider: Bool = { if case .slider = drv.definition { return true }; return false }()
+        // 只重算受驱动对象影响的部分（滑块会影响所有用到变量的对象，所以全部重算）
+        let affected: [GeoObject]
+        if isSlider {
+            affected = sketch.objects.filter { !$0.isLocus }
+        } else {
+            let desc = sketch.descendants(of: [driver])
+            guard desc.contains(tracer) else { return .undefined }
+            affected = sketch.objects.filter { ($0.id == driver || desc.contains($0.id)) && !$0.isLocus }
+        }
+        let n = max(10, min(2000, samples))
+        var runs: [[Vec2]] = []
+        var cur: [Vec2] = []
+        for i in 0...n {
+            let t = range.lowerBound + (range.upperBound - range.lowerBound) * Double(i) / Double(n)
+            var ctx = base
+            if isSlider { ctx.variables[drv.name] = t }
+            for obj in affected {
+                ctx.evaluate(obj, obj.id == driver ? withParameter(obj.definition, t) : obj.definition)
+            }
+            if let p = ctx.g(tracer).asPoint, p.isFinite {
+                if let last = cur.last, last.distance(to: p) > 1e6 { runs.append(cur); cur = [] }
+                cur.append(p)
+            } else if !cur.isEmpty {
+                runs.append(cur)
+                cur = []
+            }
+        }
+        if !cur.isEmpty { runs.append(cur) }
+        runs = runs.filter { $0.count >= 2 }
+        return runs.isEmpty ? .undefined : .polyline(runs)
+    }
+}
+
+extension GeoObject {
+    var isLocus: Bool { if case .locus = definition { return true }; return false }
+}
+
+/// 求解过程中的状态：已算出的几何、变量、三维坐标
+struct SolverContext {
+    var geometry: [UUID: Geometry] = [:]
+    var space: [UUID: SpacePoint] = [:]
+    var variables: [String: Double]
+    let objects: [UUID: GeoObject]
+
+    init(sketch: Sketch, variables: [String: Double]) {
+        self.variables = variables
+        objects = Dictionary(sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        geometry.reserveCapacity(sketch.objects.count)
+    }
+
+    func g(_ id: UUID) -> Geometry { geometry[id] ?? .undefined }
+    func pt(_ id: UUID) -> Vec2? { g(id).asPoint }
+
+    func number(_ src: String) -> Double? {
+        guard let e = try? DynamicText.cachedParse(src), let v = try? e.evaluate(EvalContext(variables: variables)),
+              v.isFinite else { return nil }
+        return v
+    }
+
+    func solidSpec(_ id: UUID) -> SolidSpec? {
+        if case .solid(let s)? = objects[id]?.definition { return s }
+        return nil
+    }
+
+    /// 同一个立体中的三维坐标
+    func sameSolid(_ ids: [UUID]) -> (UUID, [Vec3])? {
+        let sps = ids.compactMap { space[$0] }
+        guard sps.count == ids.count, let first = sps.first, sps.allSatisfy({ $0.solid == first.solid }) else { return nil }
+        return (first.solid, sps.map(\.p))
+    }
+
+    mutating func evaluate(_ obj: GeoObject, _ def: Definition) {
+        let geo = compute(def)
+        geometry[obj.id] = geo
+        if geo.isDefined, let sp = spaceOf(def) { space[obj.id] = sp } else { space[obj.id] = nil }
+    }
+
+    func spaceOf(_ def: Definition) -> SpacePoint? {
+        switch def {
+        case .solidVertex(let sid, let i):
+            guard let spec = solidSpec(sid) else { return nil }
+            let v = SolidBuilder.vertices3D(spec)
+            return i >= 0 && i < v.count ? SpacePoint(solid: sid, p: v[i]) : nil
+        case .solidEdgePoint(let sid, let i, let j, let t):
+            guard let spec = solidSpec(sid) else { return nil }
+            let v = SolidBuilder.vertices3D(spec)
+            guard i >= 0, j >= 0, i < v.count, j < v.count else { return nil }
+            return SpacePoint(solid: sid, p: Vec3.lerp(v[i], v[j], min(1, max(0, t))))
+        case .midpoint(let a, let b):
+            guard let (s, ps) = sameSolid([a, b]) else { return nil }
+            return SpacePoint(solid: s, p: Vec3.lerp(ps[0], ps[1], 0.5))
+        case .pointOnLine(let l, let t):
+            // 投影是线性的：直线上按比例取点，对应空间中同比例的点
+            guard case .lineThrough(let a, let b, _)? = objects[l]?.definition,
+                  let (s, ps) = sameSolid([a, b]), let lg = g(l).asLine else { return nil }
+            return SpacePoint(solid: s, p: Vec3.lerp(ps[0], ps[1], lg.clamp(t)))
+        default:
+            return nil
+        }
+    }
+
+    func similarity(_ t: TransformSpec) -> Similarity? {
+        switch t {
+        case .translate(let a, let b):
+            guard let pa = pt(a), let pb = pt(b) else { return nil }
+            return .translation(pb - pa)
+        case .rotate(let c, let s):
+            guard let pc = pt(c), let deg = number(s) else { return nil }
+            return .rotation(about: pc, radians: deg * .pi / 180)
+        case .reflectLine(let l):
+            guard let lg = g(l).asLine, lg.direction.length > geoEpsilon else { return nil }
+            return .reflection(across: lg)
+        case .reflectPoint(let c):
+            guard let pc = pt(c) else { return nil }
+            return .homothety(center: pc, factor: -1)
+        case .dilate(let c, let s):
+            guard let pc = pt(c), let k = number(s), k != 0 else { return nil }
+            return .homothety(center: pc, factor: k)
+        }
+    }
+
+    func compute(_ def: Definition) -> Geometry {
+        switch def {
+        case .freePoint(let x, let y):
+            return .point(Vec2(x, y))
+
+        case .text(let x, let y):
+            return .text(Vec2(x, y))
+
+        case .axes:
+            return .axes
+
+        case .pointOnLine(let lid, let t):
+            guard let l = g(lid).asLine else { return .undefined }
+            return .point(l.point(at: l.clamp(t)))
+
+        case .pointOnCircle(let cid, let angle):
+            guard let (c, r) = g(cid).asCircle else { return .undefined }
+            return .point(c + Vec2(cos(angle), sin(angle)) * r)
+
+        case .midpoint(let a, let b):
+            guard let pa = pt(a), let pb = pt(b) else { return .undefined }
+            return .point((pa + pb) / 2)
+
+        case .intersection(let a, let b, let branch):
+            let cands = GeoMath.intersections(g(a), g(b))
+            guard branch >= 0, branch < cands.count, let p = cands[branch] else { return .undefined }
+            return .point(p)
+
+        case .lineThrough(let a, let b, let kind):
+            guard let pa = pt(a), let pb = pt(b), pa.distance(to: pb) > geoEpsilon else { return .undefined }
+            return .line(LineGeom(p: pa, q: pb, kind: kind))
+
+        case .perpendicular(let lid, let pid):
+            guard let l = g(lid).asLine, let p = pt(pid) else { return .undefined }
+            let d = l.direction.normalized.perp
+            return d == .zero ? .undefined : .line(LineGeom(p: p, q: p + d, kind: .line))
+
+        case .parallel(let lid, let pid):
+            guard let l = g(lid).asLine, let p = pt(pid) else { return .undefined }
+            let d = l.direction.normalized
+            return d == .zero ? .undefined : .line(LineGeom(p: p, q: p + d, kind: .line))
+
+        case .perpendicularBisector(let a, let b):
+            guard let pa = pt(a), let pb = pt(b), pa.distance(to: pb) > geoEpsilon else { return .undefined }
+            let m = (pa + pb) / 2
+            return .line(LineGeom(p: m, q: m + (pb - pa).normalized.perp, kind: .line))
+
+        case .angleBisector(let a, let v, let c):
+            guard let pa = pt(a), let pv = pt(v), let pc = pt(c) else { return .undefined }
+            let u1 = (pa - pv).normalized, u2 = (pc - pv).normalized
+            guard u1 != .zero, u2 != .zero else { return .undefined }
+            var d = u1 + u2
+            // 平角：平分线垂直于两边
+            if d.length < 1e-12 { d = u1.perp }
+            return .line(LineGeom(p: pv, q: pv + d.normalized, kind: .ray))
+
+        case .circle(let c, let through):
+            guard let pc = pt(c), let pt2 = pt(through) else { return .undefined }
+            return .circle(center: pc, radius: pc.distance(to: pt2))
+
+        case .circle3(let a, let b, let c):
+            guard let pa = pt(a), let pb = pt(b), let pc = pt(c),
+                  let (center, r) = GeoMath.circumcircle(pa, pb, pc) else { return .undefined }
+            return .circle(center: center, radius: r)
+
+        case .function(let src, let xMin, let xMax):
+            guard let e = try? DynamicText.cachedParse(src) else { return .undefined }
+            return .function(FunctionGeom(form: .graph(e), tMin: xMin, tMax: xMax, variables: variables))
+
+        case .parametric(let sx, let sy, let tMin, let tMax):
+            guard let ex = try? DynamicText.cachedParse(sx), let ey = try? DynamicText.cachedParse(sy),
+                  tMax > tMin else { return .undefined }
+            return .function(FunctionGeom(form: .parametric(ex, ey), tMin: tMin, tMax: tMax, variables: variables))
+
+        case .pointOnCurve(let cid, let t):
+            switch g(cid) {
+            case .function(let f):
+                return f.point(at: f.clamp(t)).map { .point($0) } ?? .undefined
+            case .conic(let k):
+                return k.point(at: t).map { .point($0) } ?? .undefined
+            case .arc(let a):
+                return .point(a.point(at: a.clamp(angle: t)))
+            default:
+                return .undefined
+            }
+
+        case .angleMark(let a, let v, let c, let radius):
+            guard let pa = pt(a), let pv = pt(v), let pc = pt(c) else { return .undefined }
+            let u = pa - pv, w = pc - pv
+            guard u.length > geoEpsilon, w.length > geoEpsilon else { return .undefined }
+            let sweep = atan2(u.cross(w), u.dot(w))
+            var isRight = abs(abs(sweep) - .pi / 2) < 1e-4
+            // 立体图形中的角：按空间角度判断直角
+            if let (_, ps) = sameSolid([a, v, c]) {
+                let u3 = ps[0] - ps[1], w3 = ps[2] - ps[1]
+                let cosA = u3.dot(w3) / max(u3.length * w3.length, 1e-300)
+                isRight = abs(cosA) < 1e-6
+            }
+            return .angle(AngleGeom(vertex: pv, start: atan2(u.y, u.x), sweep: sweep, radius: radius, isRight: isRight))
+
+        case .solid(let spec):
+            return .solid(SolidBuilder.build(spec))
+
+        case .axisLine(let a, let axis):
+            guard g(a) == .axes else { return .undefined }
+            return .line(LineGeom(p: .zero, q: axis == 0 ? Vec2(1, 0) : Vec2(0, 1), kind: .line))
+
+        case .solidVertex(let sid, let i):
+            guard case .solid(let sg) = g(sid), i >= 0, i < sg.points.count else { return .undefined }
+            return .point(sg.points[i])
+
+        case .solidEdgePoint(let sid, let i, let j, let t):
+            guard case .solid(let sg) = g(sid), i >= 0, j >= 0, i < sg.points.count, j < sg.points.count else { return .undefined }
+            return .point(Vec2.lerp(sg.points[i], sg.points[j], min(1, max(0, t))))
+
+        case .polygon(let ids):
+            var pts: [Vec2] = []
+            for id in ids {
+                guard let p = pt(id) else { return .undefined }
+                pts.append(p)
+            }
+            return pts.count >= 3 ? .polygon(pts) : .undefined
+
+        case .ellipse(let a, let b, let c):
+            guard let f1 = pt(a), let f2 = pt(b), let p = pt(c), let k = ConicGeom.ellipse(f1: f1, f2: f2, through: p) else { return .undefined }
+            return .conic(k)
+
+        case .hyperbola(let a, let b, let c):
+            guard let f1 = pt(a), let f2 = pt(b), let p = pt(c), let k = ConicGeom.hyperbola(f1: f1, f2: f2, through: p) else { return .undefined }
+            return .conic(k)
+
+        case .parabola(let f, let d):
+            guard let pf = pt(f), let l = g(d).asLine, let k = ConicGeom.parabola(focus: pf, directrix: l) else { return .undefined }
+            return .conic(k)
+
+        case .conicEquation(let kind, let sa, let sb, let sh, let sk, let vertical):
+            guard let a = number(sa), let h = number(sh), let k = number(sk) else { return .undefined }
+            let center = Vec2(h, k)
+            switch kind {
+            case .ellipse, .hyperbola:
+                guard let b = number(sb), a > 0, b > 0 else { return .undefined }
+                var axis = vertical ? Vec2(0, 1) : Vec2(1, 0)
+                var (A, B) = (a, b)
+                // 椭圆：长轴始终取较大的半轴
+                if kind == .ellipse && b > a { (A, B) = (b, a); axis = axis.perp }
+                return .conic(ConicGeom(kind: kind, center: center, axis: axis, a: A, b: B))
+            case .parabola:
+                // y² = 2px（vertical 时 x² = 2py），焦距 p/2
+                guard a != 0 else { return .undefined }
+                let dir = (vertical ? Vec2(0, 1) : Vec2(1, 0)) * (a > 0 ? 1 : -1)
+                return .conic(ConicGeom(kind: .parabola, center: center, axis: dir, a: abs(a) / 2, b: 0))
+            }
+
+        case .arc(let c, let s, let e, let sector):
+            guard let pc = pt(c), let ps = pt(s), let pe = pt(e) else { return .undefined }
+            let r = pc.distance(to: ps)
+            guard r > geoEpsilon, pc.distance(to: pe) > geoEpsilon else { return .undefined }
+            let st = atan2(ps.y - pc.y, ps.x - pc.x), en = atan2(pe.y - pc.y, pe.x - pc.x)
+            var sweep = (en - st).truncatingRemainder(dividingBy: 2 * .pi)
+            if sweep <= 1e-12 { sweep += 2 * .pi }
+            return .arc(ArcGeom(center: pc, radius: r, start: st, sweep: sweep, sector: sector))
+
+        case .transformed(let src, let t, _):
+            guard let s = similarity(t) else { return .undefined }
+            return g(src).transformed(by: s)
+
+        case .slider(let value, let lo, let hi, let step, let x, let y):
+            return .slider(SliderGeom(position: Vec2(x, y), value: min(max(value, min(lo, hi)), max(lo, hi)),
+                                      min: lo, max: hi, step: step))
+
+        case .locus:
+            return .undefined   // 在 Solver.solve 最后单独计算
+
+        case .section(let a, let b, let c):
+            guard let (sid, ps) = sameSolid([a, b, c]), let spec = solidSpec(sid),
+                  let sec = SolidBuilder.section(spec, plane: ps[0], ps[1], ps[2]) else { return .undefined }
+            let project = SolidBuilder.projector(spec)
+            let pts = sec.points.map(project)
+            var sg = SolidGeometry()
+            sg.fill = pts
+            sg.segments = pts.indices.map { i in
+                .init(a: pts[i], b: pts[(i + 1) % pts.count], visible: i < sec.visible.count ? sec.visible[i] : true)
+            }
+            return .solid(sg)
+        }
+    }
+}

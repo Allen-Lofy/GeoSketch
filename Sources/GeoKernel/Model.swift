@@ -1,0 +1,339 @@
+import Foundation
+
+// MARK: - 文档
+
+/// 一张画板：对象列表（始终保持拓扑序：父对象在子对象之前）+ 视图状态
+public struct Sketch: Codable, Equatable, Sendable {
+    public var formatVersion: Int = 1
+    public var objects: [GeoObject] = []
+    public var view: ViewState = ViewState()
+    /// 正在编辑的用户模板（用模板编辑窗口打开时设置）
+    public var templateID: UUID?
+
+    public init(objects: [GeoObject] = [], view: ViewState = ViewState()) {
+        self.objects = objects
+        self.view = view
+    }
+}
+
+/// 视图：画布中心对应的世界坐标 + 缩放（每个数学单位对应多少屏幕点）
+public struct ViewState: Codable, Equatable, Sendable {
+    public var center: Vec2 = .zero
+    public var scale: Double = 50
+    public init(center: Vec2 = .zero, scale: Double = 50) {
+        self.center = center
+        self.scale = scale
+    }
+}
+
+// MARK: - 对象
+
+public struct GeoObject: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var definition: Definition
+    public var style: Style
+    public var label: LabelSpec
+    public var hidden: Bool = false
+    /// 锁定：不能被拖动
+    public var locked: Bool = false
+
+    public init(id: UUID = UUID(), name: String, definition: Definition,
+                style: Style? = nil, label: LabelSpec? = nil, hidden: Bool = false, locked: Bool = false) {
+        self.id = id
+        self.name = name
+        self.definition = definition
+        self.style = style ?? Style.default(for: definition)
+        self.label = label ?? LabelSpec(visible: definition.kind == .point || definition.kind == .text)
+        self.hidden = hidden
+        self.locked = locked
+    }
+
+    public var kind: ObjectKind { definition.kind }
+    public var parents: [UUID] { definition.dependencies }
+
+    /// 实际显示的 LaTeX：自定义文本优先，否则用名字
+    public var labelLatex: String {
+        if let t = label.text, !t.isEmpty { return t }
+        return name
+    }
+}
+
+public enum ObjectKind: String, Codable, Sendable {
+    case point, line, circle, polygon, axes, text
+    case function, angle, solid
+    case conic, arc, slider, locus
+}
+
+public enum LineKind: String, Codable, Sendable, CaseIterable {
+    case segment, ray, line
+}
+
+/// 对象的构造方式（持久化的部分）。几何位置由 Solver 根据它实时计算。
+public enum Definition: Codable, Equatable, Sendable {
+    // 点
+    case freePoint(x: Double, y: Double)
+    case pointOnLine(line: UUID, t: Double)
+    case pointOnCircle(circle: UUID, angle: Double)
+    case midpoint(a: UUID, b: UUID)
+    case intersection(a: UUID, b: UUID, branch: Int)
+    // 线
+    case lineThrough(a: UUID, b: UUID, kind: LineKind)
+    case perpendicular(line: UUID, point: UUID)
+    case parallel(line: UUID, point: UUID)
+    case perpendicularBisector(a: UUID, b: UUID)
+    case angleBisector(a: UUID, vertex: UUID, c: UUID)
+    // 圆
+    case circle(center: UUID, through: UUID)
+    case circle3(a: UUID, b: UUID, c: UUID)
+    // 其他
+    case polygon(points: [UUID])
+    case axes(AxesSpec)
+    case text(x: Double, y: Double)
+    // 函数图像
+    case function(expr: String, xMin: Double?, xMax: Double?)
+    case parametric(x: String, y: String, tMin: Double, tMax: Double)
+    case pointOnCurve(curve: UUID, t: Double)
+    // 角标记（radius 为屏幕点）
+    case angleMark(a: UUID, vertex: UUID, c: UUID, radius: Double)
+    // 立体图形及其顶点
+    case solid(SolidSpec)
+    case solidVertex(solid: UUID, index: Int)
+    /// 坐标轴对应的直线（axis 0 = x 轴，1 = y 轴），用于对坐标轴作垂线、求交点等
+    case axisLine(axes: UUID, axis: Int)
+    // 圆锥曲线
+    case ellipse(f1: UUID, f2: UUID, through: UUID)
+    case hyperbola(f1: UUID, f2: UUID, through: UUID)
+    case parabola(focus: UUID, directrix: UUID)
+    /// 标准方程：椭圆 / 双曲线 a、b；抛物线 a 为 p（y² = 2px）。h、k 为中心（顶点）；vertical 表示焦点在 y 轴方向
+    case conicEquation(kind: ConicKind, a: String, b: String, h: String, k: String, vertical: Bool)
+    /// 以 center 为圆心，从 start 逆时针到射线 center→end 的圆弧；sector 为扇形
+    case arc(center: UUID, start: UUID, end: UUID, sector: Bool)
+    /// 变换得到的像（kind 为原对象的类型）
+    case transformed(source: UUID, transform: TransformSpec, kind: ObjectKind)
+    /// 滑块：名字即变量名
+    case slider(value: Double, min: Double, max: Double, step: Double, x: Double, y: Double)
+    /// 轨迹：driver（线上的点或滑块）走遍取值范围时 tracer 的路径
+    case locus(tracer: UUID, driver: UUID, samples: Int)
+    /// 立体图形棱上的点：顶点 i、j 之间，比例 t
+    case solidEdgePoint(solid: UUID, i: Int, j: Int, t: Double)
+    /// 过三点的平面截多面体得到的截面
+    case section(a: UUID, b: UUID, c: UUID)
+
+    public var kind: ObjectKind {
+        switch self {
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint: return .point
+        case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine: return .line
+        case .circle, .circle3: return .circle
+        case .polygon: return .polygon
+        case .axes: return .axes
+        case .text: return .text
+        case .function, .parametric: return .function
+        case .angleMark: return .angle
+        case .solid: return .solid
+        case .ellipse, .hyperbola, .parabola, .conicEquation: return .conic
+        case .arc: return .arc
+        case .transformed(_, _, let k): return k
+        case .slider: return .slider
+        case .locus: return .locus
+        case .section: return .polygon
+        }
+    }
+
+    public var dependencies: [UUID] {
+        switch self {
+        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider: return []
+        case .ellipse(let a, let b, let c), .hyperbola(let a, let b, let c), .arc(let a, let b, let c, _), .section(let a, let b, let c):
+            return [a, b, c]
+        case .parabola(let f, let d): return [f, d]
+        case .transformed(let s, let t, _): return [s] + t.dependencies
+        case .locus(let t, let d, _): return [t, d]
+        case .solidEdgePoint(let s, _, _, _): return [s]
+        case .pointOnCurve(let c, _): return [c]
+        case .solidVertex(let s, _): return [s]
+        case .axisLine(let a, _): return [a]
+        case .angleMark(let a, let v, let c, _): return [a, v, c]
+        case .pointOnLine(let l, _): return [l]
+        case .pointOnCircle(let c, _): return [c]
+        case .midpoint(let a, let b), .intersection(let a, let b, _),
+             .lineThrough(let a, let b, _), .perpendicularBisector(let a, let b),
+             .circle(let a, let b):
+            return [a, b]
+        case .perpendicular(let l, let p), .parallel(let l, let p): return [l, p]
+        case .angleBisector(let a, let v, let c): return [a, v, c]
+        case .circle3(let a, let b, let c): return [a, b, c]
+        case .polygon(let pts): return pts
+        }
+    }
+
+    /// 可以被直接拖动的“自由”对象
+    public var isFree: Bool {
+        switch self {
+        case .freePoint, .text, .solid, .slider: return true
+        default: return false
+        }
+    }
+
+    /// 把引用的 id 按映射替换（插入模板时用）
+    public func remapped(_ m: [UUID: UUID]) -> Definition {
+        func r(_ id: UUID) -> UUID { m[id] ?? id }
+        switch self {
+        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider: return self
+        case .ellipse(let a, let b, let c): return .ellipse(f1: r(a), f2: r(b), through: r(c))
+        case .hyperbola(let a, let b, let c): return .hyperbola(f1: r(a), f2: r(b), through: r(c))
+        case .parabola(let f, let d): return .parabola(focus: r(f), directrix: r(d))
+        case .arc(let a, let b, let c, let s): return .arc(center: r(a), start: r(b), end: r(c), sector: s)
+        case .transformed(let s, let t, let k): return .transformed(source: r(s), transform: t.remapped(m), kind: k)
+        case .locus(let t, let d, let n): return .locus(tracer: r(t), driver: r(d), samples: n)
+        case .solidEdgePoint(let s, let i, let j, let t): return .solidEdgePoint(solid: r(s), i: i, j: j, t: t)
+        case .section(let a, let b, let c): return .section(a: r(a), b: r(b), c: r(c))
+        case .pointOnCurve(let c, let t): return .pointOnCurve(curve: r(c), t: t)
+        case .solidVertex(let sid, let i): return .solidVertex(solid: r(sid), index: i)
+        case .axisLine(let a, let i): return .axisLine(axes: r(a), axis: i)
+        case .angleMark(let a, let v, let c, let rad): return .angleMark(a: r(a), vertex: r(v), c: r(c), radius: rad)
+        case .pointOnLine(let l, let t): return .pointOnLine(line: r(l), t: t)
+        case .pointOnCircle(let c, let a): return .pointOnCircle(circle: r(c), angle: a)
+        case .midpoint(let a, let b): return .midpoint(a: r(a), b: r(b))
+        case .intersection(let a, let b, let br): return .intersection(a: r(a), b: r(b), branch: br)
+        case .lineThrough(let a, let b, let k): return .lineThrough(a: r(a), b: r(b), kind: k)
+        case .perpendicular(let l, let p): return .perpendicular(line: r(l), point: r(p))
+        case .parallel(let l, let p): return .parallel(line: r(l), point: r(p))
+        case .perpendicularBisector(let a, let b): return .perpendicularBisector(a: r(a), b: r(b))
+        case .angleBisector(let a, let v, let c): return .angleBisector(a: r(a), vertex: r(v), c: r(c))
+        case .circle(let c, let t): return .circle(center: r(c), through: r(t))
+        case .circle3(let a, let b, let c): return .circle3(a: r(a), b: r(b), c: r(c))
+        case .polygon(let pts): return .polygon(points: pts.map(r))
+        }
+    }
+
+    /// 平移自由对象（拖动整体时用）
+    public func translated(by d: Vec2) -> Definition {
+        switch self {
+        case .freePoint(let x, let y): return .freePoint(x: x + d.x, y: y + d.y)
+        case .text(let x, let y): return .text(x: x + d.x, y: y + d.y)
+        case .solid(var spec): spec.origin += d; return .solid(spec)
+        case .slider(let v, let lo, let hi, let st, let x, let y):
+            return .slider(value: v, min: lo, max: hi, step: st, x: x + d.x, y: y + d.y)
+        default: return self
+        }
+    }
+}
+
+/// 坐标轴对象的参数
+public struct AxesSpec: Codable, Equatable, Sendable {
+    public var showGrid: Bool = true
+    public var showTicks: Bool = true
+    public var showNumbers: Bool = true
+    public var showArrows: Bool = true
+    /// 刻度间距（数学单位），0 表示根据缩放自动选择
+    public var tickStep: Double = 0
+    public var xLabel: String = "x"
+    public var yLabel: String = "y"
+    public var showOrigin: Bool = true
+    public var showXAxis: Bool = true
+    public var showYAxis: Bool = true
+    public init(showGrid: Bool = true, showTicks: Bool = true, showNumbers: Bool = true,
+                showArrows: Bool = true, tickStep: Double = 0,
+                xLabel: String = "x", yLabel: String = "y", showOrigin: Bool = true,
+                showXAxis: Bool = true, showYAxis: Bool = true) {
+        self.showGrid = showGrid; self.showTicks = showTicks; self.showNumbers = showNumbers
+        self.showArrows = showArrows; self.tickStep = tickStep
+        self.xLabel = xLabel; self.yLabel = yLabel; self.showOrigin = showOrigin
+        self.showXAxis = showXAxis; self.showYAxis = showYAxis
+    }
+}
+
+// MARK: - 样式与标注
+
+public struct RGBA: Codable, Equatable, Hashable, Sendable {
+    public var r, g, b, a: Double
+    public init(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) {
+        self.r = r; self.g = g; self.b = b; self.a = a
+    }
+    public static let black = RGBA(0.1, 0.1, 0.12)
+    public static let ink = RGBA(0.16, 0.18, 0.24)
+    public static let blue = RGBA(0.13, 0.40, 0.85)
+    public static let gray = RGBA(0.35, 0.35, 0.38)
+    public static let red = RGBA(0.85, 0.22, 0.2)
+    public static let brown = RGBA(0.72, 0.45, 0.15)
+}
+
+public enum DashStyle: String, Codable, Sendable, CaseIterable {
+    case solid, dashed, dotted
+}
+
+public struct Style: Codable, Equatable, Sendable {
+    public var color: RGBA
+    public var lineWidth: Double = 1.5
+    public var dash: DashStyle = .solid
+    /// 点的半径（屏幕点）
+    public var pointSize: Double = 4
+    /// 多边形 / 圆的填充不透明度（0 = 不填充）
+    public var fillOpacity: Double = 0
+    /// 标记数：线段上的等长短线、角标记的弧数（0 = 无）
+    public var marks: Int = 0
+
+    public init(color: RGBA, lineWidth: Double = 1.5, dash: DashStyle = .solid,
+                pointSize: Double = 4, fillOpacity: Double = 0, marks: Int = 0) {
+        self.color = color; self.lineWidth = lineWidth; self.dash = dash
+        self.pointSize = pointSize; self.fillOpacity = fillOpacity; self.marks = marks
+    }
+
+    public static func `default`(for def: Definition) -> Style {
+        switch def {
+        case .freePoint, .pointOnLine, .pointOnCircle:
+            return Style(color: .blue, pointSize: 4)
+        case .midpoint, .intersection:
+            return Style(color: .gray, pointSize: 3.5)
+        case .polygon:
+            return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)
+        case .axes:
+            return Style(color: .gray, lineWidth: 1)
+        case .text:
+            return Style(color: .black)
+        case .function, .parametric:
+            return Style(color: .blue, lineWidth: 2)
+        case .pointOnCurve:
+            return Style(color: .blue, pointSize: 4)
+        case .angleMark:
+            return Style(color: .red, lineWidth: 1.2, fillOpacity: 0.12, marks: 1)
+        case .solid:
+            return Style(color: .ink, lineWidth: 1.5)
+        case .solidVertex:
+            return Style(color: .ink, pointSize: 2.5)
+        case .solidEdgePoint:
+            return Style(color: .blue, pointSize: 3.5)
+        case .ellipse, .hyperbola, .parabola, .conicEquation:
+            return Style(color: RGBA(0.55, 0.25, 0.75), lineWidth: 2)
+        case .arc(_, _, _, let sector):
+            return Style(color: .ink, lineWidth: 1.5, fillOpacity: sector ? 0.15 : 0)
+        case .slider:
+            return Style(color: .blue, lineWidth: 2)
+        case .locus:
+            return Style(color: RGBA(0.9, 0.45, 0.1), lineWidth: 2)
+        case .section:
+            return Style(color: .red, lineWidth: 1.5, fillOpacity: 0.18)
+        default:
+            return Style(color: .ink, lineWidth: 1.5)
+        }
+    }
+}
+
+public struct LabelSpec: Codable, Equatable, Sendable {
+    /// LaTeX 文本；nil 或空表示使用对象名字
+    public var text: String?
+    public var visible: Bool
+    /// 相对锚点的偏移（屏幕点，y 向上）
+    public var offset: Vec2
+    public var fontSize: Double
+    /// 标注颜色；nil 表示默认（墨黑色）
+    public var color: RGBA?
+    /// 自动避让：根据连到这个点的线自动选择标注位置（offset 不再使用）。手动拖动标注后关闭。
+    public var auto: Bool = false
+
+    public init(text: String? = nil, visible: Bool = true, offset: Vec2 = Vec2(6, 6),
+                fontSize: Double = 16, color: RGBA? = nil, auto: Bool = false) {
+        self.text = text; self.visible = visible; self.offset = offset
+        self.fontSize = fontSize; self.color = color; self.auto = auto
+    }
+}

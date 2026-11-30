@@ -1,0 +1,79 @@
+import Foundation
+
+// 宽松解码：缺失的字段使用默认值，保证以后加字段时旧文件 / 旧模板仍能打开。
+
+extension GeoObject {
+    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        definition = try c.decode(Definition.self, forKey: .definition)
+        style = try c.decodeIfPresent(Style.self, forKey: .style) ?? Style.default(for: definition)
+        label = try c.decodeIfPresent(LabelSpec.self, forKey: .label) ?? LabelSpec()
+        hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+        locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+        // 旧文件中的立体顶点：标注改为自动避让
+        if case .solidVertex = definition,
+           let lc = try? c.nestedContainer(keyedBy: LabelSpec.CodingKeys.self, forKey: .label), !lc.contains(.auto) {
+            label.auto = true
+        }
+    }
+}
+
+extension Style {
+    enum CodingKeys: String, CodingKey { case color, lineWidth, dash, pointSize, fillOpacity, marks }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        color = try c.decodeIfPresent(RGBA.self, forKey: .color) ?? .ink
+        lineWidth = try c.decodeIfPresent(Double.self, forKey: .lineWidth) ?? 1.5
+        dash = try c.decodeIfPresent(DashStyle.self, forKey: .dash) ?? .solid
+        pointSize = try c.decodeIfPresent(Double.self, forKey: .pointSize) ?? 4
+        fillOpacity = try c.decodeIfPresent(Double.self, forKey: .fillOpacity) ?? 0
+        marks = try c.decodeIfPresent(Int.self, forKey: .marks) ?? 0
+    }
+}
+
+extension LabelSpec {
+    enum CodingKeys: String, CodingKey { case text, visible, offset, fontSize, color, auto }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
+        offset = try c.decodeIfPresent(Vec2.self, forKey: .offset) ?? Vec2(6, 6)
+        fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 16
+        color = try c.decodeIfPresent(RGBA.self, forKey: .color)
+        auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
+    }
+}
+
+extension AxesSpec {
+    enum CodingKeys: String, CodingKey {
+        case showGrid, showTicks, showNumbers, showArrows, tickStep, xLabel, yLabel, showOrigin, showXAxis, showYAxis
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        showGrid = try c.decodeIfPresent(Bool.self, forKey: .showGrid) ?? showGrid
+        showTicks = try c.decodeIfPresent(Bool.self, forKey: .showTicks) ?? showTicks
+        showNumbers = try c.decodeIfPresent(Bool.self, forKey: .showNumbers) ?? showNumbers
+        showArrows = try c.decodeIfPresent(Bool.self, forKey: .showArrows) ?? showArrows
+        tickStep = try c.decodeIfPresent(Double.self, forKey: .tickStep) ?? tickStep
+        xLabel = try c.decodeIfPresent(String.self, forKey: .xLabel) ?? xLabel
+        yLabel = try c.decodeIfPresent(String.self, forKey: .yLabel) ?? yLabel
+        showOrigin = try c.decodeIfPresent(Bool.self, forKey: .showOrigin) ?? showOrigin
+        showXAxis = try c.decodeIfPresent(Bool.self, forKey: .showXAxis) ?? showXAxis
+        showYAxis = try c.decodeIfPresent(Bool.self, forKey: .showYAxis) ?? showYAxis
+    }
+}
+
+extension Sketch {
+    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, templateID }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try c.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
+        objects = try c.decodeIfPresent([GeoObject].self, forKey: .objects) ?? []
+        view = try c.decodeIfPresent(ViewState.self, forKey: .view) ?? ViewState()
+        templateID = try c.decodeIfPresent(UUID.self, forKey: .templateID)
+    }
+}

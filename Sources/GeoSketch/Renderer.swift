@@ -1,0 +1,705 @@
+import AppKit
+import GeoKernel
+
+/// 把画板画进 CGContext（屏幕、缩略图、PDF、PNG 共用同一份绘制代码）
+@MainActor
+struct SketchRenderer {
+    var sketch: Sketch
+    var geometry: [UUID: Geometry]
+    var viewport: Viewport
+    var selection: Set<UUID> = []
+    var hover: UUID? = nil
+    var showHidden = false
+
+    static let accent = RGBA(0.18, 0.52, 1.0)
+    static let labelDefault = RGBA(0.1, 0.1, 0.12)
+
+    /// 动态文本求值用的上下文
+    var evalContext: EvalContext { EvalContext.of(sketch, geometry: geometry) }
+
+    private var visibleObjects: [GeoObject] {
+        sketch.objects.filter { !$0.hidden || showHidden }
+    }
+
+    func draw(in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setLineJoin(.round)
+        ctx.setLineCap(.round)
+        let objs = visibleObjects
+        let context = evalContext
+        // 分层：坐标轴 → 多边形 / 角标记 → 圆 / 线 / 函数 / 立体 → 点
+        for layer in 0..<4 {
+            for obj in objs where Self.layer(of: obj.kind) == layer {
+                ctx.saveGState()
+                if obj.hidden { ctx.setAlpha(0.3) }
+                drawObject(obj, in: ctx)
+                ctx.restoreGState()
+            }
+        }
+        for obj in objs {
+            ctx.saveGState()
+            if obj.hidden { ctx.setAlpha(0.3) }
+            drawLabel(obj, context: context, in: ctx)
+            ctx.restoreGState()
+        }
+        ctx.restoreGState()
+    }
+
+    static func layer(of kind: ObjectKind) -> Int {
+        switch kind {
+        case .axes: return 0
+        case .polygon, .angle: return 1
+        case .line, .circle, .function, .solid, .conic, .arc, .locus: return 2
+        case .point, .slider: return 3
+        case .text: return 99 // 在标注阶段绘制
+        }
+    }
+
+    // MARK: 对象
+
+    private func drawObject(_ obj: GeoObject, in ctx: CGContext) {
+        guard let geo = geometry[obj.id] else { return }
+        let st = obj.style
+        let selected = selection.contains(obj.id)
+        let hovered = hover == obj.id
+        let extra: CGFloat = hovered ? 1 : 0
+
+        switch geo {
+        case .axes:
+            if case .axes(let spec) = obj.definition {
+                drawAxes(spec, style: st, selected: selected || hovered, in: ctx)
+            }
+
+        case .polygon(let pts):
+            let path = CGMutablePath()
+            path.addLines(between: pts.map { viewport.toScreen($0) })
+            path.closeSubpath()
+            if st.fillOpacity > 0 {
+                ctx.addPath(path)
+                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                ctx.fillPath()
+            }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .circle(let c, let r):
+            let sc = viewport.toScreen(c)
+            let sr = r * viewport.scale
+            let rect = CGRect(x: sc.x - sr, y: sc.y - sr, width: 2 * sr, height: 2 * sr)
+            let path = CGPath(ellipseIn: rect, transform: nil)
+            if st.fillOpacity > 0 {
+                ctx.addPath(path)
+                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                ctx.fillPath()
+            }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .line(let l):
+            // 坐标轴直线由坐标轴自己绘制，这里只在选中 / 悬停时高亮
+            if case .axisLine = obj.definition {
+                guard selected || hovered, let (a, b) = l.clipped(to: viewport.worldMin, viewport.worldMax) else { return }
+                ctx.setStrokeColor(Self.accent.withAlpha(selected ? 0.45 : 0.3))
+                ctx.setLineWidth(6)
+                ctx.move(to: viewport.toScreen(a)); ctx.addLine(to: viewport.toScreen(b))
+                ctx.strokePath()
+                return
+            }
+            let margin = 20 / viewport.scale
+            let lo = viewport.worldMin - Vec2(margin, margin)
+            let hi = viewport.worldMax + Vec2(margin, margin)
+            guard let (a, b) = l.clipped(to: lo, hi) else { return }
+            let path = CGMutablePath()
+            path.move(to: viewport.toScreen(a))
+            path.addLine(to: viewport.toScreen(b))
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .point(let p):
+            let sp = viewport.toScreen(p)
+            let r = st.pointSize + extra
+            if selected {
+                ctx.setFillColor(Self.accent.withAlpha(0.35))
+                ctx.fillEllipse(in: CGRect(x: sp.x - r - 4, y: sp.y - r - 4, width: 2 * r + 8, height: 2 * r + 8))
+            }
+            let rect = CGRect(x: sp.x - r, y: sp.y - r, width: 2 * r, height: 2 * r)
+            ctx.setFillColor(st.color.cgColor)
+            ctx.fillEllipse(in: rect)
+            ctx.setStrokeColor(st.color.darker.cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokeEllipse(in: rect)
+            if obj.locked {
+                // 固定点：中间画个白点区分
+                ctx.setFillColor(.white)
+                ctx.fillEllipse(in: rect.insetBy(dx: r * 0.55, dy: r * 0.55))
+            }
+
+        case .function(let f):
+            let path = CGMutablePath()
+            for run in Self.sample(f, viewport) where run.count >= 2 {
+                path.addLines(between: run)
+            }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .angle(let a):
+            drawAngle(a, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .solid(let g):
+            let spec: SolidSpec? = { if case .solid(let sp) = obj.definition { return sp }; return nil }()
+            if !g.fill.isEmpty, st.fillOpacity > 0 {
+                ctx.addLines(between: g.fill.map { viewport.toScreen($0) })
+                ctx.closePath()
+                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                ctx.fillPath()
+            }
+            drawSolid(g, dashHidden: spec?.dashHidden ?? true, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .conic(let k):
+            let path = CGMutablePath()
+            if k.kind == .ellipse {
+                let c = viewport.toScreen(k.center), sc = viewport.scale
+                let u = k.axis * (k.a * sc), v = k.normal * (k.b * sc)
+                path.addEllipse(in: CGRect(x: -1, y: -1, width: 2, height: 2),
+                                transform: CGAffineTransform(a: u.x, b: u.y, c: v.x, d: v.y, tx: c.x, ty: c.y))
+            } else {
+                for run in k.samples(in: viewport.worldMin, viewport.worldMax, count: 500) where run.count >= 2 {
+                    path.addLines(between: run.map { viewport.toScreen($0) })
+                }
+            }
+            if k.kind == .ellipse, st.fillOpacity > 0 {
+                ctx.addPath(path)
+                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                ctx.fillPath()
+            }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .arc(let a):
+            let c = viewport.toScreen(a.center), r = a.radius * viewport.scale
+            let path = CGMutablePath()
+            if a.sector {
+                path.move(to: c)
+                path.addLine(to: viewport.toScreen(a.startPoint))
+                path.addArc(center: c, radius: r, startAngle: a.start, endAngle: a.start + a.sweep, clockwise: false)
+                path.closeSubpath()
+                if st.fillOpacity > 0 {
+                    ctx.addPath(path)
+                    ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                    ctx.fillPath()
+                }
+            } else {
+                path.move(to: viewport.toScreen(a.startPoint))
+                path.addArc(center: c, radius: r, startAngle: a.start, endAngle: a.start + a.sweep, clockwise: false)
+            }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .polyline(let runs):
+            let path = CGMutablePath()
+            for run in runs where run.count >= 2 { path.addLines(between: run.map { viewport.toScreen($0) }) }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
+        case .slider(let sg):
+            drawSlider(sg, name: obj.name, style: st, selected: selected || hovered, in: ctx)
+
+        case .text, .undefined:
+            break
+        }
+        // 线段上的等长标记
+        if case .line(let l) = geo, l.kind == .segment, st.marks > 0 {
+            drawTicks(l, count: st.marks, style: st, in: ctx)
+        }
+    }
+
+    // MARK: 滑块
+
+    /// 滑块轨道（屏幕坐标）：左端、长度
+    static func sliderTrack(_ sg: SliderGeom, _ vp: Viewport) -> (start: CGPoint, length: CGFloat) {
+        (vp.toScreen(sg.position), CGFloat(SliderGeom.screenLength))
+    }
+
+    private func drawSlider(_ sg: SliderGeom, name: String, style st: Style, selected: Bool, in ctx: CGContext) {
+        let (p0, len) = Self.sliderTrack(sg, viewport)
+        let knob = CGPoint(x: p0.x + len * CGFloat(sg.fraction), y: p0.y)
+        ctx.saveGState()
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setLineCap(.round)
+        ctx.setLineWidth(4)
+        ctx.setStrokeColor(RGBA(0.75, 0.75, 0.78).cgColor)
+        ctx.move(to: p0); ctx.addLine(to: CGPoint(x: p0.x + len, y: p0.y)); ctx.strokePath()
+        ctx.setStrokeColor(st.color.cgColor)
+        ctx.move(to: p0); ctx.addLine(to: knob); ctx.strokePath()
+        if selected {
+            ctx.setFillColor(Self.accent.withAlpha(0.3))
+            ctx.fillEllipse(in: CGRect(x: knob.x - 11, y: knob.y - 11, width: 22, height: 22))
+        }
+        ctx.setFillColor(.white)
+        ctx.fillEllipse(in: CGRect(x: knob.x - 7, y: knob.y - 7, width: 14, height: 14))
+        ctx.setStrokeColor(st.color.cgColor)
+        ctx.setLineWidth(2)
+        ctx.strokeEllipse(in: CGRect(x: knob.x - 7, y: knob.y - 7, width: 14, height: 14))
+        ctx.restoreGState()
+        let decimals = sg.step > 0 ? max(0, Int(ceil(-log10(sg.step) - 1e-9))) : 2
+        let text = "\(name)=\(AxesLayoutFormat.format(sg.value, decimals: min(4, decimals)))"
+        let item = LatexRenderer.shared.item(text, size: 14, color: Self.labelDefault)
+        LatexRenderer.shared.draw(item, at: CGPoint(x: p0.x, y: p0.y + 10), in: ctx)
+    }
+
+    // MARK: 函数 / 角 / 立体 / 等长标记
+
+    /// 在可见范围内采样函数图像，返回若干段折线（屏幕坐标），在间断处断开
+    static func sample(_ f: FunctionGeom, _ vp: Viewport) -> [[CGPoint]] {
+        var runs: [[CGPoint]] = []
+        var cur: [CGPoint] = []
+        let h = vp.size.height
+        func flush() { if cur.count >= 2 { runs.append(cur) }; cur = [] }
+        func push(_ p: Vec2?) {
+            guard let p else { flush(); return }
+            var sp = vp.toScreen(p)
+            if let last = cur.last, abs(sp.y - last.y) > h * 1.5 {
+                flush()   // 渐近线
+            }
+            sp.y = min(max(sp.y, -h * 4), h * 5)
+            cur.append(sp)
+        }
+        if f.isGraph {
+            let lo = max(vp.worldMin.x, f.tMin ?? -.infinity)
+            let hi = min(vp.worldMax.x, f.tMax ?? .infinity)
+            guard hi > lo else { return [] }
+            let n = max(2, Int((hi - lo) * vp.scale / 1.5))
+            for i in 0...n { push(f.point(at: lo + (hi - lo) * Double(i) / Double(n))) }
+        } else if let a = f.tMin, let b = f.tMax {
+            let n = 800
+            for i in 0...n { push(f.point(at: a + (b - a) * Double(i) / Double(n))) }
+        }
+        flush()
+        return runs
+    }
+
+    private func drawAngle(_ a: AngleGeom, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {
+        let c = viewport.toScreen(a.vertex)
+        let r = CGFloat(a.radius)
+        let fill = st.fillOpacity > 0 ? st.color.withAlpha(st.fillOpacity) : nil
+        ctx.setLineDash(phase: 0, lengths: [])
+        if a.isRight {
+            // 直角：画小方框
+            let s = r * 0.6
+            let u = CGPoint(x: cos(a.start), y: sin(a.start))
+            let w = CGPoint(x: cos(a.start + a.sweep), y: sin(a.start + a.sweep))
+            let p1 = CGPoint(x: c.x + u.x * s, y: c.y + u.y * s)
+            let p3 = CGPoint(x: c.x + w.x * s, y: c.y + w.y * s)
+            let p2 = CGPoint(x: p1.x + w.x * s, y: p1.y + w.y * s)
+            if let fill {
+                ctx.setFillColor(fill)
+                ctx.addLines(between: [c, p1, p2, p3]); ctx.closePath(); ctx.fillPath()
+            }
+            let path = CGMutablePath()
+            path.addLines(between: [p1, p2, p3])
+            stroke(path, style: Style(color: st.color, lineWidth: st.lineWidth), selected: selected, extra: extra, in: ctx)
+            return
+        }
+        let clockwise = a.sweep < 0
+        let end = a.start + a.sweep
+        if let fill {
+            ctx.setFillColor(fill)
+            ctx.move(to: c)
+            ctx.addArc(center: c, radius: r, startAngle: a.start, endAngle: end, clockwise: clockwise)
+            ctx.closePath()
+            ctx.fillPath()
+        }
+        let path = CGMutablePath()
+        for i in 0..<max(1, st.marks) {
+            let ri = r + CGFloat(i) * 3.5
+            path.move(to: CGPoint(x: c.x + ri * cos(a.start), y: c.y + ri * sin(a.start)))
+            path.addArc(center: c, radius: ri, startAngle: a.start, endAngle: end, clockwise: clockwise)
+        }
+        stroke(path, style: Style(color: st.color, lineWidth: st.lineWidth), selected: selected, extra: extra, in: ctx)
+    }
+
+    private func drawSolid(_ g: SolidGeometry, dashHidden: Bool, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {
+        let vp = viewport
+        func arcPath(_ a: SolidGeometry.Arc, into path: CGMutablePath) {
+            let c = vp.toScreen(a.center)
+            let k = vp.scale
+            let t = CGAffineTransform(a: a.u.x * k, b: a.u.y * k, c: a.v.x * k, d: a.v.y * k, tx: c.x, ty: c.y)
+            let start = a.point(a.t0)
+            let sp = vp.toScreen(start)
+            path.move(to: sp)
+            path.addArc(center: .zero, radius: 1, startAngle: a.t0, endAngle: a.t1, clockwise: false, transform: t)
+        }
+        let hidden = CGMutablePath(), visible = CGMutablePath()
+        for s in g.segments {
+            let p = s.visible ? visible : hidden
+            p.move(to: vp.toScreen(s.a)); p.addLine(to: vp.toScreen(s.b))
+        }
+        for a in g.arcs { arcPath(a, into: a.visible ? visible : hidden) }
+        if dashHidden {
+            var hs = st
+            hs.dash = .dashed
+            hs.lineWidth = max(0.5, st.lineWidth * 0.85)
+            stroke(hidden, style: hs, selected: selected, extra: extra, in: ctx)
+        }
+        stroke(visible, style: st, selected: selected, extra: extra, in: ctx)
+    }
+
+    private func drawTicks(_ l: LineGeom, count: Int, style st: Style, in ctx: CGContext) {
+        let a = viewport.toScreen(l.p), b = viewport.toScreen(l.q)
+        let len = hypot(b.x - a.x, b.y - a.y)
+        guard len > 1 else { return }
+        let d = CGPoint(x: (b.x - a.x) / len, y: (b.y - a.y) / len)
+        let n = CGPoint(x: -d.y, y: d.x)
+        let m = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        let gap: CGFloat = 4, half: CGFloat = 5
+        ctx.setStrokeColor(st.color.cgColor)
+        ctx.setLineWidth(max(1, st.lineWidth * 0.9))
+        ctx.setLineDash(phase: 0, lengths: [])
+        for i in 0..<min(count, 4) {
+            let off = (CGFloat(i) - CGFloat(min(count, 4) - 1) / 2) * gap
+            let c = CGPoint(x: m.x + d.x * off, y: m.y + d.y * off)
+            ctx.move(to: CGPoint(x: c.x - n.x * half, y: c.y - n.y * half))
+            ctx.addLine(to: CGPoint(x: c.x + n.x * half, y: c.y + n.y * half))
+        }
+        ctx.strokePath()
+    }
+
+    private func stroke(_ path: CGPath, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {
+        if selected {
+            if st.lineWidth <= 0 {
+                // 无边框的多边形：选中时画一圈高亮
+                ctx.addPath(path)
+                ctx.setStrokeColor(Self.accent.withAlpha(0.6))
+                ctx.setLineWidth(2)
+                ctx.strokePath()
+                return
+            }
+            ctx.addPath(path)
+            ctx.setStrokeColor(Self.accent.withAlpha(0.35))
+            ctx.setLineWidth(st.lineWidth + 7)
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.strokePath()
+        }
+        guard st.lineWidth > 0 else { return }
+        ctx.addPath(path)
+        ctx.setStrokeColor(st.color.cgColor)
+        ctx.setLineWidth(st.lineWidth + extra)
+        Self.applyDash(st.dash, width: st.lineWidth, ctx)
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    static func applyDash(_ dash: DashStyle, width: Double, _ ctx: CGContext) {
+        let w = max(1, width / 1.5)
+        switch dash {
+        case .solid: ctx.setLineDash(phase: 0, lengths: [])
+        case .dashed: ctx.setLineDash(phase: 0, lengths: [6 * w, 4 * w])
+        case .dotted: ctx.setLineDash(phase: 0, lengths: [0.01, 3.5 * w])
+        }
+    }
+
+    // MARK: 坐标轴
+
+    private func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: CGContext) {
+        let vp = viewport
+        let w = vp.size.width, h = vp.size.height
+        let step = AxesLayout.step(spec, scale: vp.scale)
+        let lo = vp.worldMin, hi = vp.worldMax
+        let o = vp.toScreen(.zero)
+        let ix = Int(ceil(lo.x / step))...max(Int(ceil(lo.x / step)), Int(floor(hi.x / step)))
+        let iy = Int(ceil(lo.y / step))...max(Int(ceil(lo.y / step)), Int(floor(hi.y / step)))
+        guard ix.count < 2000, iy.count < 2000 else { return }
+
+        if spec.showGrid {
+            // 次网格
+            let minor = step / 5
+            if minor * vp.scale >= 9 {
+                ctx.setStrokeColor(st.color.withAlpha(0.07))
+                ctx.setLineWidth(0.5)
+                for i in Int(ceil(lo.x / minor))...Int(floor(hi.x / minor)) where i % 5 != 0 {
+                    let x = vp.toScreen(Vec2(Double(i) * minor, 0)).x
+                    ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: h))
+                }
+                for i in Int(ceil(lo.y / minor))...Int(floor(hi.y / minor)) where i % 5 != 0 {
+                    let y = vp.toScreen(Vec2(0, Double(i) * minor)).y
+                    ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: w, y: y))
+                }
+                ctx.strokePath()
+            }
+            ctx.setStrokeColor(st.color.withAlpha(0.2))
+            ctx.setLineWidth(0.6)
+            for i in ix {
+                let x = vp.toScreen(Vec2(Double(i) * step, 0)).x
+                ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: h))
+            }
+            for i in iy {
+                let y = vp.toScreen(Vec2(0, Double(i) * step)).y
+                ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: w, y: y))
+            }
+            ctx.strokePath()
+        }
+
+        let color = selected ? Self.accent.cgColor : st.color.cgColor
+        ctx.setStrokeColor(color)
+        ctx.setFillColor(color)
+        ctx.setLineWidth(st.lineWidth)
+        let showX = spec.showXAxis && o.y >= 0 && o.y <= h
+        let showY = spec.showYAxis && o.x >= 0 && o.x <= w
+        let numColor = RGBA(0.25, 0.25, 0.28)
+        let numSize = 12.0
+        let tex = LatexRenderer.shared
+
+        if showX {
+            ctx.move(to: CGPoint(x: 0, y: o.y)); ctx.addLine(to: CGPoint(x: w - 1, y: o.y))
+            ctx.strokePath()
+            if spec.showArrows { arrow(at: CGPoint(x: w - 1, y: o.y), dir: CGPoint(x: 1, y: 0), ctx) }
+            for i in ix where i != 0 {
+                let x = vp.toScreen(Vec2(Double(i) * step, 0)).x
+                guard x < w - 22 else { continue }
+                if spec.showTicks {
+                    ctx.move(to: CGPoint(x: x, y: o.y)); ctx.addLine(to: CGPoint(x: x, y: o.y + 4))
+                    ctx.strokePath()
+                }
+                if spec.showNumbers {
+                    let it = tex.item(AxesLayout.format(Double(i) * step), size: numSize, color: numColor)
+                    tex.draw(it, at: CGPoint(x: x - it.size.width / 2, y: o.y - 5 - it.size.height), in: ctx)
+                }
+            }
+            if !spec.xLabel.isEmpty {
+                let it = tex.item(spec.xLabel, size: 16, color: st.color)
+                tex.draw(it, at: CGPoint(x: w - it.size.width - 6, y: o.y + 8), in: ctx)
+            }
+        }
+        if showY {
+            ctx.move(to: CGPoint(x: o.x, y: 0)); ctx.addLine(to: CGPoint(x: o.x, y: h - 1))
+            ctx.strokePath()
+            if spec.showArrows { arrow(at: CGPoint(x: o.x, y: h - 1), dir: CGPoint(x: 0, y: 1), ctx) }
+            for i in iy where i != 0 {
+                let y = vp.toScreen(Vec2(0, Double(i) * step)).y
+                guard y < h - 22 else { continue }
+                if spec.showTicks {
+                    ctx.move(to: CGPoint(x: o.x, y: y)); ctx.addLine(to: CGPoint(x: o.x + 4, y: y))
+                    ctx.strokePath()
+                }
+                if spec.showNumbers {
+                    let it = tex.item(AxesLayout.format(Double(i) * step), size: numSize, color: numColor)
+                    tex.draw(it, at: CGPoint(x: o.x - 6 - it.size.width, y: y - it.size.height / 2), in: ctx)
+                }
+            }
+            if !spec.yLabel.isEmpty {
+                let it = tex.item(spec.yLabel, size: 16, color: st.color)
+                tex.draw(it, at: CGPoint(x: o.x + 8, y: h - it.size.height - 6), in: ctx)
+            }
+        }
+        if showX && spec.showOrigin {
+            let originText = showY ? "O" : "0"
+            let it = tex.item(originText, size: showY ? 14 : numSize, color: numColor)
+            let x = showY ? o.x - 5 - it.size.width : o.x - it.size.width / 2
+            tex.draw(it, at: CGPoint(x: x, y: o.y - 5 - it.size.height), in: ctx)
+        }
+    }
+
+    private func arrow(at tip: CGPoint, dir: CGPoint, _ ctx: CGContext) {
+        let len: CGFloat = 10, half: CGFloat = 4
+        let base = CGPoint(x: tip.x - dir.x * len, y: tip.y - dir.y * len)
+        let n = CGPoint(x: -dir.y, y: dir.x)
+        ctx.move(to: tip)
+        ctx.addLine(to: CGPoint(x: base.x + n.x * half, y: base.y + n.y * half))
+        ctx.addLine(to: CGPoint(x: base.x + dir.x * 2.5, y: base.y + dir.y * 2.5))
+        ctx.addLine(to: CGPoint(x: base.x - n.x * half, y: base.y - n.y * half))
+        ctx.closePath()
+        ctx.fillPath()
+    }
+
+    // MARK: 标注
+
+    private func drawLabel(_ obj: GeoObject, context: EvalContext, in ctx: CGContext) {
+        guard let (item, origin) = Self.labelPlacement(obj, geometry: geometry, viewport: viewport, context: context) else { return }
+        let rect = CGRect(origin: origin, size: item.size)
+        if selection.contains(obj.id) || hover == obj.id {
+            let path = CGPath(roundedRect: rect.insetBy(dx: -3, dy: -2), cornerWidth: 4, cornerHeight: 4, transform: nil)
+            ctx.addPath(path)
+            ctx.setFillColor(Self.accent.withAlpha(selection.contains(obj.id) ? 0.14 : 0.07))
+            ctx.fillPath()
+        }
+        LatexRenderer.shared.draw(item, at: origin, in: ctx)
+    }
+
+    /// 标注锚点（屏幕坐标）
+    static func labelAnchor(_ geo: Geometry, _ vp: Viewport) -> CGPoint? {
+        switch geo {
+        case .point(let p), .text(let p):
+            return vp.toScreen(p)
+        case .line(let l):
+            switch l.kind {
+            case .segment, .line: return vp.toScreen((l.p + l.q) / 2)
+            case .ray: return vp.toScreen(l.p + l.direction.normalized * (60 / vp.scale))
+            }
+        case .circle(let c, let r):
+            return vp.toScreen(c + Vec2(cos(.pi / 4), sin(.pi / 4)) * r)
+        case .polygon(let pts):
+            guard !pts.isEmpty else { return nil }
+            return vp.toScreen(pts.reduce(.zero, +) / Double(pts.count))
+        case .function(let f):
+            // 放在可见范围靠右的位置
+            if f.isGraph {
+                var x = vp.worldMax.x - 190 / vp.scale
+                if let b = f.tMax { x = min(x, b) }
+                if let a = f.tMin { x = max(x, a) }
+                return f.point(at: x).map { vp.toScreen($0) }
+            }
+            guard let a = f.tMin, let b = f.tMax else { return nil }
+            return f.point(at: a + (b - a) * 0.8).map { vp.toScreen($0) }
+        case .angle(let a):
+            let mid = a.start + a.sweep / 2
+            let r = (a.isRight ? a.radius * 0.6 * 1.4 : a.radius) + 6
+            return CGPoint(x: vp.toScreen(a.vertex).x + r * cos(mid), y: vp.toScreen(a.vertex).y + r * sin(mid))
+        case .conic(let k):
+            let t: Double
+            switch k.kind {
+            case .ellipse: t = .pi / 4
+            case .hyperbola: t = 0.5
+            case .parabola: t = 3 * k.a
+            }
+            return k.point(at: t).map { vp.toScreen($0) }
+        case .arc(let a):
+            return vp.toScreen(a.point(at: a.start + a.sweep / 2))
+        case .polyline(let runs):
+            guard let run = runs.first, !run.isEmpty else { return nil }
+            return vp.toScreen(run[run.count * 3 / 4])
+        case .axes, .solid, .slider, .undefined:
+            return nil
+        }
+    }
+
+    /// 标注的排版结果和左下角位置；nil 表示不显示
+    static func labelPlacement(_ obj: GeoObject, geometry: [UUID: Geometry], viewport vp: Viewport,
+                               context: EvalContext) -> (LatexRenderer.Item, CGPoint)? {
+        guard obj.kind != .axes, let geo = geometry[obj.id], geo.isDefined else { return nil }
+        let isText = obj.kind == .text
+        if !isText && !obj.label.visible { return nil }
+        let raw = isText ? (obj.label.text ?? "") : obj.labelLatex
+        let latex = DynamicText.substitute(raw, context: context)
+        guard !latex.isEmpty, let anchor = labelAnchor(geo, vp) else { return nil }
+        let color = isText ? obj.style.color : (obj.label.color ?? labelDefault)
+        let item = LatexRenderer.shared.item(latex, size: obj.label.fontSize, color: color, display: isText)
+        if obj.label.auto, let origin = autoLabelOrigin(obj, anchor: anchor, size: item.size, geometry: geometry, viewport: vp) {
+            return (item, origin)
+        }
+        return (item, CGPoint(x: anchor.x + obj.label.offset.x, y: anchor.y + obj.label.offset.y))
+    }
+
+    /// 自动避让：在连到这个点的所有线段 / 棱之间找最大的空隙放标注
+    static func autoLabelOrigin(_ obj: GeoObject, anchor: CGPoint, size: CGSize,
+                                geometry: [UUID: Geometry], viewport vp: Viewport) -> CGPoint? {
+        guard let p = geometry[obj.id]?.asPoint else { return nil }
+        let tol = 1e-7 * max(1, p.length)
+        var dirs: [Vec2] = []
+        func consider(_ a: Vec2, _ b: Vec2) {
+            if a.distance(to: p) < tol { dirs.append(b - a) } else if b.distance(to: p) < tol { dirs.append(a - b) }
+        }
+        var hasArcAround = false
+        for g in geometry.values {
+            switch g {
+            case .solid(let sg):
+                for s in sg.segments { consider(s.a, s.b) }
+                if sg.arcs.contains(where: { $0.center.distance(to: p) < tol }) { hasArcAround = true }
+            case .line(let l) where l.kind != .line:
+                consider(l.p, l.q)
+                if l.kind == .ray, l.p.distance(to: p) < tol { dirs.append(l.direction) }
+            default:
+                break
+            }
+        }
+        // 圆心类的点（O、O₁）：放在右下方
+        let fallback = hasArcAround ? Vec2(0.6, -1).normalized : Vec2(1, -1).normalized
+        let dir = LabelPlacement.freeDirection(dirs, fallback: fallback)
+        let o = LabelPlacement.boxOrigin(at: anchor.vec, dir: dir, size: (Double(size.width), Double(size.height)),
+                                         gap: obj.style.pointSize + 1)
+        return CGPoint(x: o.x, y: o.y)
+    }
+
+    static func labelRect(_ obj: GeoObject, geometry: [UUID: Geometry], viewport vp: Viewport,
+                          context: EvalContext) -> CGRect? {
+        guard let (item, origin) = labelPlacement(obj, geometry: geometry, viewport: vp, context: context) else { return nil }
+        return CGRect(origin: origin, size: item.size)
+    }
+
+    // MARK: 内容范围（导出裁剪 / 缩略图适配）
+
+    /// 可见内容在屏幕上的包围盒；含坐标轴时返回整个视图
+    func contentBounds() -> CGRect? {
+        var rect: CGRect?
+        func add(_ r: CGRect) { rect = rect.map { $0.union(r) } ?? r }
+        let context = evalContext
+        for obj in visibleObjects where !obj.hidden {
+            guard let geo = geometry[obj.id] else { continue }
+            switch geo {
+            case .axes: return viewport.bounds
+            case .point(let p):
+                let s = viewport.toScreen(p), r = obj.style.pointSize + 1
+                add(CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r))
+            case .line(let l):
+                if let (a, b) = l.clipped(to: viewport.worldMin, viewport.worldMax) {
+                    add(CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b)))
+                }
+            case .circle(let c, let r):
+                let s = viewport.toScreen(c), sr = r * viewport.scale
+                add(CGRect(x: s.x - sr, y: s.y - sr, width: 2 * sr, height: 2 * sr))
+            case .polygon(let pts):
+                for p in pts { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
+            case .function(let f):
+                for run in Self.sample(f, viewport) {
+                    for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+                }
+            case .angle(let a):
+                let c = viewport.toScreen(a.vertex), r = a.radius + 8
+                add(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            case .solid(let g):
+                for p in g.outlinePoints + g.fill { add(CGRect(origin: viewport.toScreen(p), size: .zero).insetBy(dx: -2, dy: -2)) }
+            case .conic(let k):
+                for run in k.samples(in: viewport.worldMin, viewport.worldMax, count: 120) {
+                    for w in run {
+                        let p = viewport.toScreen(w)
+                        if viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+                    }
+                }
+            case .arc(let a):
+                for i in 0...24 { add(CGRect(origin: viewport.toScreen(a.point(at: a.start + a.sweep * Double(i) / 24)), size: .zero)) }
+                if a.sector { add(CGRect(origin: viewport.toScreen(a.center), size: .zero)) }
+            case .polyline(let runs):
+                for run in runs { for w in run { add(CGRect(origin: viewport.toScreen(w), size: .zero)) } }
+            case .slider(let sg):
+                let (p0, len) = Self.sliderTrack(sg, viewport)
+                add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
+            case .text, .undefined: break
+            }
+            if let lr = Self.labelRect(obj, geometry: geometry, viewport: viewport, context: context) { add(lr) }
+        }
+        return rect
+    }
+
+    /// 让所有有限对象适配到给定尺寸的视口
+    static func fittingView(for sketch: Sketch, geometry: [UUID: Geometry], size: CGSize, padding: CGFloat = 24) -> ViewState? {
+        var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)
+        func add(_ p: Vec2) {
+            lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y))
+        }
+        for obj in sketch.objects where !obj.hidden {
+            switch geometry[obj.id] {
+            case .point(let p)?, .text(let p)?: add(p)
+            case .circle(let c, let r)?: add(c - Vec2(r, r)); add(c + Vec2(r, r))
+            case .polygon(let pts)?: pts.forEach(add)
+            case .line(let l)? where l.kind == .segment: add(l.p); add(l.q)
+            case .solid(let g)?: (g.outlinePoints + g.fill).forEach(add)
+            case .angle(let a)?: add(a.vertex)
+            case .conic(let k)? where k.kind == .ellipse:
+                k.samples(in: .zero, .zero, count: 72).flatMap { $0 }.forEach(add)
+            case .conic(let k)?:
+                add(k.center); k.foci.forEach(add)
+            case .arc(let a)?:
+                for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
+            case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
+            case .slider(let sg)?: add(sg.position)
+            default: break
+            }
+        }
+        guard lo.x.isFinite, hi.x.isFinite else { return nil }
+        let w = max(hi.x - lo.x, 1e-6), h = max(hi.y - lo.y, 1e-6)
+        let scale = min((size.width - 2 * padding) / w, (size.height - 2 * padding) / h)
+        return ViewState(center: (lo + hi) / 2, scale: max(2, min(scale, 2000)))
+    }
+}

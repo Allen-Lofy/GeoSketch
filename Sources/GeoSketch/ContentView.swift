@@ -1,0 +1,196 @@
+import SwiftUI
+import GeoKernel
+
+struct ContentView: View {
+    @ObservedObject var document: SketchDocument
+    @StateObject private var editor: EditorModel
+    @Environment(\.undoManager) private var undoManager
+    @State private var showInspector = true
+    @State private var inspectorTab = 0
+
+    init(document: SketchDocument) {
+        self.document = document
+        _editor = StateObject(wrappedValue: EditorModel(document: document))
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ToolPalette(editor: editor)
+            Divider()
+            VStack(spacing: 0) {
+                if let tid = document.sketch.templateID {
+                    TemplateEditBanner(editor: editor, templateID: tid)
+                }
+                ZStack(alignment: .bottom) {
+                    CanvasRepresentable(editor: editor)
+                    StatusBar(editor: editor, status: editor.status)
+                }
+            }
+            .sheet(item: $editor.activeSheet) { sheet in
+                switch sheet {
+                case .function(let id): FunctionSheet(editor: editor, editing: id)
+                case .solid(let p): SolidPickerSheet(editor: editor, at: p)
+                case .slider(let p): SliderSheet(editor: editor, at: p)
+                case .transformParam(let r, let src, let c):
+                    TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
+                }
+            }
+        }
+        .inspector(isPresented: $showInspector) {
+            InspectorView(editor: editor, tab: $inspectorTab)
+                .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
+        }
+        .toolbar {
+            ToolbarItemGroup {
+                Menu {
+                    Button("导出 PDF…") { Exporter.exportPDF(editor) }
+                    Button("导出 PNG…") { Exporter.exportPNG(editor) }
+                    Divider()
+                    Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
+                } label: {
+                    Label("导出", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    showInspector.toggle()
+                } label: {
+                    Label("检查器", systemImage: "sidebar.right")
+                }
+            }
+        }
+        .sheet(item: $editor.editRequest) { req in
+            LabelEditorSheet(editor: editor, request: req)
+        }
+        .focusedSceneObject(editor)
+        .onAppear { editor.undoManager = undoManager }
+        .onChange(of: undoManager) { _, new in editor.undoManager = new }
+    }
+}
+
+struct StatusBar: View {
+    @ObservedObject var editor: EditorModel
+    @ObservedObject var status: StatusModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(status.message ?? editor.hint)
+                .lineLimit(1)
+            Spacer()
+            if !editor.animating.isEmpty {
+                Button {
+                    editor.stopAllAnimations()
+                } label: {
+                    Label("停止动画", systemImage: "pause.fill")
+                }
+                .buttonStyle(.borderless)
+            }
+            if !editor.traced.isEmpty {
+                Button("清除追踪") { editor.clearTraces() }
+                    .buttonStyle(.borderless)
+            }
+            if let c = status.coordinate {
+                Text(String(format: "x: %.2f   y: %.2f", c.x, c.y))
+                    .monospacedDigit()
+            }
+            Divider().frame(height: 14)
+            HStack(spacing: 6) {
+                Button { editor.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                Text("\(Int((editor.sketch.view.scale / 50 * 100).rounded()))%")
+                    .monospacedDigit()
+                    .frame(minWidth: 42)
+                Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                Button { editor.zoomToFit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
+                    .help("显示全部（⌘0）")
+            }
+            .buttonStyle(.borderless)
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
+    }
+}
+
+struct EditorCommands: Commands {
+    @FocusedObject var editor: EditorModel?
+
+    var body: some Commands {
+        CommandGroup(after: .importExport) {
+            Button("导出 PDF…") { editor.map(Exporter.exportPDF) }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(editor == nil)
+            Button("导出 PNG…") { editor.map(Exporter.exportPNG) }
+                .disabled(editor == nil)
+            Button("拷贝为 PDF") { editor.map(Exporter.copyToPasteboard) }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(editor == nil)
+        }
+        CommandGroup(after: .toolbar) {
+            Button("放大") { editor?.zoom(by: 1.25) }
+                .keyboardShortcut("=", modifiers: .command)
+            Button("缩小") { editor?.zoom(by: 1 / 1.25) }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("显示全部") { editor?.zoomToFit() }
+                .keyboardShortcut("0", modifiers: .command)
+            Button(editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象") { editor?.showHidden.toggle() }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
+            Divider()
+        }
+    }
+}
+
+/// 用“编辑模板”打开的窗口顶部显示的横幅
+struct TemplateEditBanner: View {
+    @ObservedObject var editor: EditorModel
+    @ObservedObject private var store = TemplateStore.shared
+    let templateID: UUID
+    @State private var saved = false
+
+    var body: some View {
+        let t = store.template(id: templateID)
+        HStack(spacing: 10) {
+            Image(systemName: "square.on.square.dashed")
+            if let t {
+                Text(store.isBuiltin(t)
+                     ? "正在编辑内置模板“\(t.name)”：修改完成后点“保存到模板”（可在模板库 ⋯ 菜单中恢复默认）"
+                     : "正在编辑模板“\(t.name)”：修改完成后点“保存到模板”")
+                Spacer()
+                if saved { Text("已保存").foregroundStyle(.secondary) }
+                Button("保存到模板") {
+                    do {
+                        var objs = editor.sketch.objects
+                        objs.removeAll { if case .axisLine = $0.definition { return true }; return false }
+                        try store.replaceContent(of: t, objects: objs, view: editor.sketch.view)
+                        saved = true
+                        editor.status.message = "已保存到模板“\(t.name)”"
+                    } catch {
+                        NSAlert(error: error).runModal()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            } else {
+                Text("这个画板关联的模板已被删除")
+                Spacer()
+                Button("另存为新模板") {
+                    try? store.save(editor.makeTemplate(name: "未命名模板", wholeSketch: true))
+                }
+                .controlSize(.small)
+            }
+            Button {
+                editor.document.sketch.templateID = nil
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .help("不再与模板关联")
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.15))
+        .overlay(alignment: .bottom) { Divider() }
+        .onChange(of: editor.sketch.objects) { _, _ in saved = false }
+    }
+}

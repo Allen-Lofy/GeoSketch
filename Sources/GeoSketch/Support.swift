@@ -1,0 +1,89 @@
+import AppKit
+import SwiftUI
+import GeoKernel
+
+// MARK: - 视口：世界坐标（数学坐标）与屏幕坐标（NSView，y 向上）互转
+
+struct Viewport {
+    var center: Vec2
+    var scale: Double
+    var size: CGSize
+
+    init(_ v: ViewState, size: CGSize) {
+        center = v.center
+        scale = v.scale
+        self.size = size
+    }
+
+    func toScreen(_ w: Vec2) -> CGPoint {
+        CGPoint(x: size.width / 2 + (w.x - center.x) * scale,
+                y: size.height / 2 + (w.y - center.y) * scale)
+    }
+
+    func toWorld(_ p: CGPoint) -> Vec2 {
+        Vec2(center.x + (p.x - size.width / 2) / scale,
+             center.y + (p.y - size.height / 2) / scale)
+    }
+
+    var bounds: CGRect { CGRect(origin: .zero, size: size) }
+    var worldMin: Vec2 { toWorld(.zero) }
+    var worldMax: Vec2 { toWorld(CGPoint(x: size.width, y: size.height)) }
+
+    /// 把一条世界坐标中的直线换成屏幕坐标中的直线
+    func toScreen(_ l: LineGeom) -> LineGeom {
+        LineGeom(p: toScreen(l.p).vec, q: toScreen(l.q).vec, kind: l.kind)
+    }
+}
+
+extension CGPoint {
+    init(_ v: Vec2) { self.init(x: v.x, y: v.y) }
+    var vec: Vec2 { Vec2(x, y) }
+    func distance(to o: CGPoint) -> CGFloat { hypot(x - o.x, y - o.y) }
+}
+
+extension CGRect {
+    init(from a: CGPoint, to b: CGPoint) {
+        self.init(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+}
+
+// MARK: - 颜色
+
+extension RGBA {
+    var cgColor: CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
+    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
+    func withAlpha(_ alpha: Double) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a * alpha) }
+
+    init(_ ns: NSColor) {
+        let c = ns.usingColorSpace(.sRGB) ?? .black
+        self.init(Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent))
+    }
+
+    var darker: RGBA { RGBA(r * 0.7, g * 0.7, b * 0.7, a) }
+}
+
+// MARK: - 坐标轴刻度
+
+enum AxesLayout {
+    /// 实际使用的刻度间距
+    static func step(_ spec: AxesSpec, scale: Double) -> Double {
+        let auto = niceStep(45 / scale)
+        if spec.tickStep > 0 && spec.tickStep * scale >= 12 { return spec.tickStep }
+        return auto
+    }
+
+    static func niceStep(_ raw: Double) -> Double {
+        guard raw > 0, raw.isFinite else { return 1 }
+        let base = pow(10, floor(log10(raw)))
+        for m in [1.0, 2.0, 5.0, 10.0] where m * base >= raw { return m * base }
+        return 10 * base
+    }
+
+    static func format(_ v: Double) -> String {
+        if abs(v - v.rounded()) < 1e-9 { return String(Int(v.rounded())) }
+        var s = String(format: "%.4f", v)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
+}

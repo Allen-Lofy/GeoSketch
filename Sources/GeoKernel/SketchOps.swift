@@ -1,0 +1,338 @@
+import Foundation
+
+extension Sketch {
+    // MARK: 查询
+
+    public func index(of id: UUID) -> Int? { objects.firstIndex { $0.id == id } }
+    public func object(_ id: UUID) -> GeoObject? { objects.first { $0.id == id } }
+    public func contains(_ id: UUID) -> Bool { objects.contains { $0.id == id } }
+
+    public subscript(id: UUID) -> GeoObject? {
+        get { object(id) }
+        set {
+            guard let i = index(of: id) else { return }
+            if let v = newValue { objects[i] = v } else { objects.remove(at: i) }
+        }
+    }
+
+    /// 所有祖先（不含自身）
+    public func ancestors(of ids: Set<UUID>) -> Set<UUID> {
+        var result = Set<UUID>()
+        var stack = Array(ids)
+        let byId = Dictionary(uniqueKeysWithValues: objects.map { ($0.id, $0) })
+        while let id = stack.popLast() {
+            for p in byId[id]?.parents ?? [] where !result.contains(p) {
+                result.insert(p)
+                stack.append(p)
+            }
+        }
+        return result
+    }
+
+    /// 所有后代（不含自身）。利用拓扑序一次扫描即可。
+    public func descendants(of ids: Set<UUID>) -> Set<UUID> {
+        var marked = ids
+        var result = Set<UUID>()
+        for obj in objects where !marked.contains(obj.id) {
+            if obj.parents.contains(where: marked.contains) {
+                marked.insert(obj.id)
+                result.insert(obj.id)
+            }
+        }
+        return result
+    }
+
+    /// 拖动这些对象时实际要平移的自由对象（自身或祖先中未锁定的自由点 / 文本）
+    public func freeHandles(for ids: Set<UUID>) -> Set<UUID> {
+        let all = ids.union(ancestors(of: ids))
+        return Set(objects.filter { all.contains($0.id) && $0.definition.isFree && !$0.locked }.map(\.id))
+    }
+
+    // MARK: 命名
+
+    public func nextName(for kind: ObjectKind) -> String {
+        let used = Set(objects.map(\.name))
+        func first(_ candidates: (Int) -> [String]) -> String {
+            var round = 0
+            while true {
+                if let n = candidates(round).first(where: { !used.contains($0) }) { return n }
+                round += 1
+            }
+        }
+        let upper = (65...90).map { String(UnicodeScalar($0)!) }
+        let lower = (97...122).map { String(UnicodeScalar($0)!) }
+        switch kind {
+        case .point:
+            return first { r in upper.map { r == 0 ? $0 : "\($0)_\(r)" } }
+        case .line:
+            return first { r in lower.map { r == 0 ? $0 : "\($0)_\(r)" } }
+        case .circle:
+            return first { r in [r == 0 ? "c" : "c_\(r)"] }
+        case .polygon:
+            return first { r in ["poly\(r + 1)"] }
+        case .text:
+            return first { r in ["text\(r + 1)"] }
+        case .axes:
+            return first { r in [r == 0 ? "axes" : "axes\(r + 1)"] }
+        case .function:
+            let fs = ["f", "g", "h", "p", "q", "r", "s", "u", "v", "w"]
+            return first { r in fs.map { r == 0 ? $0 : "\($0)_\(r)" } }
+        case .angle:
+            return first { r in ["ang\(r + 1)"] }
+        case .solid:
+            return first { r in ["solid\(r + 1)"] }
+        case .conic:
+            return first { r in ["conic\(r + 1)"] }
+        case .arc:
+            return first { r in ["arc\(r + 1)"] }
+        case .locus:
+            return first { r in ["locus\(r + 1)"] }
+        case .slider:
+            let vars = ["a", "b", "k", "m", "n", "p", "q", "r", "s", "u", "v", "w"]
+            return first { r in vars.map { r == 0 ? $0 : "\($0)_\(r)" } }
+        }
+    }
+
+    // MARK: 修改
+
+    /// 追加对象（父对象必须已存在，从而保持拓扑序）
+    @discardableResult
+    public mutating func add(_ def: Definition, name: String? = nil, style: Style? = nil,
+                             label: LabelSpec? = nil, hidden: Bool = false, locked: Bool = false) -> UUID {
+        let obj = GeoObject(name: name ?? nextName(for: def.kind), definition: def,
+                            style: style, label: label, hidden: hidden, locked: locked)
+        objects.append(obj)
+        return obj.id
+    }
+
+    /// 添加立体图形，并为每个顶点生成可用于作图的点（名字冲突时自动改名）
+    @discardableResult
+    public mutating func addSolid(_ spec: SolidSpec, style: Style? = nil) -> UUID {
+        let id = add(.solid(spec), style: style, label: LabelSpec(visible: false))
+        syncSolidVertices(id)
+        return id
+    }
+
+    /// 让立体图形的顶点对象与当前参数一致（例如棱柱边数改变后增删顶点）
+    public mutating func syncSolidVertices(_ id: UUID) {
+        guard case .solid(let spec)? = self[id]?.definition else { return }
+        let names = SolidBuilder.vertexNames(spec)
+        let geo = SolidBuilder.build(spec)
+        var existing: [Int: UUID] = [:]
+        for o in objects {
+            if case .solidVertex(let sid, let i) = o.definition, sid == id { existing[i] = o.id }
+        }
+        let extra = Set(existing.filter { $0.key >= names.count }.map(\.value))
+        if !extra.isEmpty { remove(extra) }
+        for (i, n) in names.enumerated() where existing[i] == nil {
+            let name = objects.contains { $0.name == n } ? nextName(for: .point) : n
+            // 标注位置由渲染时自动计算（避开连到该顶点的棱）
+            add(.solidVertex(solid: id, index: i), name: name, label: LabelSpec(offset: .zero, auto: true))
+        }
+        _ = geo
+    }
+
+    /// 确保每个坐标轴对象都有对应的 x 轴、y 轴直线（它们不单独绘制，只用于作图）
+    @discardableResult
+    public mutating func ensureAxisLines() -> Bool {
+        var changed = false
+        for axes in objects where axes.kind == .axes {
+            for axis in 0..<2 {
+                let exists = objects.contains {
+                    if case .axisLine(let a, let i) = $0.definition { return a == axes.id && i == axis }
+                    return false
+                }
+                if exists { continue }
+                let want = axis == 0 ? "x轴" : "y轴"
+                let name = objects.contains { $0.name == want } ? nextName(for: .line) : want
+                // 紧跟在坐标轴之后插入，保持拓扑序
+                let obj = GeoObject(name: name, definition: .axisLine(axes: axes.id, axis: axis),
+                                    style: axes.style, label: LabelSpec(visible: false))
+                if let i = index(of: axes.id) { objects.insert(obj, at: min(i + 1 + axis, objects.count)) } else { objects.append(obj) }
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// 可以作变换的对象类型
+    public static func isTransformable(_ o: GeoObject) -> Bool {
+        switch o.kind {
+        case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus: return true
+        case .axes, .text, .function, .slider: return false
+        }
+    }
+
+    /// 对一组对象作变换，生成它们的像。尽量保持构造关系：
+    /// 线段 AB 的像是像点 A′B′ 之间的线段，多边形的像由像点组成，其余对象直接对几何作变换。
+    /// 选中多边形时自动带上它的顶点和边。返回新对象的 id（按创建顺序）。
+    @discardableResult
+    public mutating func applyTransform(_ ids: Set<UUID>, _ t: TransformSpec) -> [UUID] {
+        var set = ids
+        for o in objects where ids.contains(o.id) {
+            if case .polygon(let pts) = o.definition {
+                set.formUnion(pts)
+                let pairs = Set(pts.indices.map { Set([pts[$0], pts[($0 + 1) % pts.count]]) })
+                for e in objects {
+                    if case .lineThrough(let a, let b, .segment) = e.definition, pairs.contains([a, b]) { set.insert(e.id) }
+                }
+            }
+        }
+        // 镜像会反转方向
+        let reverses: Bool = { if case .reflectLine = t { return true }; return false }()
+        var img: [UUID: UUID] = [:]
+        var created: [UUID] = []
+        let candidates = objects.filter { set.contains($0.id) && Sketch.isTransformable($0) }
+        for o in candidates {
+            func i(_ x: UUID) -> UUID? { img[x] }
+            let def: Definition
+            switch o.definition {
+            case .lineThrough(let a, let b, let k) where i(a) != nil && i(b) != nil:
+                def = .lineThrough(a: i(a)!, b: i(b)!, kind: k)
+            case .circle(let c, let p) where i(c) != nil && i(p) != nil:
+                def = .circle(center: i(c)!, through: i(p)!)
+            case .circle3(let a, let b, let c) where i(a) != nil && i(b) != nil && i(c) != nil:
+                def = .circle3(a: i(a)!, b: i(b)!, c: i(c)!)
+            case .midpoint(let a, let b) where i(a) != nil && i(b) != nil:
+                def = .midpoint(a: i(a)!, b: i(b)!)
+            case .polygon(let pts) where pts.allSatisfy({ i($0) != nil }):
+                def = .polygon(points: pts.map { i($0)! })
+            case .arc(let c, let s, let e, let sec) where i(c) != nil && i(s) != nil && i(e) != nil:
+                def = reverses ? .arc(center: i(c)!, start: i(e)!, end: i(s)!, sector: sec)
+                               : .arc(center: i(c)!, start: i(s)!, end: i(e)!, sector: sec)
+            case .angleMark(let a, let v, let c, let r) where i(a) != nil && i(v) != nil && i(c) != nil:
+                def = .angleMark(a: i(a)!, vertex: i(v)!, c: i(c)!, radius: r)
+            default:
+                def = .transformed(source: o.id, transform: t, kind: o.kind)
+            }
+            let want = o.name + "'"
+            let name = objects.contains { $0.name == want } ? nextName(for: o.kind) : want
+            var label = o.label
+            if let text = o.label.text, !text.isEmpty { label.text = text + "'" }
+            let id = add(def, name: name, style: o.style, label: label, hidden: o.hidden)
+            img[o.id] = id
+            created.append(id)
+        }
+        return created
+    }
+
+    /// 删除对象及其所有后代，返回实际删除的 id
+    @discardableResult
+    public mutating func remove(_ ids: Set<UUID>) -> Set<UUID> {
+        let all = ids.union(descendants(of: ids))
+        objects.removeAll { all.contains($0.id) }
+        return all
+    }
+
+    // MARK: 模板片段
+
+    /// 取出这些对象及其全部祖先（保持顺序），用于保存模板
+    public func extract(_ ids: Set<UUID>) -> [GeoObject] {
+        let all = ids.union(ancestors(of: ids))
+        return objects.filter { all.contains($0.id) }
+    }
+
+    /// 插入一组对象：重新分配 id、重映射依赖、避免重名。返回新对象的 id。
+    @discardableResult
+    public mutating func insert(_ fragment: [GeoObject], skipDuplicateAxes: Bool = true) -> [UUID] {
+        var map: [UUID: UUID] = [:]
+        var newIds: [UUID] = []
+        let hasAxes = objects.contains { $0.kind == .axes }
+        for var obj in fragment {
+            if skipDuplicateAxes && hasAxes && obj.kind == .axes { continue }
+            let newId = UUID()
+            map[obj.id] = newId
+            obj.id = newId
+            obj.definition = obj.definition.remapped(map)
+            // 依赖缺失（被跳过的对象）则丢弃
+            guard obj.parents.allSatisfy({ contains($0) }) else { continue }
+            if objects.contains(where: { $0.name == obj.name }) {
+                obj.name = nextName(for: obj.kind)
+            }
+            objects.append(obj)
+            newIds.append(newId)
+        }
+        ensureAxisLines()
+        return newIds
+    }
+
+    /// 重新排成拓扑序（父对象在前），尽量保持原有相对顺序。
+    /// 用于修改了对象的依赖关系之后（例如把自由点附着到后画的线上）。
+    public mutating func sortTopologically() {
+        var placed = Set<UUID>()
+        var result: [GeoObject] = []
+        var remaining = objects
+        while !remaining.isEmpty {
+            var next: [GeoObject] = []
+            for o in remaining {
+                if o.parents.allSatisfy(placed.contains) {
+                    result.append(o)
+                    placed.insert(o.id)
+                } else {
+                    next.append(o)
+                }
+            }
+            if next.count == remaining.count {   // 有环或引用缺失：原样放回，避免丢对象
+                result += next
+                break
+            }
+            remaining = next
+        }
+        objects = result
+    }
+
+    /// 检查拓扑序和引用完整性
+    public var isWellFormed: Bool {
+        var seen = Set<UUID>()
+        for o in objects {
+            guard o.parents.allSatisfy(seen.contains), !seen.contains(o.id) else { return false }
+            seen.insert(o.id)
+        }
+        return true
+    }
+
+    // MARK: 描述
+
+    public func describe(_ obj: GeoObject) -> String {
+        func n(_ id: UUID) -> String { object(id)?.name ?? "?" }
+        switch obj.definition {
+        case .freePoint: return obj.locked ? "固定点" : "自由点"
+        case .pointOnLine(let l, _): return "\(n(l)) 上的点"
+        case .pointOnCircle(let c, _): return "\(n(c)) 上的点"
+        case .midpoint(let a, let b): return "\(n(a))\(n(b)) 的中点"
+        case .intersection(let a, let b, _): return "\(n(a)) 与 \(n(b)) 的交点"
+        case .lineThrough(let a, let b, let k):
+            switch k {
+            case .segment: return "线段 \(n(a))\(n(b))"
+            case .ray: return "射线 \(n(a))\(n(b))"
+            case .line: return "直线 \(n(a))\(n(b))"
+            }
+        case .perpendicular(let l, let p): return "过 \(n(p)) 垂直于 \(n(l)) 的直线"
+        case .parallel(let l, let p): return "过 \(n(p)) 平行于 \(n(l)) 的直线"
+        case .perpendicularBisector(let a, let b): return "\(n(a))\(n(b)) 的垂直平分线"
+        case .angleBisector(let a, let v, let c): return "∠\(n(a))\(n(v))\(n(c)) 的平分线"
+        case .circle(let c, let t): return "以 \(n(c)) 为圆心、过 \(n(t)) 的圆"
+        case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
+        case .polygon(let pts): return "多边形 " + pts.map(n).joined()
+        case .axes: return "坐标轴"
+        case .text: return "文本"
+        case .function(let e, _, _): return "函数 y = \(e)"
+        case .parametric(let x, let y, _, _): return "参数曲线 (\(x), \(y))"
+        case .pointOnCurve(let c, _): return "\(n(c)) 上的点"
+        case .angleMark(let a, let v, let c, _): return "∠\(n(a))\(n(v))\(n(c))"
+        case .solid(let spec): return spec.kind.title
+        case .solidVertex(let sid, _): return "\(n(sid)) 的顶点"
+        case .axisLine(_, let i): return i == 0 ? "x 轴" : "y 轴"
+        case .ellipse(let a, let b, _): return "以 \(n(a))、\(n(b)) 为焦点的椭圆"
+        case .hyperbola(let a, let b, _): return "以 \(n(a))、\(n(b)) 为焦点的双曲线"
+        case .parabola(let f, let d): return "焦点 \(n(f))、准线 \(n(d)) 的抛物线"
+        case .conicEquation(let k, _, _, _, _, _): return k.title + "（标准方程）"
+        case .arc(let c, let a, let b, let s): return (s ? "扇形 " : "圆弧 ") + "\(n(c))：\(n(a))→\(n(b))"
+        case .transformed(let s, let t, _): return "\(n(s)) 的\(t.title)像"
+        case .slider(let v, let lo, let hi, _, _, _): return "滑块 \(AxesLayoutFormat.format(v))（\(AxesLayoutFormat.format(lo)) ~ \(AxesLayoutFormat.format(hi))）"
+        case .locus(let t, let d, _): return "\(n(t)) 随 \(n(d)) 运动的轨迹"
+        case .solidEdgePoint(let s, _, _, _): return "\(n(s)) 棱上的点"
+        case .section(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的截面"
+        }
+    }
+}

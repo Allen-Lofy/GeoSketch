@@ -1,0 +1,580 @@
+import Foundation
+
+/// 数学表达式（函数图像、动态文本、度量共用）
+public indirect enum Expr: Equatable, Sendable {
+    case number(Double)
+    case variable(String)
+    case negate(Expr)
+    case binary(Character, Expr, Expr)   // + - * / ^
+    case call(String, [Expr])
+}
+
+public struct ExprError: Error, CustomStringConvertible, Equatable {
+    public let message: String
+    public init(_ m: String) { message = m }
+    public var description: String { message }
+}
+
+// MARK: - 解析
+
+public enum ExprParser {
+    /// 数学函数（单参数，可写成 sin x / sinx / sin(x)）
+    static let mathFunctions: Set<String> = [
+        "sin", "cos", "tan", "cot", "sec", "csc", "asin", "acos", "atan", "arcsin", "arccos", "arctan",
+        "sinh", "cosh", "tanh", "sqrt", "cbrt", "abs", "ln", "log", "lg", "exp", "floor", "ceil",
+        "round", "sign",
+    ]
+    /// 多参数 / 几何度量函数（必须带括号）
+    static let otherFunctions: Set<String> = [
+        "min", "max", "len", "dist", "angle", "area", "perimeter", "slope", "radius", "x", "y",
+        "len3d", "angle3d",
+    ]
+
+    enum Token: Equatable {
+        case num(Double), ident(String), op(Character), lparen, rparen, comma, bar
+    }
+
+    public static func parse(_ source: String) throws -> Expr {
+        let tokens = try tokenize(source)
+        var p = Parser(tokens: tokens)
+        let e = try p.expression()
+        guard p.pos == tokens.count else { throw ExprError("无法识别：\(p.describeRest())") }
+        return e
+    }
+
+    static func tokenize(_ s: String) throws -> [Token] {
+        var out: [Token] = []
+        let chars = Array(s)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c.isWhitespace { i += 1; continue }
+            if c.isNumber || (c == "." && i + 1 < chars.count && chars[i + 1].isNumber) {
+                var j = i
+                while j < chars.count, chars[j].isNumber || chars[j] == "." { j += 1 }
+                // 科学计数法 1e-3
+                if j < chars.count, chars[j] == "e" || chars[j] == "E",
+                   j + 1 < chars.count, chars[j + 1].isNumber || ((chars[j + 1] == "-" || chars[j + 1] == "+") && j + 2 < chars.count && chars[j + 2].isNumber) {
+                    j += 2
+                    while j < chars.count, chars[j].isNumber { j += 1 }
+                }
+                guard let v = Double(String(chars[i..<j])) else { throw ExprError("数字格式错误") }
+                out.append(.num(v))
+                i = j
+                continue
+            }
+            if c.isLetter || c == "π" || c == "θ" {
+                var j = i + 1
+                if c != "π" {
+                    while j < chars.count, chars[j].isLetter || chars[j].isNumber || chars[j] == "_" || chars[j] == "'" {
+                        // A_1、A_{1} 这类名字
+                        j += 1
+                    }
+                    if j < chars.count, chars[j] == "{", let close = chars[j...].firstIndex(of: "}"), chars[j - 1] == "_" {
+                        j = close + 1
+                    }
+                }
+                var name = String(chars[i..<j]).replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
+                if name == "π" { name = "pi" }
+                if name == "θ" { name = "theta" }
+                out.append(contentsOf: splitIdentifier(name))
+                i = j
+                continue
+            }
+            switch c {
+            case "+", "-", "/", "^": out.append(.op(c))
+            case "−": out.append(.op("-"))
+            case "*", "·", "×":
+                if c == "*", i + 1 < chars.count, chars[i + 1] == "*" { out.append(.op("^")); i += 1 }
+                else { out.append(.op("*")) }
+            case "÷": out.append(.op("/"))
+            case "(", "[": out.append(.lparen)
+            case ")", "]": out.append(.rparen)
+            case ",": out.append(.comma)
+            case "|": out.append(.bar)
+            default: throw ExprError("不认识的符号“\(c)”")
+            }
+            i += 1
+        }
+        return out
+    }
+
+    /// sinx → sin x；2pix 之类交给求值阶段拆分
+    static func splitIdentifier(_ name: String) -> [Token] {
+        if mathFunctions.contains(name) || otherFunctions.contains(name) { return [.ident(name)] }
+        for f in mathFunctions.sorted(by: { $0.count > $1.count }) where name.hasPrefix(f) && name.count > f.count {
+            let rest = String(name.dropFirst(f.count))
+            if rest.first?.isLetter == true { return [.ident(f)] + splitIdentifier(rest) }
+        }
+        return [.ident(name)]
+    }
+
+    struct Parser {
+        let tokens: [Token]
+        var pos = 0
+        var absDepth = 0
+
+        var peek: Token? { pos < tokens.count ? tokens[pos] : nil }
+        mutating func next() -> Token? { defer { pos += 1 }; return peek }
+
+        func describeRest() -> String {
+            tokens[pos...].prefix(3).map { t -> String in
+                switch t {
+                case .num(let v): return AxesLayoutFormat.format(v)
+                case .ident(let s): return s
+                case .op(let c): return String(c)
+                case .lparen: return "("
+                case .rparen: return ")"
+                case .comma: return ","
+                case .bar: return "|"
+                }
+            }.joined(separator: " ")
+        }
+
+        mutating func expression() throws -> Expr {
+            var lhs = try term()
+            while case .op(let c)? = peek, c == "+" || c == "-" {
+                pos += 1
+                lhs = .binary(c, lhs, try term())
+            }
+            return lhs
+        }
+
+        mutating func term() throws -> Expr {
+            var lhs = try unary()
+            while true {
+                if case .op(let c)? = peek, c == "*" || c == "/" {
+                    pos += 1
+                    lhs = .binary(c, lhs, try unary())
+                } else if startsOperand(peek) {
+                    // 隐式乘法：2x、3(x+1)、(x+1)(x-1)
+                    lhs = .binary("*", lhs, try power())
+                } else {
+                    return lhs
+                }
+            }
+        }
+
+        func startsOperand(_ t: Token?) -> Bool {
+            switch t {
+            case .num?, .ident?, .lparen?: return true
+            default: return false
+            }
+        }
+
+        mutating func unary() throws -> Expr {
+            if case .op("-")? = peek { pos += 1; return .negate(try unary()) }
+            if case .op("+")? = peek { pos += 1; return try unary() }
+            return try power()
+        }
+
+        mutating func power() throws -> Expr {
+            let base = try primary()
+            if case .op("^")? = peek {
+                pos += 1
+                return .binary("^", base, try unary())   // 右结合，允许 2^-1
+            }
+            return base
+        }
+
+        mutating func primary() throws -> Expr {
+            guard let t = next() else { throw ExprError("表达式不完整") }
+            switch t {
+            case .num(let v):
+                return .number(v)
+            case .lparen:
+                let e = try expression()
+                guard case .rparen? = next() else { throw ExprError("缺少右括号") }
+                return e
+            case .bar:
+                absDepth += 1
+                let e = try expression()
+                absDepth -= 1
+                guard case .bar? = next() else { throw ExprError("缺少右侧的 |") }
+                return .call("abs", [e])
+            case .ident(let name):
+                if case .lparen? = peek, ExprParser.mathFunctions.contains(name) || ExprParser.otherFunctions.contains(name) {
+                    pos += 1
+                    var args: [Expr] = []
+                    if case .rparen? = peek { pos += 1 } else {
+                        while true {
+                            args.append(try expression())
+                            guard let t2 = next() else { throw ExprError("缺少右括号") }
+                            if t2 == .rparen { break }
+                            guard t2 == .comma else { throw ExprError("参数之间应该用逗号分隔") }
+                        }
+                    }
+                    return .call(name, args)
+                }
+                if ExprParser.mathFunctions.contains(name) {
+                    // sin x、sin 2x：参数为紧跟的一个幂
+                    return .call(name, [try power()])
+                }
+                return .variable(name)
+            default:
+                throw ExprError("这里需要一个数或变量")
+            }
+        }
+    }
+}
+
+/// 不依赖 AppKit 的数字格式化
+public enum AxesLayoutFormat {
+    public static func format(_ v: Double, decimals: Int = 4) -> String {
+        if !v.isFinite { return v.isNaN ? "?" : (v > 0 ? "\\infty" : "-\\infty") }
+        if abs(v - v.rounded()) < pow(10, -Double(decimals)) / 2 { return String(Int(v.rounded())) }
+        var s = String(format: "%.\(decimals)f", v)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        if s == "-0" { s = "0" }
+        return s
+    }
+}
+
+// MARK: - 求值
+
+public struct EvalContext {
+    public var variables: [String: Double]
+    /// 按名字查找画板里的对象几何（度量函数用）
+    public var object: (String) -> Geometry?
+    /// 按名字查找立体图形中的点的三维坐标
+    public var space: (String) -> SpacePoint?
+
+    public init(variables: [String: Double] = [:], object: @escaping (String) -> Geometry? = { _ in nil },
+                space: @escaping (String) -> SpacePoint? = { _ in nil }) {
+        self.variables = variables
+        self.object = object
+        self.space = space
+    }
+
+    public static func of(_ sketch: Sketch, geometry: [UUID: Geometry], space: [UUID: SpacePoint] = [:]) -> EvalContext {
+        let byName = Dictionary(sketch.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
+        return EvalContext(variables: Solver.variables(of: sketch),
+                           object: { name in byName[name].flatMap { geometry[$0] } },
+                           space: { name in byName[name].flatMap { space[$0] } })
+    }
+
+    public static func of(_ sketch: Sketch, result: SolveResult) -> EvalContext {
+        of(sketch, geometry: result.geometry, space: result.space)
+    }
+}
+
+extension Expr {
+    public func evaluate(_ ctx: EvalContext) throws -> Double {
+        switch self {
+        case .number(let v):
+            return v
+        case .variable(let name):
+            return try Self.lookup(name, ctx)
+        case .negate(let e):
+            return -(try e.evaluate(ctx))
+        case .binary(let op, let l, let r):
+            let a = try l.evaluate(ctx), b = try r.evaluate(ctx)
+            switch op {
+            case "+": return a + b
+            case "-": return a - b
+            case "*": return a * b
+            case "/": return a / b
+            case "^":
+                // 负数开奇数次方：(-8)^(1/3) = -2
+                if a < 0, b != b.rounded() {
+                    let inv = 1 / b
+                    if abs(inv - inv.rounded()) < 1e-9, Int(inv.rounded()) % 2 != 0 { return -pow(-a, b) }
+                }
+                return pow(a, b)
+            default: throw ExprError("未知运算")
+            }
+        case .call(let name, let args):
+            return try Self.call(name, args, ctx)
+        }
+    }
+
+    static func lookup(_ name: String, _ ctx: EvalContext) throws -> Double {
+        if let v = ctx.variables[name] { return v }
+        switch name {
+        case "pi": return .pi
+        case "e": return M_E
+        default: break
+        }
+        // xy → x·y
+        if name.count > 1 {
+            var product = 1.0
+            var ok = true
+            for ch in name {
+                let s = String(ch)
+                if let v = ctx.variables[s] { product *= v }
+                else if s == "e" { product *= M_E }
+                else { ok = false; break }
+            }
+            if ok { return product }
+        }
+        throw ExprError("未知变量“\(name)”")
+    }
+
+    static func call(_ name: String, _ args: [Expr], _ ctx: EvalContext) throws -> Double {
+        func num(_ i: Int) throws -> Double {
+            guard i < args.count else { throw ExprError("\(name) 缺少参数") }
+            return try args[i].evaluate(ctx)
+        }
+        func geo(_ i: Int) throws -> Geometry {
+            guard i < args.count, case .variable(let n) = args[i] else { throw ExprError("\(name) 的参数应该是对象名") }
+            guard let g = ctx.object(n), g.isDefined else { throw ExprError("找不到对象“\(n)”") }
+            return g
+        }
+        func pt(_ i: Int) throws -> Vec2 {
+            guard let p = try geo(i).asPoint else { throw ExprError("\(name) 的第 \(i + 1) 个参数应该是点") }
+            return p
+        }
+
+        switch name {
+        case "sin": return sin(try num(0))
+        case "cos": return cos(try num(0))
+        case "tan": return tan(try num(0))
+        case "cot": return 1 / tan(try num(0))
+        case "sec": return 1 / cos(try num(0))
+        case "csc": return 1 / sin(try num(0))
+        case "asin", "arcsin": return asin(try num(0))
+        case "acos", "arccos": return acos(try num(0))
+        case "atan", "arctan": return atan(try num(0))
+        case "sinh": return sinh(try num(0))
+        case "cosh": return cosh(try num(0))
+        case "tanh": return tanh(try num(0))
+        case "sqrt": return (try num(0)).squareRoot()
+        case "cbrt": return cbrt(try num(0))
+        case "abs": return abs(try num(0))
+        case "ln": return log(try num(0))
+        case "log":
+            return args.count >= 2 ? log(try num(1)) / log(try num(0)) : log10(try num(0))
+        case "lg": return log10(try num(0))
+        case "exp": return exp(try num(0))
+        case "floor": return floor(try num(0))
+        case "ceil": return ceil(try num(0))
+        case "round": return (try num(0)).rounded()
+        case "sign": let v = try num(0); return v > 0 ? 1 : (v < 0 ? -1 : 0)
+        case "min": return try args.indices.map(num).min() ?? .nan
+        case "max": return try args.indices.map(num).max() ?? .nan
+
+        case "x", "y":
+            // x(A) 是点的坐标；x(x+1) 之类是乘法
+            if args.count == 1, case .variable(let n) = args[0], let g = ctx.object(n), let p = g.asPoint {
+                return name == "x" ? p.x : p.y
+            }
+            let v = try lookup(name, ctx)
+            return try args.reduce(v) { $0 * (try $1.evaluate(ctx)) }
+
+        case "len", "dist":
+            if args.count == 2 {
+                let a = try pt(0)
+                switch try geo(1) {
+                case .point(let b): return a.distance(to: b)
+                case .line(let l):
+                    let full = LineGeom(p: l.p, q: l.q, kind: .line)
+                    return full.distance(to: a)
+                case .circle(let c, let r): return abs(a.distance(to: c) - r)
+                default: throw ExprError("\(name) 不支持这种对象")
+                }
+            }
+            switch try geo(0) {
+            case .line(let l) where l.kind == .segment: return l.p.distance(to: l.q)
+            case .circle(_, let r): return 2 * .pi * r
+            default: throw ExprError("len 需要一条线段，或两个点")
+            }
+
+        case "angle":
+            // ∠ABC，单位为度，范围 [0, 180]
+            let a = try pt(0), b = try pt(1), c = try pt(2)
+            let u = a - b, v = c - b
+            guard u.length > 0, v.length > 0 else { return .nan }
+            return acos(max(-1, min(1, u.dot(v) / (u.length * v.length)))) * 180 / .pi
+
+        case "area":
+            switch try geo(0) {
+            case .polygon(let pts): return abs(Self.shoelace(pts))
+            case .circle(_, let r): return .pi * r * r
+            default: throw ExprError("area 需要多边形或圆")
+            }
+
+        case "perimeter":
+            switch try geo(0) {
+            case .polygon(let pts):
+                return pts.indices.reduce(0) { $0 + pts[$1].distance(to: pts[($1 + 1) % pts.count]) }
+            case .circle(_, let r): return 2 * .pi * r
+            default: throw ExprError("perimeter 需要多边形或圆")
+            }
+
+        case "radius":
+            guard case .circle(_, let r) = try geo(0) else { throw ExprError("radius 需要圆") }
+            return r
+
+        case "len3d":
+            // 立体图形中两点的真实（空间）距离
+            func sp(_ i: Int) throws -> SpacePoint {
+                guard i < args.count, case .variable(let n) = args[i], let p = ctx.space(n) else {
+                    throw ExprError("len3d 的参数应该是立体图形上的点")
+                }
+                return p
+            }
+            let a = try sp(0), b = try sp(1)
+            guard a.solid == b.solid else { throw ExprError("两点不在同一个立体图形上") }
+            return a.p.distance(to: b.p)
+
+        case "angle3d":
+            func sp(_ i: Int) throws -> SpacePoint {
+                guard i < args.count, case .variable(let n) = args[i], let p = ctx.space(n) else {
+                    throw ExprError("angle3d 的参数应该是立体图形上的点")
+                }
+                return p
+            }
+            let a = try sp(0), b = try sp(1), c = try sp(2)
+            let u = a.p - b.p, w = c.p - b.p
+            guard u.length > 0, w.length > 0 else { return .nan }
+            return acos(max(-1, min(1, u.dot(w) / (u.length * w.length)))) * 180 / .pi
+
+        case "slope":
+            guard case .line(let l) = try geo(0) else { throw ExprError("slope 需要直线") }
+            let d = l.direction
+            return d.y / d.x
+
+        default:
+            throw ExprError("未知函数“\(name)”")
+        }
+    }
+
+    static func shoelace(_ pts: [Vec2]) -> Double {
+        var s = 0.0
+        for i in pts.indices { s += pts[i].cross(pts[(i + 1) % pts.count]) }
+        return s / 2
+    }
+}
+
+// MARK: - 转成 LaTeX（函数图像的默认标注）
+
+extension Expr {
+    public var latex: String { latexString(parentPrec: 0) }
+
+    private var precedence: Int {
+        switch self {
+        case .number(let v): return v < 0 ? 1 : 9
+        case .variable, .call: return 9
+        case .negate: return 3
+        case .binary(let op, _, _):
+            switch op {
+            case "+", "-": return 1
+            case "*", "/": return 2
+            default: return 4
+            }
+        }
+    }
+
+    private func latexString(parentPrec: Int) -> String {
+        let s: String
+        switch self {
+        case .number(let v):
+            s = AxesLayoutFormat.format(v)
+        case .variable(let n):
+            let greek = ["pi", "theta", "alpha", "beta", "gamma", "lambda", "mu", "omega", "phi", "varphi"]
+            s = greek.contains(n) ? "\\" + n : n
+        case .negate(let e):
+            s = "-" + e.latexString(parentPrec: 3)
+        case .binary(let op, let l, let r):
+            switch op {
+            case "+":
+                if case .negate(let inner) = r { s = l.latexString(parentPrec: 1) + "-" + inner.latexString(parentPrec: 2) }
+                else { s = l.latexString(parentPrec: 1) + "+" + r.latexString(parentPrec: 1) }
+            case "-": s = l.latexString(parentPrec: 1) + "-" + r.latexString(parentPrec: 2)
+            case "*":
+                let left = l.latexString(parentPrec: 2), right = r.latexString(parentPrec: 2)
+                var juxtapose = false
+                switch (l, r) {
+                case (.number, .variable), (.number, .call), (.number, .binary("^", .variable, _)),
+                     (.variable, .variable), (.variable, .call), (.number, .binary("^", .call, _)):
+                    juxtapose = true
+                case (_, .binary("^", .variable, _)) where !(l.isNumber):
+                    juxtapose = true
+                default:
+                    juxtapose = false
+                }
+                if case .number = r { juxtapose = false }
+                s = juxtapose ? left + right : left + "\\cdot " + right
+            case "/":
+                s = "\\frac{" + l.latexString(parentPrec: 0) + "}{" + r.latexString(parentPrec: 0) + "}"
+            default: // ^
+                var base = l.latexString(parentPrec: 5)
+                if case .call(let f, _) = l, f != "abs" { base = "\\left(" + l.latexString(parentPrec: 0) + "\\right)" }
+                s = base + "^{" + r.latexString(parentPrec: 0) + "}"
+            }
+        case .call(let name, let args):
+            let inner = args.map { $0.latexString(parentPrec: 0) }.joined(separator: ",")
+            switch name {
+            case "x" where !(args.count == 1 && { if case .variable = args[0] { return true }; return false }()),
+                 "y" where !(args.count == 1 && { if case .variable = args[0] { return true }; return false }()):
+                s = name + "\\left(" + inner + "\\right)"
+            case "sqrt": s = "\\sqrt{" + inner + "}"
+            case "cbrt": s = "\\sqrt[3]{" + inner + "}"
+            case "abs": s = "\\left|" + inner + "\\right|"
+            case "exp": s = "e^{" + inner + "}"
+            case "asin", "arcsin": s = "\\arcsin" + Self.fnArg(args)
+            case "acos", "arccos": s = "\\arccos" + Self.fnArg(args)
+            case "atan", "arctan": s = "\\arctan" + Self.fnArg(args)
+            case "lg": s = "\\lg" + Self.fnArg(args)
+            case "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "ln", "log", "min", "max":
+                s = "\\" + name + Self.fnArg(args)
+            default:
+                s = "\\mathrm{" + name + "}\\left(" + inner + "\\right)"
+            }
+        }
+        return precedence < parentPrec ? "\\left(" + s + "\\right)" : s
+    }
+
+    private var isNumber: Bool { if case .number = self { return true }; return false }
+
+    private static func fnArg(_ args: [Expr]) -> String {
+        if args.count == 1, case .variable(let n) = args[0], n.count == 1 { return " " + n }
+        return "\\left(" + args.map { $0.latexString(parentPrec: 0) }.joined(separator: ",") + "\\right)"
+    }
+}
+
+// MARK: - 动态文本：把 {{表达式}} 换成当前数值
+
+public enum DynamicText {
+    /// 默认保留 2 位小数；{{len(A,B):3}} 指定 3 位
+    public static func substitute(_ text: String, context: EvalContext) -> String {
+        guard text.contains("{{") else { return text }
+        var out = ""
+        var rest = Substring(text)
+        while let open = rest.range(of: "{{") {
+            out += rest[..<open.lowerBound]
+            let after = rest[open.upperBound...]
+            guard let close = after.range(of: "}}") else {
+                out += rest[open.lowerBound...]
+                return out
+            }
+            var body = String(after[..<close.lowerBound])
+            var decimals = 2
+            if let colon = body.lastIndex(of: ":"), let d = Int(body[body.index(after: colon)...].trimmingCharacters(in: .whitespaces)) {
+                decimals = max(0, min(8, d))
+                body = String(body[..<colon])
+            }
+            if let e = try? cachedParse(body), let v = try? e.evaluate(context), v.isFinite {
+                out += AxesLayoutFormat.format(v, decimals: decimals)
+            } else {
+                out += "?"
+            }
+            rest = after[close.upperBound...]
+        }
+        out += rest
+        return out
+    }
+
+    nonisolated(unsafe) private static var cache: [String: Expr] = [:]
+    private static let lock = NSLock()
+
+    public static func cachedParse(_ s: String) throws -> Expr {
+        lock.lock(); defer { lock.unlock() }
+        if let e = cache[s] { return e }
+        let e = try ExprParser.parse(s)
+        if cache.count > 2000 { cache.removeAll() }
+        cache[s] = e
+        return e
+    }
+}

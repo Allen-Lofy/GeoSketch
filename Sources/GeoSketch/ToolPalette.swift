@@ -1,0 +1,199 @@
+import SwiftUI
+import GeoKernel
+
+struct ToolPalette: View {
+    @ObservedObject var editor: EditorModel
+    private let columns = [GridItem(.fixed(34), spacing: 4), GridItem(.fixed(34), spacing: 4)]
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 4) {
+                ForEach(Array(Tool.groups.enumerated()), id: \.offset) { i, group in
+                    if i > 0 { Divider().frame(width: 64).padding(.vertical, 3) }
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(group) { tool in
+                            Button { editor.tool = tool } label: {
+                                ToolIcon(tool: tool)
+                                    .frame(width: 22, height: 22)
+                                    .frame(width: 34, height: 34)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .fill(editor.tool == tool ? Color.accentColor.opacity(0.18) : .clear)
+                                    )
+                                    .foregroundStyle(editor.tool == tool ? Color.accentColor : Color.primary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(tool.title + (tool.shortcut.map { "（\(String($0).uppercased())）" } ?? ""))
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .frame(width: 84)
+        .background(.background)
+    }
+}
+
+/// 用路径画的工具图标
+struct ToolIcon: View {
+    let tool: Tool
+
+    var body: some View {
+        if tool == .select {
+            Image(systemName: "cursorarrow").font(.system(size: 16))
+        } else if tool == .text {
+            Text("Tx").font(.system(size: 15, weight: .medium, design: .serif)).italic()
+        } else {
+            Canvas { ctx, size in
+                draw(&ctx, size)
+            }
+        }
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize) {
+        let w = size.width, h = size.height
+        let shading = GraphicsContext.Shading.foreground
+        func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * h) }
+        func line(_ a: CGPoint, _ b: CGPoint, dash: Bool = false) {
+            var p = Path(); p.move(to: a); p.addLine(to: b)
+            ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: dash ? [2.5, 2] : []))
+        }
+        func dot(_ c: CGPoint, _ r: CGFloat = 2.6) {
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: shading)
+        }
+        func circle(_ c: CGPoint, _ r: CGFloat) {
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: shading, lineWidth: 1.5)
+        }
+
+        switch tool {
+        case .point:
+            dot(P(0.5, 0.5), 4)
+        case .segment:
+            line(P(0.15, 0.85), P(0.85, 0.15)); dot(P(0.15, 0.85)); dot(P(0.85, 0.15))
+        case .line:
+            line(P(0, 1), P(1, 0)); dot(P(0.3, 0.7)); dot(P(0.7, 0.3))
+        case .ray:
+            line(P(0.15, 0.85), P(1, 0)); dot(P(0.15, 0.85)); dot(P(0.6, 0.4))
+        case .circle:
+            circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5)); dot(P(0.5 + 0.283, 0.5 - 0.283))
+        case .circle3:
+            circle(P(0.5, 0.5), w * 0.4); dot(P(0.1, 0.5)); dot(P(0.7, 0.15)); dot(P(0.7, 0.85))
+        case .polygon:
+            var p = Path()
+            p.addLines([P(0.12, 0.85), P(0.88, 0.85), P(0.6, 0.15)]); p.closeSubpath()
+            ctx.fill(p, with: .color(.primary.opacity(0.15)))
+            ctx.stroke(p, with: shading, lineWidth: 1.5)
+        case .midpoint:
+            line(P(0.1, 0.8), P(0.9, 0.2)); dot(P(0.1, 0.8), 2); dot(P(0.9, 0.2), 2); dot(P(0.5, 0.5), 3.5)
+        case .intersection:
+            line(P(0.05, 0.85), P(0.95, 0.15)); line(P(0.05, 0.15), P(0.95, 0.85)); dot(P(0.5, 0.5), 3.2)
+        case .perpendicular:
+            line(P(0.05, 0.8), P(0.95, 0.8)); line(P(0.5, 0.8), P(0.5, 0.05))
+            var sq = Path(); sq.addLines([P(0.5, 0.62), P(0.68, 0.62), P(0.68, 0.8)])
+            ctx.stroke(sq, with: shading, lineWidth: 1)
+        case .parallel:
+            line(P(0.05, 0.7), P(0.8, 0.95)); line(P(0.2, 0.05), P(0.95, 0.3))
+        case .perpBisector:
+            line(P(0.1, 0.75), P(0.9, 0.75)); dot(P(0.1, 0.75), 2); dot(P(0.9, 0.75), 2)
+            line(P(0.5, 1), P(0.5, 0.05), dash: true)
+        case .angleBisector:
+            line(P(0.1, 0.85), P(0.95, 0.85)); line(P(0.1, 0.85), P(0.6, 0.05))
+            line(P(0.1, 0.85), P(0.95, 0.35), dash: true)
+        case .angleMark:
+            line(P(0.08, 0.88), P(0.95, 0.88)); line(P(0.08, 0.88), P(0.62, 0.1))
+            var arc = Path()
+            arc.addArc(center: P(0.08, 0.88), radius: w * 0.42, startAngle: .degrees(0), endAngle: .degrees(-55), clockwise: true)
+            ctx.stroke(arc, with: shading, lineWidth: 1.5)
+        case .function:
+            var p = Path()
+            p.move(to: P(0.05, 0.1))
+            p.addQuadCurve(to: P(0.95, 0.1), control: P(0.5, 1.7))
+            ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        case .solid:
+            // 立方体（斜二测）
+            let a = P(0.08, 0.95), b = P(0.68, 0.95), c = P(0.68, 0.35), d = P(0.08, 0.35)
+            let o = CGPoint(x: w * 0.27, y: -h * 0.27)
+            func sh(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + o.x, y: p.y + o.y) }
+            var p = Path()
+            p.addLines([a, b, c, d, a]); p.move(to: d); p.addLine(to: sh(d)); p.addLine(to: sh(c)); p.addLine(to: c)
+            p.move(to: sh(c)); p.addLine(to: sh(b)); p.addLine(to: b)
+            ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.3, lineJoin: .round))
+            line(a, sh(a), dash: true); line(sh(a), sh(d), dash: true); line(sh(a), sh(b), dash: true)
+        case .arc:
+            var p = Path()
+            p.addArc(center: P(0.2, 0.85), radius: w * 0.7, startAngle: .degrees(0), endAngle: .degrees(-75), clockwise: true)
+            ctx.stroke(p, with: shading, lineWidth: 1.6)
+            line(P(0.2, 0.85), P(0.9, 0.85), dash: true); dot(P(0.2, 0.85), 2.2)
+        case .ellipse:
+            ctx.stroke(Path(ellipseIn: CGRect(x: 0.04 * w, y: 0.22 * h, width: 0.92 * w, height: 0.56 * h)), with: shading, lineWidth: 1.5)
+            dot(P(0.3, 0.5), 1.8); dot(P(0.7, 0.5), 1.8)
+        case .hyperbola:
+            var p = Path()
+            p.move(to: P(0.05, 0.05)); p.addQuadCurve(to: P(0.05, 0.95), control: P(0.55, 0.5))
+            p.move(to: P(0.95, 0.05)); p.addQuadCurve(to: P(0.95, 0.95), control: P(0.45, 0.5))
+            ctx.stroke(p, with: shading, lineWidth: 1.5)
+        case .parabola:
+            var p = Path()
+            p.move(to: P(0.95, 0.08)); p.addQuadCurve(to: P(0.95, 0.92), control: P(-0.1, 0.5))
+            ctx.stroke(p, with: shading, lineWidth: 1.5)
+            dot(P(0.55, 0.5), 1.8)
+            line(P(0.08, 0.05), P(0.08, 0.95), dash: true)
+        case .translate:
+            var t = Path(); t.addLines([P(0.05, 0.9), P(0.4, 0.9), P(0.2, 0.55)]); t.closeSubpath()
+            ctx.stroke(t, with: shading, lineWidth: 1.2)
+            var t2 = Path(); t2.addLines([P(0.55, 0.45), P(0.9, 0.45), P(0.7, 0.1)]); t2.closeSubpath()
+            ctx.stroke(t2, with: shading, lineWidth: 1.5)
+            line(P(0.3, 0.7), P(0.62, 0.35), dash: true)
+        case .rotate:
+            var arc = Path()
+            arc.addArc(center: P(0.5, 0.55), radius: w * 0.36, startAngle: .degrees(200), endAngle: .degrees(-20), clockwise: false)
+            ctx.stroke(arc, with: shading, lineWidth: 1.5)
+            var head = Path(); head.addLines([P(0.78, 0.62), P(0.86, 0.43), P(0.95, 0.66)])
+            ctx.stroke(head, with: shading, lineWidth: 1.5)
+            dot(P(0.5, 0.55), 2.2)
+        case .reflect:
+            line(P(0.5, 0.02), P(0.5, 0.98), dash: true)
+            var t = Path(); t.addLines([P(0.08, 0.8), P(0.38, 0.8), P(0.38, 0.25)]); t.closeSubpath()
+            ctx.stroke(t, with: shading, lineWidth: 1.4)
+            var t2 = Path(); t2.addLines([P(0.92, 0.8), P(0.62, 0.8), P(0.62, 0.25)]); t2.closeSubpath()
+            ctx.stroke(t2, with: shading, lineWidth: 1.4)
+        case .centralSymmetry:
+            var t = Path(); t.addLines([P(0.05, 0.95), P(0.4, 0.95), P(0.1, 0.6)]); t.closeSubpath()
+            ctx.stroke(t, with: shading, lineWidth: 1.3)
+            var t2 = Path(); t2.addLines([P(0.95, 0.05), P(0.6, 0.05), P(0.9, 0.4)]); t2.closeSubpath()
+            ctx.stroke(t2, with: shading, lineWidth: 1.3)
+            dot(P(0.5, 0.5), 2.4)
+        case .dilate:
+            var t = Path(); t.addLines([P(0.35, 0.75), P(0.55, 0.75), P(0.45, 0.55)]); t.closeSubpath()
+            ctx.stroke(t, with: shading, lineWidth: 1.3)
+            var t2 = Path(); t2.addLines([P(0.25, 0.95), P(0.95, 0.95), P(0.6, 0.25)]); t2.closeSubpath()
+            ctx.stroke(t2, with: shading, lineWidth: 1.4)
+            dot(P(0.05, 0.4), 2); line(P(0.05, 0.4), P(0.6, 0.25), dash: true)
+        case .slider:
+            line(P(0.05, 0.6), P(0.95, 0.6))
+            ctx.fill(Path(ellipseIn: CGRect(x: 0.5 * w, y: 0.6 * h - 4.5, width: 9, height: 9)), with: shading)
+            ctx.draw(Text("a").font(.system(size: 9, design: .serif)).italic(), at: P(0.2, 0.28))
+        case .locus:
+            var p = Path()
+            p.move(to: P(0.05, 0.7))
+            p.addCurve(to: P(0.95, 0.4), control1: P(0.3, 0.0), control2: P(0.6, 1.1))
+            ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.5, dash: [2, 1.5]))
+            dot(P(0.62, 0.55), 2.6)
+        case .section:
+            let a = P(0.08, 0.95), b = P(0.68, 0.95), c = P(0.68, 0.35), d = P(0.08, 0.35)
+            let o = CGPoint(x: w * 0.27, y: -h * 0.27)
+            func sh(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + o.x, y: p.y + o.y) }
+            var cube = Path()
+            cube.addLines([a, b, c, d, a]); cube.move(to: d); cube.addLine(to: sh(d)); cube.addLine(to: sh(c)); cube.addLine(to: c)
+            cube.move(to: sh(c)); cube.addLine(to: sh(b)); cube.addLine(to: b)
+            ctx.stroke(cube, with: shading, lineWidth: 1)
+            var sec = Path(); sec.addLines([d, b, sh(c)]); sec.closeSubpath()
+            ctx.fill(sec, with: .color(.red.opacity(0.35)))
+            ctx.stroke(sec, with: .color(.red), lineWidth: 1.3)
+        case .select, .text:
+            break
+        }
+    }
+}

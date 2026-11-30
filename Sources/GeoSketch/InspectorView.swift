@@ -1,0 +1,498 @@
+import SwiftUI
+import GeoKernel
+
+struct InspectorView: View {
+    @ObservedObject var editor: EditorModel
+    @Binding var tab: Int
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                Text("属性").tag(0)
+                Text("模板").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(10)
+            Divider()
+            if tab == 0 {
+                PropertiesView(editor: editor)
+            } else {
+                TemplateLibraryView(editor: editor)
+            }
+        }
+    }
+}
+
+// MARK: - 属性
+
+struct PropertiesView: View {
+    @ObservedObject var editor: EditorModel
+    @State private var askTemplateName = false
+
+    var body: some View {
+        let objs = editor.selectedObjects
+        Form {
+            if objs.isEmpty {
+                emptyState
+            } else {
+                if objs.count == 1, let obj = objs.first {
+                    ObjectSection(editor: editor, obj: obj)
+                    if obj.kind == .solid { SolidSection(editor: editor, id: obj.id) }
+                    if obj.kind == .angle { AngleSection(editor: editor, obj: obj) }
+                    if obj.kind == .slider { SliderSection(editor: editor, obj: obj) }
+                    if obj.kind == .point { MotionSection(editor: editor, obj: obj) }
+                    ExtraDefinitionSection(editor: editor, obj: obj)
+                    MeasureSection(editor: editor, obj: obj, extra: nil)
+                } else {
+                    Section { Text("已选择 \(objs.count) 个对象").foregroundStyle(.secondary) }
+                    if let d = editor.twoPointDistance { MeasureSection(editor: editor, obj: nil, extra: d) }
+                }
+                if let axes = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
+                    AxesSection(editor: editor, id: axes.id)
+                } else {
+                    if objs.contains(where: { ![.text, .axes, .solid, .slider].contains($0.kind) }) {
+                        LabelSection(editor: editor, objs: objs)
+                    }
+                    StyleSection(editor: editor, objs: objs)
+                }
+                Section {
+                    Toggle("隐藏", isOn: editor.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
+                    if objs.contains(where: { $0.definition.isFree }) {
+                        Toggle("锁定位置", isOn: editor.binding(\.locked, fallback: false, action: "锁定", coalesce: false))
+                    }
+                    HStack {
+                        Button("存为模板…") { askTemplateName = true }
+                        Spacer()
+                        Button("删除", role: .destructive) { editor.deleteSelection() }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $askTemplateName) {
+            SaveTemplateSheet(editor: editor, wholeSketch: false)
+        }
+    }
+
+    private var emptyState: some View {
+        Section("提示") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("未选择对象").font(.headline)
+                Group {
+                    Text("• 左侧选择工具后在画布上点击作图")
+                    Text("• V 选择，P 点，S 线段，L 直线，R 射线，C 圆，G 多边形，M 中点，I 交点，T 文本")
+                    Text("• 双击对象编辑 LaTeX 标注，拖动标注可调整位置")
+                    Text("• Esc 取消当前构造，Delete 删除所选")
+                    Text("• 空格 / 右键拖动平移，捏合或 ⌘+滚轮缩放")
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct ObjectSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+    @State private var name = ""
+
+    var body: some View {
+        Section("对象") {
+            LabeledContent("类型", value: editor.sketch.describe(obj))
+            if obj.kind != .axes {
+                TextField("名称", text: $name)
+                    .onSubmit(rename)
+                    .onAppear { name = obj.name }
+                    .onChange(of: obj.id) { _, _ in name = obj.name }
+                    .onChange(of: obj.name) { _, new in name = new }
+            }
+            switch obj.definition {
+            case .freePoint:
+                CoordinateFields(editor: editor, id: obj.id)
+            case .pointOnLine, .pointOnCircle, .intersection, .pointOnCurve:
+                Button("变为自由点") { editor.detach(obj.id) }
+                    .help("解除附着，之后可以自由拖动")
+            case .function, .parametric:
+                Button("编辑函数…") { editor.activeSheet = .function(edit: obj.id) }
+            case .conicEquation:
+                Button("编辑方程…") { editor.activeSheet = .function(edit: obj.id) }
+            default:
+                EmptyView()
+            }
+            if obj.kind == .text {
+                Button("编辑 LaTeX 文本…") { editor.editRequest = LabelEditRequest(target: .object(obj.id)) }
+            }
+        }
+    }
+
+    private func rename() {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, n != obj.name else { name = obj.name; return }
+        if editor.sketch.objects.contains(where: { $0.name == n }) {
+            editor.status.message = "名称“\(n)”已被使用"
+            name = obj.name
+            return
+        }
+        editor.edit([obj.id], action: "重命名") { $0.name = n }
+    }
+}
+
+private struct CoordinateFields: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+
+    private func coord(_ isX: Bool) -> Binding<Double> {
+        Binding(
+            get: {
+                guard case .freePoint(let x, let y)? = editor.sketch[id]?.definition else { return 0 }
+                return isX ? x : y
+            },
+            set: { v in
+                editor.edit([id], action: "修改坐标") { o in
+                    guard case .freePoint(let x, let y) = o.definition else { return }
+                    o.definition = isX ? .freePoint(x: v, y: y) : .freePoint(x: x, y: v)
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        HStack {
+            TextField("x", value: coord(true), format: .number.precision(.fractionLength(0...4)))
+            TextField("y", value: coord(false), format: .number.precision(.fractionLength(0...4)))
+        }
+    }
+}
+
+private struct LabelSection: View {
+    @ObservedObject var editor: EditorModel
+    let objs: [GeoObject]
+
+    var body: some View {
+        Section("LaTeX 标注") {
+            Toggle("显示标注", isOn: editor.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
+            if objs.count == 1, let obj = objs.first {
+                HStack {
+                    LatexView(latex: obj.labelLatex, fontSize: 18, color: (obj.label.color ?? SketchRenderer.labelDefault).nsColor)
+                        .frame(height: 34)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                    Button("编辑…") { editor.editRequest = LabelEditRequest(target: .object(obj.id)) }
+                }
+            }
+            NumberField(title: "字号", value: editor.binding(\.label.fontSize, fallback: 16, action: "标注字号"),
+                        range: 8...48, step: 1, limits: 4...120, decimals: 0)
+            ColorPicker("标注颜色", selection: Binding(
+                get: { Color(nsColor: (objs.first?.label.color ?? SketchRenderer.labelDefault).nsColor) },
+                set: { c in editor.edit(editor.selection, action: "标注颜色", coalesce: true) { $0.label.color = RGBA(NSColor(c)) } }
+            ))
+            Button("重置标注位置") {
+                editor.edit(editor.selection, action: "重置标注位置") { o in
+                    if case .solidVertex = o.definition { o.label.auto = true } else { o.label.offset = Vec2(6, 6) }
+                }
+            }
+        }
+    }
+}
+
+private struct StyleSection: View {
+    @ObservedObject var editor: EditorModel
+    let objs: [GeoObject]
+
+    var body: some View {
+        let kinds = Set(objs.map(\.kind))
+        Section("样式") {
+            let color = editor.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
+            ColorPicker(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", selection: Binding(
+                get: { Color(nsColor: color.wrappedValue.nsColor) },
+                set: { color.wrappedValue = RGBA(NSColor($0)) }
+            ))
+            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle]) {
+                NumberField(title: "线宽", value: editor.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true),
+                            range: 0...6, step: 0.25, limits: 0...20)
+                Picker("线型", selection: editor.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false)) {
+                    Text("实线").tag(DashStyle.solid)
+                    Text("虚线").tag(DashStyle.dashed)
+                    Text("点线").tag(DashStyle.dotted)
+                }
+            }
+            if kinds.contains(.line) || kinds.contains(.polygon) {
+                Picker("等长标记", selection: editor.styleBinding(\.marks, fallback: 0, action: "等长标记", stroke: true, coalesce: false)) {
+                    Text("无").tag(0)
+                    Text("|").tag(1)
+                    Text("||").tag(2)
+                    Text("|||").tag(3)
+                }
+            }
+            if kinds.contains(.point) {
+                NumberField(title: "点大小", value: editor.binding(\.style.pointSize, fallback: 4, action: "点大小"),
+                            range: 1.5...9, step: 0.5, limits: 0.5...30)
+            }
+            if !kinds.isDisjoint(with: [.circle, .polygon, .angle]) {
+                NumberField(title: "填充", value: editor.binding(\.style.fillOpacity, fallback: 0, action: "填充"),
+                            range: 0...1, step: 0.05)
+            }
+        }
+    }
+}
+
+private struct AxesSection: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+
+    var body: some View {
+        Section("坐标轴") {
+            Toggle("x 轴", isOn: editor.axesBinding(id, \.showXAxis, fallback: true))
+            Toggle("y 轴", isOn: editor.axesBinding(id, \.showYAxis, fallback: true))
+            Toggle("网格", isOn: editor.axesBinding(id, \.showGrid, fallback: true))
+            Toggle("刻度", isOn: editor.axesBinding(id, \.showTicks, fallback: true))
+            Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
+            Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
+            Toggle("原点标注", isOn: editor.axesBinding(id, \.showOrigin, fallback: true))
+            TextField("刻度间距（0 为自动）", value: editor.axesBinding(id, \.tickStep, fallback: 0),
+                      format: .number.precision(.fractionLength(0...4)))
+            TextField("x 轴名称（LaTeX）", text: editor.axesBinding(id, \.xLabel, fallback: "x"))
+            TextField("y 轴名称（LaTeX）", text: editor.axesBinding(id, \.yLabel, fallback: "y"))
+        }
+        Section("样式") {
+            ColorPicker("颜色", selection: Binding(
+                get: { Color(nsColor: (editor.sketch[id]?.style.color ?? .gray).nsColor) },
+                set: { c in editor.edit([id], action: "颜色", coalesce: true) { $0.style.color = RGBA(NSColor(c)) } }
+            ))
+            NumberField(title: "线宽", value: editor.binding(\.style.lineWidth, fallback: 1, action: "线宽"),
+                        range: 0.5...4, step: 0.25, limits: 0.25...20)
+        }
+    }
+}
+
+// MARK: - 度量
+
+private struct MeasureSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject?
+    let extra: EditorModel.Measurement?
+
+    var body: some View {
+        let items = (obj.map { editor.measurements(for: $0) } ?? []) + (extra.map { [$0] } ?? [])
+        if !items.isEmpty {
+            Section("测量") {
+                ForEach(items) { m in
+                    HStack {
+                        Text(m.title)
+                        Spacer()
+                        Text(AxesLayoutFormat.format(m.value, decimals: 3) + m.unit)
+                            .monospacedDigit()
+                            .textSelection(.enabled)
+                        Button {
+                            editor.addMeasurementText(m, near: obj)
+                        } label: {
+                            Image(systemName: "plus.bubble")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("在画布上添加会随图形实时更新的数值标注")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 角标记
+
+private struct AngleSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    var body: some View {
+        Section("角标记") {
+            Toggle("显示角度值", isOn: Binding(
+                get: { obj.label.visible && (obj.label.text ?? "").contains("{{") },
+                set: { editor.setAngleValueShown(obj.id, $0) }
+            ))
+            Picker("弧数", selection: editor.styleBinding(\.marks, fallback: 1, action: "弧数", stroke: true, coalesce: false)) {
+                Text("1").tag(1)
+                Text("2").tag(2)
+                Text("3").tag(3)
+            }
+            .pickerStyle(.segmented)
+            NumberField(title: "大小", value: Binding(
+                get: { if case .angleMark(_, _, _, let r) = obj.definition { return r }; return 20 },
+                set: { r in
+                    editor.edit([obj.id], action: "角标记大小", coalesce: true) { o in
+                        if case .angleMark(let a, let v, let c, _) = o.definition {
+                            o.definition = .angleMark(a: a, vertex: v, c: c, radius: r)
+                        }
+                    }
+                }
+            ), range: 8...60, step: 1, limits: 4...200, decimals: 0)
+            Text("角度为 90° 时自动画成直角符号。").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - 立体图形
+
+private struct SolidSection: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+
+    var body: some View {
+        if case .solid(let spec)? = editor.sketch[id]?.definition {
+            Section(spec.kind.title) {
+                switch spec.kind {
+                case .cuboid:
+                    slider("长", \.width, 0.5...10)
+                    slider("宽", \.depth, 0.5...10)
+                    slider("高", \.height, 0.5...10)
+                case .prism, .pyramid:
+                    Stepper("底面边数：\(spec.sides)", value: editor.solidBinding(id, \.sides, fallback: 4), in: 3...12)
+                    slider("底面半径", \.radius, 0.5...6)
+                    slider("高", \.height, 0.5...10)
+                case .cylinder, .cone:
+                    slider("半径", \.radius, 0.3...6)
+                    slider("高", \.height, 0.5...10)
+                case .frustum:
+                    slider("下底半径", \.radius, 0.3...6)
+                    slider("上底半径", \.topRadius, 0.1...6)
+                    slider("高", \.height, 0.5...10)
+                case .sphere:
+                    slider("半径", \.radius, 0.3...6)
+                }
+            }
+            Section("投影") {
+                slider("纵深角度", \.angle, 0...90, unit: "°")
+                slider("纵深比例", \.ratio, 0.1...1)
+                HStack {
+                    Button("斜二测（45°，1/2）") {
+                        editor.editSolid(id, action: "投影") { $0.angle = 45; $0.ratio = 0.5 }
+                    }
+                    Button("正视俯视") {
+                        editor.editSolid(id, action: "投影") { $0.angle = 90; $0.ratio = 0.35 }
+                    }
+                }
+                .controlSize(.small)
+                Toggle("被挡住的线画成虚线", isOn: editor.solidBinding(id, \.dashHidden, fallback: true))
+                Text("顶点是独立的点，可以直接连线、取中点、作垂线。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// 长度类参数：滑块按 0.5 停靠，可直接输入任意正数
+    private func slider(_ title: String, _ kp: WritableKeyPath<SolidSpec, Double>, _ range: ClosedRange<Double>, unit: String = "") -> some View {
+        let b = editor.solidBinding(id, kp, fallback: range.lowerBound)
+        if unit == "°" {
+            return NumberField(title: title, value: b, range: range, step: 5, limits: 0...90, unit: unit, decimals: 1)
+        }
+        if kp == \SolidSpec.ratio {
+            return NumberField(title: title, value: b, range: range, step: 0.05, limits: 0.05...1)
+        }
+        return NumberField(title: title, value: b, range: range, step: 0.5, limits: 0.05...1000)
+    }
+}
+
+
+// MARK: - 滑块
+
+private struct SliderSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    var body: some View {
+        if let f = SliderFields(obj.definition) {
+            Section("滑块 \(obj.name)") {
+                NumberField(title: "当前值", value: editor.sliderBinding(obj.id, \.value, action: "调整滑块"),
+                            range: min(f.min, f.max)...max(f.min, f.max) + (f.min == f.max ? 1 : 0),
+                            step: f.step > 0 ? f.step : 0.01, limits: f.min...max(f.min, f.max), decimals: 4)
+                HStack {
+                    Text("范围")
+                    TextField("最小", value: editor.sliderBinding(obj.id, \.min, action: "滑块范围"), format: .number)
+                    Text("~")
+                    TextField("最大", value: editor.sliderBinding(obj.id, \.max, action: "滑块范围"), format: .number)
+                }
+                TextField("步长（0 为连续）", value: editor.sliderBinding(obj.id, \.step, action: "滑块步长"), format: .number)
+                Button(editor.animating.contains(obj.id) ? "暂停动画" : "播放动画") { editor.toggleAnimation(obj.id) }
+                Text("在函数、方程、旋转角、位似比里写 \(obj.name)，或在文本里写 {{\(obj.name)}}，都会随滑块变化。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - 点的动画与追踪
+
+private struct MotionSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    var body: some View {
+        Section("运动") {
+            if editor.canAnimate(obj) {
+                Button(editor.animating.contains(obj.id) ? "暂停动画" : "播放动画（沿所在的线 / 曲线运动）") {
+                    editor.toggleAnimation(obj.id)
+                }
+            }
+            Toggle("追踪（拖动或动画时留下痕迹）", isOn: Binding(
+                get: { editor.traced.contains(obj.id) },
+                set: { _ in editor.toggleTrace(obj.id) }
+            ))
+            if editor.traced.contains(obj.id) {
+                Button("清除痕迹") { editor.clearTraces() }
+            }
+            Text("想得到可导出的轨迹曲线，用“轨迹”工具：先点这个点，再点驱动它的点或滑块。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - 其他构造的参数
+
+private struct ExtraDefinitionSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+    @State private var valueText = ""
+
+    var body: some View {
+        switch obj.definition {
+        case .arc(let c, let a, let b, let sector):
+            Section("圆弧") {
+                Toggle("画成扇形", isOn: Binding(get: { sector }, set: { v in
+                    editor.edit([obj.id], action: "扇形") { o in
+                        o.definition = .arc(center: c, start: a, end: b, sector: v)
+                        if v && o.style.fillOpacity == 0 { o.style.fillOpacity = 0.15 }
+                    }
+                }))
+            }
+        case .transformed(_, let t, _):
+            switch t {
+            case .rotate(_, let v), .dilate(_, let v):
+                Section(t.title) {
+                    HStack {
+                        Text(isRotate(t) ? "角度（°）" : "位似比")
+                        TextField("", text: $valueText)
+                            .font(.system(.body, design: .monospaced))
+                            .onSubmit { editor.editTransformValue(obj.id, valueText) }
+                    }
+                    .onAppear { valueText = v }
+                    .onChange(of: obj.id) { _, _ in valueText = v }
+                    Text("可以写滑块的名字或表达式，按回车生效。").font(.caption).foregroundStyle(.secondary)
+                }
+            default:
+                EmptyView()
+            }
+        case .locus(let tr, let dr, let n):
+            Section("轨迹") {
+                Stepper("采样点数：\(n)", value: Binding(get: { n }, set: { v in
+                    editor.edit([obj.id], action: "轨迹采样") { $0.definition = .locus(tracer: tr, driver: dr, samples: v) }
+                }), in: 50...2000, step: 50)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func isRotate(_ t: TransformSpec) -> Bool { if case .rotate = t { return true }; return false }
+}

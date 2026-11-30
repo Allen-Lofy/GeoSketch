@@ -1,0 +1,1752 @@
+import AppKit
+import SwiftUI
+import Combine
+import GeoKernel
+
+struct LabelEditRequest: Identifiable {
+    enum Target { case object(UUID), newText(Vec2) }
+    let id = UUID()
+    let target: Target
+}
+
+/// 其他弹出面板：函数输入、立体图形选择、滑块、变换参数
+enum ActiveSheet: Identifiable {
+    case function(edit: UUID?)
+    case solid(at: Vec2)
+    case slider(at: Vec2)
+    case transformParam(rotate: Bool, sources: [UUID], center: UUID)
+    var id: String {
+        switch self {
+        case .function(let e): return "fn-\(e?.uuidString ?? "new")"
+        case .solid(let p): return "solid-\(p.x)-\(p.y)"
+        case .slider(let p): return "slider-\(p.x)-\(p.y)"
+        case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
+        }
+    }
+}
+
+/// 状态栏信息单独放一个对象，鼠标移动时只刷新状态栏
+final class StatusModel: ObservableObject {
+    @Published var coordinate: Vec2?
+    @Published var message: String?
+}
+
+/// 每个窗口一个：工具、选择、交互逻辑、撤销
+@MainActor
+final class EditorModel: ObservableObject {
+    let document: SketchDocument
+    var undoManager: UndoManager?
+
+    @Published var tool: Tool = .select {
+        didSet {
+            guard oldValue != tool else { return }
+            cancelSession()
+            // 先选中对象再选变换工具：直接把所选对象作为变换的对象
+            if tool.isTransform {
+                transformSources = Set(selectedObjects.filter(Sketch.isTransformable).map(\.id))
+            }
+        }
+    }
+    /// 变换工具要作用的对象
+    @Published private(set) var transformSources: Set<UUID> = []
+    /// 正在播放动画的滑块 / 线上的点
+    @Published private(set) var animating: Set<UUID> = []
+    /// 打开了“追踪”的点
+    @Published private(set) var traced: Set<UUID> = []
+    private(set) var traces: [UUID: [Vec2]] = [:]
+    private var animationDirection: [UUID: Double] = [:]
+    private var animationTimer: Timer?
+    private var lastTick = Date()
+    @Published var selection: Set<UUID> = []
+    @Published var hover: UUID?
+    @Published var editRequest: LabelEditRequest?
+    @Published var activeSheet: ActiveSheet?
+    @Published var showHidden = false
+    /// 当前构造中已选的输入
+    @Published private(set) var pending: [UUID] = []
+
+    let status = StatusModel()
+    var viewSize = CGSize(width: 800, height: 600)
+    private(set) var mouseScreen: CGPoint?
+    private(set) var marquee: CGRect?
+
+    private var sessionStart: Sketch?
+    private var drag: DragState = .none
+    private var cancellables = Set<AnyCancellable>()
+    private var cachedRevision = -1
+    private var cachedSolve = SolveResult(geometry: [:], variables: [:], space: [:])
+    private var coalesceKey: String?
+    private var coalesceTime = Date.distantPast
+
+    private enum DragState {
+        case none
+        case objects(start: Vec2, base: Sketch, handles: Set<UUID>, onObject: Set<UUID>)
+        case label(id: UUID, start: CGPoint, startOffset: Vec2, base: Sketch)
+        case marquee(start: CGPoint, base: Set<UUID>)
+        case pan(last: CGPoint)
+        case slider(id: UUID, base: Sketch)
+    }
+
+    init(document: SketchDocument) {
+        self.document = document
+        document.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        // 旧文件里的坐标轴补上可用于作图的轴线（不计入撤销）
+        var s = document.sketch
+        if s.ensureAxisLines() { document.sketch = s }
+    }
+
+    /// 坐标轴直线是否可用（对应的轴显示中）
+    func isUsableAxisLine(_ obj: GeoObject) -> Bool {
+        guard case .axisLine(let a, let i) = obj.definition else { return true }
+        guard let axes = sketch[a], !axes.hidden, case .axes(let spec) = axes.definition else { return false }
+        return i == 0 ? spec.showXAxis : spec.showYAxis
+    }
+
+    // MARK: - 基本访问
+
+    var sketch: Sketch { document.sketch }
+
+    var solved: SolveResult {
+        if cachedRevision != document.revision {
+            cachedSolve = Solver.solve(document.sketch)
+            cachedContext = EvalContext.of(document.sketch, result: cachedSolve)
+            cachedRevision = document.revision
+        }
+        return cachedSolve
+    }
+
+    var geometry: [UUID: Geometry] { solved.geometry }
+    /// 立体图形中各点的三维坐标
+    var space: [UUID: SpacePoint] { solved.space }
+
+    private var cachedContext = EvalContext()
+    /// 动态文本 / 度量求值上下文
+    var evalContext: EvalContext {
+        _ = geometry
+        return cachedContext
+    }
+
+    var viewport: Viewport { Viewport(document.sketch.view, size: viewSize) }
+
+    var selectedObjects: [GeoObject] { sketch.objects.filter { selection.contains($0.id) } }
+
+    var hint: String { tool.hint(step: pending.count, hasSources: !transformSources.isEmpty) }
+
+    // MARK: - 撤销
+
+    private func registerUndo(from old: Sketch, action: String) {
+        coalesceKey = nil
+        guard old.objects != document.sketch.objects else { return }
+        undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(old, action: action) } }
+        undoManager?.setActionName(action)
+    }
+
+    private func restore(_ target: Sketch, action: String) {
+        let current = document.sketch
+        var s = target
+        s.view = current.view   // 撤销不改变视图
+        document.sketch = s
+        selection = selection.filter { s.contains($0) }
+        // 撤销作图中途新建的点时，保留仍然存在的已选输入，可以接着作图
+        pending = pending.filter { s.contains($0) }
+        sessionStart = nil
+        undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(current, action: action) } }
+        undoManager?.setActionName(action)
+    }
+
+    /// 一次可撤销的修改
+    func perform(_ action: String, _ body: (inout Sketch) -> Void) {
+        let old = document.sketch
+        var s = old
+        body(&s)
+        guard s != old else { return }
+        document.sketch = s
+        registerUndo(from: old, action: action)
+    }
+
+    /// 修改若干对象的属性；coalesce 为 true 时，连续拖动滑块只记一步撤销
+    func edit(_ ids: Set<UUID>, action: String, coalesce: Bool = false, _ body: (inout GeoObject) -> Void) {
+        let old = document.sketch
+        var s = old
+        for id in ids {
+            if var o = s[id] { body(&o); s[id] = o }
+        }
+        guard s != old else { return }
+        document.sketch = s
+        let key = action + ids.map(\.uuidString).sorted().joined()
+        if coalesce, key == coalesceKey, Date().timeIntervalSince(coalesceTime) < 1.5 {
+            coalesceTime = Date()
+            return
+        }
+        registerUndo(from: old, action: action)
+        if coalesce { coalesceKey = key; coalesceTime = Date() }
+    }
+
+    // MARK: - 视图
+
+    func pan(byScreen d: CGSize) {
+        var v = document.sketch.view
+        v.center = v.center - Vec2(d.width, d.height) / v.scale
+        document.sketch.view = v
+    }
+
+    func zoom(by factor: Double, around p: CGPoint? = nil) {
+        let vp = viewport
+        let anchor = p ?? CGPoint(x: vp.size.width / 2, y: vp.size.height / 2)
+        let w = vp.toWorld(anchor)
+        var v = document.sketch.view
+        v.scale = min(5000, max(2, v.scale * factor))
+        v.center = w - Vec2(anchor.x - vp.size.width / 2, anchor.y - vp.size.height / 2) / v.scale
+        document.sketch.view = v
+    }
+
+    func zoomToFit() {
+        if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60) {
+            document.sketch.view = v
+        } else {
+            document.sketch.view = ViewState()
+        }
+    }
+
+    // MARK: - 命中检测（屏幕坐标）
+
+    func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil) -> UUID? {
+        let vp = viewport
+        let g = geometry
+        var best: (id: UUID, priority: Int, dist: Double)?
+        for obj in sketch.objects.reversed() where !obj.hidden || showHidden {
+            if let kinds, !kinds.contains(obj.kind) { continue }
+            // 选择工具点坐标轴时选中坐标轴本身；作图工具才把坐标轴当作直线
+            if case .axisLine = obj.definition, kinds == nil || !isUsableAxisLine(obj) { continue }
+            guard let geo = g[obj.id] else { continue }
+            var cand: (Int, Double)?
+            switch geo {
+            case .point(let w):
+                let d = vp.toScreen(w).distance(to: p)
+                if d <= obj.style.pointSize + 5 { cand = (0, Double(d)) }
+            case .text:
+                if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext), r.insetBy(dx: -3, dy: -3).contains(p) {
+                    cand = (0, 0)
+                }
+            case .line(let l):
+                let d = vp.toScreen(l).distance(to: p.vec)
+                if d <= 6 { cand = (1, d) }
+            case .circle(let c, let r):
+                let d = abs(Double(vp.toScreen(c).distance(to: p)) - r * vp.scale)
+                if d <= 6 { cand = (1, d) }
+            case .polygon(let pts):
+                let sp = pts.map { vp.toScreen($0).vec }
+                var dmin = Double.infinity
+                for i in sp.indices {
+                    let e = LineGeom(p: sp[i], q: sp[(i + 1) % sp.count], kind: .segment)
+                    dmin = min(dmin, e.distance(to: p.vec))
+                }
+                if dmin <= 6 { cand = (1, dmin) }
+                else if GeoMath.polygonContains(sp, p.vec) { cand = (2, 0) }
+            case .axes:
+                if case .axes(let spec) = obj.definition {
+                    let o = vp.toScreen(.zero)
+                    var d = Double.infinity
+                    if spec.showXAxis { d = min(d, Double(abs(p.y - o.y))) }
+                    if spec.showYAxis { d = min(d, Double(abs(p.x - o.x))) }
+                    if d <= 5 { cand = (3, d) }
+                }
+            case .function(let f):
+                if let d = functionDistance(f, to: p, vp), d <= 6 { cand = (1, d) }
+            case .angle(let a):
+                let c = vp.toScreen(a.vertex)
+                let d = Double(c.distance(to: p))
+                if d <= a.radius + 4 && d > 3 {
+                    var ang = atan2(Double(p.y - c.y), Double(p.x - c.x)) - a.start
+                    if a.sweep < 0 { ang = -ang }
+                    ang = ang.truncatingRemainder(dividingBy: 2 * .pi)
+                    if ang < 0 { ang += 2 * .pi }
+                    if ang <= abs(a.sweep) { cand = (2, d) }
+                }
+            case .conic, .arc, .polyline:
+                if let d = curveScreenDistance(geo, to: p, vp), d <= 6 { cand = (1, d) }
+                else if case .arc(let a) = geo, a.sector, a.contains(point: vp.toWorld(p)),
+                        vp.toWorld(p).distance(to: a.center) <= a.radius {
+                    cand = (2, 0)
+                }
+            case .slider(let sg):
+                let (p0, len) = SketchRenderer.sliderTrack(sg, vp)
+                if CGRect(x: p0.x - 10, y: p0.y - 10, width: len + 20, height: 34).contains(p) { cand = (0, 0) }
+            case .solid(let sg):
+                var dmin = Double.infinity
+                for seg in sg.segments {
+                    let e = LineGeom(p: vp.toScreen(seg.a).vec, q: vp.toScreen(seg.b).vec, kind: .segment)
+                    dmin = min(dmin, e.distance(to: p.vec))
+                }
+                for arc in sg.arcs {
+                    for i in 0...48 {
+                        let t = arc.t0 + (arc.t1 - arc.t0) * Double(i) / 48
+                        dmin = min(dmin, Double(vp.toScreen(arc.point(t)).distance(to: p)))
+                    }
+                }
+                if dmin <= 6 { cand = (1, dmin) }
+            case .undefined:
+                break
+            }
+            if let (pr, d) = cand {
+                if best == nil || pr < best!.priority || (pr == best!.priority && d < best!.dist) {
+                    best = (obj.id, pr, d)
+                }
+            }
+        }
+        return best?.id
+    }
+
+    func hitLabel(_ p: CGPoint) -> UUID? {
+        let vp = viewport, g = geometry
+        for obj in sketch.objects.reversed() where obj.kind != .text && (!obj.hidden || showHidden) {
+            if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext), r.insetBy(dx: -2, dy: -2).contains(p) {
+                return obj.id
+            }
+        }
+        return nil
+    }
+
+    /// 屏幕点到函数图像的距离（屏幕点）
+    func functionDistance(_ f: FunctionGeom, to p: CGPoint, _ vp: Viewport) -> Double? {
+        closestOnFunction(f, to: vp.toWorld(p), vp).map { $0.distance * vp.scale }
+    }
+
+    /// 函数图像上离 w 最近的参数和距离（世界单位）
+    func closestOnFunction(_ f: FunctionGeom, to w: Vec2, _ vp: Viewport) -> (t: Double, distance: Double)? {
+        if f.isGraph {
+            let r = 20 / vp.scale
+            guard var best = f.closestParameter(to: w, near: (w.x - r)...(w.x + r), samples: 40) else { return nil }
+            // 局部细化
+            let step = 2 * r / 40
+            if let fine = f.closestParameter(to: w, near: (best.t - step)...(best.t + step), samples: 20), fine.distance < best.distance {
+                best = fine
+            }
+            return best
+        }
+        guard let a = f.tMin, let b = f.tMax,
+              var best = f.closestParameter(to: w, near: a...b, samples: 400) else { return nil }
+        let step = (b - a) / 400
+        if let fine = f.closestParameter(to: w, near: (best.t - step)...(best.t + step), samples: 20), fine.distance < best.distance {
+            best = fine
+        }
+        return best
+    }
+
+    /// 曲线（函数图像、圆锥曲线、圆弧）上离 w 最近的参数和点
+    func closestOnCurve(_ geo: Geometry, to w: Vec2, _ vp: Viewport) -> (t: Double, point: Vec2, distance: Double)? {
+        switch geo {
+        case .function(let f):
+            guard let best = closestOnFunction(f, to: w, vp), let p = f.point(at: best.t) else { return nil }
+            return (best.t, p, best.distance)
+        case .conic(let k):
+            let t = k.closestParameter(to: w)
+            guard let p = k.point(at: t) else { return nil }
+            return (t, p, p.distance(to: w))
+        case .arc(let a):
+            let d = w - a.center
+            let t = a.clamp(angle: atan2(d.y, d.x))
+            let p = a.point(at: t)
+            return (t, p, p.distance(to: w))
+        default:
+            return nil
+        }
+    }
+
+    /// 屏幕点到曲线的距离（屏幕点）
+    func curveScreenDistance(_ geo: Geometry, to p: CGPoint, _ vp: Viewport) -> Double? {
+        switch geo {
+        case .polyline(let runs):
+            var dmin = Double.infinity
+            for run in runs where run.count >= 2 {
+                for i in 1..<run.count {
+                    let e = LineGeom(p: vp.toScreen(run[i - 1]).vec, q: vp.toScreen(run[i]).vec, kind: .segment)
+                    dmin = min(dmin, e.distance(to: p.vec))
+                }
+            }
+            return dmin
+        default:
+            return closestOnCurve(geo, to: vp.toWorld(p), vp).map { $0.distance * vp.scale }
+        }
+    }
+
+    /// 鼠标附近的直线 / 圆 / 函数图像，按距离排序
+    private func curvesNear(_ p: CGPoint, tolerance: CGFloat = 7, excluding: Set<UUID> = []) -> [UUID] {
+        let vp = viewport, g = geometry
+        var found: [(UUID, CGFloat)] = []
+        for obj in sketch.objects where (!obj.hidden || showHidden) && !excluding.contains(obj.id) && isUsableAxisLine(obj) {
+            switch g[obj.id] {
+            case .line(let l)?:
+                let d = vp.toScreen(l).distance(to: p.vec)
+                if d <= tolerance { found.append((obj.id, d)) }
+            case .circle(let c, let r)?:
+                let d = abs(vp.toScreen(c).distance(to: p) - r * vp.scale)
+                if d <= tolerance { found.append((obj.id, d)) }
+            case .function(let f)?:
+                if let d = functionDistance(f, to: p, vp), d <= Double(tolerance) { found.append((obj.id, CGFloat(d))) }
+            case let geo? where { if case .conic = geo { return true }; if case .arc = geo { return true }; return false }():
+                if let d = curveScreenDistance(geo, to: p, vp), d <= Double(tolerance) { found.append((obj.id, CGFloat(d))) }
+            default: break
+            }
+        }
+        return found.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    /// 鼠标附近（多条曲线之间）最近的交点
+    private func nearestIntersection(_ curves: [UUID], to p: CGPoint, tolerance: CGFloat) -> (UUID, UUID, Int)? {
+        let vp = viewport, g = geometry
+        var best: (UUID, UUID, Int, CGFloat)?
+        for i in curves.indices {
+            for j in curves.indices where j > i {
+                guard let ga = g[curves[i]], let gb = g[curves[j]] else { continue }
+                for (br, pt) in GeoMath.intersections(ga, gb).enumerated() {
+                    guard let pt else { continue }
+                    let d = vp.toScreen(pt).distance(to: p)
+                    if d <= tolerance && (best == nil || d < best!.3) { best = (curves[i], curves[j], br, d) }
+                }
+            }
+        }
+        return best.map { ($0.0, $0.1, $0.2) }
+    }
+
+    // MARK: - 附着（拖动自由点到线 / 圆 / 交点上）
+
+    struct AttachTarget {
+        var point: Vec2
+        var definition: Definition
+        var curves: [UUID]
+    }
+
+    /// 拖动中准备附着的目标；松手时生效
+    private(set) var attach: (id: UUID, target: AttachTarget)?
+
+    private func attachTarget(for w: Vec2, excluding: Set<UUID>) -> AttachTarget? {
+        let vp = viewport, g = geometry
+        let sp = vp.toScreen(w)
+        // 拖动时不附着到坐标轴（坐标轴只做坐标吸附），避免点被“困”在轴上
+        let axisLines = Set(sketch.objects.filter { if case .axisLine = $0.definition { return true }; return false }.map(\.id))
+        let curves = curvesNear(sp, tolerance: 10, excluding: excluding.union(axisLines))
+        if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: sp, tolerance: 12),
+           let ga = g[a], let gb = g[b], let p = GeoMath.intersections(ga, gb)[br] {
+            return AttachTarget(point: p, definition: .intersection(a: a, b: b, branch: br), curves: [a, b])
+        }
+        guard let c = curves.first else { return nil }
+        switch g[c] {
+        case .line(let l)?:
+            let t = l.clamp(l.parameter(of: w))
+            return AttachTarget(point: l.point(at: t), definition: .pointOnLine(line: c, t: t), curves: [c])
+        case .circle(let center, let r)?:
+            let d = w - center
+            let angle = atan2(d.y, d.x)
+            return AttachTarget(point: center + Vec2(cos(angle), sin(angle)) * r,
+                                definition: .pointOnCircle(circle: c, angle: angle), curves: [c])
+        case let geo?:
+            guard let best = closestOnCurve(geo, to: w, vp) else { return nil }
+            return AttachTarget(point: best.point, definition: .pointOnCurve(curve: c, t: best.t), curves: [c])
+        default:
+            return nil
+        }
+    }
+
+    /// 把附着在线 / 圆上的点（或交点）变回自由点，位置不变
+    func detach(_ id: UUID) {
+        guard let p = geometry[id]?.asPoint else { return }
+        edit([id], action: "变为自由点") { $0.definition = .freePoint(x: p.x, y: p.y) }
+    }
+
+    // MARK: - 吸附
+
+    struct SnapResult {
+        var point: Vec2
+        /// 与其他点对齐时显示的参考线（世界坐标）
+        var guideX: Double?
+        var guideY: Double?
+        var snapped = false
+    }
+
+    /// 拖动时显示的对齐参考线
+    private(set) var guides: (x: Double?, y: Double?) = (nil, nil)
+    private var lastSnapKey: String?
+
+    /// 吸附规则（屏幕像素）：
+    /// - 网格交点 12px（x、y 同时吸附）
+    /// - 坐标轴 8px、网格线 6px、与其他点水平 / 竖直对齐 7px（各方向独立）
+    /// 按住 ⌘ 拖动可临时关闭吸附。
+    private func snap(_ w: Vec2, excluding: Set<UUID> = []) -> SnapResult {
+        var r = SnapResult(point: w)
+        if NSEvent.modifierFlags.contains(.command) { return r }
+        let scale = viewport.scale
+        var xCands: [(value: Double, tol: Double, guide: Bool)] = []
+        var yCands: [(value: Double, tol: Double, guide: Bool)] = []
+
+        for obj in sketch.objects where !obj.hidden {
+            guard case .axes(let spec) = obj.definition else { continue }
+            if spec.showGrid {
+                let step = AxesLayout.step(spec, scale: scale)
+                let node = Vec2((w.x / step).rounded() * step, (w.y / step).rounded() * step)
+                if node.distance(to: w) * scale <= 12 {
+                    r.point = node
+                    r.snapped = true
+                    return r
+                }
+                xCands.append((node.x, 6, false))
+                yCands.append((node.y, 6, false))
+            }
+            if spec.showYAxis { xCands.append((0, 8, false)) }
+            if spec.showXAxis { yCands.append((0, 8, false)) }
+        }
+        let g = geometry
+        for obj in sketch.objects where obj.kind == .point && !obj.hidden && !excluding.contains(obj.id) {
+            guard let p = g[obj.id]?.asPoint else { continue }
+            xCands.append((p.x, 7, true))
+            yCands.append((p.y, 7, true))
+        }
+
+        func best(_ v: Double, _ cands: [(value: Double, tol: Double, guide: Bool)]) -> (value: Double, tol: Double, guide: Bool)? {
+            cands.filter { abs($0.value - v) * scale <= $0.tol }
+                .min { abs($0.value - v) < abs($1.value - v) }
+        }
+        if let c = best(w.x, xCands) {
+            r.point.x = c.value
+            r.snapped = true
+            if c.guide { r.guideX = c.value }
+        }
+        if let c = best(w.y, yCands) {
+            r.point.y = c.value
+            r.snapped = true
+            if c.guide { r.guideY = c.value }
+        }
+        return r
+    }
+
+    /// 吸附状态变化时给触控板一个轻微的震动反馈
+    private func feedbackIfNeeded(_ r: SnapResult) {
+        feedback(key: r.snapped ? "\(r.point.x),\(r.point.y)" : nil)
+    }
+
+    private func feedback(key: String?) {
+        if key != nil && key != lastSnapKey {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        lastSnapKey = key
+    }
+
+    // MARK: - 构造会话
+
+
+    private func finishSession(_ action: String, created: UUID?) {
+        if let start = sessionStart { registerUndo(from: start, action: action) }
+        sessionStart = nil
+        pending = []
+        if let created { selection = [created] }
+    }
+
+    func cancelSession() {
+        if let start = sessionStart { registerUndo(from: start, action: "新建点") }
+        sessionStart = nil
+        pending = []
+        transformSources = []
+        marquee = nil
+    }
+
+    /// 取得一个点：命中已有点，或在交点 / 线上 / 空白处新建
+    private func resolvePoint(at p: CGPoint) -> UUID {
+        if let id = hitTest(p, kinds: [.point]) { return id }
+        let vp = viewport, g = geometry
+        let curves = curvesNear(p)
+        if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: p, tolerance: 10) {
+            return document.sketch.add(.intersection(a: a, b: b, branch: br))
+        }
+        let w = vp.toWorld(p)
+        if let c = curves.first {
+            switch g[c] {
+            case .line(let l)?:
+                return document.sketch.add(.pointOnLine(line: c, t: l.clamp(l.parameter(of: w))))
+            case .circle(let center, _)?:
+                let d = w - center
+                return document.sketch.add(.pointOnCircle(circle: c, angle: atan2(d.y, d.x)))
+            case let geo?:
+                if let best = closestOnCurve(geo, to: w, vp) {
+                    return document.sketch.add(.pointOnCurve(curve: c, t: best.t))
+                }
+            default: break
+            }
+        }
+        // 立体图形的棱上取点
+        if let (sid, i, j, t) = solidEdgeNear(p) {
+            return document.sketch.add(.solidEdgePoint(solid: sid, i: i, j: j, t: t))
+        }
+        let s = snap(w).point
+        return document.sketch.add(.freePoint(x: s.x, y: s.y))
+    }
+
+    /// 鼠标附近的立体图形棱：(立体, 端点下标 i, j, 比例 t)
+    private func solidEdgeNear(_ p: CGPoint, tolerance: Double = 7) -> (UUID, Int, Int, Double)? {
+        let vp = viewport
+        var best: (UUID, Int, Int, Double, Double)?
+        for obj in sketch.objects where obj.kind == .solid && (!obj.hidden || showHidden) {
+            guard case .solid(let sg)? = geometry[obj.id] else { continue }
+            for seg in sg.segments {
+                guard let i = seg.ia, let j = seg.ib else { continue }
+                let e = LineGeom(p: vp.toScreen(seg.a).vec, q: vp.toScreen(seg.b).vec, kind: .segment)
+                let d = e.distance(to: p.vec)
+                if d <= tolerance && (best == nil || d < best!.4) {
+                    best = (obj.id, i, j, e.clamp(e.parameter(of: p.vec)), d)
+                }
+            }
+        }
+        return best.map { ($0.0, $0.1, $0.2, $0.3) }
+    }
+
+    private func create(_ def: Definition, action: String) {
+        let id = document.sketch.add(def)
+        finishSession(action, created: id)
+    }
+
+    private func toolClick(at p: CGPoint) {
+        pending = pending.filter { sketch.contains($0) }
+        // 每次点击单独记一步撤销：多点了一个点，⌘Z 只会撤掉这个点，不会连带上一个图形
+        sessionStart = document.sketch
+        defer {
+            if let start = sessionStart { registerUndo(from: start, action: "新建点") }
+            sessionStart = nil
+        }
+        switch tool {
+        case .select:
+            break
+
+        case .point:
+            let id = resolvePoint(at: p)
+            finishSession("新建点", created: id)
+
+        case .segment, .line, .ray, .circle, .midpoint, .perpBisector:
+            if pending.isEmpty, tool == .midpoint || tool == .perpBisector,
+               hitTest(p, kinds: [.point]) == nil,
+               let seg = hitTest(p, kinds: [.line]),
+               case .lineThrough(let a, let b, .segment)? = sketch[seg]?.definition {
+                create(tool == .midpoint ? .midpoint(a: a, b: b) : .perpendicularBisector(a: a, b: b), action: tool.title)
+                return
+            }
+            let id = resolvePoint(at: p)
+            if pending.last == id { return }
+            pending.append(id)
+            if pending.count == 2 {
+                let (a, b) = (pending[0], pending[1])
+                let def: Definition
+                switch tool {
+                case .segment: def = .lineThrough(a: a, b: b, kind: .segment)
+                case .line: def = .lineThrough(a: a, b: b, kind: .line)
+                case .ray: def = .lineThrough(a: a, b: b, kind: .ray)
+                case .circle: def = .circle(center: a, through: b)
+                case .midpoint: def = .midpoint(a: a, b: b)
+                default: def = .perpendicularBisector(a: a, b: b)
+                }
+                create(def, action: tool.title)
+            }
+
+        case .arc, .ellipse, .hyperbola:
+            let id = resolvePoint(at: p)
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 3 {
+                let (a, b, c) = (pending[0], pending[1], pending[2])
+                switch tool {
+                case .arc: create(.arc(center: a, start: b, end: c, sector: false), action: "圆弧")
+                case .ellipse: create(.ellipse(f1: a, f2: b, through: c), action: "椭圆")
+                default: create(.hyperbola(f1: a, f2: b, through: c), action: "双曲线")
+                }
+                if case .undefined? = geometry[selection.first ?? UUID()] {
+                    status.message = tool == .ellipse ? "这三点不能确定椭圆（到两焦点距离之和需大于焦距）"
+                        : "这三点不能确定双曲线（到两焦点距离之差需小于焦距）"
+                }
+            }
+
+        case .parabola:
+            let hasLine = pending.contains { sketch[$0]?.kind == .line }
+            let hasPoint = pending.contains { sketch[$0]?.kind == .point }
+            if !hasLine, hitTest(p, kinds: [.point]) == nil, let l = hitTest(p, kinds: [.line]) {
+                pending.append(l)
+            } else if !hasPoint {
+                pending.append(resolvePoint(at: p))
+            }
+            if let l = pending.first(where: { sketch[$0]?.kind == .line }),
+               let f = pending.first(where: { sketch[$0]?.kind == .point }) {
+                create(.parabola(focus: f, directrix: l), action: "抛物线")
+            }
+
+        case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
+            if transformSources.isEmpty {
+                guard let id = hitTest(p, kinds: tool.hoverKinds), let o = sketch[id], Sketch.isTransformable(o) else {
+                    status.message = "请单击要\(tool.title)的对象（点、线、圆、多边形、曲线…）"
+                    return
+                }
+                transformSources = [id]
+                if let poly = sketch[id], poly.kind == .polygon { selection = [poly.id] }
+                return
+            }
+            switch tool {
+            case .reflect:
+                guard let l = hitTest(p, kinds: [.line]) else {
+                    status.message = "请选择一条直线、线段或坐标轴作为对称轴"
+                    return
+                }
+                applyTransform(.reflectLine(line: l))
+            case .centralSymmetry:
+                applyTransform(.reflectPoint(center: resolvePoint(at: p)))
+            case .translate:
+                let id = resolvePoint(at: p)
+                if pending.last == id { return }
+                pending.append(id)
+                if pending.count == 2 { applyTransform(.translate(from: pending[0], to: pending[1])) }
+            default:
+                let c = resolvePoint(at: p)
+                activeSheet = .transformParam(rotate: tool == .rotate, sources: Array(transformSources), center: c)
+            }
+
+        case .slider:
+            sessionStart = nil
+            activeSheet = .slider(at: viewport.toWorld(p))
+
+        case .locus:
+            if pending.isEmpty {
+                guard let t = hitTest(p, kinds: [.point]) else {
+                    status.message = "请选择要描出轨迹的点"
+                    return
+                }
+                pending = [t]
+                return
+            }
+            guard let d = hitTest(p, kinds: [.point, .slider]), d != pending[0], let drv = sketch[d] else { return }
+            switch drv.definition {
+            case .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint:
+                guard sketch.descendants(of: [d]).contains(pending[0]) else {
+                    status.message = "\(drv.name) 运动时 \(sketch[pending[0]]?.name ?? "") 不会跟着动，换一个驱动点"
+                    return
+                }
+            case .slider:
+                break
+            default:
+                status.message = "驱动点需要是线上、圆上、曲线上或棱上的点（可以在上面拖动的点），也可以选滑块"
+                return
+            }
+            create(.locus(tracer: pending[0], driver: d, samples: 300), action: "轨迹")
+
+        case .section:
+            var id = hitTest(p, kinds: [.point])
+            if id == nil, let (sid, i, j, t) = solidEdgeNear(p) {
+                id = document.sketch.add(.solidEdgePoint(solid: sid, i: i, j: j, t: t))
+            }
+            guard let id else {
+                status.message = "请选择立体图形上的点：顶点、棱上的点，或它们的中点"
+                return
+            }
+            guard space[id] != nil else {
+                status.message = "\(sketch[id]?.name ?? "这个点") 不是立体图形上的点（顶点、棱上的点或它们的中点）"
+                return
+            }
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 3 {
+                let ids = pending
+                let solids = Set(ids.compactMap { space[$0]?.solid })
+                guard solids.count == 1 else {
+                    status.message = "三个点需要在同一个立体图形上"
+                    pending = []
+                    return
+                }
+                create(.section(a: ids[0], b: ids[1], c: ids[2]), action: "截面")
+                if case .undefined? = geometry[selection.first ?? UUID()] {
+                    status.message = "这三点确定的平面无法截出多边形（目前只支持棱柱、棱锥、长方体；三点不能共线）"
+                }
+            }
+
+        case .circle3, .angleBisector, .angleMark:
+            let id = resolvePoint(at: p)
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 3 {
+                let (a, b, c) = (pending[0], pending[1], pending[2])
+                let def: Definition
+                switch tool {
+                case .circle3: def = .circle3(a: a, b: b, c: c)
+                case .angleBisector: def = .angleBisector(a: a, vertex: b, c: c)
+                default: def = .angleMark(a: a, vertex: b, c: c, radius: 20)
+                }
+                if tool == .angleMark {
+                    let id = document.sketch.add(def, label: LabelSpec(visible: false, offset: .zero, fontSize: 14))
+                    finishSession(tool.title, created: id)
+                } else {
+                    create(def, action: tool.title)
+                }
+            }
+
+        case .polygon:
+            let id = resolvePoint(at: p)
+            if pending.count >= 3 && id == pending[0] {
+                // 同时生成各条边（独立线段，可用于后续作图：垂线、交点等）
+                let pts = pending
+                var polyStyle = Style.default(for: .polygon(points: pts))
+                let edgeStyle = Style(color: polyStyle.color, lineWidth: polyStyle.lineWidth)
+                for i in pts.indices {
+                    let a = pts[i], b = pts[(i + 1) % pts.count]
+                    let exists = sketch.objects.contains {
+                        if case .lineThrough(let x, let y, .segment) = $0.definition { return Set([x, y]) == Set([a, b]) }
+                        return false
+                    }
+                    if !exists {
+                        // 三角形：边按惯例用对角顶点的小写字母命名（BC = a，CA = b，AB = c）
+                        var name: String?
+                        if pts.count == 3, let opp = sketch[pts[(i + 2) % 3]]?.name, opp.count == 1,
+                           opp.uppercased() == opp {
+                            let n = opp.lowercased()
+                            if !sketch.objects.contains(where: { $0.name == n }) { name = n }
+                        }
+                        document.sketch.add(.lineThrough(a: a, b: b, kind: .segment), name: name, style: edgeStyle)
+                    }
+                }
+                polyStyle.lineWidth = 0
+                let id = document.sketch.add(.polygon(points: pts), style: polyStyle)
+                finishSession("多边形", created: id)
+                return
+            }
+            if pending.contains(id) { return }
+            pending.append(id)
+
+        case .intersection:
+            if pending.isEmpty {
+                let curves = curvesNear(p)
+                if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: p, tolerance: 12) {
+                    create(.intersection(a: a, b: b, branch: br), action: "交点")
+                    return
+                }
+            }
+            guard let c = hitTest(p, kinds: [.line, .circle, .conic, .arc, .function]), !pending.contains(c) else { return }
+            pending.append(c)
+            if pending.count == 2 {
+                let (a, b) = (pending[0], pending[1])
+                let cands = GeoMath.intersections(geometry[a] ?? .undefined, geometry[b] ?? .undefined)
+                let vp = viewport
+                let near = cands.enumerated().compactMap { i, pt in pt.map { (i, vp.toScreen($0).distance(to: p)) } }
+                    .filter { $0.1 <= 15 }.min { $0.1 < $1.1 }
+                var branches = near.map { [$0.0] } ?? cands.indices.filter { cands[$0] != nil }
+                if branches.isEmpty {
+                    branches = [0]
+                    status.message = "这两个对象目前没有交点，交点会在相交时出现"
+                }
+                var last: UUID?
+                for br in branches { last = document.sketch.add(.intersection(a: a, b: b, branch: br)) }
+                finishSession("交点", created: last)
+            }
+
+        case .perpendicular, .parallel:
+            let hasLine = pending.contains { sketch[$0]?.kind == .line }
+            let hasPoint = pending.contains { sketch[$0]?.kind == .point }
+            if !hasLine, hitTest(p, kinds: [.point]) == nil, let l = hitTest(p, kinds: [.line]) {
+                pending.append(l)
+            } else if !hasPoint {
+                pending.append(resolvePoint(at: p))
+            }
+            if let l = pending.first(where: { sketch[$0]?.kind == .line }),
+               let pt = pending.first(where: { sketch[$0]?.kind == .point }) {
+                create(tool == .perpendicular ? .perpendicular(line: l, point: pt) : .parallel(line: l, point: pt),
+                       action: tool.title)
+            }
+
+        case .text:
+            sessionStart = nil
+            editRequest = LabelEditRequest(target: .newText(viewport.toWorld(p)))
+
+        case .function:
+            sessionStart = nil
+            activeSheet = .function(edit: nil)
+
+        case .solid:
+            sessionStart = nil
+            activeSheet = .solid(at: snap(viewport.toWorld(p)).point)
+        }
+    }
+
+    // MARK: - 鼠标事件（来自画布）
+
+    func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, panning: Bool) {
+        mouseScreen = p
+        status.message = nil
+        if panning { drag = .pan(last: p); return }
+        guard tool == .select else { toolClick(at: p); return }
+
+        // 拖动滑块的轨道 / 滑钮改变数值；拖动滑块的名字移动滑块
+        if let sid = hitTest(p, kinds: [.slider]), case .slider(let sg)? = geometry[sid] {
+            let (p0, _) = SketchRenderer.sliderTrack(sg, viewport)
+            if abs(p.y - p0.y) <= 9 {
+                selection = [sid]
+                drag = .slider(id: sid, base: sketch)
+                setSliderValue(sid, screenX: p.x)
+                return
+            }
+        }
+
+        let pointHit = hitTest(p, kinds: [.point, .text])
+        let labelHit = pointHit == nil ? hitLabel(p) : nil
+        let objHit = (pointHit == nil && labelHit == nil) ? hitTest(p) : nil
+
+        if clickCount == 2, let id = pointHit ?? labelHit ?? objHit, sketch[id]?.kind != .axes {
+            selection = [id]
+            editRequest = LabelEditRequest(target: .object(id))
+            drag = .none
+            return
+        }
+
+        if let id = pointHit ?? objHit {
+            if shift {
+                if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            } else if !selection.contains(id) {
+                selection = [id]
+            }
+            beginObjectDrag(at: p)
+        } else if let id = labelHit, let obj = sketch[id] {
+            if !shift { selection = [id] }
+            var startOffset = obj.label.offset
+            if obj.label.auto, let geo = geometry[id], let a = SketchRenderer.labelAnchor(geo, viewport),
+               let r = SketchRenderer.labelRect(obj, geometry: geometry, viewport: viewport, context: evalContext) {
+                startOffset = Vec2(r.minX - a.x, r.minY - a.y)
+            }
+            drag = .label(id: id, start: p, startOffset: startOffset, base: sketch)
+        } else {
+            if !shift { selection = [] }
+            drag = .marquee(start: p, base: selection)
+        }
+    }
+
+    private func beginObjectDrag(at p: CGPoint) {
+        let base = sketch
+        let movable = selection.filter { base[$0].map { !$0.locked && $0.kind != .axes } ?? false }
+        let onObject = movable.filter {
+            switch base[$0]?.definition {
+            case .pointOnLine?, .pointOnCircle?, .pointOnCurve?, .solidEdgePoint?: return true
+            default: return false
+            }
+        }
+        let handles = base.freeHandles(for: movable.subtracting(onObject))
+        drag = .objects(start: viewport.toWorld(p), base: base, handles: handles, onObject: onObject)
+    }
+
+    func mouseDragged(to p: CGPoint) {
+        mouseScreen = p
+        switch drag {
+        case .none:
+            break
+
+        case .pan(let last):
+            pan(byScreen: CGSize(width: p.x - last.x, height: p.y - last.y))
+            drag = .pan(last: p)
+
+        case .objects(let start, let base, let handles, let onObject):
+            let mouse = viewport.toWorld(p)
+            var delta = mouse - start
+            var s = base
+            s.view = document.sketch.view
+            // 吸附：以离鼠标最近的那个被拖动的自由点为准（拖线段 / 多边形时也生效）
+            if onObject.isEmpty {
+                let anchor = handles.compactMap { id -> Vec2? in
+                    if case .freePoint(let x, let y)? = base[id]?.definition { return Vec2(x, y) }
+                    return nil
+                }.min { $0.distance(to: start) < $1.distance(to: start) }
+                if let anchor {
+                    let moving = handles.union(base.descendants(of: handles))
+                    // 只拖一个自由点时：靠近线、圆或交点会吸上去，松手后附着（按住 ⌘ 不附着）
+                    let singlePoint = handles.count == 1 && selection.count == 1 && selection == handles
+                        && !NSEvent.modifierFlags.contains(.command)
+                    if singlePoint, let id = handles.first,
+                       let t = attachTarget(for: anchor + delta, excluding: moving) {
+                        delta = t.point - anchor
+                        guides = (nil, nil)
+                        attach = (id, t)
+                        feedback(key: "attach-" + t.curves.map(\.uuidString).joined())
+                        let names = t.curves.compactMap { base[$0]?.name }.joined(separator: " 与 ")
+                        status.message = t.curves.count == 2
+                            ? "松手后成为 \(names) 的交点（按住 ⌘ 拖动可不吸附）"
+                            : "松手后附着到 \(names) 上（按住 ⌘ 拖动可不吸附）"
+                    } else {
+                        if attach != nil { status.message = nil }
+                        attach = nil
+                        let r = snap(anchor + delta, excluding: moving)
+                        delta = r.point - anchor
+                        guides = (r.guideX, r.guideY)
+                        feedbackIfNeeded(r)
+                    }
+                }
+            }
+            for id in handles {
+                if let d = base[id]?.definition { s[id]?.definition = d.translated(by: delta) }
+            }
+            if !onObject.isEmpty {
+                let g = Solver.evaluate(s)
+                for id in onObject {
+                    switch s[id]?.definition {
+                    case .pointOnLine(let l, _)?:
+                        if let lg = g[l]?.asLine { s[id]?.definition = .pointOnLine(line: l, t: lg.clamp(lg.parameter(of: mouse))) }
+                    case .pointOnCircle(let c, _)?:
+                        if let (center, _) = g[c]?.asCircle {
+                            let d = mouse - center
+                            s[id]?.definition = .pointOnCircle(circle: c, angle: atan2(d.y, d.x))
+                        }
+                    case .pointOnCurve(let c, _)?:
+                        if case .function(let f)? = g[c], f.isGraph {
+                            s[id]?.definition = .pointOnCurve(curve: c, t: f.clamp(mouse.x))
+                        } else if let geo = g[c], let best = closestOnCurve(geo, to: mouse, viewport) {
+                            s[id]?.definition = .pointOnCurve(curve: c, t: best.t)
+                        }
+                    case .solidEdgePoint(let sid, let i, let j, _)?:
+                        if case .solid(let sg)? = g[sid], i < sg.points.count, j < sg.points.count {
+                            let e = LineGeom(p: sg.points[i], q: sg.points[j], kind: .segment)
+                            s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: e.clamp(e.parameter(of: mouse)))
+                        }
+                    default: break
+                    }
+                }
+            }
+            document.sketch = s
+            recordTraces()
+
+        case .slider(let id, _):
+            setSliderValue(id, screenX: p.x)
+            recordTraces()
+
+        case .label(let id, let start, let startOffset, _):
+            let off = startOffset + Vec2(p.x - start.x, p.y - start.y)
+            document.sketch[id]?.label.offset = off
+            document.sketch[id]?.label.auto = false
+
+        case .marquee(let start, let base):
+            let rect = CGRect(from: start, to: p)
+            marquee = rect
+            selection = base.union(objects(in: rect))
+        }
+    }
+
+    func mouseUp(at p: CGPoint) {
+        switch drag {
+        case .objects(_, let base, _, _):
+            if let (id, t) = attach, document.sketch.contains(id),
+               t.curves.allSatisfy({ document.sketch.contains($0) }) {
+                var s = document.sketch
+                s[id]?.definition = t.definition
+                s.sortTopologically()
+                document.sketch = s
+                registerUndo(from: base, action: "附着点")
+                let name = s[id]?.name ?? ""
+                let names = t.curves.compactMap { s[$0]?.name }.joined(separator: " 与 ")
+                status.message = t.curves.count == 2
+                    ? "\(name) 现在是 \(names) 的交点；可在右侧“变为自由点”解除"
+                    : "\(name) 已附着到 \(names)，只能沿它移动；可在右侧“变为自由点”解除"
+            } else {
+                registerUndo(from: base, action: "移动")
+            }
+        case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
+        case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
+        default: break
+        }
+        drag = .none
+        attach = nil
+        marquee = nil
+        guides = (nil, nil)
+        lastSnapKey = nil
+        objectWillChange.send()
+    }
+
+    func mouseMoved(to p: CGPoint?) {
+        mouseScreen = p
+        guard let p else {
+            hover = nil
+            status.coordinate = nil
+            return
+        }
+        status.coordinate = viewport.toWorld(p)
+        let kinds = tool.hoverKinds
+        var h: UUID?
+        if kinds?.isEmpty != true {
+            h = hitTest(p, kinds: kinds)
+            if h == nil && tool == .select { h = hitLabel(p) }
+        }
+        if h != hover { hover = h }
+        if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
+    }
+
+    /// 框选：框内的点 / 文本，以及所有父对象都被选中的对象
+    private func objects(in rect: CGRect) -> Set<UUID> {
+        let vp = viewport, g = geometry
+        var result = Set<UUID>()
+        for obj in sketch.objects where !obj.hidden || showHidden {
+            switch g[obj.id] {
+            case .point(let w)?, .text(let w)?:
+                if rect.contains(vp.toScreen(w)) { result.insert(obj.id) }
+            case .axes?, nil:
+                break
+            default:
+                if !obj.parents.isEmpty, obj.parents.allSatisfy(result.contains) { result.insert(obj.id) }
+            }
+        }
+        return result
+    }
+
+    var isDragging: Bool {
+        if case .none = drag { return false }
+        return true
+    }
+
+    // MARK: - 构造预览 / 框选框
+
+    func drawOverlay(in ctx: CGContext) {
+        let vp = viewport
+        // 追踪痕迹
+        for (id, pts) in traces where pts.count >= 2 {
+            let color = sketch[id]?.style.color ?? .blue
+            ctx.saveGState()
+            ctx.setStrokeColor(color.withAlpha(0.55))
+            ctx.setLineWidth(1.8)
+            ctx.setLineJoin(.round)
+            ctx.addLines(between: pts.map { vp.toScreen($0) })
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        if let r = marquee {
+            ctx.setFillColor(SketchRenderer.accent.withAlpha(0.08))
+            ctx.fill(r)
+            ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.6))
+            ctx.setLineWidth(1)
+            ctx.stroke(r)
+        }
+        if guides.x != nil || guides.y != nil {
+            ctx.saveGState()
+            ctx.setStrokeColor(RGBA(0.95, 0.35, 0.55).withAlpha(0.85))
+            ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            if let x = guides.x {
+                let sx = vp.toScreen(Vec2(x, 0)).x
+                ctx.move(to: CGPoint(x: sx, y: 0)); ctx.addLine(to: CGPoint(x: sx, y: vp.size.height))
+            }
+            if let y = guides.y {
+                let sy = vp.toScreen(Vec2(0, y)).y
+                ctx.move(to: CGPoint(x: 0, y: sy)); ctx.addLine(to: CGPoint(x: vp.size.width, y: sy))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        guard !pending.isEmpty, let m = mouseScreen else { return }
+        let mw = vp.toWorld(m)
+        let g = geometry
+        let pts = pending.compactMap { g[$0]?.asPoint }
+        ctx.saveGState()
+        ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.8))
+        ctx.setLineWidth(1.2)
+        ctx.setLineDash(phase: 0, lengths: [5, 4])
+        func strokeLine(_ l: LineGeom) {
+            if let (a, b) = l.clipped(to: vp.worldMin, vp.worldMax) {
+                ctx.move(to: vp.toScreen(a)); ctx.addLine(to: vp.toScreen(b)); ctx.strokePath()
+            }
+        }
+        switch tool {
+        case .segment, .line, .ray:
+            if let a = pts.first, a != mw {
+                strokeLine(LineGeom(p: a, q: mw, kind: tool == .segment ? .segment : tool == .ray ? .ray : .line))
+            }
+        case .circle:
+            if let c = pts.first {
+                let r = c.distance(to: mw) * vp.scale, sc = vp.toScreen(c)
+                ctx.strokeEllipse(in: CGRect(x: sc.x - r, y: sc.y - r, width: 2 * r, height: 2 * r))
+            }
+        case .circle3:
+            if pts.count == 2, let (c, r) = GeoMath.circumcircle(pts[0], pts[1], mw) {
+                let sr = r * vp.scale, sc = vp.toScreen(c)
+                ctx.strokeEllipse(in: CGRect(x: sc.x - sr, y: sc.y - sr, width: 2 * sr, height: 2 * sr))
+            } else if let a = pts.first {
+                strokeLine(LineGeom(p: a, q: mw, kind: .segment))
+            }
+        case .polygon, .angleBisector, .midpoint, .perpBisector:
+            let all = (pts + [mw]).map { vp.toScreen($0) }
+            ctx.addLines(between: all)
+            ctx.strokePath()
+        case .perpendicular, .parallel:
+            if let lid = pending.first(where: { sketch[$0]?.kind == .line }), let l = g[lid]?.asLine {
+                let d = tool == .perpendicular ? l.direction.normalized.perp : l.direction.normalized
+                strokeLine(LineGeom(p: mw, q: mw + d, kind: .line))
+            }
+        default:
+            break
+        }
+        ctx.restoreGState()
+    }
+
+    // MARK: - 编辑操作
+
+    // MARK: - 多边形的边
+
+    /// 多边形的边：端点为相邻顶点的线段
+    func edges(ofPolygon id: UUID) -> [UUID] {
+        guard case .polygon(let pts)? = sketch[id]?.definition, pts.count >= 2 else { return [] }
+        var pairs = Set<Set<UUID>>()
+        for i in pts.indices { pairs.insert([pts[i], pts[(i + 1) % pts.count]]) }
+        return sketch.objects.compactMap { o in
+            if case .lineThrough(let a, let b, .segment) = o.definition, pairs.contains([a, b]) { return o.id }
+            return nil
+        }
+    }
+
+    /// 画布上需要高亮的对象：所选对象、构造中的输入、所选多边形的边
+    var highlighted: Set<UUID> {
+        var h = selection.union(pending).union(transformSources)
+        if let a = attach { h.formUnion(a.target.curves) }
+        for o in selectedObjects where o.kind == .polygon { h.formUnion(edges(ofPolygon: o.id)) }
+        return h
+    }
+
+    /// 用多边形工具画出的多边形：自身不描边，边由独立线段负责
+    private func hasOwnEdges(_ o: GeoObject) -> Bool {
+        o.kind == .polygon && o.style.lineWidth <= 0 && !edges(ofPolygon: o.id).isEmpty
+    }
+
+    /// 修改样式时实际作用的对象：所选对象 + 所选多边形的边。
+    /// stroke 为 true（线宽、线型）时，跳过自身不描边的多边形，只改它的边。
+    func styleTargets(stroke: Bool) -> [UUID] {
+        var out: [UUID] = []
+        for o in selectedObjects {
+            if o.kind == .polygon {
+                if !(stroke && hasOwnEdges(o)) { out.append(o.id) }
+                out += edges(ofPolygon: o.id)
+            } else {
+                out.append(o.id)
+            }
+        }
+        var seen = Set<UUID>()
+        return out.filter { seen.insert($0).inserted }
+    }
+
+    func styleBinding<T: Equatable>(_ kp: WritableKeyPath<Style, T>, fallback: T, action: String,
+                                    stroke: Bool, coalesce: Bool = true) -> Binding<T> {
+        Binding(
+            get: { [weak self] in
+                guard let self, let id = self.styleTargets(stroke: stroke).first,
+                      let o = self.sketch[id] else { return fallback }
+                return o.style[keyPath: kp]
+            },
+            set: { [weak self] v in
+                guard let self else { return }
+                self.edit(Set(self.styleTargets(stroke: stroke)), action: action, coalesce: coalesce) {
+                    $0.style[keyPath: kp] = v
+                }
+            }
+        )
+    }
+
+    func deleteSelection() {
+        guard !selection.isEmpty else { return }
+        // 删除多边形时连同它的边一起删除
+        var ids = selection
+        for o in selectedObjects where hasOwnEdges(o) { ids.formUnion(edges(ofPolygon: o.id)) }
+        perform("删除") { $0.remove(ids) }
+        selection = []
+    }
+
+    func selectAll() {
+        selection = Set(sketch.objects.filter {
+            if case .axisLine = $0.definition { return false }
+            return !$0.hidden && $0.kind != .axes
+        }.map(\.id))
+    }
+
+    func nudge(by d: CGSize) {
+        let handles = sketch.freeHandles(for: selection.filter { sketch[$0]?.locked == false })
+        guard !handles.isEmpty else { return }
+        let delta = Vec2(d.width, d.height) / sketch.view.scale
+        edit(handles, action: "移动", coalesce: true) { $0.definition = $0.definition.translated(by: delta) }
+    }
+
+    func insertTemplate(_ t: SketchTemplate) {
+        cancelSession()
+        tool = .select
+        let wasEmpty = sketch.objects.isEmpty
+        let hasAxes = t.objects.contains { $0.kind == .axes }
+        var delta: Vec2?
+        // 画板上已有内容时，把不含坐标轴的模板放到当前视图中央
+        if !wasEmpty, !hasAxes {
+            let ts = t.asSketch
+            if let fit = SketchRenderer.fittingView(for: ts, geometry: Solver.evaluate(ts), size: viewSize) {
+                delta = sketch.view.center - fit.center
+            }
+        }
+        var newIds: [UUID] = []
+        perform("插入模板") { s in
+            newIds = s.insert(t.objects)
+            if wasEmpty, let v = t.view { s.view = v }
+            if let delta {
+                for id in s.freeHandles(for: Set(newIds)) {
+                    if let d = s[id]?.definition { s[id]?.definition = d.translated(by: delta) }
+                }
+            }
+        }
+        selection = Set(newIds.filter { sketch[$0]?.kind != .axes })
+    }
+
+    // MARK: - 变换
+
+    private func applyTransform(_ spec: TransformSpec) {
+        let created = document.sketch.applyTransform(transformSources, spec)
+        finishSession(tool.title, created: nil)
+        selection = Set(created)
+        transformSources = []
+        status.message = created.isEmpty ? "没有可以变换的对象" : "已生成\(tool.title)后的图形（\(created.count) 个对象）"
+    }
+
+    /// 旋转 / 位似：输入角度或位似比后生成像
+    func commitTransformParam(rotate: Bool, sources: [UUID], center: UUID, value: String) {
+        let spec: TransformSpec = rotate ? .rotate(center: center, angle: value) : .dilate(center: center, factor: value)
+        var created: [UUID] = []
+        perform(rotate ? "旋转" : "位似") { s in created = s.applyTransform(Set(sources), spec) }
+        selection = Set(created)
+        transformSources = []
+    }
+
+    /// 修改旋转角 / 位似比
+    func editTransformValue(_ id: UUID, _ value: String) {
+        edit([id], action: "修改变换参数") { o in
+            guard case .transformed(let src, let t, let k) = o.definition else { return }
+            switch t {
+            case .rotate(let c, _): o.definition = .transformed(source: src, transform: .rotate(center: c, angle: value), kind: k)
+            case .dilate(let c, _): o.definition = .transformed(source: src, transform: .dilate(center: c, factor: value), kind: k)
+            default: break
+            }
+        }
+    }
+
+    // MARK: - 滑块与动画
+
+    static let reservedNames: Set<String> = ["x", "y", "t", "e", "pi", "theta"]
+
+    /// 滑块名是否可用（会作为变量名出现在表达式里）
+    func sliderNameProblem(_ name: String, excluding id: UUID? = nil) -> String? {
+        guard let first = name.first, first.isLetter,
+              name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return "名字需以字母开头，只能含字母、数字和下划线" }
+        if Self.reservedNames.contains(name) { return "“\(name)”是保留字（x、y、t、e、pi）" }
+        if (try? ExprParser.parse(name + "(1)")).map({ if case .call = $0 { return true }; return false }) == true {
+            return "“\(name)”是函数名"
+        }
+        if sketch.objects.contains(where: { $0.name == name && $0.id != id }) { return "名字“\(name)”已被使用" }
+        return nil
+    }
+
+    func insertSlider(at w: Vec2, name: String, min lo: Double, max hi: Double, step: Double, value: Double) {
+        var newId: UUID?
+        perform("参数滑块") { s in
+            newId = s.add(.slider(value: value, min: lo, max: hi, step: step, x: w.x, y: w.y), name: name,
+                          label: LabelSpec(visible: false))
+        }
+        if let newId { selection = [newId] }
+        tool = .select
+    }
+
+    func defaultSliderName() -> String { sketch.nextName(for: .slider) }
+
+    private func setSliderValue(_ id: UUID, screenX x: CGFloat) {
+        guard case .slider(_, let lo, let hi, let st, let px, let py)? = sketch[id]?.definition,
+              case .slider(let sg)? = geometry[id] else { return }
+        let (p0, len) = SketchRenderer.sliderTrack(sg, viewport)
+        let frac = Double(min(max((x - p0.x) / len, 0), 1))
+        var v = lo + frac * (hi - lo)
+        if st > 0 { v = lo + ((v - lo) / st).rounded() * st }
+        v = (v * 1e9).rounded() / 1e9
+        document.sketch[id]?.definition = .slider(value: v, min: lo, max: hi, step: st, x: px, y: py)
+    }
+
+    func sliderBinding(_ id: UUID, _ which: WritableKeyPath<SliderFields, Double>, action: String) -> Binding<Double> {
+        Binding(
+            get: { [weak self] in SliderFields(self?.sketch[id]?.definition)?[keyPath: which] ?? 0 },
+            set: { [weak self] v in
+                self?.edit([id], action: action, coalesce: true) { o in
+                    guard var f = SliderFields(o.definition) else { return }
+                    f[keyPath: which] = v
+                    if f.max < f.min { f.max = f.min }
+                    f.value = Swift.min(Swift.max(f.value, f.min), f.max)
+                    o.definition = .slider(value: f.value, min: f.min, max: f.max, step: f.step, x: f.x, y: f.y)
+                }
+            }
+        )
+    }
+
+    /// 能否播放动画：滑块，以及线上 / 圆上 / 曲线上 / 棱上的点
+    func canAnimate(_ o: GeoObject) -> Bool {
+        switch o.definition {
+        case .slider, .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint: return true
+        default: return false
+        }
+    }
+
+    func toggleAnimation(_ id: UUID) {
+        if animating.contains(id) { animating.remove(id) } else { animating.insert(id) }
+        updateTimer()
+    }
+
+    func stopAllAnimations() {
+        animating = []
+        updateTimer()
+    }
+
+    private func updateTimer() {
+        if animating.isEmpty {
+            animationTimer?.invalidate()
+            animationTimer = nil
+        } else if animationTimer == nil {
+            lastTick = Date()
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            animationTimer = t
+        }
+    }
+
+    /// 动画一帧：数值在范围内来回往返（圆上的点绕圈）
+    private func tick() {
+        let now = Date()
+        let dt = min(0.1, now.timeIntervalSince(lastTick))
+        lastTick = now
+        var s = document.sketch
+        let g = geometry
+        func bounce(_ id: UUID, _ v: Double, _ lo: Double, _ hi: Double, period: Double) -> Double {
+            var dir = animationDirection[id] ?? 1
+            var nv = v + dir * (hi - lo) * dt / period
+            if nv > hi { nv = hi - (nv - hi); dir = -1 }
+            if nv < lo { nv = lo + (lo - nv); dir = 1 }
+            animationDirection[id] = dir
+            return min(max(nv, lo), hi)
+        }
+        for id in animating {
+            guard let o = s[id] else { animating.remove(id); continue }
+            switch o.definition {
+            case .slider(let v, let lo, let hi, let st, let x, let y):
+                s[id]?.definition = .slider(value: bounce(id, v, min(lo, hi), max(lo, hi), period: 4), min: lo, max: hi, step: st, x: x, y: y)
+            case .pointOnCircle(let c, let a):
+                s[id]?.definition = .pointOnCircle(circle: c, angle: (a + dt * 2 * .pi / 6).truncatingRemainder(dividingBy: 2 * .pi))
+            case .pointOnLine(let l, let t):
+                let range: (Double, Double)
+                switch g[l]?.asLine?.kind {
+                case .segment?: range = (0, 1)
+                case .ray?: range = (0, 6)
+                default: range = (-4, 4)
+                }
+                s[id]?.definition = .pointOnLine(line: l, t: bounce(id, t, range.0, range.1, period: 3))
+            case .solidEdgePoint(let sid, let i, let j, let t):
+                s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: bounce(id, t, 0, 1, period: 3))
+            case .pointOnCurve(let c, let t):
+                var range: (Double, Double) = (-5, 5)
+                var wrap = false
+                switch g[c] {
+                case .function(let f)?:
+                    if f.isGraph {
+                        let vp = viewport
+                        range = (f.tMin ?? vp.worldMin.x, f.tMax ?? vp.worldMax.x)
+                    } else if let a = f.tMin, let b = f.tMax { range = (a, b) }
+                case .conic(let k)?:
+                    switch k.kind {
+                    case .ellipse: wrap = true
+                    case .parabola: range = (-4 * max(1, k.a), 4 * max(1, k.a))
+                    case .hyperbola:
+                        let d = k.domains()[(t > .pi / 2 && t < 3 * .pi / 2) ? 1 : 0]
+                        range = (d.lowerBound + 0.25, d.upperBound - 0.25)
+                    }
+                case .arc(let a)?: range = (a.start, a.start + a.sweep)
+                default: break
+                }
+                let nt = wrap ? (t + dt * 2 * .pi / 6).truncatingRemainder(dividingBy: 2 * .pi)
+                              : bounce(id, min(max(t, range.0), range.1), range.0, range.1, period: 4)
+                s[id]?.definition = .pointOnCurve(curve: c, t: nt)
+            default:
+                animating.remove(id)
+            }
+        }
+        if animating.isEmpty { updateTimer() }
+        document.sketch = s
+        recordTraces()
+    }
+
+    // MARK: - 追踪
+
+    func toggleTrace(_ id: UUID) {
+        if traced.contains(id) { traced.remove(id); traces[id] = nil } else { traced.insert(id); traces[id] = [] }
+        recordTraces()
+        objectWillChange.send()
+    }
+
+    func clearTraces() {
+        for id in traces.keys { traces[id] = [] }
+        recordTraces()
+        objectWillChange.send()
+    }
+
+    private func recordTraces() {
+        guard !traced.isEmpty else { return }
+        let g = geometry
+        let minStep = 0.5 / sketch.view.scale
+        for id in traced {
+            guard let p = g[id]?.asPoint else { continue }
+            if let last = traces[id]?.last, last.distance(to: p) < minStep { continue }
+            traces[id, default: []].append(p)
+            if traces[id]!.count > 20000 { traces[id]!.removeFirst(5000) }
+        }
+    }
+
+    // MARK: - 函数图像
+
+    func commitFunction(edit id: UUID?, definition def: Definition, label: String?) {
+        if let id {
+            edit([id], action: "修改函数") { o in
+                o.definition = def
+                if let label { o.label.text = label }
+            }
+        } else {
+            var newId: UUID?
+            perform("函数图像") { s in
+                newId = s.add(def, label: LabelSpec(text: label, visible: label != nil, offset: Vec2(6, 6), fontSize: 16))
+            }
+            if let newId { selection = [newId] }
+            tool = .select
+        }
+    }
+
+    // MARK: - 立体图形
+
+    func insertSolid(_ kind: SolidKind, at w: Vec2) {
+        var spec = SolidSpec(kind: kind, origin: w)
+        if kind == .cuboid { spec.width = 3; spec.depth = 3; spec.height = 3 }
+        var newId: UUID?
+        perform("插入\(kind.title)") { s in newId = s.addSolid(spec) }
+        if let newId { selection = [newId] }
+        tool = .select
+    }
+
+    /// 修改立体图形参数（同时增删顶点），连续拖动滑块只记一步撤销
+    func editSolid(_ id: UUID, action: String, _ body: (inout SolidSpec) -> Void) {
+        let old = document.sketch
+        var s = old
+        guard case .solid(var spec)? = s[id]?.definition else { return }
+        body(&spec)
+        s[id]?.definition = .solid(spec)
+        s.syncSolidVertices(id)
+        guard s != old else { return }
+        document.sketch = s
+        selection = selection.filter { s.contains($0) }
+        let key = action + id.uuidString
+        if key == coalesceKey, Date().timeIntervalSince(coalesceTime) < 1.5 {
+            coalesceTime = Date()
+            return
+        }
+        registerUndo(from: old, action: action)
+        coalesceKey = key
+        coalesceTime = Date()
+    }
+
+    func solidBinding<T: Equatable>(_ id: UUID, _ kp: WritableKeyPath<SolidSpec, T>, fallback: T, action: String = "修改立体图形") -> Binding<T> {
+        Binding(
+            get: { [weak self] in
+                guard case .solid(let spec)? = self?.sketch[id]?.definition else { return fallback }
+                return spec[keyPath: kp]
+            },
+            set: { [weak self] v in self?.editSolid(id, action: action) { $0[keyPath: kp] = v } }
+        )
+    }
+
+    // MARK: - 度量
+
+    struct Measurement: Identifiable {
+        let id = UUID()
+        let title: String
+        let value: Double
+        let unit: String
+        /// 添加到画布时使用的动态文本
+        let text: String
+    }
+
+    func measurements(for obj: GeoObject) -> [Measurement] {
+        let ctx = evalContext
+        func n(_ id: UUID) -> String { sketch[id]?.name ?? "?" }
+        func m(_ title: String, _ expr: String, unit: String = "", text: String) -> Measurement? {
+            guard let e = try? ExprParser.parse(expr), let v = try? e.evaluate(ctx), v.isFinite else { return nil }
+            return Measurement(title: title, value: v, unit: unit, text: text)
+        }
+        func fixed(_ title: String, _ v: Double, _ text: String) -> Measurement {
+            Measurement(title: title, value: v, unit: "", text: text + "=" + AxesLayoutFormat.format(v, decimals: 3))
+        }
+        let sp = space
+        switch obj.definition {
+        case .lineThrough(let a, let b, .segment):
+            var out = [m("长度", "len(\(n(a)),\(n(b)))", text: "|\(n(a))\(n(b))|={{len(\(n(a)),\(n(b)))}}")].compactMap { $0 }
+            if let pa = sp[a], let pb = sp[b], pa.solid == pb.solid {
+                out.insert(contentsOf: [m("空间长度", "len3d(\(n(a)),\(n(b)))", text: "|\(n(a))\(n(b))|={{len3d(\(n(a)),\(n(b)))}}")].compactMap { $0 }, at: 0)
+                out = out.map { $0.title == "长度" ? Measurement(title: "图上长度", value: $0.value, unit: "", text: $0.text) : $0 }
+            }
+            return out
+        case .ellipse, .hyperbola, .parabola, .conicEquation:
+            guard case .conic(let k)? = geometry[obj.id] else { return [] }
+            if k.kind == .parabola {
+                return [fixed("焦准距 p", 2 * k.a, "p"), fixed("离心率 e", 1, "e")]
+            }
+            return [fixed("a", k.a, "a"), fixed("b", k.b, "b"), fixed("c", k.c, "c"), fixed("离心率 e", k.eccentricity, "e")]
+        case .arc(_, _, _, let sector):
+            guard case .arc(let a)? = geometry[obj.id] else { return [] }
+            var out = [fixed("半径", a.radius, "r"), fixed("弧长", a.length, "l"),
+                       Measurement(title: "圆心角", value: a.sweep * 180 / .pi, unit: "°",
+                                   text: "\\alpha=" + AxesLayoutFormat.format(a.sweep * 180 / .pi, decimals: 1) + "^\\circ")]
+            if sector { out.append(fixed("扇形面积", a.sectorArea, "S")) }
+            return out
+        case .section(let a, let b, let c):
+            guard let pa = sp[a], let pb = sp[b], let pc = sp[c],
+                  case .solid(let spec)? = sketch[pa.solid]?.definition,
+                  let sec = SolidBuilder.section(spec, plane: pa.p, pb.p, pc.p) else { return [] }
+            var cr = Vec3(0, 0, 0)
+            for i in sec.points.indices { cr = cr + sec.points[i].cross(sec.points[(i + 1) % sec.points.count]) }
+            var per = 0.0
+            for i in sec.points.indices { per += sec.points[i].distance(to: sec.points[(i + 1) % sec.points.count]) }
+            return [fixed("截面面积（空间）", cr.length / 2, "S"), fixed("截面周长（空间）", per, "C"),
+                    Measurement(title: "截面边数", value: Double(sec.points.count), unit: "", text: "\(sec.points.count)")]
+        case .circle, .circle3:
+            let c = obj.name
+            return [
+                m("半径", "radius(\(c))", text: "r={{radius(\(c))}}"),
+                m("周长", "perimeter(\(c))", text: "C={{perimeter(\(c))}}"),
+                m("面积", "area(\(c))", text: "S={{area(\(c))}}"),
+            ].compactMap { $0 }
+        case .polygon(let pts):
+            let label = pts.map(n).joined()
+            return [
+                m("周长", "perimeter(\(obj.name))", text: "C_{\(label)}={{perimeter(\(obj.name))}}"),
+                m("面积", "area(\(obj.name))", text: "S_{\(label)}={{area(\(obj.name))}}"),
+            ].compactMap { $0 }
+        case .angleMark(let a, let v, let c, _):
+            if sp[a] != nil, sp[v] != nil, sp[c] != nil {
+                return [m("空间角度", "angle3d(\(n(a)),\(n(v)),\(n(c)))", unit: "°",
+                          text: "\\angle \(n(a))\(n(v))\(n(c))={{angle3d(\(n(a)),\(n(v)),\(n(c))):1}}^\\circ"),
+                        m("图上角度", "angle(\(n(a)),\(n(v)),\(n(c)))", unit: "°",
+                          text: "{{angle(\(n(a)),\(n(v)),\(n(c)))}}^\\circ")].compactMap { $0 }
+            }
+            return [m("角度", "angle(\(n(a)),\(n(v)),\(n(c)))", unit: "°",
+                      text: "\\angle \(n(a))\(n(v))\(n(c))={{angle(\(n(a)),\(n(v)),\(n(c)))}}^\\circ")].compactMap { $0 }
+        default:
+            if obj.kind == .point {
+                return [
+                    m("x", "x(\(obj.name))", text: "\(obj.name)\\left({{x(\(obj.name))}},{{y(\(obj.name))}}\\right)"),
+                    m("y", "y(\(obj.name))", text: "\(obj.name)\\left({{x(\(obj.name))}},{{y(\(obj.name))}}\\right)"),
+                ].compactMap { $0 }
+            }
+            return []
+        }
+    }
+
+    /// 两个点之间的距离（选中恰好两个点时）
+    var twoPointDistance: Measurement? {
+        let pts = selectedObjects.filter { $0.kind == .point }
+        guard selection.count == 2, pts.count == 2 else { return nil }
+        let (a, b) = (pts[0].name, pts[1].name)
+        guard let e = try? ExprParser.parse("len(\(a),\(b))"), let v = try? e.evaluate(evalContext) else { return nil }
+        return Measurement(title: "距离 \(a)\(b)", value: v, unit: "", text: "|\(a)\(b)|={{len(\(a),\(b))}}")
+    }
+
+    /// 把度量结果作为动态文本放到对象旁边
+    func addMeasurementText(_ m: Measurement, near obj: GeoObject?) {
+        let vp = viewport
+        var w = vp.toWorld(CGPoint(x: vp.size.width / 2, y: vp.size.height / 2))
+        if let obj, let geo = geometry[obj.id], let a = SketchRenderer.labelAnchor(geo, vp) {
+            w = vp.toWorld(CGPoint(x: a.x + 14, y: a.y - 30))
+        }
+        var newId: UUID?
+        perform("添加度量") { s in
+            newId = s.add(.text(x: w.x, y: w.y), label: LabelSpec(text: m.text, offset: .zero, fontSize: 16))
+        }
+        if let newId { selection = [newId] }
+    }
+
+    /// 角标记：显示 / 隐藏角度数值
+    func setAngleValueShown(_ id: UUID, _ shown: Bool) {
+        guard case .angleMark(let a, let v, let c, _)? = sketch[id]?.definition else { return }
+        let n = { (x: UUID) in self.sketch[x]?.name ?? "?" }
+        edit([id], action: shown ? "显示角度" : "隐藏角度") { o in
+            if shown { o.label.text = "{{angle(\(n(a)),\(n(v)),\(n(c))):0}}^\\circ" }
+            o.label.visible = shown
+        }
+    }
+
+    func makeTemplate(name: String, wholeSketch: Bool, category: String = "其他") -> SketchTemplate {
+        var objs = wholeSketch ? sketch.objects : sketch.extract(selection)
+        objs.removeAll { if case .axisLine = $0.definition { return true }; return false }
+        return SketchTemplate(name: name, category: category, objects: objs, view: sketch.view)
+    }
+
+    /// 处理标注编辑器的结果
+    func commitLabelEdit(_ req: LabelEditRequest, text: String, fontSize: Double) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch req.target {
+        case .newText(let w):
+            guard !trimmed.isEmpty else { return }
+            var newId: UUID?
+            perform("新建文本") { s in
+                newId = s.add(.text(x: w.x, y: w.y),
+                              label: LabelSpec(text: trimmed, offset: .zero, fontSize: fontSize))
+            }
+            if let newId { selection = [newId] }
+            tool = .select
+        case .object(let id):
+            guard let obj = sketch[id] else { return }
+            if obj.kind == .text && trimmed.isEmpty {
+                perform("删除文本") { $0.remove([id]) }
+                return
+            }
+            edit([id], action: "编辑标注") {
+                $0.label.text = trimmed.isEmpty ? nil : trimmed
+                $0.label.fontSize = fontSize
+                $0.label.visible = true
+            }
+        }
+    }
+
+    // MARK: - 属性绑定（检查器用）
+
+    func binding<T: Equatable>(_ kp: WritableKeyPath<GeoObject, T>, fallback: T, action: String,
+                               coalesce: Bool = true) -> Binding<T> {
+        Binding(
+            get: { [weak self] in
+                guard let self, let first = self.selectedObjects.first else { return fallback }
+                return first[keyPath: kp]
+            },
+            set: { [weak self] v in
+                guard let self else { return }
+                self.edit(self.selection, action: action, coalesce: coalesce) { $0[keyPath: kp] = v }
+            }
+        )
+    }
+
+    func axesBinding<T: Equatable>(_ id: UUID, _ kp: WritableKeyPath<AxesSpec, T>, fallback: T) -> Binding<T> {
+        Binding(
+            get: { [weak self] in
+                guard case .axes(let spec)? = self?.sketch[id]?.definition else { return fallback }
+                return spec[keyPath: kp]
+            },
+            set: { [weak self] v in
+                self?.edit([id], action: "修改坐标轴", coalesce: true) { obj in
+                    guard case .axes(var spec) = obj.definition else { return }
+                    spec[keyPath: kp] = v
+                    obj.definition = .axes(spec)
+                }
+            }
+        )
+    }
+}
+
+
+/// 滑块参数（供检查器绑定）
+struct SliderFields {
+    var value, min, max, step, x, y: Double
+    init?(_ def: Definition?) {
+        guard case .slider(let v, let lo, let hi, let st, let x, let y)? = def else { return nil }
+        value = v; min = lo; max = hi; step = st; self.x = x; self.y = y
+    }
+}

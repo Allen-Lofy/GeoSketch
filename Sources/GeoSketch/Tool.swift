@@ -1,0 +1,129 @@
+import GeoKernel
+
+enum Tool: String, CaseIterable, Identifiable {
+    case select, point, segment, line, ray, circle, circle3, polygon, arc
+    case midpoint, intersection, perpendicular, parallel, perpBisector, angleBisector
+    case ellipse, hyperbola, parabola, function
+    case translate, rotate, reflect, centralSymmetry, dilate
+    case angleMark, slider, locus
+    case solid, section, text
+
+    var id: String { rawValue }
+
+    static let groups: [[Tool]] = [
+        [.select, .point, .segment, .line, .ray, .circle, .circle3, .polygon, .arc],
+        [.midpoint, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector],
+        [.ellipse, .hyperbola, .parabola, .function],
+        [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
+        [.angleMark, .slider, .locus, .text],
+        [.solid, .section],
+    ]
+
+    var title: String {
+        switch self {
+        case .select: return "选择 / 移动"
+        case .point: return "点"
+        case .segment: return "线段"
+        case .line: return "直线"
+        case .ray: return "射线"
+        case .circle: return "圆（圆心 + 圆上一点）"
+        case .circle3: return "圆（过三点）"
+        case .polygon: return "多边形"
+        case .arc: return "圆弧 / 扇形"
+        case .midpoint: return "中点"
+        case .intersection: return "交点"
+        case .perpendicular: return "垂线"
+        case .parallel: return "平行线"
+        case .perpBisector: return "垂直平分线"
+        case .angleBisector: return "角平分线"
+        case .ellipse: return "椭圆（两焦点 + 曲线上一点）"
+        case .hyperbola: return "双曲线（两焦点 + 曲线上一点）"
+        case .parabola: return "抛物线（焦点 + 准线）"
+        case .function: return "函数图像 / 曲线方程"
+        case .translate: return "平移"
+        case .rotate: return "旋转"
+        case .reflect: return "轴对称"
+        case .centralSymmetry: return "中心对称"
+        case .dilate: return "位似"
+        case .angleMark: return "角标记"
+        case .slider: return "参数滑块"
+        case .locus: return "轨迹"
+        case .solid: return "立体图形"
+        case .section: return "截面"
+        case .text: return "LaTeX 文本"
+        }
+    }
+
+    var shortcut: Character? {
+        switch self {
+        case .select: return "v"
+        case .point: return "p"
+        case .segment: return "s"
+        case .line: return "l"
+        case .ray: return "r"
+        case .circle: return "c"
+        case .polygon: return "g"
+        case .midpoint: return "m"
+        case .intersection: return "i"
+        case .text: return "t"
+        case .angleMark: return "a"
+        case .function: return "f"
+        default: return nil
+        }
+    }
+
+    var isTransform: Bool { [.translate, .rotate, .reflect, .centralSymmetry, .dilate].contains(self) }
+
+    /// 根据已选输入数量给出提示
+    func hint(step: Int, hasSources: Bool = false) -> String {
+        if isTransform && !hasSources {
+            return "单击要\(title)的对象（也可以先选中多个对象再选这个工具）"
+        }
+        switch self {
+        case .select: return "单击选择，拖动移动；在空白处拖动可框选；双击编辑标注；双指滑动平移，捏合或 ⌘+滚轮缩放"
+        case .point: return "在空白处、线或曲线上、交点处、立体图形的棱上单击创建点"
+        case .segment, .line, .ray: return step == 0 ? "选择或创建第一个点" : "选择或创建第二个点"
+        case .circle: return step == 0 ? "选择圆心" : "选择圆上一点"
+        case .circle3: return "依次选择圆上的三个点（\(step)/3）"
+        case .polygon: return step < 3 ? "依次选择顶点（已选 \(step) 个）" : "继续选择顶点，或单击第一个顶点闭合"
+        case .arc: return ["选择圆心", "选择圆弧起点（决定半径）", "选择终点方向（逆时针）"][min(step, 2)]
+        case .midpoint: return step == 0 ? "选择一条线段，或选择第一个点" : "选择第二个点"
+        case .perpBisector: return step == 0 ? "选择一条线段，或选择第一个点" : "选择第二个点"
+        case .intersection: return step == 0 ? "单击两条线的交叉处，或选择第一个对象" : "选择第二个对象"
+        case .perpendicular, .parallel: return "选择一条线和一个点（顺序不限）"
+        case .angleBisector: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)]
+        case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
+        case .parabola: return "选择焦点和准线（顺序不限）"
+        case .function: return "单击输入函数、参数方程或圆锥曲线标准方程"
+        case .translate: return step == 0 ? "选择平移向量的起点" : "选择平移向量的终点"
+        case .rotate: return "选择旋转中心，然后输入角度"
+        case .reflect: return "选择对称轴（直线、线段、坐标轴）"
+        case .centralSymmetry: return "选择对称中心"
+        case .dilate: return "选择位似中心，然后输入位似比"
+        case .angleMark: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)] + "（90° 自动画成直角符号）"
+        case .slider: return "单击放置参数滑块；滑块的名字可以在函数、方程、旋转角中当变量用"
+        case .locus: return step == 0 ? "选择要描出轨迹的点（例如中点、交点）" : "选择驱动它运动的点（线上 / 圆上的点）或滑块"
+        case .solid: return "单击放置立体图形（底面中心放在单击处）"
+        case .section: return "依次选择立体图形上的三个点（顶点、棱上的点、中点），作截面（\(step)/3）"
+        case .text: return "单击放置 LaTeX 文本"
+        }
+    }
+
+    /// 悬停时高亮的对象类型
+    var hoverKinds: Set<ObjectKind>? {
+        let curves: Set<ObjectKind> = [.point, .line, .circle, .function, .conic, .arc]
+        switch self {
+        case .select: return nil
+        case .point, .segment, .line, .ray, .circle, .circle3, .polygon, .angleBisector, .angleMark,
+             .arc, .ellipse, .hyperbola:
+            return curves
+        case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola: return [.point, .line]
+        case .intersection: return [.line, .circle, .function, .conic, .arc]
+        case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
+            return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus]
+        case .locus: return [.point, .slider]
+        case .section: return [.point]
+        case .text, .function, .solid, .slider: return []
+        }
+    }
+}

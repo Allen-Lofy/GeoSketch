@@ -1,0 +1,83 @@
+import AppKit
+import UniformTypeIdentifiers
+import GeoKernel
+
+/// 导出：PDF（矢量，LaTeX 字形也是矢量）/ PNG / 拷贝到剪贴板
+@MainActor
+enum Exporter {
+    /// 导出用的渲染器和裁剪范围：有坐标轴时导出当前视图，否则裁到内容范围
+    private static func prepare(_ editor: EditorModel) -> (SketchRenderer, CGRect)? {
+        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport)
+        guard let content = r.contentBounds() else { return nil }
+        var rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds)
+        rect = rect.integral
+        guard rect.width > 1, rect.height > 1 else { return nil }
+        return (r, rect)
+    }
+
+    static func pdfData(_ editor: EditorModel) -> Data? {
+        guard let (r, rect) = prepare(editor) else { return nil }
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
+        var box = CGRect(origin: .zero, size: rect.size)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        ctx.beginPDFPage(nil)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        r.draw(in: ctx)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return data as Data
+    }
+
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, transparent: Bool = false) -> Data? {
+        guard let (r, rect) = prepare(editor) else { return nil }
+        let w = Int(rect.width * scale), h = Int(rect.height * scale)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        if !transparent {
+            ctx.setFillColor(.white)
+            ctx.fill(CGRect(origin: .zero, size: rect.size))
+        }
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        r.draw(in: ctx)
+        guard let img = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+    }
+
+    static func exportPDF(_ editor: EditorModel) {
+        save(editor, type: .pdf, ext: "pdf") { pdfData(editor) }
+    }
+
+    static func exportPNG(_ editor: EditorModel) {
+        save(editor, type: .png, ext: "png") { pngData(editor) }
+    }
+
+    static func copyToPasteboard(_ editor: EditorModel) {
+        guard let pdf = pdfData(editor) else { NSSound.beep(); return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(pdf, forType: .pdf)
+        if let png = pngData(editor) { pb.setData(png, forType: .png) }
+        editor.status.message = "已拷贝为 PDF，可直接粘贴到 Keynote / Word / 预览"
+    }
+
+    private static func save(_ editor: EditorModel, type: UTType, ext: String, make: @escaping () -> Data?) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [type]
+        panel.nameFieldStringValue = "图形.\(ext)"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = make() else {
+            editor.status.message = "画板是空的，没有可导出的内容"
+            return
+        }
+        do {
+            try data.write(to: url)
+            editor.status.message = "已导出到 \(url.lastPathComponent)"
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+}

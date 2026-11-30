@@ -1,0 +1,73 @@
+import SwiftUI
+import GeoKernel
+
+/// 数值输入：按步长停靠的滑块 + 可直接输入的数值框 + 微调按钮。
+/// 数值框支持表达式，例如 2.5、sqrt(2)、2pi、3/4；按回车或离开输入框生效。
+struct NumberField: View {
+    let title: String
+    @Binding var value: Double
+    /// 滑块范围
+    var range: ClosedRange<Double>
+    /// 滑块与微调按钮的步长
+    var step: Double
+    /// 输入框允许的范围（默认比滑块更宽）
+    var limits: ClosedRange<Double>? = nil
+    var unit: String = ""
+    var decimals: Int = 2
+
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var allowed: ClosedRange<Double> { limits ?? range }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .lineLimit(1)
+                .fixedSize()
+            Slider(value: Binding(
+                get: { min(max(value, range.lowerBound), range.upperBound) },
+                set: { set(($0 / step).rounded() * step) }
+            ), in: range)
+            .controlSize(.small)
+            TextField("", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 54)
+                .focused($focused)
+                .onSubmit(commit)
+            if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
+            Stepper("", onIncrement: { set(snapped(value) + step) }, onDecrement: { set(snapped(value) - step) })
+                .labelsHidden()
+                .controlSize(.small)
+        }
+        .onAppear { text = format(value) }
+        .onChange(of: value) { _, v in if !focused { text = format(v) } }
+        .onChange(of: focused) { _, f in if !f { commit() } }
+    }
+
+    /// 微调时先对齐到步长的整数倍（例如 3.29 → 3.5 / 3）
+    private func snapped(_ v: Double) -> Double {
+        let s = (v / step).rounded() * step
+        return abs(s - v) < 1e-9 ? v : s - (s > v ? step : 0)
+    }
+
+    private func set(_ v: Double) {
+        let c = min(max(v, allowed.lowerBound), allowed.upperBound)
+        // 去掉浮点误差，例如 0.30000000000000004
+        let clean = (c * 1e6).rounded() / 1e6
+        value = clean
+        if !focused { text = format(clean) }
+    }
+
+    private func commit() {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if let e = try? ExprParser.parse(t), let v = try? e.evaluate(EvalContext()), v.isFinite {
+            set(v)
+        }
+        text = format(value)
+    }
+
+    private func format(_ v: Double) -> String { AxesLayoutFormat.format(v, decimals: decimals) }
+}
