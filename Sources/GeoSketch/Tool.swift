@@ -81,7 +81,7 @@ enum Tool: String, CaseIterable, Identifiable {
         }
         switch self {
         case .select: return "单击选择，拖动移动；在空白处拖动可框选；双击编辑标注；双指滑动平移，捏合或 ⌘+滚轮缩放"
-        case .point: return "在空白处、线或曲线上、交点处、立体图形的棱上单击创建点"
+        case .point: return "在空白处、线或曲线上、交点处、立体图形的棱上或圆柱圆锥的圆周 / 母线上单击创建点"
         case .segment, .line, .ray: return step == 0 ? "选择或创建第一个点" : "选择或创建第二个点"
         case .circle: return step == 0 ? "选择圆心" : "选择圆上一点"
         case .circle3: return "依次选择圆上的三个点（\(step)/3）"
@@ -104,7 +104,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .slider: return "单击放置参数滑块；滑块的名字可以在函数、方程、旋转角中当变量用"
         case .locus: return step == 0 ? "选择要描出轨迹的点（例如中点、交点）" : "选择驱动它运动的点（线上 / 圆上的点）或滑块"
         case .solid: return "单击放置立体图形（底面中心放在单击处）"
-        case .section: return "依次选择立体图形上的三个点（顶点、棱上的点、中点），作截面（\(step)/3）"
+        case .section: return "依次选择立体图形上的三个点（顶点、棱上的点、底面圆周或母线上的点、中点），作截面（\(step)/3）"
         case .text: return "单击放置 LaTeX 文本"
         }
     }

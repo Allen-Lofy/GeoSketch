@@ -332,6 +332,13 @@ extension Sketch {
         case .slider(let v, let lo, let hi, _, _, _): return "滑块 \(AxesLayoutFormat.format(v))（\(AxesLayoutFormat.format(lo)) ~ \(AxesLayoutFormat.format(hi))）"
         case .locus(let t, let d, _): return "\(n(t)) 随 \(n(d)) 运动的轨迹"
         case .solidEdgePoint(let s, _, _, _): return "\(n(s)) 棱上的点"
+        case .solidSurfacePoint(let s, _, let t):
+            if t <= 0 { return "\(n(s)) 下底面圆周上的点" }
+            if t >= 1 {
+                if case .solid(let spec)? = self[s]?.definition, spec.kind == .cone { return "\(n(s)) 的顶点" }
+                return "\(n(s)) 上底面圆周上的点"
+            }
+            return "\(n(s)) 母线上的点"
         case .section(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的截面"
         }
     }

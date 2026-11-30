@@ -10,15 +10,16 @@ struct InspectorView: View {
             Picker("", selection: $tab) {
                 Text("属性").tag(0)
                 Text("模板").tag(1)
+                Text("说明").tag(2)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(10)
             Divider()
-            if tab == 0 {
-                PropertiesView(editor: editor)
-            } else {
-                TemplateLibraryView(editor: editor)
+            switch tab {
+            case 0: PropertiesView(editor: editor)
+            case 1: TemplateLibraryView(editor: editor)
+            default: HelpView(editor: editor)
             }
         }
     }
@@ -85,6 +86,7 @@ struct PropertiesView: View {
                     Text("• 双击对象编辑 LaTeX 标注，拖动标注可调整位置")
                     Text("• Esc 取消当前构造，Delete 删除所选")
                     Text("• 空格 / 右键拖动平移，捏合或 ⌘+滚轮缩放")
+                    Text("• 不知道某个工具怎么用？看右上角的“说明”")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -283,7 +285,7 @@ private struct MeasureSection: View {
                     HStack {
                         Text(m.title)
                         Spacer()
-                        Text(AxesLayoutFormat.format(m.value, decimals: 3) + m.unit)
+                        Text(m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit))
                             .monospacedDigit()
                             .textSelection(.enabled)
                         Button {
@@ -482,6 +484,24 @@ private struct ExtraDefinitionSection: View {
                 }
             default:
                 EmptyView()
+            }
+        case .solidSurfacePoint(let sid, let a, let t):
+            let onRim = t <= 0 || t >= 1
+            Section(onRim ? "圆周上的点" : "母线上的点") {
+                NumberField(title: "方位角", value: Binding(
+                    get: { (a * 180 / .pi).truncatingRemainder(dividingBy: 360) },
+                    set: { v in editor.edit([obj.id], action: "方位角", coalesce: true) { $0.definition = .solidSurfacePoint(solid: sid, angle: v * .pi / 180, t: t) } }
+                ), range: 0...360, step: 15, limits: -720...720, unit: "°", decimals: 1)
+                if !onRim {
+                    NumberField(title: "高度比例", value: Binding(
+                        get: { t },
+                        set: { v in editor.edit([obj.id], action: "高度比例", coalesce: true) { $0.definition = .solidSurfacePoint(solid: sid, angle: a, t: min(0.999, max(0.001, v))) } }
+                    ), range: 0...1, step: 0.05, decimals: 3)
+                }
+                Text(onRim
+                     ? "方位角从正右方开始逆时针计（0° 在右，90° 在后，270° 在前）。拖动时沿圆周移动。"
+                     : "高度比例 0 在下底面、1 在上底面（圆锥为顶点）。三个点取相同的高度比例，截面就平行于底面。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         case .locus(let tr, let dr, let n):
             Section("轨迹") {

@@ -117,12 +117,15 @@ public enum Definition: Codable, Equatable, Sendable {
     case locus(tracer: UUID, driver: UUID, samples: Int)
     /// 立体图形棱上的点：顶点 i、j 之间，比例 t
     case solidEdgePoint(solid: UUID, i: Int, j: Int, t: Double)
+    /// 圆柱 / 圆锥 / 圆台表面上的点：方位角 angle 处的母线上，从下底（t = 0）到上底或顶点（t = 1）。
+    /// t = 0 或 1 时在底面圆周上，拖动时沿圆周走；否则沿母线走。
+    case solidSurfacePoint(solid: UUID, angle: Double, t: Double)
     /// 过三点的平面截多面体得到的截面
     case section(a: UUID, b: UUID, c: UUID)
 
     public var kind: ObjectKind {
         switch self {
-        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint: return .point
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint: return .point
         case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine: return .line
         case .circle, .circle3: return .circle
         case .polygon: return .polygon
@@ -148,7 +151,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .parabola(let f, let d): return [f, d]
         case .transformed(let s, let t, _): return [s] + t.dependencies
         case .locus(let t, let d, _): return [t, d]
-        case .solidEdgePoint(let s, _, _, _): return [s]
+        case .solidEdgePoint(let s, _, _, _), .solidSurfacePoint(let s, _, _): return [s]
         case .pointOnCurve(let c, _): return [c]
         case .solidVertex(let s, _): return [s]
         case .axisLine(let a, _): return [a]
@@ -186,6 +189,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .transformed(let s, let t, let k): return .transformed(source: r(s), transform: t.remapped(m), kind: k)
         case .locus(let t, let d, let n): return .locus(tracer: r(t), driver: r(d), samples: n)
         case .solidEdgePoint(let s, let i, let j, let t): return .solidEdgePoint(solid: r(s), i: i, j: j, t: t)
+        case .solidSurfacePoint(let s, let a, let t): return .solidSurfacePoint(solid: r(s), angle: a, t: t)
         case .section(let a, let b, let c): return .section(a: r(a), b: r(b), c: r(c))
         case .pointOnCurve(let c, let t): return .pointOnCurve(curve: r(c), t: t)
         case .solidVertex(let sid, let i): return .solidVertex(solid: r(sid), index: i)
@@ -301,7 +305,7 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .ink, lineWidth: 1.5)
         case .solidVertex:
             return Style(color: .ink, pointSize: 2.5)
-        case .solidEdgePoint:
+        case .solidEdgePoint, .solidSurfacePoint:
             return Style(color: .blue, pointSize: 3.5)
         case .ellipse, .hyperbola, .parabola, .conicEquation:
             return Style(color: RGBA(0.55, 0.25, 0.75), lineWidth: 2)

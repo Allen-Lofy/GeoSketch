@@ -323,9 +323,16 @@ struct SketchRenderer {
             path.addArc(center: .zero, radius: 1, startAngle: a.t0, endAngle: a.t1, clockwise: false, transform: t)
         }
         let hidden = CGMutablePath(), visible = CGMutablePath()
+        // 首尾相接的线段连成一条路径，曲线截口的虚线才连贯
+        var lastEnd: (Bool, Vec2)?
         for s in g.segments {
             let p = s.visible ? visible : hidden
-            p.move(to: vp.toScreen(s.a)); p.addLine(to: vp.toScreen(s.b))
+            if let (v, e) = lastEnd, v == s.visible, e.distance(to: s.a) < 1e-12 {
+                p.addLine(to: vp.toScreen(s.b))
+            } else {
+                p.move(to: vp.toScreen(s.a)); p.addLine(to: vp.toScreen(s.b))
+            }
+            lastEnd = (s.visible, s.b)
         }
         for a in g.arcs { arcPath(a, into: a.visible ? visible : hidden) }
         if dashHidden {

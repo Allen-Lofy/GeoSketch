@@ -1,0 +1,383 @@
+import SwiftUI
+import GeoKernel
+
+// MARK: - 工具说明内容
+
+struct ToolHelp {
+    /// 操作步骤
+    var steps: [String]
+    /// 小技巧 / 注意事项
+    var tips: [String] = []
+}
+
+extension Tool {
+    static let groupTitles = ["基本作图", "尺规构造", "曲线", "变换", "标注与参数", "立体几何"]
+
+    var help: ToolHelp {
+        switch self {
+        case .select:
+            return ToolHelp(steps: [
+                "单击选中对象，按住 ⇧ 单击可以多选",
+                "拖动对象移动它；线上、圆上的点只能沿着所在的线移动",
+                "在空白处拖动，框选一片区域里的对象",
+                "双击对象编辑它的 LaTeX 标注；直接拖动标注可以调整位置",
+            ], tips: [
+                "方向键微移所选对象，⇧ + 方向键一次移动 10 倍",
+                "拖动点时会吸附到网格、坐标轴和其他点的对齐线上；拖到线或圆上会“粘”上去。按住 ⌘ 暂时关闭吸附",
+                "双指滑动、按住空格拖动或右键拖动可以平移画布；捏合或 ⌘ + 滚轮缩放",
+            ])
+        case .point:
+            return ToolHelp(steps: [
+                "在空白处单击：自由点，可以随意拖动",
+                "在线、圆、函数图像、圆锥曲线上单击：线上的点，只能沿着它移动",
+                "在两条线的交叉处单击：交点",
+                "在立体图形的棱上单击：棱上的点；在圆柱、圆锥的底面圆周或轮廓母线上单击：表面上的点",
+            ], tips: [
+                "点的名字按 A、B、C… 自动取，双击可以改成任意 LaTeX，例如 A_1、P'",
+                "自由点拖到线上会附着上去；想解除，在右侧属性里点“变为自由点”",
+            ])
+        case .segment, .line, .ray:
+            return ToolHelp(steps: [
+                "单击第一个点（已有的点，或者在空白处直接新建）",
+                "单击第二个点" + (self == .ray ? "，射线从第一个点出发经过第二个点" : ""),
+            ], tips: [
+                "线段可以在“样式”里加等长标记（短竖线）",
+                "已有的点会高亮显示，点上去就会复用它，不会新建重复的点",
+            ])
+        case .circle:
+            return ToolHelp(steps: ["单击圆心", "单击圆上一点（它决定半径，拖动它可以改变半径）"],
+                            tips: ["测量里有半径、周长、面积，可以一键加到画布上，图形变化时数值自动更新"])
+        case .circle3:
+            return ToolHelp(steps: ["依次单击三个点，得到过这三点的圆（三角形的外接圆）"])
+        case .polygon:
+            return ToolHelp(steps: ["依次单击各个顶点", "最后再单击第一个顶点，把多边形闭合"],
+                            tips: ["选中多边形可以统一修改所有边的颜色、线宽，以及填充透明度",
+                                   "测量里有周长和面积"])
+        case .arc:
+            return ToolHelp(steps: ["单击圆心", "单击圆弧的起点（它决定半径）", "单击终点方向，从起点逆时针画到这里"],
+                            tips: ["在属性里勾选“画成扇形”", "测量里有弧长、圆心角和扇形面积"])
+        case .midpoint:
+            return ToolHelp(steps: ["单击一条线段，直接得到它的中点", "或者依次单击两个点"])
+        case .intersection:
+            return ToolHelp(steps: ["直接单击两条线（直线、圆、曲线）交叉的地方", "或者先后单击两个对象"],
+                            tips: ["直线、圆、圆弧、椭圆、双曲线、抛物线、函数图像之间都能求交",
+                                   "函数图像与 x 轴的交点就是函数的零点"])
+        case .perpendicular, .parallel:
+            return ToolHelp(steps: ["单击一条线（直线、线段、射线或坐标轴）", "单击一个点，作过这个点的\(self == .perpendicular ? "垂线" : "平行线")（两步顺序不限）"],
+                            tips: ["点坐标轴就可以作坐标轴的\(self == .perpendicular ? "垂线" : "平行线")"])
+        case .perpBisector:
+            return ToolHelp(steps: ["单击一条线段，或者依次单击两个点"])
+        case .angleBisector:
+            return ToolHelp(steps: ["单击角一边上的点", "单击角的顶点", "单击另一边上的点"])
+        case .ellipse, .hyperbola:
+            return ToolHelp(steps: ["单击第一个焦点", "单击第二个焦点", "单击曲线要经过的点"],
+                            tips: ["拖动这三个点，曲线跟着变", "测量里有 a、b、c 和离心率 e",
+                                   "想按标准方程画（例如 x²/9 + y²/4 = 1），用“函数图像 / 曲线方程”工具"])
+        case .parabola:
+            return ToolHelp(steps: ["单击焦点", "单击准线（一条直线，可以先用直线工具画好），两步顺序不限"],
+                            tips: ["按方程画（例如 y² = 4x）用“函数图像 / 曲线方程”工具"])
+        case .function:
+            return ToolHelp(steps: [
+                "在画布上单击，弹出输入窗口",
+                "选“y = f(x)”输入函数，例如 x^2-2x、2sin(x+pi/3)、sqrt(x)、|x-1|",
+                "选“参数方程”分别输入 x(t)、y(t)；选“圆锥曲线方程”填写 a、b（或 p）和中心",
+            ], tips: [
+                "支持隐式乘法：2x、3(x+1)、sin x；常数 pi、e",
+                "可以用滑块的名字作参数，例如 a*x^2+b，拖动滑块图像实时变化",
+                "定义域可以留空（不限）；选中图像后在属性里点“编辑函数…”修改",
+                "在图像上用点工具单击，得到可以沿图像移动的点",
+            ])
+        case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
+            var steps = ["先选中要变换的对象（可以多选），再选这个工具；或者选工具后单击一个对象"]
+            switch self {
+            case .translate: steps += ["单击平移向量的起点", "单击平移向量的终点"]
+            case .rotate: steps += ["单击旋转中心", "输入旋转角度（逆时针为正）"]
+            case .reflect: steps += ["单击对称轴（直线、线段或坐标轴）"]
+            case .centralSymmetry: steps += ["单击对称中心"]
+            default: steps += ["单击位似中心", "输入位似比（负数表示在中心另一侧）"]
+            }
+            var tips = ["像会保持构造关系：三角形 ABC 的像是 A′B′C′，原图变了像跟着变"]
+            if self == .rotate || self == .dilate {
+                tips.append("\(self == .rotate ? "角度" : "位似比")可以写滑块的名字或表达式，例如 30k，拖动滑块像就跟着转")
+            }
+            return ToolHelp(steps: steps, tips: tips)
+        case .angleMark:
+            return ToolHelp(steps: ["单击角一边上的点", "单击角的顶点", "单击另一边上的点"],
+                            tips: ["角度为 90° 时自动画成直角符号（立体图形里按空间中的真实角度判断）",
+                                   "属性里可以显示角度值、改变弧数和大小"])
+        case .slider:
+            return ToolHelp(steps: ["在画布上单击放置滑块", "填写名字（就是变量名）、范围、步长和初始值"],
+                            tips: ["名字可以用在函数（a x^2）、圆锥曲线方程、旋转角、位似比和文本 {{a}} 里",
+                                   "选中滑块，在属性里点“播放动画”，它会自动来回变化"])
+        case .locus:
+            return ToolHelp(steps: ["单击要描出轨迹的点（例如中点、交点）",
+                                    "单击驱动它运动的点（线上、圆上、曲线上、棱上的点），或者一个滑块"],
+                            tips: ["得到的轨迹是一条真正的曲线，会随图形更新，也能导出",
+                                   "只想临时看看痕迹：选中点，在属性里打开“追踪”，再拖动或播放动画"])
+        case .text:
+            return ToolHelp(steps: ["在画布上单击放置", "输入 LaTeX，例如 \\frac{1}{2}、\\angle ABC = 90^\\circ；中文可以直接写"],
+                            tips: ["写 {{len(A,B)}}、{{angle(A,B,C)}} 等会显示实时数值，详见下方“动态文本”"])
+        case .solid:
+            return ToolHelp(steps: ["在画布上单击（底面中心放在这里）", "选择长方体、棱柱、棱锥、圆柱、圆锥、圆台或球"],
+                            tips: ["属性里可以调整尺寸、底面边数、投影角度和缩短比例（斜二测为 45°、0.5）",
+                                   "被挡住的棱自动画成虚线",
+                                   "点工具可以在棱上、底面圆周上、母线上取点；连接顶点的线段可以测空间长度"])
+        case .section:
+            return ToolHelp(steps: [
+                "依次单击立体图形上的三个点：顶点、棱上的点、中点，或者圆柱 / 圆锥 / 圆台底面圆周、母线上的点",
+                "三个点确定的平面截出截面，被挡住的边画成虚线",
+            ], tips: [
+                "棱柱、棱锥、长方体截出多边形；圆柱截出椭圆或矩形；圆锥截出椭圆、抛物线、双曲线或三角形",
+                "测量里有截面的空间面积、周长和截面形状",
+                "过 O、O₁ 和底面圆周上一点：轴截面",
+                "三个母线上的点“高度比例”取一样：截面平行于底面（是圆）",
+            ])
+        }
+    }
+}
+
+/// 不针对某个工具的说明
+struct HelpTopic: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let lines: [String]
+
+    static let all: [HelpTopic] = [
+        HelpTopic(id: "basic", title: "基本操作", icon: "hand.point.up.left", lines: [
+            "左侧选工具，在画布上单击作图；底部状态栏提示下一步该点什么",
+            "Esc 取消正在进行的构造，再按一次回到选择工具；Delete 删除所选",
+            "每次单击单独记一步撤销：⌘Z 只撤销上一下，不会把整个图形一起撤掉",
+            "⌘0 显示全部，⌘= / ⌘- 缩放，⇧⌘H 显示被隐藏的对象",
+        ]),
+        HelpTopic(id: "latex", title: "LaTeX 标注", icon: "textformat", lines: [
+            "双击任何对象编辑标注，窗口里有常用符号按钮（∠、△、°、分数、根号…）",
+            "中文可以直接写在 LaTeX 里，会自动用中文字体显示",
+            "标注默认自动避开连线；手动拖动后就固定在拖到的位置",
+            "属性里的“标注”可以改字号、颜色，或隐藏标注",
+        ]),
+        HelpTopic(id: "dynamic", title: "动态文本与测量", icon: "number", lines: [
+            "在文本里写 {{表达式}} 显示实时数值，写 {{表达式:3}} 保留 3 位小数",
+            "len(A,B) 长度　angle(A,B,C) 角度　area(多边形) 面积　perimeter(…) 周长",
+            "radius(圆) 半径　slope(直线) 斜率　x(A)、y(A) 坐标",
+            "len3d(A,C_1)、angle3d(A,B,C)：立体图形中的真实空间长度和角度",
+            "也可以直接用滑块名字，例如 {{2a+1}}",
+            "选中对象后，右侧“测量”里点气泡按钮，一键把数值加到画布上",
+        ]),
+        HelpTopic(id: "templates", title: "模板", icon: "square.grid.2x2", lines: [
+            "右侧“模板”页单击插入；常用的点星标收藏",
+            "选中对象后点“存为模板…”，或者在模板页点“存整个画板”，保存时选择分类",
+            "每个模板的 ⋯ 菜单里可以编辑、重命名、移动分类、复制、删除；内置模板也能编辑，可随时恢复默认",
+        ]),
+        HelpTopic(id: "export", title: "导出", icon: "square.and.arrow.up", lines: [
+            "⇧⌘E 导出 PDF（矢量，适合放进讲义）；也可以导出 PNG",
+            "⌥⌘C 拷贝为 PDF，可以直接粘贴到 Word、Pages、Keynote",
+            "导出时自动裁到图形的范围",
+        ]),
+        HelpTopic(id: "keys", title: "快捷键", icon: "keyboard", lines: [
+            "V 选择　P 点　S 线段　L 直线　R 射线　C 圆　G 多边形",
+            "M 中点　I 交点　A 角标记　F 函数　T 文本",
+            "⌘Z 撤销　⇧⌘Z 重做　⌘? 打开这份说明",
+        ]),
+    ]
+}
+
+// MARK: - 说明面板
+
+struct HelpView: View {
+    @ObservedObject var editor: EditorModel
+    @State private var query = ""
+    @State private var expanded: Set<Tool> = []
+
+    private func matches(_ tool: Tool) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return true }
+        let h = tool.help
+        return ([tool.title] + h.steps + h.tips).contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    private func matches(_ topic: HelpTopic) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return true }
+        return ([topic.title] + topic.lines).contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜索工具或功能，例如 截面、滑块", text: $query)
+                    .textFieldStyle(.plain)
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                }
+            }
+            .padding(7)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if query.isEmpty, editor.tool != .select {
+                        currentToolCard
+                    }
+                    toolList
+                    topicList
+                    if !anyMatch {
+                        Text("没有找到“\(query)”相关的说明")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 30)
+                    }
+                }
+                .padding(12)
+            }
+        }
+    }
+
+    private var anyMatch: Bool {
+        Tool.allCases.contains(where: matches) || HelpTopic.all.contains(where: matches)
+    }
+
+    /// 正在使用的工具
+    private var currentToolCard: some View {
+        let tool = editor.tool
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ToolIcon(tool: tool).frame(width: 20, height: 20).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("当前工具").font(.caption).foregroundStyle(.secondary)
+                    Text(tool.title).font(.headline)
+                }
+                Spacer()
+                shortcutBadge(tool)
+            }
+            ToolHelpBody(help: tool.help)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.accentColor.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.accentColor.opacity(0.3)))
+    }
+
+    @ViewBuilder
+    private var toolList: some View {
+        ForEach(Array(Tool.groups.enumerated()), id: \.offset) { i, group in
+            let tools = group.filter(matches)
+            if !tools.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(i < Tool.groupTitles.count ? Tool.groupTitles[i] : "其他")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 2)
+                    ForEach(tools) { tool in toolRow(tool) }
+                }
+            }
+        }
+    }
+
+    private func toolRow(_ tool: Tool) -> some View {
+        let open = expanded.contains(tool) || !query.trimmingCharacters(in: .whitespaces).isEmpty
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if expanded.contains(tool) { expanded.remove(tool) } else { expanded.insert(tool) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    ToolIcon(tool: tool).frame(width: 18, height: 18)
+                    Text(tool.title).lineLimit(1)
+                    Spacer()
+                    shortcutBadge(tool)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    ToolHelpBody(help: tool.help)
+                    if editor.tool != tool {
+                        Button("使用这个工具") { editor.tool = tool }
+                            .controlSize(.small)
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.bottom, 4)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    @ViewBuilder
+    private func shortcutBadge(_ tool: Tool) -> some View {
+        if let k = tool.shortcut {
+            Text(String(k).uppercased())
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5)))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var topicList: some View {
+        let topics = HelpTopic.all.filter(matches)
+        if !topics.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("通用功能")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(topics) { t in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label(t.title, systemImage: t.icon).font(.callout.weight(.medium))
+                        ForEach(t.lines, id: \.self) { line in
+                            bullet(line)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func bullet(_ s: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("•").foregroundStyle(.secondary)
+            Text(s).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+    }
+}
+
+/// 一个工具的步骤 + 技巧
+struct ToolHelpBody: View {
+    let help: ToolHelp
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(help.steps.enumerated()), id: \.offset) { i, s in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(help.steps.count > 1 ? "\(i + 1)" : "•")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 15, height: 15)
+                        .background(Circle().fill(help.steps.count > 1 ? Color.accentColor : Color.secondary))
+                    Text(s).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.callout)
+            }
+            ForEach(help.tips, id: \.self) { t in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "lightbulb").font(.caption).foregroundStyle(.orange)
+                        .frame(width: 15)
+                    Text(t).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.callout)
+            }
+        }
+    }
+}

@@ -36,6 +36,8 @@ final class StatusModel: ObservableObject {
 final class EditorModel: ObservableObject {
     let document: SketchDocument
     var undoManager: UndoManager?
+    /// 菜单“使用说明”：ContentView 收到后打开右侧说明页
+    @Published var helpRequest = 0
 
     @Published var tool: Tool = .select {
         didSet {
@@ -578,11 +580,40 @@ final class EditorModel: ObservableObject {
         if let (sid, i, j, t) = solidEdgeNear(p) {
             return document.sketch.add(.solidEdgePoint(solid: sid, i: i, j: j, t: t))
         }
+        // 圆柱 / 圆锥 / 圆台的底面圆周、轮廓母线上取点
+        if let (sid, a, t) = solidSurfaceNear(p) {
+            return document.sketch.add(.solidSurfacePoint(solid: sid, angle: a, t: t))
+        }
         let s = snap(w).point
         return document.sketch.add(.freePoint(x: s.x, y: s.y))
     }
 
     /// 鼠标附近的立体图形棱：(立体, 端点下标 i, j, 比例 t)
+    /// 拖动旋转体表面上的点：圆周上的点沿圆周走，母线上的点沿母线走
+    static func dragSurfacePoint(_ spec: SolidSpec, solid: UUID, angle a: Double, t: Double, to mouse: Vec2) -> Definition {
+        let project = SolidBuilder.projector(spec)
+        if t <= 0 || t >= 1 {
+            var bestA = a, bestD = Double.infinity
+            for i in 0..<360 {
+                let x = 2 * Double.pi * Double(i) / 360
+                let d = project(SolidBuilder.surfacePoint(spec, angle: x, t: t)).distance(to: mouse)
+                if d < bestD { bestD = d; bestA = x }
+            }
+            var step = 2 * Double.pi / 360
+            for _ in 0..<16 {
+                for x in [bestA - step, bestA + step] {
+                    let d = project(SolidBuilder.surfacePoint(spec, angle: x, t: t)).distance(to: mouse)
+                    if d < bestD { bestD = d; bestA = x }
+                }
+                step /= 2
+            }
+            return .solidSurfacePoint(solid: solid, angle: bestA, t: t)
+        }
+        let e = LineGeom(p: project(SolidBuilder.surfacePoint(spec, angle: a, t: 0)),
+                         q: project(SolidBuilder.surfacePoint(spec, angle: a, t: 1)), kind: .segment)
+        return .solidSurfacePoint(solid: solid, angle: a, t: min(0.999, max(0.001, e.clamp(e.parameter(of: mouse)))))
+    }
+
     private func solidEdgeNear(_ p: CGPoint, tolerance: Double = 7) -> (UUID, Int, Int, Double)? {
         let vp = viewport
         var best: (UUID, Int, Int, Double, Double)?
@@ -598,6 +629,49 @@ final class EditorModel: ObservableObject {
             }
         }
         return best.map { ($0.0, $0.1, $0.2, $0.3) }
+    }
+
+    /// 鼠标附近的旋转体底面圆周或轮廓母线：(立体, 方位角, 沿母线的比例 t)
+    private func solidSurfaceNear(_ p: CGPoint, tolerance: Double = 7) -> (UUID, Double, Double)? {
+        let vp = viewport
+        var best: (UUID, Double, Double, Double)?
+        func consider(_ id: UUID, _ a: Double, _ t: Double, _ d: Double) {
+            if d <= tolerance && (best == nil || d < best!.3) { best = (id, a, t, d) }
+        }
+        for obj in sketch.objects where obj.kind == .solid && (!obj.hidden || showHidden) {
+            guard case .solid(let spec) = obj.definition, SolidBuilder.isRevolution(spec) else { continue }
+            let project = SolidBuilder.projector(spec)
+            func screen(_ a: Double, _ t: Double) -> Vec2 {
+                vp.toScreen(project(SolidBuilder.surfacePoint(spec, angle: a, t: t))).vec
+            }
+            // 底面圆周：先粗采样再细化
+            let (_, r2) = SolidBuilder.radii(spec)
+            for t in (r2 > 0 ? [0.0, 1.0] : [0.0]) {
+                var bestA = 0.0, bestD = Double.infinity
+                for i in 0..<180 {
+                    let a = 2 * Double.pi * Double(i) / 180
+                    let d = screen(a, t).distance(to: p.vec)
+                    if d < bestD { bestD = d; bestA = a }
+                }
+                var step = 2 * Double.pi / 180
+                for _ in 0..<20 {
+                    for a in [bestA - step, bestA + step] {
+                        let d = screen(a, t).distance(to: p.vec)
+                        if d < bestD { bestD = d; bestA = a }
+                    }
+                    step /= 2
+                }
+                let norm = bestA.truncatingRemainder(dividingBy: 2 * .pi)
+                consider(obj.id, norm < 0 ? norm + 2 * .pi : norm, t, bestD)
+            }
+            // 轮廓母线（靠近两端时归到底面圆周上，避免出现 t≈0 的“母线上的点”）
+            for a in SolidBuilder.silhouetteAngles(spec) {
+                let e = LineGeom(p: screen(a, 0), q: screen(a, 1), kind: .segment)
+                let t = e.clamp(e.parameter(of: p.vec))
+                if t > 0.03 && t < 0.97 { consider(obj.id, a, t, e.distance(to: p.vec) - 0.01) }
+            }
+        }
+        return best.map { ($0.0, $0.1, $0.2) }
     }
 
     private func create(_ def: Definition, action: String) {
@@ -720,7 +794,7 @@ final class EditorModel: ObservableObject {
             }
             guard let d = hitTest(p, kinds: [.point, .slider]), d != pending[0], let drv = sketch[d] else { return }
             switch drv.definition {
-            case .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint:
+            case .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint, .solidSurfacePoint:
                 guard sketch.descendants(of: [d]).contains(pending[0]) else {
                     status.message = "\(drv.name) 运动时 \(sketch[pending[0]]?.name ?? "") 不会跟着动，换一个驱动点"
                     return
@@ -738,12 +812,15 @@ final class EditorModel: ObservableObject {
             if id == nil, let (sid, i, j, t) = solidEdgeNear(p) {
                 id = document.sketch.add(.solidEdgePoint(solid: sid, i: i, j: j, t: t))
             }
+            if id == nil, let (sid, a, t) = solidSurfaceNear(p) {
+                id = document.sketch.add(.solidSurfacePoint(solid: sid, angle: a, t: t))
+            }
             guard let id else {
-                status.message = "请选择立体图形上的点：顶点、棱上的点，或它们的中点"
+                status.message = "请选择立体图形上的点：顶点、棱上的点、底面圆周或母线上的点，或它们的中点"
                 return
             }
             guard space[id] != nil else {
-                status.message = "\(sketch[id]?.name ?? "这个点") 不是立体图形上的点（顶点、棱上的点或它们的中点）"
+                status.message = "\(sketch[id]?.name ?? "这个点") 不是立体图形上的点（顶点、棱上的点、圆周或母线上的点，或它们的中点）"
                 return
             }
             if pending.contains(id) { return }
@@ -758,7 +835,7 @@ final class EditorModel: ObservableObject {
                 }
                 create(.section(a: ids[0], b: ids[1], c: ids[2]), action: "截面")
                 if case .undefined? = geometry[selection.first ?? UUID()] {
-                    status.message = "这三点确定的平面无法截出多边形（目前只支持棱柱、棱锥、长方体；三点不能共线）"
+                    status.message = "这三点确定的平面截不到这个立体（三点不能共线；球暂不支持截面）"
                 }
             }
 
@@ -874,6 +951,9 @@ final class EditorModel: ObservableObject {
         mouseScreen = p
         status.message = nil
         if panning { drag = .pan(last: p); return }
+        // 作图工具的单击不会拖动对象；清掉可能残留的拖动状态（例如上一次按下后弹出了窗口，没收到松开），
+        // 否则随后的微小移动会把画板还原成那次拖动开始时的样子
+        drag = .none
         guard tool == .select else { toolClick(at: p); return }
 
         // 拖动滑块的轨道 / 滑钮改变数值；拖动滑块的名字移动滑块
@@ -924,7 +1004,7 @@ final class EditorModel: ObservableObject {
         let movable = selection.filter { base[$0].map { !$0.locked && $0.kind != .axes } ?? false }
         let onObject = movable.filter {
             switch base[$0]?.definition {
-            case .pointOnLine?, .pointOnCircle?, .pointOnCurve?, .solidEdgePoint?: return true
+            case .pointOnLine?, .pointOnCircle?, .pointOnCurve?, .solidEdgePoint?, .solidSurfacePoint?: return true
             default: return false
             }
         }
@@ -943,6 +1023,12 @@ final class EditorModel: ObservableObject {
             drag = .pan(last: p)
 
         case .objects(let start, let base, let handles, let onObject):
+            // 拖动开始后画板的对象有增减（不应发生）：放弃这次拖动，绝不用旧快照覆盖
+            guard tool == .select, base.objects.count == sketch.objects.count,
+                  zip(base.objects, sketch.objects).allSatisfy({ $0.id == $1.id }) else {
+                drag = .none
+                return
+            }
             let mouse = viewport.toWorld(p)
             var delta = mouse - start
             var s = base
@@ -1002,6 +1088,10 @@ final class EditorModel: ObservableObject {
                         if case .solid(let sg)? = g[sid], i < sg.points.count, j < sg.points.count {
                             let e = LineGeom(p: sg.points[i], q: sg.points[j], kind: .segment)
                             s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: e.clamp(e.parameter(of: mouse)))
+                        }
+                    case .solidSurfacePoint(let sid, let a, let t)?:
+                        if case .solid(let spec)? = s[sid]?.definition {
+                            s[id]?.definition = Self.dragSurfacePoint(spec, solid: sid, angle: a, t: t, to: mouse)
                         }
                     default: break
                     }
@@ -1377,7 +1467,7 @@ final class EditorModel: ObservableObject {
     /// 能否播放动画：滑块，以及线上 / 圆上 / 曲线上 / 棱上的点
     func canAnimate(_ o: GeoObject) -> Bool {
         switch o.definition {
-        case .slider, .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint: return true
+        case .slider, .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint, .solidSurfacePoint: return true
         default: return false
         }
     }
@@ -1438,6 +1528,12 @@ final class EditorModel: ObservableObject {
                 s[id]?.definition = .pointOnLine(line: l, t: bounce(id, t, range.0, range.1, period: 3))
             case .solidEdgePoint(let sid, let i, let j, let t):
                 s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: bounce(id, t, 0, 1, period: 3))
+            case .solidSurfacePoint(let sid, let a, let t):
+                if t <= 0 || t >= 1 {
+                    s[id]?.definition = .solidSurfacePoint(solid: sid, angle: (a + dt * 2 * .pi / 6).truncatingRemainder(dividingBy: 2 * .pi), t: t)
+                } else {
+                    s[id]?.definition = .solidSurfacePoint(solid: sid, angle: a, t: min(0.999, max(0.001, bounce(id, t, 0.001, 0.999, period: 3))))
+                }
             case .pointOnCurve(let c, let t):
                 var range: (Double, Double) = (-5, 5)
                 var wrap = false
@@ -1565,6 +1661,8 @@ final class EditorModel: ObservableObject {
         let unit: String
         /// 添加到画布时使用的动态文本
         let text: String
+        /// 非数值的测量结果（例如截面形状）
+        var display: String? = nil
     }
 
     func measurements(for obj: GeoObject) -> [Measurement] {
@@ -1607,8 +1705,11 @@ final class EditorModel: ObservableObject {
             for i in sec.points.indices { cr = cr + sec.points[i].cross(sec.points[(i + 1) % sec.points.count]) }
             var per = 0.0
             for i in sec.points.indices { per += sec.points[i].distance(to: sec.points[(i + 1) % sec.points.count]) }
-            return [fixed("截面面积（空间）", cr.length / 2, "S"), fixed("截面周长（空间）", per, "C"),
-                    Measurement(title: "截面边数", value: Double(sec.points.count), unit: "", text: "\(sec.points.count)")]
+            var out = [fixed("截面面积（空间）", cr.length / 2, "S"), fixed("截面周长（空间）", per, "C")]
+            if let shape = SolidBuilder.sectionShape(spec, plane: pa.p, pb.p, pc.p) {
+                out.append(Measurement(title: "截面形状", value: .nan, unit: "", text: "截面形状：\(shape)", display: shape))
+            }
+            return out
         case .circle, .circle3:
             let c = obj.name
             return [

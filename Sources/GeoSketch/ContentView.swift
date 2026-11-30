@@ -8,6 +8,15 @@ struct ContentView: View {
     @State private var showInspector = true
     @State private var inspectorTab = 0
 
+    private func showHelp() {
+        if showInspector && inspectorTab == 2 {
+            showInspector = false
+        } else {
+            showInspector = true
+            inspectorTab = 2
+        }
+    }
+
     init(document: SketchDocument) {
         self.document = document
         _editor = StateObject(wrappedValue: EditorModel(document: document))
@@ -51,12 +60,19 @@ struct ContentView: View {
                     Label("导出", systemImage: "square.and.arrow.up")
                 }
                 Button {
+                    showHelp()
+                } label: {
+                    Label("说明", systemImage: "questionmark.circle")
+                }
+                .help("工具和功能的使用说明（⌘?）")
+                Button {
                     showInspector.toggle()
                 } label: {
                     Label("检查器", systemImage: "sidebar.right")
                 }
             }
         }
+        .onChange(of: editor.helpRequest) { _, _ in showHelp() }
         .sheet(item: $editor.editRequest) { req in
             LabelEditorSheet(editor: editor, request: req)
         }
@@ -124,6 +140,11 @@ struct EditorCommands: Commands {
                 .disabled(editor == nil)
             Button("拷贝为 PDF") { editor.map(Exporter.copyToPasteboard) }
                 .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(editor == nil)
+        }
+        CommandGroup(replacing: .help) {
+            Button("GeoSketch 使用说明") { editor?.helpRequest += 1 }
+                .keyboardShortcut("/", modifiers: [.command, .shift])
                 .disabled(editor == nil)
         }
         CommandGroup(after: .toolbar) {

@@ -209,8 +209,10 @@ public enum SolidBuilder {
         return (faces, vis)
     }
 
-    /// 平面截多面体：平面过三点（立体内部坐标）。返回截面多边形的三维顶点（按顺序）及每条边是否可见
+    /// 平面截立体：平面过三点（立体内部坐标）。返回截面边界的三维点（按顺序）及每条边是否可见。
+    /// 多面体得到多边形；圆柱 / 圆锥 / 圆台得到曲线截口（密集采样）。
     public static func section(_ spec: SolidSpec, plane p: Vec3, _ q: Vec3, _ r: Vec3) -> (points: [Vec3], visible: [Bool])? {
+        if isRevolution(spec) { return roundSection(spec, plane: p, q, r) }
         guard let (faces, faceVisible) = polyhedronFaces(spec) else { return nil }
         let verts = vertices3D(spec)
         let nrm = (q - p).cross(r - p)
@@ -259,6 +261,172 @@ public enum SolidBuilder {
         }
         guard chain.count >= 3 else { return nil }
         return (chain.map(\.point), vis)
+    }
+
+    // MARK: 旋转体表面
+
+    /// 圆柱、圆锥、圆台（可以在表面取点、作截面）
+    public static func isRevolution(_ spec: SolidSpec) -> Bool {
+        [.cylinder, .cone, .frustum].contains(spec.kind)
+    }
+
+    /// 下底、上底半径（圆锥上底半径为 0）
+    public static func radii(_ spec: SolidSpec) -> (Double, Double) {
+        switch spec.kind {
+        case .cylinder: return (spec.radius, spec.radius)
+        case .cone: return (spec.radius, 0)
+        case .frustum: return (spec.radius, spec.topRadius)
+        default: return (spec.radius, spec.radius)
+        }
+    }
+
+    /// 旋转体表面上的点：母线所在方位角 angle，沿母线从下底（t = 0）到上底 / 顶点（t = 1）
+    public static func surfacePoint(_ spec: SolidSpec, angle: Double, t: Double) -> Vec3 {
+        let (r1, r2) = radii(spec)
+        let tt = min(1, max(0, t))
+        let r = r1 + (r2 - r1) * tt
+        return V3(r * cos(angle), r * sin(angle), tt * spec.height)
+    }
+
+    /// 投影方向（从观察者看向画面深处）
+    public static func viewDirection(_ spec: SolidSpec) -> Vec3 {
+        let th = spec.angle * .pi / 180, k = spec.ratio
+        return V3(-k * cos(th), 1, -k * sin(th))
+    }
+
+    /// 两条轮廓母线的方位角（画出来的那两条母线）
+    public static func silhouetteAngles(_ spec: SolidSpec) -> [Double] {
+        guard isRevolution(spec), spec.height > 0 else { return [] }
+        let (r1, r2) = radii(spec)
+        let th = spec.angle * .pi / 180, k = spec.ratio
+        let cc = k * cos(th)
+        let A = (1 + cc * cc).squareRoot()
+        let q = (r1 - r2) * k * sin(th) / (spec.height * A)
+        guard q > -1 && q < 1 else { return [] }
+        let alpha = atan(cc)
+        return [alpha + asin(q), alpha + .pi - asin(q)]
+    }
+
+    /// 旋转体表面某点处（按所在的面）是否朝向观察者
+    static func roundSurfaceVisible(_ spec: SolidSpec, at m: Vec3) -> Bool {
+        let (r1, r2) = radii(spec)
+        let h = spec.height
+        let tol = 1e-7 * max(1, h, r1)
+        let n: Vec3
+        if abs(m.z) < tol {
+            n = V3(0, 0, -1)
+        } else if abs(m.z - h) < tol && r2 > 0 {
+            n = V3(0, 0, 1)
+        } else {
+            let a = atan2(m.y, m.x)
+            n = V3(h * cos(a), h * sin(a), r1 - r2)
+        }
+        return n.dot(viewDirection(spec)) < 1e-9
+    }
+
+    /// 平面截圆柱 / 圆锥 / 圆台。截面是凸区域，边界由侧面上的截口曲线和上下底面上的弦组成。
+    static func roundSection(_ spec: SolidSpec, plane p: Vec3, _ q: Vec3, _ r: Vec3) -> (points: [Vec3], visible: [Bool])? {
+        let (r1, r2) = radii(spec)
+        let h = spec.height
+        guard h > 0, r1 > 0 else { return nil }
+        var n = (q - p).cross(r - p)
+        let nl = n.length
+        let scale = max(1, r1, r2, h)
+        guard nl > 1e-12 * scale * scale else { return nil }
+        n = n * (1 / nl)
+        let eps = 1e-9 * scale
+        func f(_ v: Vec3) -> Double { n.dot(v - p) }
+
+        var cands: [Vec3] = []
+        // 1. 每条母线与平面的交点（侧面上的截口曲线）
+        let N = 720
+        for i in 0..<N {
+            let a = 2 * Double.pi * Double(i) / Double(N)
+            let g0 = V3(r1 * cos(a), r1 * sin(a), 0), g1 = V3(r2 * cos(a), r2 * sin(a), h)
+            let f0 = f(g0), f1 = f(g1)
+            if abs(f0) < eps && abs(f1) < eps {
+                cands += [g0, g1]           // 母线整条在平面内
+            } else if (f0 <= eps && f1 >= -eps) || (f0 >= -eps && f1 <= eps) {
+                let s = min(1, max(0, f0 / (f0 - f1)))
+                cands.append(Vec3.lerp(g0, g1, s))
+            }
+        }
+        // 2. 上下底面圆周与平面的交点（弦的端点，截口曲线在这里与弦相接，必须精确）
+        for (z0, rho) in [(0.0, r1), (h, r2)] where rho > 0 {
+            let A = n.x * rho, B = n.y * rho, C = n.dot(p) - n.z * z0
+            let R = (A * A + B * B).squareRoot()
+            guard R > 1e-9, abs(C) <= R * (1 + 1e-12) else { continue }
+            let base = atan2(B, A), d = acos(min(1, max(-1, C / R)))
+            for a in [base + d, base - d] { cands.append(V3(rho * cos(a), rho * sin(a), z0)) }
+        }
+        // 3. 圆锥顶点
+        if r2 == 0, abs(f(V3(0, 0, h))) < eps { cands.append(V3(0, 0, h)) }
+        guard cands.count >= 3 else { return nil }
+
+        // 按平面内绕重心的角度排序（凸区域边界上的点，角度顺序即边界顺序）
+        let helper = abs(n.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0)
+        var e1 = n.cross(helper)
+        e1 = e1 * (1 / e1.length)
+        let e2 = n.cross(e1)
+        let c = cands.reduce(V3(0, 0, 0), +) * (1 / Double(cands.count))
+        let sorted = cands.map { v -> (Double, Vec3) in
+            let d = v - c
+            return (atan2(d.dot(e2), d.dot(e1)), v)
+        }.sorted { $0.0 < $1.0 }.map(\.1)
+        var pts: [Vec3] = []
+        let merge = 1e-7 * scale
+        for v in sorted where pts.last.map({ $0.distance(to: v) > merge }) ?? true { pts.append(v) }
+        while pts.count > 1, pts[0].distance(to: pts[pts.count - 1]) <= merge { pts.removeLast() }
+        guard pts.count >= 3 else { return nil }
+        // 面积太小（平面只擦过表面）
+        var cr = V3(0, 0, 0)
+        for i in pts.indices { cr = cr + pts[i].cross(pts[(i + 1) % pts.count]) }
+        guard cr.length / 2 > 1e-6 * scale * scale else { return nil }
+
+        let vis = pts.indices.map { i in
+            roundSurfaceVisible(spec, at: Vec3.lerp(pts[i], pts[(i + 1) % pts.count], 0.5))
+        }
+        return (pts, vis)
+    }
+
+    /// 截面形状的文字说明（例如“椭圆”“抛物线弓形”“三角形”）
+    public static func sectionShape(_ spec: SolidSpec, plane p: Vec3, _ q: Vec3, _ r: Vec3) -> String? {
+        guard let sec = section(spec, plane: p, q, r) else { return nil }
+        guard isRevolution(spec) else {
+            let names = [3: "三角形", 4: "四边形", 5: "五边形", 6: "六边形", 7: "七边形", 8: "八边形"]
+            return names[sec.points.count] ?? "\(sec.points.count) 边形"
+        }
+        let (r1, r2) = radii(spec)
+        let h = spec.height
+        var n = (q - p).cross(r - p)
+        n = n * (1 / n.length)
+        let tol = 1e-6
+        let scale = max(1, r1, h)
+        let onBottom = sec.points.contains { abs($0.z) < 1e-7 * scale }
+        let onTop = sec.points.contains { abs($0.z - h) < 1e-7 * scale }
+        let horizontal = abs(abs(n.z) - 1) < tol
+        if horizontal { return "圆" }
+        let containsAxis = abs(n.z) < tol && abs(n.dot(p)) < 1e-7 * scale
+        if spec.kind == .cylinder {
+            if abs(n.z) < tol { return "矩形" }
+            return (onBottom || onTop) ? "椭圆的一部分（被底面截去）" : "椭圆"
+        }
+        // 圆锥、圆台：比较截面与底面的夹角 γ 和母线与底面的夹角 φ
+        if containsAxis { return spec.kind == .cone ? "等腰三角形（轴截面）" : "等腰梯形（轴截面）" }
+        if spec.kind == .cone, abs(n.dot(V3(0, 0, h) - p)) < 1e-7 * scale { return "三角形（过顶点）" }
+        let tanGamma = (1 - n.z * n.z).squareRoot() / abs(n.z == 0 ? 1e-300 : n.z)
+        let tanPhi = abs(r1 - r2) < 1e-12 ? Double.infinity : h / abs(r1 - r2)
+        let curve: String
+        if abs(tanGamma - tanPhi) < 1e-6 * max(1, tanPhi) {
+            curve = "抛物线"
+        } else if tanGamma < tanPhi {
+            curve = "椭圆"
+        } else {
+            curve = "双曲线"
+        }
+        if curve == "椭圆" && !onBottom && !onTop { return "椭圆" }
+        if curve == "椭圆" { return "椭圆的一部分（被底面截去）" }
+        return curve == "抛物线" ? "抛物线与底面的弦围成" : "双曲线的一支与底面的弦围成"
     }
 
     public static func build(_ spec: SolidSpec) -> SolidGeometry {

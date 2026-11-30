@@ -59,6 +59,7 @@ public enum Solver {
             }
         case .pointOnCircle: return 0...(2 * .pi)
         case .solidEdgePoint: return 0...1
+        case .solidSurfacePoint(_, _, let t): return (t <= 0 || t >= 1) ? 0...(2 * .pi) : 0...1
         case .slider(_, let lo, let hi, _, _, _): return min(lo, hi)...max(lo, hi)
         case .pointOnCurve(let c, let t):
             switch ctx.g(c) {
@@ -88,6 +89,9 @@ public enum Solver {
         case .pointOnCircle(let c, _): return .pointOnCircle(circle: c, angle: t)
         case .pointOnCurve(let c, _): return .pointOnCurve(curve: c, t: t)
         case .solidEdgePoint(let s, let i, let j, _): return .solidEdgePoint(solid: s, i: i, j: j, t: t)
+        case .solidSurfacePoint(let s, let a, let u):
+            // 底面圆周上的点沿圆周转；母线上的点沿母线走
+            return (u <= 0 || u >= 1) ? .solidSurfacePoint(solid: s, angle: t, t: u) : .solidSurfacePoint(solid: s, angle: a, t: t)
         case .slider(_, let lo, let hi, let st, let x, let y): return .slider(value: t, min: lo, max: hi, step: st, x: x, y: y)
         default: return def
         }
@@ -184,6 +188,9 @@ struct SolverContext {
             let v = SolidBuilder.vertices3D(spec)
             guard i >= 0, j >= 0, i < v.count, j < v.count else { return nil }
             return SpacePoint(solid: sid, p: Vec3.lerp(v[i], v[j], min(1, max(0, t))))
+        case .solidSurfacePoint(let sid, let a, let t):
+            guard let spec = solidSpec(sid), SolidBuilder.isRevolution(spec) else { return nil }
+            return SpacePoint(solid: sid, p: SolidBuilder.surfacePoint(spec, angle: a, t: t))
         case .midpoint(let a, let b):
             guard let (s, ps) = sameSolid([a, b]) else { return nil }
             return SpacePoint(solid: s, p: Vec3.lerp(ps[0], ps[1], 0.5))
@@ -331,6 +338,10 @@ struct SolverContext {
         case .solidEdgePoint(let sid, let i, let j, let t):
             guard case .solid(let sg) = g(sid), i >= 0, j >= 0, i < sg.points.count, j < sg.points.count else { return .undefined }
             return .point(Vec2.lerp(sg.points[i], sg.points[j], min(1, max(0, t))))
+
+        case .solidSurfacePoint(let sid, let a, let t):
+            guard let spec = solidSpec(sid), SolidBuilder.isRevolution(spec) else { return .undefined }
+            return .point(SolidBuilder.projector(spec)(SolidBuilder.surfacePoint(spec, angle: a, t: t)))
 
         case .polygon(let ids):
             var pts: [Vec2] = []
