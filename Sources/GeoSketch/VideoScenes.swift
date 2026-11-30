@@ -320,7 +320,7 @@ enum VideoScenes {
         let full = CGRect(x: 0, y: 103, width: 2480, height: 1395)
         let library = CGRect(x: 880, y: 90, width: 1600, height: 900)
         let input = CGRect(x: 640, y: 905, width: 1240, height: 698)
-        let canvas = CGRect(x: 170, y: 140, width: 1800, height: 1012)
+        let canvas = CGRect(x: 185, y: 150, width: 1720, height: 968)
         return V.Scene(title: "06 · 高效", duration: 14, captions: [
             .init(text: "模板库：常用图形一键插入，也能存自己的模板", start: 0.5, end: 4.4),
             .init(text: "输入栏：像写公式一样作图", start: 4.8, end: 9.6),
