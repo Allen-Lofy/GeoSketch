@@ -298,7 +298,12 @@ extension Sketch {
         switch obj.definition {
         case .freePoint: return obj.locked ? "固定点" : "自由点"
         case .pointOnLine(let l, _): return "\(n(l)) 上的点"
-        case .pointOnCircle(let c, _): return "\(n(c)) 上的点"
+        case .pointOnCircle(let c, _):
+            // 定长线段的终点：所在的圆是隐藏的辅助圆
+            if let circle = object(c), circle.hidden, case .circleRadius(let center, let r) = circle.definition {
+                return "到 \(n(center)) 的距离为 \(r) 的点"
+            }
+            return "\(n(c)) 上的点"
         case .midpoint(let a, let b): return "\(n(a))\(n(b)) 的中点"
         case .intersection(let a, let b, _): return "\(n(a)) 与 \(n(b)) 的交点"
         case .lineThrough(let a, let b, let k):
@@ -314,6 +319,8 @@ extension Sketch {
         case .tangent(let c, let p, _): return "过 \(n(p)) 的 \(n(c)) 的切线"
         case .tangentPoint(let t): return "\(n(t)) 的切点"
         case .circle(let c, let t): return "以 \(n(c)) 为圆心、过 \(n(t)) 的圆"
+        case .circleRadius(let c, let r): return "以 \(n(c)) 为圆心、半径为 \(r) 的圆"
+        case .regularVertex(let a, let b, let k, _): return "以 \(n(a))\(n(b)) 为边的正\(k)边形的顶点"
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
         case .axes: return "坐标轴"

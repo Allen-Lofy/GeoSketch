@@ -1,0 +1,23 @@
+# 正多边形、定长线段、圆心半径
+A = point(-3, 0)
+B = point(-1, 0)
+C = regularVertex(A, B, 3, 2)
+tri = polygon(A, B, C) [width=0, fill=0.12]
+ab = segment(A, B)
+bc = segment(B, C)
+ca = segment(C, A)
+P = point(1, -1)
+Q = point(3, -1)
+R = regularVertex(P, Q, 4, 2)
+S = regularVertex(P, Q, 4, 3)
+sq = polygon(P, Q, R, S) [width=0, fill=0.12, color=blue]
+pq = segment(P, Q)
+qr = segment(Q, R)
+rs = segment(R, S)
+sp = segment(S, P)
+d = segment(P, R) [dash=dashed]
+O = point(-2, -3)
+k = circleRadius(O, "1.5") [color=purple]
+h = circleRadius(O, "2.5") [hidden]
+E = pointOnCircle(h, 0.6)
+oe = segment(O, E) [color=red, width=2]

@@ -90,6 +90,10 @@ public enum Definition: Codable, Equatable, Sendable {
     // 圆
     case circle(center: UUID, through: UUID)
     case circle3(a: UUID, b: UUID, c: UUID)
+    /// 圆心 + 半径（表达式，可用滑块变量）
+    case circleRadius(center: UUID, radius: String)
+    /// 以 AB 为一边、逆时针方向的正 n 边形的第 index 个顶点（A 为 0、B 为 1）
+    case regularVertex(a: UUID, b: UUID, n: Int, index: Int)
     // 其他
     case polygon(points: [UUID])
     case axes(AxesSpec)
@@ -129,10 +133,10 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var kind: ObjectKind {
         switch self {
-        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint: return .point
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex: return .point
         case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent: return .line
         case .tangentPoint: return .point
-        case .circle, .circle3: return .circle
+        case .circle, .circle3, .circleRadius: return .circle
         case .polygon: return .polygon
         case .axes: return .axes
         case .text: return .text
@@ -172,6 +176,8 @@ public enum Definition: Codable, Equatable, Sendable {
         case .tangent(let c, let p, _): return [c, p]
         case .tangentPoint(let t): return [t]
         case .circle3(let a, let b, let c): return [a, b, c]
+        case .circleRadius(let c, _): return [c]
+        case .regularVertex(let a, let b, _, _): return [a, b]
         case .polygon(let pts): return pts
         }
     }
@@ -213,6 +219,8 @@ public enum Definition: Codable, Equatable, Sendable {
         case .angleBisector(let a, let v, let c): return .angleBisector(a: r(a), vertex: r(v), c: r(c))
         case .tangent(let c, let p, let b): return .tangent(curve: r(c), point: r(p), branch: b)
         case .tangentPoint(let t): return .tangentPoint(tangent: r(t))
+        case .circleRadius(let c, let rad): return .circleRadius(center: r(c), radius: rad)
+        case .regularVertex(let a, let b, let n, let i): return .regularVertex(a: r(a), b: r(b), n: n, index: i)
         case .circle(let c, let t): return .circle(center: r(c), through: r(t))
         case .circle3(let a, let b, let c): return .circle3(a: r(a), b: r(b), c: r(c))
         case .polygon(let pts): return .polygon(points: pts.map(r))
@@ -296,7 +304,7 @@ public struct Style: Codable, Equatable, Sendable {
         switch def {
         case .freePoint, .pointOnLine, .pointOnCircle:
             return Style(color: .blue, pointSize: 4)
-        case .midpoint, .intersection, .tangentPoint:
+        case .midpoint, .intersection, .tangentPoint, .regularVertex:
             return Style(color: .gray, pointSize: 3.5)
         case .polygon:
             return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)

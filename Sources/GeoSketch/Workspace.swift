@@ -20,12 +20,12 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
             "perpendicular", "parallel", "angleMark", "text",
         ]),
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
-            "point", "segment", "line", "ray", "circle", "circle3", "polygon", "arc",
-            "midpoint", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector",
+            "point", "segment", "fixedSegment", "line", "ray", "circle", "circleRadius", "circle3", "arc",
+            "polygon", "regularPolygon", "midpoint", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector",
             "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "angleMark", "text",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
-            "point", "segment", "line", "circle", "polygon", "intersection", "perpendicular", "parallel",
+            "point", "segment", "line", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
             "ellipse", "hyperbola", "parabola", "function", "tangent", "angleMark", "slider", "locus", "text",
         ]),
         ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: [

@@ -105,6 +105,24 @@ struct ToolIcon: View {
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5)); dot(P(0.5 + 0.283, 0.5 - 0.283))
         case .circle3:
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.1, 0.5)); dot(P(0.7, 0.15)); dot(P(0.7, 0.85))
+        case .circleRadius:
+            circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5))
+            line(P(0.5, 0.5), P(0.9, 0.5))
+            ctx.draw(Text("r").font(.system(size: 8, weight: .semibold, design: .serif)).italic(), at: P(0.7, 0.36))
+        case .fixedSegment:
+            line(P(0.12, 0.72), P(0.88, 0.72)); dot(P(0.12, 0.72)); dot(P(0.88, 0.72))
+            line(P(0.12, 0.3), P(0.88, 0.3))
+            line(P(0.12, 0.18), P(0.12, 0.42)); line(P(0.88, 0.18), P(0.88, 0.42))
+        case .regularPolygon:
+            var p = Path()
+            let pts = (0..<6).map { i -> CGPoint in
+                let a = Double(i) * .pi / 3 + .pi / 6
+                return P(0.5 + 0.42 * cos(a), 0.5 + 0.42 * sin(a))
+            }
+            p.addLines(pts); p.closeSubpath()
+            ctx.fill(p, with: .color(.primary.opacity(0.15)))
+            ctx.stroke(p, with: shading, lineWidth: 1.5)
+            dot(pts[1]); dot(pts[2])
         case .polygon:
             var p = Path()
             p.addLines([P(0.12, 0.85), P(0.88, 0.85), P(0.6, 0.15)]); p.closeSubpath()

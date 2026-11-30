@@ -284,6 +284,21 @@ struct SolverContext {
             guard let pc = pt(c), let pt2 = pt(through) else { return .undefined }
             return .circle(center: pc, radius: pc.distance(to: pt2))
 
+        case .circleRadius(let c, let s):
+            guard let pc = pt(c), let r = number(s), r > 0 else { return .undefined }
+            return .circle(center: pc, radius: r)
+
+        case .regularVertex(let a, let b, let n, let k):
+            guard let pa = pt(a), let pb = pt(b), n >= 3, k >= 0, k < n, pa.distance(to: pb) > geoEpsilon else { return .undefined }
+            // 从 A 出发沿边走 k 步，每走一步方向逆时针转外角 2π/n
+            var p = pa, d = pb - pa
+            let c = cos(2 * .pi / Double(n)), s = sin(2 * .pi / Double(n))
+            for _ in 0..<k {
+                p = p + d
+                d = Vec2(d.x * c - d.y * s, d.x * s + d.y * c)
+            }
+            return .point(p)
+
         case .circle3(let a, let b, let c):
             guard let pa = pt(a), let pb = pt(b), let pc = pt(c),
                   let (center, r) = GeoMath.circumcircle(pa, pb, pc) else { return .undefined }

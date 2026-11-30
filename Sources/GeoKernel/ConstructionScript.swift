@@ -89,6 +89,8 @@ public enum ConstructionScript {
         case .tangentPoint(let t): return ("tangentPoint", [r(t)])
         case .circle(let c, let p): return ("circle", [r(c), r(p)])
         case .circle3(let a, let b, let c): return ("circle3", [r(a), r(b), r(c)])
+        case .circleRadius(let c, let rad): return ("circleRadius", [r(c), quote(rad)])
+        case .regularVertex(let a, let b, let n, let i): return ("regularVertex", [r(a), r(b), "\(n)", "\(i)"])
         case .polygon(let pts): return ("polygon", pts.map(r))
         case .axes(let s):
             let d = AxesSpec()
@@ -484,6 +486,11 @@ public enum ConstructionScript {
                                 branch: try a.int(2, default: 0))
             case "tangentPoint": return .tangentPoint(tangent: try a.ref(0, kinds: [.line]))
             case "circle": return .circle(center: try a.ref(0, kinds: [.point]), through: try a.ref(1, kinds: [.point]))
+            case "circleRadius": return .circleRadius(center: try a.ref(0, kinds: [.point]), radius: try a.expression(1))
+            case "regularVertex":
+                let n = try a.int(2), i = try a.int(3)
+                guard n >= 3, n <= 60, i >= 0, i < n else { throw fail("regularVertex 的边数应为 3…60，顶点下标 0…n−1") }
+                return .regularVertex(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), n: n, index: i)
             case "circle3": return .circle3(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]))
             case "polygon":
                 guard a.positionalCount >= 3 else { throw fail("polygon 至少需要 3 个顶点") }

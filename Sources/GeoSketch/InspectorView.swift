@@ -503,6 +503,33 @@ private struct ExtraDefinitionSection: View {
             default:
                 EmptyView()
             }
+        case .circleRadius(_, let r):
+            Section("半径") {
+                HStack {
+                    Text("r =")
+                    TextField("", text: $valueText)
+                        .font(.system(.body, design: .monospaced))
+                        .onSubmit { editor.editRadius(obj.id, valueText) }
+                }
+                .onAppear { valueText = r }
+                .onChange(of: obj.id) { _, _ in valueText = r }
+                Text("可以写表达式或滑块名字，按回车生效。").font(.caption).foregroundStyle(.secondary)
+            }
+        case .lineThrough(_, _, .segment):
+            if let c = editor.fixedLengthCircle(of: obj), case .circleRadius(_, let r)? = editor.sketch[c]?.definition {
+                Section("定长线段") {
+                    HStack {
+                        Text("长度")
+                        TextField("", text: $valueText)
+                            .font(.system(.body, design: .monospaced))
+                            .onSubmit { editor.editRadius(c, valueText) }
+                    }
+                    .onAppear { valueText = r }
+                    .onChange(of: obj.id) { _, _ in valueText = r }
+                    Text("拖动终点可以绕起点转动，长度不变。可以写表达式或滑块名字，按回车生效。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         case .solidSurfacePoint(let sid, let a, let t):
             let onRim = t <= 0 || t >= 1
             Section(onRim ? "圆周上的点" : "母线上的点") {

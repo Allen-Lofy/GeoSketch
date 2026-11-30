@@ -17,6 +17,8 @@ enum ActiveSheet: Identifiable {
     case transformParam(rotate: Bool, sources: [UUID], center: UUID)
     case tikz
     case workspace
+    /// 定长线段的长度 / 圆的半径 / 正多边形的边数
+    case valuePrompt(ValuePrompt)
     var id: String {
         switch self {
         case .function(let e): return "fn-\(e?.uuidString ?? "new")"
@@ -25,6 +27,7 @@ enum ActiveSheet: Identifiable {
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
         case .tikz: return "tikz"
         case .workspace: return "workspace"
+        case .valuePrompt(let v): return "prompt-\(v)"
         }
     }
 }
@@ -809,6 +812,21 @@ final class EditorModel: ObservableObject {
             sessionStart = nil
             activeSheet = .slider(at: viewport.toWorld(p))
 
+        case .fixedSegment, .circleRadius:
+            let id = resolvePoint(at: p)
+            pending = []
+            activeSheet = .valuePrompt(tool == .fixedSegment ? .length(start: id) : .radius(center: id))
+
+        case .regularPolygon:
+            let id = resolvePoint(at: p)
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 2 {
+                let (a, b) = (pending[0], pending[1])
+                pending = []
+                activeSheet = .valuePrompt(.sides(a: a, b: b))
+            }
+
         case .locus:
             if pending.isEmpty {
                 guard let t = hitTest(p, kinds: [.point]) else {
@@ -1446,6 +1464,64 @@ final class EditorModel: ObservableObject {
         transformSources = []
     }
 
+    // MARK: - 定长线段 / 圆心半径 / 正多边形
+
+    func commitValuePrompt(_ prompt: ValuePrompt, value: String) {
+        switch prompt {
+        case .radius(let c):
+            var id: UUID?
+            perform("圆（圆心 + 半径）") { s in id = s.add(.circleRadius(center: c, radius: value)) }
+            if let id { selection = [id] }
+        case .length(let a):
+            // 和 GeoGebra 一样：终点在以起点为圆心、长度为半径的（隐藏）圆上，拖动时绕起点转动、长度不变
+            var seg: UUID?
+            perform("定长线段") { s in
+                let c = s.add(.circleRadius(center: a, radius: value), hidden: true)
+                let b = s.add(.pointOnCircle(circle: c, angle: 0))
+                seg = s.add(.lineThrough(a: a, b: b, kind: .segment))
+            }
+            if let seg { selection = [seg] }
+        case .sides(let a, let b):
+            guard let n = Int(value.trimmingCharacters(in: .whitespaces)), n >= 3, n <= 60 else { return }
+            var poly: UUID?
+            perform("正\(n)边形") { s in
+                var pts = [a, b]
+                for k in 2..<n { pts.append(s.add(.regularVertex(a: a, b: b, n: n, index: k))) }
+                var polyStyle = Style.default(for: .polygon(points: pts))
+                let edgeStyle = Style(color: polyStyle.color, lineWidth: polyStyle.lineWidth)
+                for i in pts.indices {
+                    let p = pts[i], q = pts[(i + 1) % n]
+                    let exists = s.objects.contains {
+                        if case .lineThrough(let x, let y, .segment) = $0.definition { return Set([x, y]) == Set([p, q]) }
+                        return false
+                    }
+                    if !exists { s.add(.lineThrough(a: p, b: q, kind: .segment), style: edgeStyle) }
+                }
+                polyStyle.lineWidth = 0
+                poly = s.add(.polygon(points: pts), style: polyStyle)
+            }
+            if let poly { selection = [poly] }
+        }
+    }
+
+    /// 定长线段 / 圆心半径的圆：修改长度（半径）
+    func editRadius(_ circle: UUID, _ value: String) {
+        guard (try? ExprParser.parse(value)) != nil else { return }
+        edit([circle], action: "修改长度") { o in
+            if case .circleRadius(let c, _) = o.definition { o.definition = .circleRadius(center: c, radius: value) }
+        }
+    }
+
+    /// 定长线段 AB 的那个隐藏圆（B 在以 A 为圆心的 circleRadius 上）
+    func fixedLengthCircle(of segment: GeoObject) -> UUID? {
+        guard case .lineThrough(let a, let b, .segment) = segment.definition else { return nil }
+        for (start, end) in [(a, b), (b, a)] {
+            if case .pointOnCircle(let c, _)? = sketch[end]?.definition,
+               case .circleRadius(let center, _)? = sketch[c]?.definition, center == start { return c }
+        }
+        return nil
+    }
+
     /// 修改旋转角 / 位似比
     func editTransformValue(_ id: UUID, _ value: String) {
         edit([id], action: "修改变换参数") { o in
@@ -1776,7 +1852,7 @@ final class EditorModel: ObservableObject {
                 out.append(Measurement(title: "截面形状", value: .nan, unit: "", text: "截面形状：\(shape)", display: shape))
             }
             return out
-        case .circle, .circle3:
+        case .circle, .circle3, .circleRadius:
             let c = obj.name
             return [
                 m("半径", "radius(\(c))", text: "r={{radius(\(c))}}"),

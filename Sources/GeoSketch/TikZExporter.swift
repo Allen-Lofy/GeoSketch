@@ -235,6 +235,7 @@ struct TikZExporter {
         case .circle(let c, let r):
             var center = pt(c)
             if case .circle(let cid, _) = obj.definition { center = ref(cid, c) }
+            if case .circleRadius(let cid, _) = obj.definition { center = ref(cid, c) }
             let path = "\(center) circle[radius=\(num(r))]"
             out.add("% \(obj.name)")
             if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }

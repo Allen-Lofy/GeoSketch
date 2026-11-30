@@ -46,6 +46,7 @@ struct ContentView: View {
                     TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
                 case .tikz: TikZSheet(editor: editor)
                 case .workspace: WorkspaceSheet()
+                case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
                 }
             }
         }

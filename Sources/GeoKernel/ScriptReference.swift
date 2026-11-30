@@ -34,6 +34,13 @@ extension ConstructionScript {
     ## 圆、弧、多边形
     c = circle(O, A)                     圆心 O，过 A
     c = circle3(A, B, C)                 过三点
+    c = circleRadius(O, "2")             圆心 + 半径（表达式，可写滑块名字，例如 "r"、"2a"）
+    定长线段 AB（长 3，B 可绕 A 转动）：  k = circleRadius(A, "3") [hidden]
+                                         B = pointOnCircle(k, 0)
+                                         s = segment(A, B)
+    正多边形：以 AB 为一边逆时针作正 n 边形，其余顶点为
+    C = regularVertex(A, B, 4, 2)        第 2 个顶点（A 为 0、B 为 1）；正方形还需要 D = regularVertex(A, B, 4, 3)
+                                         然后 polygon(A, B, C, D) 和各条边的 segment
     a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形
     poly = polygon(A, B, C, …)           多边形（边要另外用 segment 画）
 

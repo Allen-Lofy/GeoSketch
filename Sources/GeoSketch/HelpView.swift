@@ -47,6 +47,18 @@ extension Tool {
         case .circle:
             return ToolHelp(steps: ["单击圆心", "单击圆上一点（它决定半径，拖动它可以改变半径）"],
                             tips: ["测量里有半径、周长、面积，可以一键加到画布上，图形变化时数值自动更新"])
+        case .fixedSegment:
+            return ToolHelp(steps: ["单击线段的起点（已有的点，或在空白处新建）", "输入长度，例如 3、sqrt(2)，也可以写滑块的名字"],
+                            tips: ["终点只能绕起点转动，长度始终不变；以后可以在右侧属性里改长度",
+                                   "终点是“圆上的点”，可以播放动画，也能用来作轨迹"])
+        case .circleRadius:
+            return ToolHelp(steps: ["单击圆心", "输入半径（可以写表达式或滑块名字）"],
+                            tips: ["半径之后可以在右侧属性里修改；写成滑块名字时，拖动滑块圆会跟着变"])
+        case .regularPolygon:
+            return ToolHelp(steps: ["单击一条边的第一个顶点", "单击第二个顶点", "输入边数：3 是正三角形，4 是正方形"],
+                            tips: ["从第一个点到第二个点逆时针作图；想要另一侧的图形，把两个点的顺序反过来点",
+                                   "拖动前两个顶点可以平移、旋转、缩放整个图形，始终保持正多边形",
+                                   "同时生成各条边，可以直接用来作中点、垂线、交点等"])
         case .circle3:
             return ToolHelp(steps: ["依次单击三个点，得到过这三点的圆（三角形的外接圆）"])
         case .polygon:
