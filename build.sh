@@ -11,6 +11,8 @@ APP="build/GeoSketch.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/GeoSketch" "$APP/Contents/MacOS/GeoSketch"
+# 模板库的 MCP 服务（给 Claude 等 MCP 客户端用，见 README）
+cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
 # SwiftMath 在 Bundle.main.bundleURL（即 .app 根目录）下查找字体资源包
 cp -R "$BIN/SwiftMath_SwiftMath.bundle" "$APP/"
 

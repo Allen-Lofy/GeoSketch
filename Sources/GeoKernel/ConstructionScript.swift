@@ -1,0 +1,812 @@
+import Foundation
+
+// MARK: - 构造脚本
+//
+// 一种按名字引用对象的文本格式，每行一个对象：
+//
+//     A = point(0, 0)
+//     B = point(4, 0) [color=#d93a33, label="B'"]
+//     c = circle(A, B)
+//
+// 用于 MCP（让模型读写模板，而不用碰带 UUID 的 JSON），也可以用来以文字描述图形。
+// export → parse 是无损的（颜色以外完全一致；颜色按 8 位精度或 rgba() 保存）。
+
+public struct ScriptError: Error, CustomStringConvertible, Equatable, Sendable {
+    public var line: Int
+    public var message: String
+    public var description: String { line > 0 ? "第 \(line) 行：\(message)" : message }
+}
+
+public enum ConstructionScript {
+
+    // MARK: 默认样式 / 标注（与 App 新建对象时一致；导出时只写出与默认不同的部分）
+
+    static func defaultLabel(for def: Definition) -> LabelSpec {
+        switch def {
+        case .solid, .axes, .slider, .axisLine: return LabelSpec(visible: false)
+        case .solidVertex: return LabelSpec(offset: .zero, auto: true)
+        case .angleMark: return LabelSpec(visible: false, offset: .zero, fontSize: 14)
+        case .text: return LabelSpec(offset: .zero)
+        default: return LabelSpec(visible: def.kind == .point || def.kind == .text)
+        }
+    }
+
+    static func defaultStyle(for def: Definition, axesStyle: Style?) -> Style {
+        if case .axisLine = def, let s = axesStyle { return s }
+        return Style.default(for: def)
+    }
+
+    // MARK: - 导出
+
+    public static func export(_ objects: [GeoObject]) -> String {
+        // 名字：合法且不重复的直接写；否则用反引号别名，并用 name= 保存真实名字
+        var alias: [UUID: String] = [:]
+        var used = Set<String>()
+        for o in objects {
+            var a = o.name
+            if a.isEmpty || used.contains(a) {
+                var i = 2
+                while used.contains("\(o.name)#\(i)") { i += 1 }
+                a = "\(o.name.isEmpty ? "obj" : o.name)#\(i)"
+            }
+            used.insert(a)
+            alias[o.id] = a
+        }
+        let byId = Dictionary(objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func ref(_ id: UUID) -> String { token(alias[id] ?? "?") }
+
+        var lines: [String] = []
+        for o in objects {
+            let (ctor, args) = constructor(o.definition, ref: ref)
+            var line = "\(token(alias[o.id]!)) = \(ctor)(\(args.joined(separator: ", ")))"
+            var attrs: [String] = []
+            if alias[o.id] != o.name { attrs.append("name=\(quote(o.name))") }
+            var axesStyle: Style?
+            if case .axisLine(let a, _) = o.definition { axesStyle = byId[a]?.style }
+            attrs += styleAttrs(o.style, default: defaultStyle(for: o.definition, axesStyle: axesStyle))
+            attrs += labelAttrs(o.label, default: defaultLabel(for: o.definition))
+            if o.hidden { attrs.append("hidden") }
+            if o.locked { attrs.append("locked") }
+            if !attrs.isEmpty { line += " [\(attrs.joined(separator: ", "))]" }
+            lines.append(line)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func constructor(_ def: Definition, ref r: (UUID) -> String) -> (String, [String]) {
+        switch def {
+        case .freePoint(let x, let y): return ("point", [num(x), num(y)])
+        case .pointOnLine(let l, let t): return ("pointOnLine", [r(l), num(t)])
+        case .pointOnCircle(let c, let a): return ("pointOnCircle", [r(c), num(a)])
+        case .midpoint(let a, let b): return ("midpoint", [r(a), r(b)])
+        case .intersection(let a, let b, let br): return ("intersection", [r(a), r(b)] + (br == 0 ? [] : ["\(br)"]))
+        case .lineThrough(let a, let b, let k): return (k.rawValue, [r(a), r(b)])
+        case .perpendicular(let l, let p): return ("perpendicular", [r(l), r(p)])
+        case .parallel(let l, let p): return ("parallel", [r(l), r(p)])
+        case .perpendicularBisector(let a, let b): return ("perpendicularBisector", [r(a), r(b)])
+        case .angleBisector(let a, let v, let c): return ("angleBisector", [r(a), r(v), r(c)])
+        case .tangent(let c, let p, let br): return ("tangent", [r(c), r(p)] + (br == 0 ? [] : ["\(br)"]))
+        case .tangentPoint(let t): return ("tangentPoint", [r(t)])
+        case .circle(let c, let p): return ("circle", [r(c), r(p)])
+        case .circle3(let a, let b, let c): return ("circle3", [r(a), r(b), r(c)])
+        case .polygon(let pts): return ("polygon", pts.map(r))
+        case .axes(let s):
+            let d = AxesSpec()
+            var kw: [String] = []
+            if s.showGrid != d.showGrid { kw.append("grid=\(s.showGrid)") }
+            if s.showTicks != d.showTicks { kw.append("ticks=\(s.showTicks)") }
+            if s.showNumbers != d.showNumbers { kw.append("numbers=\(s.showNumbers)") }
+            if s.showArrows != d.showArrows { kw.append("arrows=\(s.showArrows)") }
+            if s.tickStep != d.tickStep { kw.append("tickStep=\(num(s.tickStep))") }
+            if s.xLabel != d.xLabel { kw.append("xLabel=\(quote(s.xLabel))") }
+            if s.yLabel != d.yLabel { kw.append("yLabel=\(quote(s.yLabel))") }
+            if s.showOrigin != d.showOrigin { kw.append("origin=\(s.showOrigin)") }
+            if s.showXAxis != d.showXAxis { kw.append("xAxis=\(s.showXAxis)") }
+            if s.showYAxis != d.showYAxis { kw.append("yAxis=\(s.showYAxis)") }
+            return ("axes", kw)
+        case .axisLine(let a, let axis): return (axis == 0 ? "xAxis" : "yAxis", [r(a)])
+        case .text(let x, let y): return ("text", [num(x), num(y)])
+        case .function(let e, let lo, let hi):
+            var a = [quote(e)]
+            if let lo { a.append("xMin=\(num(lo))") }
+            if let hi { a.append("xMax=\(num(hi))") }
+            return ("function", a)
+        case .parametric(let x, let y, let lo, let hi): return ("parametric", [quote(x), quote(y), num(lo), num(hi)])
+        case .pointOnCurve(let c, let t): return ("pointOnCurve", [r(c), num(t)])
+        case .angleMark(let a, let v, let c, let rad):
+            return ("angleMark", [r(a), r(v), r(c)] + (rad == 20 ? [] : ["radius=\(num(rad))"]))
+        case .solid(let s):
+            let d = SolidSpec(kind: s.kind)
+            var a = [s.kind.rawValue]
+            if s.origin.x != 0 { a.append("x=\(num(s.origin.x))") }
+            if s.origin.y != 0 { a.append("y=\(num(s.origin.y))") }
+            if s.width != d.width { a.append("width=\(num(s.width))") }
+            if s.depth != d.depth { a.append("depth=\(num(s.depth))") }
+            if s.height != d.height { a.append("height=\(num(s.height))") }
+            if s.radius != d.radius { a.append("radius=\(num(s.radius))") }
+            if s.topRadius != d.topRadius { a.append("topRadius=\(num(s.topRadius))") }
+            if s.sides != d.sides { a.append("sides=\(s.sides)") }
+            if s.angle != d.angle { a.append("angle=\(num(s.angle))") }
+            if s.ratio != d.ratio { a.append("ratio=\(num(s.ratio))") }
+            if s.dashHidden != d.dashHidden { a.append("dashHidden=\(s.dashHidden)") }
+            return ("solid", a)
+        case .solidVertex(let s, let i): return ("vertex", [r(s), "\(i)"])
+        case .solidEdgePoint(let s, let i, let j, let t): return ("edgePoint", [r(s), "\(i)", "\(j)", num(t)])
+        case .solidSurfacePoint(let s, let a, let t): return ("surfacePoint", [r(s), num(a), num(t)])
+        case .section(let a, let b, let c): return ("section", [r(a), r(b), r(c)])
+        case .ellipse(let a, let b, let c): return ("ellipse", [r(a), r(b), r(c)])
+        case .hyperbola(let a, let b, let c): return ("hyperbola", [r(a), r(b), r(c)])
+        case .parabola(let f, let d): return ("parabola", [r(f), r(d)])
+        case .conicEquation(let k, let a, let b, let h, let kk, let v):
+            return ("conic", [k.rawValue, quote(a), quote(b), quote(h), quote(kk)] + (v ? ["vertical=true"] : []))
+        case .arc(let c, let s, let e, let sector): return ("arc", [r(c), r(s), r(e)] + (sector ? ["sector=true"] : []))
+        case .transformed(let src, let t, _):
+            switch t {
+            case .translate(let a, let b): return ("translate", [r(src), r(a), r(b)])
+            case .rotate(let c, let ang): return ("rotate", [r(src), r(c), quote(ang)])
+            case .reflectLine(let l): return ("reflect", [r(src), r(l)])
+            case .reflectPoint(let c): return ("reflectPoint", [r(src), r(c)])
+            case .dilate(let c, let k): return ("dilate", [r(src), r(c), quote(k)])
+            }
+        case .slider(let v, let lo, let hi, let st, let x, let y):
+            return ("slider", [num(v), num(lo), num(hi), num(st), num(x), num(y)])
+        case .locus(let t, let d, let n): return ("locus", [r(t), r(d)] + (n == 300 ? [] : ["samples=\(n)"]))
+        }
+    }
+
+    static func styleAttrs(_ s: Style, default d: Style) -> [String] {
+        var a: [String] = []
+        if s.color != d.color { a.append("color=\(color(s.color))") }
+        if s.lineWidth != d.lineWidth { a.append("width=\(num(s.lineWidth))") }
+        if s.dash != d.dash { a.append("dash=\(s.dash.rawValue)") }
+        if s.pointSize != d.pointSize { a.append("size=\(num(s.pointSize))") }
+        if s.fillOpacity != d.fillOpacity { a.append("fill=\(num(s.fillOpacity))") }
+        if s.marks != d.marks { a.append("marks=\(s.marks)") }
+        return a
+    }
+
+    static func labelAttrs(_ l: LabelSpec, default d: LabelSpec) -> [String] {
+        var a: [String] = []
+        if l.text != d.text, let t = l.text { a.append("label=\(quote(t))") }
+        if l.visible != d.visible { a.append("showLabel=\(l.visible)") }
+        if l.offset.x != d.offset.x { a.append("labelDx=\(num(l.offset.x))") }
+        if l.offset.y != d.offset.y { a.append("labelDy=\(num(l.offset.y))") }
+        if l.fontSize != d.fontSize { a.append("fontSize=\(num(l.fontSize))") }
+        if l.color != d.color, let c = l.color { a.append("labelColor=\(color(c))") }
+        if l.auto != d.auto { a.append("autoLabel=\(l.auto)") }
+        return a
+    }
+
+    // MARK: 词法辅助
+
+    static func num(_ v: Double) -> String {
+        if v == v.rounded(), abs(v) < 1e15 { return String(Int(v)) }
+        return "\(v)"
+    }
+
+    /// 加引号。为了让 LaTeX 好读，只有 \" 和 \\ 是转义：\frac 原样写出，不会被当成转义
+    static func quote(_ s: String) -> String {
+        var out = "\""
+        let chars = Array(s.replacingOccurrences(of: "\n", with: " "))
+        for (i, ch) in chars.enumerated() {
+            if ch == "\"" {
+                out += "\\\""
+            } else if ch == "\\" {
+                let next: Character? = i + 1 < chars.count ? chars[i + 1] : nil
+                out += (next == nil || next == "\\" || next == "\"") ? "\\\\" : "\\"
+            } else {
+                out.append(ch)
+            }
+        }
+        return out + "\""
+    }
+
+    static func isIdentifier(_ s: String) -> Bool {
+        guard let f = s.first, f.isLetter || f == "_" else { return false }
+        return s.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "'" || $0 == "′" }
+    }
+
+    static let reserved: Set<String> = ["true", "false"]
+
+    /// 名字写进脚本时的形式（不合法时加反引号）
+    static func token(_ name: String) -> String {
+        isIdentifier(name) && !reserved.contains(name) ? name : "`\(name.replacingOccurrences(of: "`", with: "'"))`"
+    }
+
+    static func color(_ c: RGBA) -> String {
+        for n in ["ink", "black", "blue", "gray", "red", "brown", "green", "orange", "purple", "white"] where namedColors[n] == c {
+            return n
+        }
+        let comps = [c.r, c.g, c.b, c.a]
+        let bytes = comps.map { ($0 * 255).rounded() }
+        if zip(comps, bytes).allSatisfy({ abs($0 - $1 / 255) < 1e-12 }) {
+            let hex = bytes.prefix(c.a == 1 ? 3 : 4).map { String(format: "%02x", Int($0)) }.joined()
+            return "#" + hex
+        }
+        return "rgba(\(comps.map(num).joined(separator: ", ")))"
+    }
+
+    static let namedColors: [String: RGBA] = [
+        "black": .black, "ink": .ink, "blue": .blue, "gray": .gray, "grey": .gray, "red": .red, "brown": .brown,
+        "green": RGBA(0.15, 0.6, 0.3), "orange": RGBA(0.9, 0.45, 0.1), "purple": RGBA(0.55, 0.25, 0.75),
+        "white": RGBA(1, 1, 1),
+    ]
+
+    // MARK: - 解析
+
+    /// 一个参数：位置参数或 key=value
+    struct RawArg {
+        var key: String?
+        var text: String
+    }
+
+    struct Statement {
+        var line: Int
+        var name: String
+        var ctor: String
+        var args: [RawArg]
+        var attrs: [RawArg]
+    }
+
+    public static func parse(_ text: String) throws -> [GeoObject] {
+        let stmts = try statements(text)
+        var builder = Builder(statements: stmts)
+        return try builder.build()
+    }
+
+    static func statements(_ text: String) throws -> [Statement] {
+        var out: [Statement] = []
+        for (i, rawLine) in text.components(separatedBy: .newlines).enumerated() {
+            let n = i + 1
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("//") { continue }
+            var s = Substring(line)
+            guard let name = takeName(&s) else { throw ScriptError(line: n, message: "每行应写成 名字 = 构造(参数)，例如 A = point(0, 0)") }
+            skipSpaces(&s)
+            guard s.first == "=" else { throw ScriptError(line: n, message: "名字 \(name) 后面缺少 =") }
+            s = s.dropFirst()
+            skipSpaces(&s)
+            let ctor = String(s.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+            guard !ctor.isEmpty else { throw ScriptError(line: n, message: "= 后面应是构造名，例如 point、segment、circle") }
+            s = s.dropFirst(ctor.count)
+            skipSpaces(&s)
+            guard s.first == "(" else { throw ScriptError(line: n, message: "\(ctor) 后面缺少 (") }
+            guard let argsText = takeGroup(&s, open: "(", close: ")") else { throw ScriptError(line: n, message: "括号不配对") }
+            skipSpaces(&s)
+            var attrsText = ""
+            if s.first == "[" {
+                guard let a = takeGroup(&s, open: "[", close: "]") else { throw ScriptError(line: n, message: "方括号不配对") }
+                attrsText = a
+                skipSpaces(&s)
+            }
+            guard s.isEmpty else { throw ScriptError(line: n, message: "无法理解行尾的 “\(s)”") }
+            out.append(Statement(line: n, name: name, ctor: ctor,
+                                 args: try splitArgs(argsText, line: n), attrs: try splitArgs(attrsText, line: n)))
+        }
+        return out
+    }
+
+    static func skipSpaces(_ s: inout Substring) { s = s.drop { $0 == " " || $0 == "\t" } }
+
+    static func takeName(_ s: inout Substring) -> String? {
+        if s.first == "`" {
+            let body = s.dropFirst()
+            guard let end = body.firstIndex(of: "`") else { return nil }
+            let name = String(body[body.startIndex..<end])
+            s = body[body.index(after: end)...]
+            return name
+        }
+        let name = String(s.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "'" || $0 == "′" })
+        guard isIdentifier(name) else { return nil }
+        s = s.dropFirst(name.count)
+        return name
+    }
+
+    /// 取出 open…close 之间的内容（考虑嵌套和引号）
+    static func takeGroup(_ s: inout Substring, open: Character, close: Character) -> String? {
+        guard s.first == open else { return nil }
+        var depth = 0
+        var inString = false, escaped = false, inTick = false
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if inString {
+                if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "\"" { inString = false }
+            } else if inTick {
+                if ch == "`" { inTick = false }
+            } else if ch == "\"" { inString = true
+            } else if ch == "`" { inTick = true
+            } else if ch == "(" || ch == "[" || ch == "{" { depth += 1
+            } else if ch == ")" || ch == "]" || ch == "}" {
+                depth -= 1
+                if depth == 0 {
+                    guard ch == close else { return nil }
+                    let content = String(s[s.index(after: s.startIndex)..<idx])
+                    s = s[s.index(after: idx)...]
+                    return content
+                }
+            }
+            idx = s.index(after: idx)
+        }
+        return nil
+    }
+
+    static func splitArgs(_ text: String, line: Int) throws -> [RawArg] {
+        var parts: [String] = []
+        var cur = ""
+        var depth = 0
+        var inString = false, escaped = false, inTick = false
+        for ch in text {
+            if inString {
+                if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "\"" { inString = false }
+            } else if inTick {
+                if ch == "`" { inTick = false }
+            } else if ch == "\"" { inString = true
+            } else if ch == "`" { inTick = true
+            } else if "([{".contains(ch) { depth += 1
+            } else if ")]}".contains(ch) { depth -= 1
+            } else if ch == ",", depth == 0 {
+                parts.append(cur); cur = ""; continue
+            }
+            cur.append(ch)
+        }
+        if !cur.trimmingCharacters(in: .whitespaces).isEmpty || !parts.isEmpty { parts.append(cur) }
+        return try parts.map { raw in
+            let t = raw.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { throw ScriptError(line: line, message: "参数之间多了逗号") }
+            // key=value（不是 ==）
+            let key = t.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+            if !key.isEmpty, key.first!.isLetter {
+                var rest = t.dropFirst(key.count)
+                skipSpaces(&rest)
+                if rest.first == "=", rest.dropFirst().first != "=" {
+                    return RawArg(key: String(key), text: rest.dropFirst().trimmingCharacters(in: .whitespaces))
+                }
+            }
+            return RawArg(key: nil, text: t)
+        }
+    }
+
+    static func unquote(_ t: String) -> String? {
+        guard t.count >= 2, t.first == "\"", t.last == "\"" else { return nil }
+        let chars = Array(t.dropFirst().dropLast())
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\", i + 1 < chars.count, chars[i + 1] == "\\" || chars[i + 1] == "\"" {
+                out.append(chars[i + 1])
+                i += 2
+            } else {
+                out.append(chars[i])
+                i += 1
+            }
+        }
+        return out
+    }
+
+    // MARK: 构建
+
+    struct Builder {
+        let statements: [Statement]
+        var sketch = Sketch()
+        var names: [String: UUID] = [:]
+        /// 脚本里显式写出的立体顶点 / 坐标轴直线（否则自动生成）
+        var explicitVertices = Set<String>()
+        var explicitAxisLines = Set<String>()
+        var declared = Set<String>()
+        var line = 0
+
+        init(statements: [Statement]) {
+            self.statements = statements
+            for s in statements {
+                declared.insert(s.name)
+                if let first = s.args.first, first.key == nil {
+                    let target = first.text.hasPrefix("`") ? String(first.text.dropFirst().dropLast()) : first.text
+                    if s.ctor == "vertex" { explicitVertices.insert(target) }
+                    if s.ctor == "xAxis" || s.ctor == "yAxis" { explicitAxisLines.insert(target) }
+                }
+            }
+        }
+
+        func fail(_ m: String) -> ScriptError { ScriptError(line: line, message: m) }
+
+        mutating func build() throws -> [GeoObject] {
+            for st in statements {
+                line = st.line
+                guard names[st.name] == nil else { throw fail("名字 \(st.name) 重复了") }
+                var args = Args(raw: st.args, line: st.line, names: names, sketch: sketch)
+                let def = try definition(st.ctor, &args)
+                try args.finish(st.ctor)
+                let (name, style, label, hidden, locked) = try attributes(st, def)
+                let id = sketch.add(def, name: name, style: style, label: label, hidden: hidden, locked: locked)
+                names[st.name] = id
+                autoChildren(st, def, id)
+            }
+            for o in sketch.objects where o.kind == .solid { sketch.syncSolidVertices(o.id) }
+            guard sketch.isWellFormed else { throw ScriptError(line: 0, message: "对象之间的引用关系有误") }
+            return sketch.objects
+        }
+
+        /// 立体图形的顶点、坐标轴的 x / y 轴直线：脚本没有写出时自动生成，可以直接用默认名字引用
+        mutating func autoChildren(_ st: Statement, _ def: Definition, _ id: UUID) {
+            func unique(_ want: String, _ fallback: () -> String) -> String {
+                let taken = Set(sketch.objects.map(\.name)).union(declared)
+                if !taken.contains(want) { return want }
+                var f = fallback()
+                var i = 1
+                while taken.contains(f) { f = "\(want)_\(i)"; i += 1 }
+                return f
+            }
+            switch def {
+            case .solid(let spec) where !explicitVertices.contains(st.name):
+                for (i, n) in SolidBuilder.vertexNames(spec).enumerated() {
+                    let name = unique(n) { "\(n)_v" }
+                    let vid = sketch.add(.solidVertex(solid: id, index: i), name: name, label: LabelSpec(offset: .zero, auto: true))
+                    names[name] = vid
+                }
+            case .axes where !explicitAxisLines.contains(st.name):
+                let style = sketch[id]?.style
+                for axis in 0..<2 {
+                    let n = unique(axis == 0 ? "x轴" : "y轴") { axis == 0 ? "xAxis" : "yAxis" }
+                    let lid = sketch.add(.axisLine(axes: id, axis: axis), name: n, style: style, label: LabelSpec(visible: false))
+                    names[n] = lid
+                }
+            default:
+                break
+            }
+        }
+
+        func definition(_ ctor: String, _ a: inout Args) throws -> Definition {
+            switch ctor {
+            case "point": return .freePoint(x: try a.number(0), y: try a.number(1))
+            case "pointOnLine": return .pointOnLine(line: try a.ref(0, kinds: [.line]), t: try a.number(1))
+            case "pointOnCircle": return .pointOnCircle(circle: try a.ref(0, kinds: [.circle]), angle: try a.number(1))
+            case "pointOnCurve": return .pointOnCurve(curve: try a.ref(0, kinds: [.function, .conic, .arc, .locus]), t: try a.number(1))
+            case "midpoint": return .midpoint(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]))
+            case "intersection":
+                return .intersection(a: try a.ref(0), b: try a.ref(1), branch: try a.int(2, default: 0))
+            case "segment", "line", "ray":
+                return .lineThrough(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), kind: LineKind(rawValue: ctor)!)
+            case "perpendicular": return .perpendicular(line: try a.ref(0, kinds: [.line]), point: try a.ref(1, kinds: [.point]))
+            case "parallel": return .parallel(line: try a.ref(0, kinds: [.line]), point: try a.ref(1, kinds: [.point]))
+            case "perpendicularBisector":
+                return .perpendicularBisector(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]))
+            case "angleBisector":
+                return .angleBisector(a: try a.ref(0, kinds: [.point]), vertex: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]))
+            case "tangent":
+                return .tangent(curve: try a.ref(0, kinds: [.circle, .conic, .arc, .function]), point: try a.ref(1, kinds: [.point]),
+                                branch: try a.int(2, default: 0))
+            case "tangentPoint": return .tangentPoint(tangent: try a.ref(0, kinds: [.line]))
+            case "circle": return .circle(center: try a.ref(0, kinds: [.point]), through: try a.ref(1, kinds: [.point]))
+            case "circle3": return .circle3(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]))
+            case "polygon":
+                guard a.positionalCount >= 3 else { throw fail("polygon 至少需要 3 个顶点") }
+                return .polygon(points: try (0..<a.positionalCount).map { try a.ref($0, kinds: [.point]) })
+            case "axes":
+                var s = AxesSpec()
+                s.showGrid = try a.bool("grid", default: s.showGrid)
+                s.showTicks = try a.bool("ticks", default: s.showTicks)
+                s.showNumbers = try a.bool("numbers", default: s.showNumbers)
+                s.showArrows = try a.bool("arrows", default: s.showArrows)
+                s.tickStep = try a.number("tickStep", default: s.tickStep)
+                s.xLabel = try a.string("xLabel", default: s.xLabel)
+                s.yLabel = try a.string("yLabel", default: s.yLabel)
+                s.showOrigin = try a.bool("origin", default: s.showOrigin)
+                s.showXAxis = try a.bool("xAxis", default: s.showXAxis)
+                s.showYAxis = try a.bool("yAxis", default: s.showYAxis)
+                return .axes(s)
+            case "xAxis", "yAxis": return .axisLine(axes: try a.ref(0, kinds: [.axes]), axis: ctor == "xAxis" ? 0 : 1)
+            case "text": return .text(x: try a.number(0), y: try a.number(1))
+            case "function":
+                return .function(expr: try a.expression(0), xMin: try a.optionalNumber("xMin"), xMax: try a.optionalNumber("xMax"))
+            case "parametric":
+                return .parametric(x: try a.expression(0), y: try a.expression(1), tMin: try a.number(2), tMax: try a.number(3))
+            case "angleMark":
+                return .angleMark(a: try a.ref(0, kinds: [.point]), vertex: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]),
+                                  radius: try a.number("radius", default: 20))
+            case "solid":
+                let kindName = try a.word(0)
+                guard let kind = SolidKind(rawValue: kindName) else {
+                    throw fail("立体类型 \(kindName) 不存在，可用：\(SolidKind.allCases.map(\.rawValue).joined(separator: "、"))")
+                }
+                var s = SolidSpec(kind: kind)
+                s.origin = Vec2(try a.number("x", default: 0), try a.number("y", default: 0))
+                s.width = try a.number("width", default: s.width)
+                s.depth = try a.number("depth", default: s.depth)
+                s.height = try a.number("height", default: s.height)
+                s.radius = try a.number("radius", default: s.radius)
+                s.topRadius = try a.number("topRadius", default: s.topRadius)
+                s.sides = try a.int("sides", default: s.sides)
+                s.angle = try a.number("angle", default: s.angle)
+                s.ratio = try a.number("ratio", default: s.ratio)
+                s.dashHidden = try a.bool("dashHidden", default: s.dashHidden)
+                return .solid(s)
+            case "vertex":
+                let sid = try a.ref(0, kinds: [.solid])
+                let i = try a.int(1)
+                if case .solid(let spec)? = sketch[sid]?.definition {
+                    let n = SolidBuilder.vertexNames(spec).count
+                    guard i >= 0 && i < n else { throw fail("这个立体只有 \(n) 个顶点（下标 0…\(n - 1)）") }
+                }
+                return .solidVertex(solid: sid, index: i)
+            case "edgePoint":
+                return .solidEdgePoint(solid: try a.ref(0, kinds: [.solid]), i: try a.int(1), j: try a.int(2), t: try a.number(3))
+            case "surfacePoint":
+                return .solidSurfacePoint(solid: try a.ref(0, kinds: [.solid]), angle: try a.number(1), t: try a.number(2))
+            case "section":
+                return .section(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]))
+            case "ellipse", "hyperbola":
+                let f1 = try a.ref(0, kinds: [.point]), f2 = try a.ref(1, kinds: [.point]), p = try a.ref(2, kinds: [.point])
+                return ctor == "ellipse" ? .ellipse(f1: f1, f2: f2, through: p) : .hyperbola(f1: f1, f2: f2, through: p)
+            case "parabola": return .parabola(focus: try a.ref(0, kinds: [.point]), directrix: try a.ref(1, kinds: [.line]))
+            case "conic":
+                let kindName = try a.word(0)
+                guard let kind = ConicKind(rawValue: kindName) else { throw fail("圆锥曲线类型应为 ellipse、hyperbola 或 parabola") }
+                return .conicEquation(kind: kind, a: try a.expression(1), b: try a.expression(2, default: "0"),
+                                      h: try a.expression(3, default: "0"), k: try a.expression(4, default: "0"),
+                                      vertical: try a.bool("vertical", default: false))
+            case "arc":
+                return .arc(center: try a.ref(0, kinds: [.point]), start: try a.ref(1, kinds: [.point]), end: try a.ref(2, kinds: [.point]),
+                            sector: try a.bool("sector", default: false))
+            case "translate", "rotate", "reflect", "reflectPoint", "dilate":
+                let src = try a.ref(0)
+                guard let srcObj = sketch[src], Sketch.isTransformable(srcObj) else {
+                    throw fail("\(a.raw.first?.text ?? "") 不能作变换（坐标轴、文本、函数、滑块不行）")
+                }
+                let t: TransformSpec
+                switch ctor {
+                case "translate": t = .translate(from: try a.ref(1, kinds: [.point]), to: try a.ref(2, kinds: [.point]))
+                case "rotate": t = .rotate(center: try a.ref(1, kinds: [.point]), angle: try a.expression(2))
+                case "reflect": t = .reflectLine(line: try a.ref(1, kinds: [.line]))
+                case "reflectPoint": t = .reflectPoint(center: try a.ref(1, kinds: [.point]))
+                default: t = .dilate(center: try a.ref(1, kinds: [.point]), factor: try a.expression(2))
+                }
+                return .transformed(source: src, transform: t, kind: srcObj.kind)
+            case "slider":
+                let v = try a.number(0), lo = try a.number(1), hi = try a.number(2)
+                return .slider(value: v, min: lo, max: hi, step: try a.number(3, default: 0.1),
+                               x: try a.number(4, default: 0), y: try a.number(5, default: 0))
+            case "locus":
+                return .locus(tracer: try a.ref(0, kinds: [.point]), driver: try a.ref(1, kinds: [.point, .slider]),
+                              samples: try a.int("samples", default: 300))
+            default:
+                throw fail("不认识的构造 \(ctor)。可用的构造见 script_reference")
+            }
+        }
+
+        func attributes(_ st: Statement, _ def: Definition) throws
+            -> (String, Style, LabelSpec, Bool, Bool) {
+            var axesStyle: Style?
+            if case .axisLine(let a, _) = def { axesStyle = sketch[a]?.style }
+            var style = ConstructionScript.defaultStyle(for: def, axesStyle: axesStyle)
+            var label = ConstructionScript.defaultLabel(for: def)
+            var name = st.name, hidden = false, locked = false
+            for at in st.attrs {
+                let v = at.text
+                guard let key = at.key else {
+                    switch v {
+                    case "hidden": hidden = true
+                    case "locked": locked = true
+                    case "autoLabel": label.auto = true
+                    default: throw fail("不认识的属性 \(v)（属性写成 key=value，或 hidden、locked）")
+                    }
+                    continue
+                }
+                switch key {
+                case "name": name = try str(v, key)
+                case "color": style.color = try parseColor(v)
+                case "width": style.lineWidth = try number(v, key)
+                case "dash":
+                    guard let d = DashStyle(rawValue: ConstructionScript.unquote(v) ?? v) else { throw fail("dash 应为 solid、dashed 或 dotted") }
+                    style.dash = d
+                case "size": style.pointSize = try number(v, key)
+                case "fill": style.fillOpacity = try number(v, key)
+                case "marks": style.marks = Int(try number(v, key))
+                case "label": label.text = try str(v, key)
+                case "showLabel": label.visible = try bool(v, key)
+                case "labelDx": label.offset.x = try number(v, key)
+                case "labelDy": label.offset.y = try number(v, key)
+                case "fontSize": label.fontSize = try number(v, key)
+                case "labelColor": label.color = try parseColor(v)
+                case "autoLabel": label.auto = try bool(v, key)
+                case "hidden": hidden = try bool(v, key)
+                case "locked": locked = try bool(v, key)
+                default:
+                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill marks label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
+                }
+            }
+            // 写了 label 却没说显示与否：默认显示
+            if st.attrs.contains(where: { $0.key == "label" }), !st.attrs.contains(where: { $0.key == "showLabel" }) {
+                label.visible = true
+            }
+            return (name, style, label, hidden, locked)
+        }
+
+        func str(_ v: String, _ key: String) throws -> String {
+            if let s = ConstructionScript.unquote(v) { return s }
+            throw fail("\(key) 的值要用双引号括起来")
+        }
+
+        func number(_ v: String, _ key: String) throws -> Double {
+            if let d = Double(v) { return d }
+            if let e = try? ExprParser.parse(v), let d = try? e.evaluate(EvalContext(variables: [:])), d.isFinite { return d }
+            throw fail("\(key) 应是数字")
+        }
+
+        func bool(_ v: String, _ key: String) throws -> Bool {
+            switch v {
+            case "true", "yes": return true
+            case "false", "no": return false
+            default: throw fail("\(key) 应为 true 或 false")
+            }
+        }
+
+        func parseColor(_ v: String) throws -> RGBA {
+            let t = ConstructionScript.unquote(v) ?? v
+            if let c = ConstructionScript.namedColors[t.lowercased()] { return c }
+            if t.hasPrefix("#") {
+                let hex = t.dropFirst()
+                guard hex.count == 6 || hex.count == 8, let n = UInt64(hex, radix: 16) else { throw fail("颜色 \(t) 格式不对，应为 #rrggbb") }
+                let c = hex.count == 8 ? n : (n << 8 | 0xff)
+                return RGBA(Double((c >> 24) & 0xff) / 255, Double((c >> 16) & 0xff) / 255,
+                            Double((c >> 8) & 0xff) / 255, Double(c & 0xff) / 255)
+            }
+            if t.hasPrefix("rgba("), t.hasSuffix(")") {
+                let parts = t.dropFirst(5).dropLast().split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+                if parts.count == 4, let r = parts[0], let g = parts[1], let b = parts[2], let a = parts[3] { return RGBA(r, g, b, a) }
+            }
+            throw fail("颜色 \(t) 无法识别：用 #rrggbb、rgba(r,g,b,a)（0~1）或 red、blue、green、orange、purple、gray、black")
+        }
+    }
+
+    /// 一行的参数
+    struct Args {
+        let raw: [RawArg]
+        let line: Int
+        let names: [String: UUID]
+        let sketch: Sketch
+        var usedKeys = Set<String>()
+        var maxPositional = -1
+
+        init(raw: [RawArg], line: Int, names: [String: UUID], sketch: Sketch) {
+            self.raw = raw; self.line = line; self.names = names; self.sketch = sketch
+        }
+
+        var positional: [String] { raw.filter { $0.key == nil }.map(\.text) }
+        var positionalCount: Int { positional.count }
+
+        func fail(_ m: String) -> ScriptError { ScriptError(line: line, message: m) }
+
+        mutating func pos(_ i: Int) -> String? {
+            maxPositional = max(maxPositional, i)
+            let p = positional
+            return i < p.count ? p[i] : nil
+        }
+
+        mutating func kw(_ k: String) -> String? {
+            usedKeys.insert(k)
+            return raw.first { $0.key == k }?.text
+        }
+
+        mutating func ref(_ i: Int, kinds: Set<ObjectKind>? = nil) throws -> UUID {
+            guard let t = pos(i) else { throw fail("缺少第 \(i + 1) 个参数（对象名字）") }
+            let name = t.hasPrefix("`") && t.hasSuffix("`") && t.count >= 2 ? String(t.dropFirst().dropLast()) : t
+            guard let id = names[name] else {
+                throw fail("找不到对象 \(name)（对象要先定义、后使用；立体顶点、x轴/y轴 写在立体 / 坐标轴之后才能引用）")
+            }
+            if let kinds, let k = sketch[id]?.kind, !kinds.contains(k) {
+                throw fail("\(name) 是\(k.chineseName)，这里需要\(kinds.map(\.chineseName).sorted().joined(separator: "或"))")
+            }
+            return id
+        }
+
+        func numberValue(_ t: String) throws -> Double {
+            if let d = Double(t) { return d }
+            guard let e = try? ExprParser.parse(t), let d = try? e.evaluate(EvalContext(variables: [:])), d.isFinite else {
+                throw fail("\(t) 不是数字（这里不能用滑块变量；需要随滑块变化的量请用带引号的表达式参数）")
+            }
+            return d
+        }
+
+        mutating func number(_ i: Int, default d: Double? = nil) throws -> Double {
+            guard let t = pos(i) else {
+                if let d { return d }
+                throw fail("缺少第 \(i + 1) 个参数（数字）")
+            }
+            return try numberValue(t)
+        }
+
+        mutating func number(_ k: String, default d: Double) throws -> Double {
+            guard let t = kw(k) else { return d }
+            return try numberValue(t)
+        }
+
+        mutating func optionalNumber(_ k: String) throws -> Double? {
+            guard let t = kw(k) else { return nil }
+            return try numberValue(t)
+        }
+
+        mutating func int(_ i: Int, default d: Int? = nil) throws -> Int {
+            let v = try number(i, default: d.map(Double.init))
+            guard v == v.rounded() else { throw fail("第 \(i + 1) 个参数应是整数") }
+            return Int(v)
+        }
+
+        mutating func int(_ k: String, default d: Int) throws -> Int {
+            let v = try number(k, default: Double(d))
+            guard v == v.rounded() else { throw fail("\(k) 应是整数") }
+            return Int(v)
+        }
+
+        mutating func bool(_ k: String, default d: Bool) throws -> Bool {
+            guard let t = kw(k) else { return d }
+            switch t {
+            case "true", "yes": return true
+            case "false", "no": return false
+            default: throw fail("\(k) 应为 true 或 false")
+            }
+        }
+
+        mutating func string(_ k: String, default d: String) throws -> String {
+            guard let t = kw(k) else { return d }
+            return ConstructionScript.unquote(t) ?? t
+        }
+
+        /// 表达式参数：带引号的字符串，或者直接写数字 / 简单表达式
+        mutating func expression(_ i: Int, default d: String? = nil) throws -> String {
+            guard let t = pos(i) else {
+                if let d { return d }
+                throw fail("缺少第 \(i + 1) 个参数（表达式，例如 \"x^2\"）")
+            }
+            let s = ConstructionScript.unquote(t) ?? t
+            do { _ = try ExprParser.parse(s) } catch let e as ExprError { throw fail("表达式 \(s) 有误：\(e.message)") }
+            return s
+        }
+
+        /// 不带引号的单词（类型名）
+        mutating func word(_ i: Int) throws -> String {
+            guard let t = pos(i) else { throw fail("缺少第 \(i + 1) 个参数") }
+            return ConstructionScript.unquote(t) ?? t
+        }
+
+        func finish(_ ctor: String) throws {
+            let extraKeys = raw.compactMap(\.key).filter { !usedKeys.contains($0) }
+            if let k = extraKeys.first { throw fail("\(ctor) 没有参数 \(k)") }
+            if ctor != "polygon", positionalCount > maxPositional + 1 {
+                throw fail("\(ctor) 的参数太多了（最多 \(maxPositional + 1) 个位置参数）")
+            }
+        }
+    }
+
+    // MARK: - 检查
+
+    /// 作不出来的对象（例如三点共线时的外接圆、圆内一点的切线）
+    public static func problems(_ objects: [GeoObject]) -> [String] {
+        let sketch = Sketch(objects: objects)
+        let geo = Solver.solve(sketch).geometry
+        return objects.compactMap { o in
+            if case .undefined? = geo[o.id] { return "\(o.name)（\(sketch.describe(o))）" }
+            return nil
+        }
+    }
+}
+
+extension ObjectKind {
+    var chineseName: String {
+        switch self {
+        case .point: return "点"
+        case .line: return "直线 / 线段 / 射线"
+        case .circle: return "圆"
+        case .polygon: return "多边形"
+        case .axes: return "坐标轴"
+        case .text: return "文本"
+        case .function: return "函数图像 / 参数曲线"
+        case .angle: return "角标记"
+        case .solid: return "立体图形"
+        case .conic: return "圆锥曲线"
+        case .arc: return "圆弧"
+        case .slider: return "滑块"
+        case .locus: return "轨迹"
+        }
+    }
+}

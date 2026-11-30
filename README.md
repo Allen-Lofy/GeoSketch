@@ -46,6 +46,37 @@ swift test            # 运行几何内核单元测试
 - 切线：圆、圆弧、圆锥曲线、函数图像、参数曲线；点在曲线上作该点切线，在曲线外作出所有切线并标出切点；测量切线斜率、方程、切点
 - 说明面板：右侧“说明”页（工具栏 ? 按钮或 ⇧⌘/），按工具分组的使用步骤和技巧，可搜索，自动显示当前工具的用法
 
+## MCP：让 Claude 管理模板
+
+`build.sh` 会把模板库的 MCP 服务一起打包到 `build/GeoSketch.app/Contents/MacOS/geosketch-mcp`（stdio，无额外依赖）。
+它读写的就是 App 的模板文件夹（`~/Library/Application Support/GeoSketch`），App 开着时模板库会自动刷新。
+
+接入 Claude Code：
+
+```bash
+claude mcp add geosketch -s user -- "$PWD/build/GeoSketch.app/Contents/MacOS/geosketch-mcp"
+```
+
+接入 Claude Desktop：在 `~/Library/Application Support/Claude/claude_desktop_config.json` 的 `mcpServers` 里加
+
+```json
+"geosketch": { "command": "/完整路径/GeoSketch.app/Contents/MacOS/geosketch-mcp" }
+```
+
+提供的工具：list_templates、get_template、create_template、update_template、delete_template（移到废纸篓）、
+restore_template、set_favorite、validate_script、script_reference。
+模板内容用“构造脚本”表示（`Sources/GeoKernel/ConstructionScript.swift`，语法见 `ScriptReference.swift`），例如：
+
+```
+A = point(-2, 0)
+B = point(2, 0)
+c = circle(A, B)
+P = point(0, 6)
+t = tangent(c, P) [color=red]
+```
+
+冒烟测试（在临时目录里跑，不碰真实模板）：`scripts/mcp-smoke.sh`
+
 ## 操作
 
 | 操作 | 方式 |

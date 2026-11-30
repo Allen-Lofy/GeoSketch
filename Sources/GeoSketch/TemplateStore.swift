@@ -1,8 +1,8 @@
 import AppKit
 import GeoKernel
 
-/// 用户模板：~/Library/Application Support/GeoSketch/Templates/<id>.json
-/// 修改过的内置模板：~/Library/Application Support/GeoSketch/BuiltinOverrides/<id>.json（删除即恢复默认）
+/// 模板库（文件读写见 GeoKernel.TemplateLibrary，与 MCP 服务共用）。
+/// 监视模板文件夹：外部（例如 MCP）增删改模板后自动刷新。
 @MainActor
 final class TemplateStore: ObservableObject {
     static let shared = TemplateStore()
@@ -12,39 +12,59 @@ final class TemplateStore: ObservableObject {
     @Published private(set) var overrides: [UUID: SketchTemplate] = [:]
     /// 收藏的模板 id（内置模板、自己的模板都可以收藏）
     @Published private(set) var favorites: [UUID] = []
-    let directory: URL
-    let overridesDirectory: URL
-    private let builtinIDs = Set(BuiltinTemplates.all.map(\.id))
+    let library = TemplateLibrary()
+    var directory: URL { library.userDirectory }
+    var overridesDirectory: URL { library.overridesDirectory }
+    private let builtinIDs = TemplateLibrary.builtinIDs
     private var thumbnails: [String: NSImage] = [:]
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var pendingReload: DispatchWorkItem?
 
     init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        directory = base.appendingPathComponent("GeoSketch/Templates", isDirectory: true)
-        overridesDirectory = base.appendingPathComponent("GeoSketch/BuiltinOverrides", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: overridesDirectory, withIntermediateDirectories: true)
-        favorites = (UserDefaults.standard.stringArray(forKey: "favoriteTemplates") ?? []).compactMap(UUID.init)
+        if let f = library.favorites() {
+            favorites = f
+        } else {
+            // 旧版本把收藏存在偏好设置里：迁移到 favorites.json（MCP 也能读写）
+            favorites = (UserDefaults.standard.stringArray(forKey: "favoriteTemplates") ?? []).compactMap(UUID.init)
+            try? library.saveFavorites(favorites)
+        }
         reload()
+        watch()
     }
 
     func reload() {
-        func load(_ dir: URL) -> [SketchTemplate] {
-            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            return files.filter { $0.pathExtension == "json" }
-                .compactMap { try? decoder.decode(SketchTemplate.self, from: Data(contentsOf: $0)) }
-        }
-        userTemplates = load(directory).filter { !builtinIDs.contains($0.id) }
-            .map { t in
-                // 旧版本的“我的模板”归到“其他”
-                var t = t
-                if t.category == "我的模板" || t.category.isEmpty { t.category = "其他" }
-                return t
+        let users = library.userTemplates()
+        let ovs = library.overrides()
+        if users != userTemplates { userTemplates = users }
+        if ovs != overrides { overrides = ovs }
+        if let f = library.favorites(), f != favorites { favorites = f }
+    }
+
+    /// 监视模板文件夹和收藏文件：文件变化后（稍等片刻合并多次写入）重新加载
+    private func watch() {
+        for dir in [library.userDirectory, library.overridesDirectory, library.base] {
+            let fd = open(dir.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+            src.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.scheduleReload() }
             }
-            .sorted { $0.createdAt < $1.createdAt }
-        overrides = Dictionary(load(overridesDirectory).filter { builtinIDs.contains($0.id) }.map { ($0.id, $0) },
-                               uniquingKeysWith: { a, _ in a })
+            src.setCancelHandler { close(fd) }
+            src.resume()
+            watchers.append(src)
+        }
+    }
+
+    private func scheduleReload() {
+        pendingReload?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.thumbnails.removeAll()
+                self?.reload()
+            }
+        }
+        pendingReload = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     /// 内置模板（已应用用户的修改）
@@ -80,7 +100,7 @@ final class TemplateStore: ObservableObject {
 
     func toggleFavorite(_ t: SketchTemplate) {
         if let i = favorites.firstIndex(of: t.id) { favorites.remove(at: i) } else { favorites.append(t.id) }
-        UserDefaults.standard.set(favorites.map(\.uuidString), forKey: "favoriteTemplates")
+        try? library.saveFavorites(favorites)
     }
 
     /// 把自己的模板移到另一个分类（内置模板的分类固定）
@@ -92,22 +112,17 @@ final class TemplateStore: ObservableObject {
     }
     func isModified(_ t: SketchTemplate) -> Bool { overrides[t.id] != nil }
 
-    func url(for t: SketchTemplate) -> URL {
-        (isBuiltin(t) ? overridesDirectory : directory).appendingPathComponent("\(t.id.uuidString).json")
-    }
+    func url(for t: SketchTemplate) -> URL { library.url(for: t) }
 
     /// 内置模板恢复默认
     func resetBuiltin(_ t: SketchTemplate) {
-        try? FileManager.default.removeItem(at: overridesDirectory.appendingPathComponent("\(t.id.uuidString).json"))
+        try? library.delete(t)
         thumbnails = thumbnails.filter { !$0.key.hasPrefix(t.id.uuidString) }
         reload()
     }
 
     func save(_ t: SketchTemplate) throws {
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        enc.dateEncodingStrategy = .iso8601
-        try enc.encode(t).write(to: url(for: t), options: .atomic)
+        try library.save(t)
         thumbnails = thumbnails.filter { !$0.key.hasPrefix(t.id.uuidString) }
         reload()
     }
@@ -155,7 +170,8 @@ final class TemplateStore: ObservableObject {
 
     func delete(_ t: SketchTemplate) {
         guard !isBuiltin(t) else { resetBuiltin(t); return }
-        try? FileManager.default.removeItem(at: url(for: t))
+        // 移到废纸篓（GeoSketch/Trash），可以通过 MCP 的 restore_template 恢复
+        try? library.delete(t)
         if isFavorite(t) { toggleFavorite(t) }
         reload()
     }

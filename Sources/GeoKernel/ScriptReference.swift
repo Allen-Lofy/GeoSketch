@@ -1,0 +1,99 @@
+extension ConstructionScript {
+    /// 构造脚本的说明（MCP 的 script_reference 工具返回它）
+    public static let reference = #"""
+    # GeoSketch 构造脚本
+
+    每行定义一个对象：  名字 = 构造(参数, …) [属性, …]
+    - 对象要先定义、后引用（按名字引用）。名字可以含中文、数字、_ 和撇号，例如 A、A_1、C′、x轴；
+      其他名字用反引号括起来：`A_{1}`。名字就是画布上默认显示的标注（LaTeX）。
+    - 以 # 或 // 开头的行是注释。
+    - 字符串用双引号；LaTeX 直接写（"\frac{1}{2}"），只有 \" 和 \\ 是转义。
+    - 坐标是数学坐标（y 轴向上），1 个单位默认 50 像素；一般图形放在 -6…6 的范围里比较合适。
+    - 数字参数可以写表达式：sqrt(2)、pi/3、2*cos(pi/6)。
+    - 引号里的表达式参数可以用滑块的名字作变量（函数、圆锥曲线方程、旋转角、位似比）。
+
+    ## 点
+    A = point(x, y)                      自由点
+    P = pointOnLine(l, t)                直线 / 线段上的点，t 为比例（线段上 0…1）
+    P = pointOnCircle(c, angle)          圆上的点，angle 为弧度
+    P = pointOnCurve(f, t)               函数图像（t 为 x）、参数曲线（t 为参数）、圆锥曲线上的点
+    M = midpoint(A, B)                   中点
+    X = intersection(a, b, 0)            交点；第 3 个参数选第几个交点（0、1、…，按顺序），可省略
+    T = tangentPoint(t)                  切线 t 的切点
+
+    ## 线
+    s = segment(A, B)    l = line(A, B)    r = ray(A, B)
+    p = perpendicular(l, P)              过 P 垂直于 l
+    q = parallel(l, P)                   过 P 平行于 l
+    m = perpendicularBisector(A, B)      垂直平分线
+    b = angleBisector(A, V, C)           ∠AVC 的平分线
+    t = tangent(c, P, 0)                 过 P 的切线（c 为圆、圆弧、圆锥曲线、函数图像）；
+                                         P 在曲线上为该点处的切线，在曲线外第 3 个参数选第几条
+    x轴 = xAxis(ax)    y轴 = yAxis(ax)    坐标轴对应的直线（可用于作垂线、求交点）
+
+    ## 圆、弧、多边形
+    c = circle(O, A)                     圆心 O，过 A
+    c = circle3(A, B, C)                 过三点
+    a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形
+    poly = polygon(A, B, C, …)           多边形（边要另外用 segment 画）
+
+    ## 坐标轴、函数、圆锥曲线
+    ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
+                                         tickStep=1、xLabel="x"、yLabel="y"
+                                         （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
+    f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
+    g = parametric("cos(t)", "sin(t)", 0, 2*pi)  参数方程 (x(t), y(t))，t 的范围
+    e = ellipse(F1, F2, P)               两焦点 + 曲线上一点
+    h = hyperbola(F1, F2, P)
+    p = parabola(F, l)                   焦点 + 准线（直线）
+    k = conic(ellipse, "3", "2", "0", "0")   标准方程：类型、a、b、中心 h、k；vertical=true 时焦点在 y 轴
+                                         抛物线：conic(parabola, "p", "0", "h", "k") 即 (y−k)² = 2p(x−h)
+
+    ## 变换（像会随原图变化）
+    A′ = translate(src, A, B)            按向量 AB 平移
+    s′ = rotate(src, O, "90")            绕 O 逆时针旋转（角度，表达式）
+    s′ = reflect(src, l)                 关于直线 l 对称
+    s′ = reflectPoint(src, O)            关于点 O 中心对称
+    s′ = dilate(src, O, "2")             位似（比例，表达式）
+    （可变换：点、线、圆、多边形、圆锥曲线、圆弧、角标记、立体、轨迹）
+
+    ## 标注、参数
+    ang = angleMark(A, V, C)             ∠AVC 的角标记（90° 自动画直角符号）；radius=20 为大小（像素）
+    T = text(x, y) [label="\text{文字} \frac{a}{b}"]   文本，内容写在 label 里（LaTeX，中文直接写）
+                                         动态数值：label="|AB|={{len(A,B):2}}"，还有 angle(A,B,C)、area(poly)、
+                                         perimeter(…)、radius(c)、slope(l)、x(A)、y(A)、len3d、angle3d
+    k = slider(value, min, max, step, x, y)  滑块，名字 k 即变量；x、y 为滑块在画布上的位置
+    L = locus(P, D)                      D（线上 / 圆上的点或滑块）运动时 P 的轨迹；samples=300
+
+    ## 立体几何
+    S = solid(cuboid, width=4, depth=3, height=3)
+        类型：cuboid prism pyramid cylinder cone frustum sphere
+        参数：x y（底面中心位置）width depth height radius topRadius sides angle ratio dashHidden
+        默认斜二测（angle=45, ratio=0.5；旋转体为 angle=90, ratio=0.35）。
+        顶点会自动生成并命名：长方体 / 棱柱 A B C D A_1 B_1 …；棱锥 A B C … P；
+        圆柱 / 圆台 O O_1；圆锥 P O；球 O。之后可以直接引用这些名字。
+    V = vertex(S, i)                     第 i 个顶点（只有想自定义顶点名字 / 样式时才需要写）
+    E = edgePoint(S, i, j, t)            顶点 i、j 之间的棱上，比例 t
+    Q = surfacePoint(S, angle, t)        圆柱 / 圆锥 / 圆台表面：方位角（弧度，0 在右、π/2 在后），t 为高度比例
+    sec = section(P, Q, R)               过三点的截面
+
+    ## 属性（方括号里，都可省略）
+    color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）
+    width=2   dash=dashed|dotted|solid   size=4（点的大小）   fill=0.2（填充透明度）
+    marks=1（线段等长标记数 / 角标记弧数）
+    label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
+    autoLabel  hidden  locked  name="真实名字"
+
+    ## 例子：三角形的外接圆
+    A = point(-1, 2.5)
+    B = point(-3, -1.5)
+    C = point(3.5, -1.5)
+    c = segment(A, B)
+    a = segment(B, C)
+    b = segment(C, A)
+    m1 = perpendicularBisector(A, B) [color=gray, width=1, dash=dashed]
+    m2 = perpendicularBisector(B, C) [color=gray, width=1, dash=dashed]
+    O = intersection(m1, m2)
+    k = circle(O, A) [color=blue]
+    """#
+}
