@@ -107,6 +107,11 @@ final class LatexRenderer {
 
     /// 在 origin（左下角）处绘制
     func draw(_ item: Item, at origin: CGPoint, in ctx: CGContext) {
+        // SwiftMath 的分数线、根号线用 NSBezierPath.stroke() 画，画进的是“当前” NSGraphicsContext，
+        // 而不是传入的 ctx。导出 PDF / PNG、缩略图时两者不同，分数线会丢失，所以临时切换当前上下文。
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        defer { NSGraphicsContext.current = previous }
         ctx.saveGState()
         ctx.textMatrix = .identity
         var x = origin.x

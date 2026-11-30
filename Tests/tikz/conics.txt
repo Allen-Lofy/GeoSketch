@@ -1,0 +1,13 @@
+# 圆锥曲线：椭圆（方程）、双曲线、抛物线，无网格坐标轴
+# view: 0 0 40
+ax = axes(grid=false)
+e = conic(ellipse, "4", "2.5", "0", "0") [label="\frac{x^2}{16}+\frac{y^2}{6.25}=1"]
+F1 = point(-3, 0)
+F2 = point(3, 0)
+P = point(-2, 4)
+hyp = hyperbola(F1, F2, P) [color=#2a9d8f]
+F = point(0, 2)
+U = point(-1, -2) [hidden]
+V = point(1, -2) [hidden]
+d = line(U, V) [hidden]
+par = parabola(F, d) [color=orange]

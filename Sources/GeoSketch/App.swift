@@ -14,6 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct GeoSketchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
+    init() {
+        // 开发用：--tikz-compare 时只做比对输出然后退出（见 CompareTool）
+        CompareTool.runIfRequested()
+    }
+
     var body: some Scene {
         DocumentGroup(newDocument: { SketchDocument() }) { file in
             ContentView(document: file.document)

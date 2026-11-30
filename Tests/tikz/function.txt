@@ -1,0 +1,10 @@
+# 坐标系 + 函数 + 切线 + 动态文本
+# view: 0.5 1 50
+ax = axes()
+f = function("x^2/4-1") [label="y=\frac{x^2}{4}-1", labelDx=8, labelDy=-4]
+P = pointOnCurve(f, 2)
+t = tangent(f, P) [color=red, width=1.2]
+Q = point(-3, -2)
+s = tangent(f, Q) [color=gray, dash=dashed]
+T = tangentPoint(s)
+k = text(-5.5, 5) [label="k_{t}={{slope(t):2}}"]

@@ -1,0 +1,15 @@
+# 三角形：标注、等长标记、角标记、虚线、填充、固定点
+A = point(-1, 2.5) [labelDx=-4, labelDy=8]
+B = point(-3, -1.5) [labelDx=-18, labelDy=-16]
+C = point(3.5, -1.5) [labelDy=-16, locked]
+poly = polygon(A, B, C) [width=0, fill=0.12, color=brown]
+c = segment(A, B) [marks=1]
+a = segment(B, C)
+b = segment(C, A) [marks=2]
+D = midpoint(B, C) [labelDx=2, labelDy=-20]
+m = segment(A, D) [dash=dashed, color=gray, width=1.2]
+h = perpendicular(a, A) [hidden]
+H = intersection(h, a) [labelDx=4, labelDy=-20]
+AH = segment(A, H) [dash=dotted, color=red]
+r = angleMark(A, H, C)
+g = angleMark(C, B, A) [marks=2, fill=0.15]

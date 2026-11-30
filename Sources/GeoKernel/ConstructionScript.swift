@@ -429,18 +429,24 @@ public enum ConstructionScript {
 
         /// 立体图形的顶点、坐标轴的 x / y 轴直线：脚本没有写出时自动生成，可以直接用默认名字引用
         mutating func autoChildren(_ st: Statement, _ def: Definition, _ id: UUID) {
+            /// 名字被占用时：和 App 一样取下一个空闲的大写字母（A…Z，再 A_1…）
             func unique(_ want: String, _ fallback: () -> String) -> String {
                 let taken = Set(sketch.objects.map(\.name)).union(declared)
                 if !taken.contains(want) { return want }
-                var f = fallback()
-                var i = 1
-                while taken.contains(f) { f = "\(want)_\(i)"; i += 1 }
-                return f
+                let f = fallback()
+                if !f.isEmpty, !taken.contains(f) { return f }
+                for r in 0..<100 {
+                    for c in (65...90).map({ String(UnicodeScalar($0)!) }) {
+                        let n = r == 0 ? c : "\(c)_\(r)"
+                        if !taken.contains(n) { return n }
+                    }
+                }
+                return want + "_v"
             }
             switch def {
             case .solid(let spec) where !explicitVertices.contains(st.name):
                 for (i, n) in SolidBuilder.vertexNames(spec).enumerated() {
-                    let name = unique(n) { "\(n)_v" }
+                    let name = unique(n) { "" }
                     let vid = sketch.add(.solidVertex(solid: id, index: i), name: name, label: LabelSpec(offset: .zero, auto: true))
                     names[name] = vid
                 }

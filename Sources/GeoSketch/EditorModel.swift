@@ -15,12 +15,14 @@ enum ActiveSheet: Identifiable {
     case solid(at: Vec2)
     case slider(at: Vec2)
     case transformParam(rotate: Bool, sources: [UUID], center: UUID)
+    case tikz
     var id: String {
         switch self {
         case .function(let e): return "fn-\(e?.uuidString ?? "new")"
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
         case .slider(let p): return "slider-\(p.x)-\(p.y)"
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
+        case .tikz: return "tikz"
         }
     }
 }

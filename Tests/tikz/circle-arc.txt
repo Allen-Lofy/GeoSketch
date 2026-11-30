@@ -1,0 +1,10 @@
+# 圆、扇形、弦、中文文本
+O = point(0, 0) [labelDx=-16, labelDy=-18]
+A = point(3, 0) [labelDx=6, labelDy=-6]
+c = circle(O, A) [fill=0.06, color=blue]
+B = pointOnCircle(c, 1.2)
+C = pointOnCircle(c, 2.4)
+sec = arc(O, A, B, sector=true) [fill=0.2, color=orange]
+ab = segment(B, C) [width=2]
+oc = segment(O, C) [dash=dashed]
+T = text(-3.2, 3.6) [label="扇形 OAB：\frac{1}{2}r^2\theta"]

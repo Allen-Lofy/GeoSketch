@@ -183,6 +183,7 @@ struct HelpTopic: Identifiable {
             "⇧⌘E 导出 PDF（矢量，适合放进讲义）；也可以导出 PNG",
             "⌥⌘C 拷贝为 PDF，可以直接粘贴到 Word、Pages、Keynote",
             "导出时自动裁到图形的范围",
+            "⇧⌘T 导出 TikZ：可粘贴进 LaTeX 讲义的 tikzpicture 代码，和画布效果一致；可调整大小，标注字号可跟随正文",
         ]),
         HelpTopic(id: "keys", title: "快捷键", icon: "keyboard", lines: [
             "V 选择　P 点　S 线段　L 直线　R 射线　C 圆　G 多边形",

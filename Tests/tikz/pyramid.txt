@@ -1,0 +1,8 @@
+# 四棱锥：高、斜高、直角
+S = solid(pyramid, radius=2.2, height=3.5)
+O = midpoint(A, C) [label="O"]
+po = segment(P, O) [dash=dashed]
+M = midpoint(B, C)
+pm = segment(P, M)
+om = segment(O, M) [dash=dashed]
+ang = angleMark(P, O, M)

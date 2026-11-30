@@ -42,6 +42,7 @@ struct ContentView: View {
                 case .slider(let p): SliderSheet(editor: editor, at: p)
                 case .transformParam(let r, let src, let c):
                     TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
+                case .tikz: TikZSheet(editor: editor)
                 }
             }
         }
@@ -56,6 +57,8 @@ struct ContentView: View {
                     Button("导出 PNG…") { Exporter.exportPNG(editor) }
                     Divider()
                     Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
+                    Divider()
+                    Button("导出 TikZ…") { editor.activeSheet = .tikz }
                 } label: {
                     Label("导出", systemImage: "square.and.arrow.up")
                 }
@@ -140,6 +143,9 @@ struct EditorCommands: Commands {
                 .disabled(editor == nil)
             Button("拷贝为 PDF") { editor.map(Exporter.copyToPasteboard) }
                 .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(editor == nil)
+            Button("导出 TikZ…") { editor?.activeSheet = .tikz }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
                 .disabled(editor == nil)
         }
         CommandGroup(replacing: .help) {

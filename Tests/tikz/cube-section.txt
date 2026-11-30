@@ -1,0 +1,8 @@
+# 正方体截面（过三条棱的中点）
+S = solid(cuboid, width=3, depth=3, height=3)
+P = edgePoint(S, 0, 1, 0.5)
+Q = edgePoint(S, 1, 5, 0.5)
+R = edgePoint(S, 6, 7, 0.5)
+sec = section(P, Q, R)
+d = segment(A, C_1) [dash=dashed, color=gray]
+ang = angleMark(B, C, D)

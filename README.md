@@ -46,6 +46,16 @@ swift test            # 运行几何内核单元测试
 - 切线：圆、圆弧、圆锥曲线、函数图像、参数曲线；点在曲线上作该点切线，在曲线外作出所有切线并标出切点；测量切线斜率、方程、切点
 - 说明面板：右侧“说明”页（工具栏 ? 按钮或 ⇧⌘/），按工具分组的使用步骤和技巧，可搜索，自动显示当前工具的用法
 
+## 导出 TikZ
+
+文件 → 导出 TikZ…（⇧⌘T）：生成可粘贴进 LaTeX 讲义的 `tikzpicture`，和画布效果一致。
+- 与画布用同一套几何与尺寸规则：线宽、虚线、点、标注位置、坐标轴刻度都一一对应；可调整整体大小（60% 时标注约为五号字）
+- 线段、圆、椭圆、圆弧用 TikZ 原语，点用 `\coordinate (A)` 命名；函数图像、双曲线等采样后简化
+- 导言区只需 `\usepackage{tikz}`（含 `\text` 时加 amsmath，含中文需 ctex）
+
+比对工具：`scripts/tikz-compare.sh` 把 `Tests/tikz/*.txt` 里的样例分别用画布渲染和 TikZ 编译（xelatex），
+在 `build/tikz-compare/<样例>/compare.png` 生成 左 = 画布、中 = TikZ、右 = 叠加（红 = 只有画布、蓝 = 只有 TikZ）的对比图。
+
 ## MCP：让 Claude 管理模板
 
 `build.sh` 会把模板库的 MCP 服务一起打包到 `build/GeoSketch.app/Contents/MacOS/geosketch-mcp`（stdio，无额外依赖）。

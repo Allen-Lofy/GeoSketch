@@ -1,0 +1,8 @@
+# 圆柱截面 + 圆锥
+Cy = solid(cylinder, radius=1.6, height=3, x=-2.5)
+A = surfacePoint(Cy, 3.14159, 0.3)
+B = surfacePoint(Cy, 0, 0.75)
+C = surfacePoint(Cy, 4.71239, 0)
+sec = section(A, B, C)
+Co = solid(cone, radius=1.5, height=3.2, x=2.5)
+h = segment(P, O) [dash=dashed]
