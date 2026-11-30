@@ -83,6 +83,10 @@ public enum Definition: Codable, Equatable, Sendable {
     case parallel(line: UUID, point: UUID)
     case perpendicularBisector(a: UUID, b: UUID)
     case angleBisector(a: UUID, vertex: UUID, c: UUID)
+    /// 过点 point 的曲线 curve 的切线。点在曲线上时为该点处的切线；在曲线外时 branch 选第几条（按切点参数排序）
+    case tangent(curve: UUID, point: UUID, branch: Int)
+    /// 切线的切点
+    case tangentPoint(tangent: UUID)
     // 圆
     case circle(center: UUID, through: UUID)
     case circle3(a: UUID, b: UUID, c: UUID)
@@ -126,7 +130,8 @@ public enum Definition: Codable, Equatable, Sendable {
     public var kind: ObjectKind {
         switch self {
         case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint: return .point
-        case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine: return .line
+        case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent: return .line
+        case .tangentPoint: return .point
         case .circle, .circle3: return .circle
         case .polygon: return .polygon
         case .axes: return .axes
@@ -164,6 +169,8 @@ public enum Definition: Codable, Equatable, Sendable {
             return [a, b]
         case .perpendicular(let l, let p), .parallel(let l, let p): return [l, p]
         case .angleBisector(let a, let v, let c): return [a, v, c]
+        case .tangent(let c, let p, _): return [c, p]
+        case .tangentPoint(let t): return [t]
         case .circle3(let a, let b, let c): return [a, b, c]
         case .polygon(let pts): return pts
         }
@@ -204,6 +211,8 @@ public enum Definition: Codable, Equatable, Sendable {
         case .parallel(let l, let p): return .parallel(line: r(l), point: r(p))
         case .perpendicularBisector(let a, let b): return .perpendicularBisector(a: r(a), b: r(b))
         case .angleBisector(let a, let v, let c): return .angleBisector(a: r(a), vertex: r(v), c: r(c))
+        case .tangent(let c, let p, let b): return .tangent(curve: r(c), point: r(p), branch: b)
+        case .tangentPoint(let t): return .tangentPoint(tangent: r(t))
         case .circle(let c, let t): return .circle(center: r(c), through: r(t))
         case .circle3(let a, let b, let c): return .circle3(a: r(a), b: r(b), c: r(c))
         case .polygon(let pts): return .polygon(points: pts.map(r))
@@ -287,7 +296,7 @@ public struct Style: Codable, Equatable, Sendable {
         switch def {
         case .freePoint, .pointOnLine, .pointOnCircle:
             return Style(color: .blue, pointSize: 4)
-        case .midpoint, .intersection:
+        case .midpoint, .intersection, .tangentPoint:
             return Style(color: .gray, pointSize: 3.5)
         case .polygon:
             return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)

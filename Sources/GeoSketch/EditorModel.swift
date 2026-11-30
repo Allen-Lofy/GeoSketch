@@ -674,6 +674,28 @@ final class EditorModel: ObservableObject {
         return best.map { ($0.0, $0.1, $0.2) }
     }
 
+    /// 作切线：点在曲线上作一条；在曲线外作出所有切线并标出切点
+    private func createTangents(curve: UUID, point: UUID) {
+        guard let geo = geometry[curve], let P = geometry[point]?.asPoint else { return }
+        let known = GeoMath.knownParameter(of: sketch[point]?.definition, on: curve)
+        let sols = GeoMath.tangents(of: geo, through: P, knownParameter: known)
+        guard !sols.isEmpty else {
+            pending = []
+            status.message = "过 \(sketch[point]?.name ?? "这个点") 作不出 \(sketch[curve]?.name ?? "曲线") 的切线（点可能在曲线内部）"
+            return
+        }
+        let onCurve = known != nil || sols.count == 1 && sols[0].point.distance(to: P) < 1e-7 * max(1, P.length)
+        var made: [UUID] = []
+        for i in sols.indices.prefix(6) {
+            let t = document.sketch.add(.tangent(curve: curve, point: point, branch: i))
+            made.append(t)
+            if !onCurve { document.sketch.add(.tangentPoint(tangent: t)) }
+        }
+        finishSession("切线", created: made.first)
+        selection = Set(made)
+        if sols.count > 1 { status.message = "作出了 \(sols.count) 条切线" }
+    }
+
     private func create(_ def: Definition, action: String) {
         let id = document.sketch.add(def)
         finishSession(action, created: id)
@@ -890,6 +912,28 @@ final class EditorModel: ObservableObject {
             }
             if pending.contains(id) { return }
             pending.append(id)
+
+        case .tangent:
+            let curveKinds: Set<ObjectKind> = [.circle, .conic, .arc, .function]
+            if pending.isEmpty {
+                if let pid = hitTest(p, kinds: [.point]) { pending = [pid]; return }
+                if let c = hitTest(p, kinds: curveKinds) { pending = [c]; return }
+                pending = [resolvePoint(at: p)]
+                return
+            }
+            let first = pending[0]
+            let curve: UUID, point: UUID
+            if sketch[first]?.kind == .point {
+                guard let c = hitTest(p, kinds: curveKinds) else {
+                    status.message = "请选择曲线：圆、圆弧、圆锥曲线、函数图像或参数曲线"
+                    return
+                }
+                (curve, point) = (c, first)
+            } else {
+                (curve, point) = (first, hitTest(p, kinds: [.point]) ?? resolvePoint(at: p))
+            }
+            createTangents(curve: curve, point: point)
+            return
 
         case .intersection:
             if pending.isEmpty {
@@ -1683,6 +1727,24 @@ final class EditorModel: ObservableObject {
                 out.insert(contentsOf: [m("空间长度", "len3d(\(n(a)),\(n(b)))", text: "|\(n(a))\(n(b))|={{len3d(\(n(a)),\(n(b)))}}")].compactMap { $0 }, at: 0)
                 out = out.map { $0.title == "长度" ? Measurement(title: "图上长度", value: $0.value, unit: "", text: $0.text) : $0 }
             }
+            return out
+        case .tangent:
+            guard let l = geometry[obj.id]?.asLine else { return [] }
+            var out: [Measurement] = []
+            let d = l.direction
+            let f = { (v: Double) in AxesLayoutFormat.format(v, decimals: 3) }
+            if abs(d.x) > 1e-12 * d.length {
+                let k = d.y / d.x, b = l.p.y - k * l.p.x
+                out += [m("斜率 k", "slope(\(obj.name))", text: "k={{slope(\(obj.name)):3}}")].compactMap { $0 }
+                let kx = abs(k) < 1e-9 ? "" : (abs(k - 1) < 1e-9 ? "" : abs(k + 1) < 1e-9 ? "-" : f(k)) + "x"
+                var eq = "y=" + kx
+                if kx.isEmpty { eq += f(b) } else if abs(b) > 1e-9 { eq += (b > 0 ? "+" : "") + f(b) }
+                out.append(Measurement(title: "切线方程", value: .nan, unit: "", text: eq, display: eq))
+            } else {
+                out.append(Measurement(title: "切线方程", value: .nan, unit: "", text: "x=" + f(l.p.x), display: "x=" + f(l.p.x)))
+            }
+            out.append(Measurement(title: "切点", value: .nan, unit: "", text: "(\(f(l.p.x)),\(f(l.p.y)))",
+                                   display: "(\(f(l.p.x)), \(f(l.p.y)))"))
             return out
         case .ellipse, .hyperbola, .parabola, .conicEquation:
             guard case .conic(let k)? = geometry[obj.id] else { return [] }

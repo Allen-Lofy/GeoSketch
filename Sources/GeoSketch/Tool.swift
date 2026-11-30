@@ -3,7 +3,7 @@ import GeoKernel
 enum Tool: String, CaseIterable, Identifiable {
     case select, point, segment, line, ray, circle, circle3, polygon, arc
     case midpoint, intersection, perpendicular, parallel, perpBisector, angleBisector
-    case ellipse, hyperbola, parabola, function
+    case ellipse, hyperbola, parabola, function, tangent
     case translate, rotate, reflect, centralSymmetry, dilate
     case angleMark, slider, locus
     case solid, section, text
@@ -13,7 +13,7 @@ enum Tool: String, CaseIterable, Identifiable {
     static let groups: [[Tool]] = [
         [.select, .point, .segment, .line, .ray, .circle, .circle3, .polygon, .arc],
         [.midpoint, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector],
-        [.ellipse, .hyperbola, .parabola, .function],
+        [.ellipse, .hyperbola, .parabola, .function, .tangent],
         [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
         [.angleMark, .slider, .locus, .text],
         [.solid, .section],
@@ -40,6 +40,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .hyperbola: return "双曲线（两焦点 + 曲线上一点）"
         case .parabola: return "抛物线（焦点 + 准线）"
         case .function: return "函数图像 / 曲线方程"
+        case .tangent: return "切线"
         case .translate: return "平移"
         case .rotate: return "旋转"
         case .reflect: return "轴对称"
@@ -95,6 +96,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
         case .parabola: return "选择焦点和准线（顺序不限）"
         case .function: return "单击输入函数、参数方程或圆锥曲线标准方程"
+        case .tangent:
+            return step == 0 ? "选择曲线（圆、圆锥曲线、函数图像、参数曲线）和一个点，顺序不限；点在曲线上作该点处的切线，在曲线外作过该点的所有切线"
+                             : "再选择另一个：曲线，或者点（可以直接点在曲线上新建切点）"
         case .translate: return step == 0 ? "选择平移向量的起点" : "选择平移向量的终点"
         case .rotate: return "选择旋转中心，然后输入角度"
         case .reflect: return "选择对称轴（直线、线段、坐标轴）"
@@ -119,6 +123,7 @@ enum Tool: String, CaseIterable, Identifiable {
             return curves
         case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola: return [.point, .line]
         case .intersection: return [.line, .circle, .function, .conic, .arc]
+        case .tangent: return [.point, .circle, .function, .conic, .arc]
         case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
             return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus]
         case .locus: return [.point, .slider]

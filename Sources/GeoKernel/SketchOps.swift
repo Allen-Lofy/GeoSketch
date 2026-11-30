@@ -311,6 +311,8 @@ extension Sketch {
         case .parallel(let l, let p): return "过 \(n(p)) 平行于 \(n(l)) 的直线"
         case .perpendicularBisector(let a, let b): return "\(n(a))\(n(b)) 的垂直平分线"
         case .angleBisector(let a, let v, let c): return "∠\(n(a))\(n(v))\(n(c)) 的平分线"
+        case .tangent(let c, let p, _): return "过 \(n(p)) 的 \(n(c)) 的切线"
+        case .tangentPoint(let t): return "\(n(t)) 的切点"
         case .circle(let c, let t): return "以 \(n(c)) 为圆心、过 \(n(t)) 的圆"
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()

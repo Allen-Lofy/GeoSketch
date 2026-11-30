@@ -1,0 +1,111 @@
+import Foundation
+
+// MARK: - 切线
+//
+// 所有曲线（圆、圆弧、圆锥曲线、函数图像、参数方程）都有参数表示 C(t)。
+// · 点 P 在曲线上：切线过 P，方向为 C′(t₀)。
+// · 点 P 在曲线外：切点满足 (C(t) − P) × C′(t) = 0，在参数区间上找变号点再二分。
+
+public struct TangentSolution: Equatable, Sendable {
+    /// 切点
+    public var point: Vec2
+    /// 切线方向（单位向量）
+    public var direction: Vec2
+    /// 切点在曲线上的参数
+    public var parameter: Double
+
+    public var line: LineGeom { LineGeom(p: point, q: point + direction, kind: .line) }
+}
+
+extension GeoMath {
+    /// 曲线在参数 t 处的导数（中心差分，端点处退化为单侧差分）
+    static func derivative(_ p: Param, at t: Double) -> Vec2? {
+        let h = 1e-6 * max(1, abs(t))
+        if let a = p.point(t - h), let b = p.point(t + h) { return (b - a) * (1 / (2 * h)) }
+        if let c = p.point(t), let b = p.point(t + h) { return (b - c) * (1 / h) }
+        if let a = p.point(t - h), let c = p.point(t) { return (c - a) * (1 / h) }
+        return nil
+    }
+
+    /// 点的定义直接给出了它在这条曲线上的参数（线上的点、圆上的点）
+    public static func knownParameter(of pointDefinition: Definition?, on curve: UUID) -> Double? {
+        switch pointDefinition {
+        case .pointOnCurve(let c, let t)? where c == curve: return t
+        case .pointOnCircle(let c, let a)? where c == curve: return a
+        default: return nil
+        }
+    }
+
+    /// 点若在曲线上，返回它的参数（数值查找）
+    static func parameterOnCurve(_ p: Param, _ w: Vec2) -> Double? {
+        var best: (t: Double, d: Double)?
+        for dom in p.domains {
+            let n = max(200, min(p.samples, 4000))
+            for i in 0...n {
+                let t = dom.lowerBound + (dom.upperBound - dom.lowerBound) * Double(i) / Double(n)
+                if let q = p.point(t) {
+                    let d = q.distance(to: w)
+                    if best == nil || d < best!.d { best = (t, d) }
+                }
+            }
+            guard var b = best else { continue }
+            // 局部细化
+            var span = (dom.upperBound - dom.lowerBound) / Double(n)
+            for _ in 0..<40 {
+                for t in [b.t - span, b.t + span] where dom.contains(t) {
+                    if let q = p.point(t), q.distance(to: w) < b.d { b = (t, q.distance(to: w)) }
+                }
+                span /= 2
+            }
+            best = b
+        }
+        guard let b = best, b.d < 1e-7 * max(1, w.length) else { return nil }
+        return b.t
+    }
+
+    /// 过点 P 的切线。P 在曲线上时只有一条（在 P 处）；在曲线外时按切点参数排序，可能有多条或没有。
+    public static func tangents(of curve: Geometry, through P: Vec2, knownParameter: Double? = nil) -> [TangentSolution] {
+        guard let p = param(curve) else { return [] }
+        func solution(_ t: Double) -> TangentSolution? {
+            guard let c = p.point(t), let d = derivative(p, at: t), d.length > 1e-12 else { return nil }
+            return TangentSolution(point: c, direction: d.normalized, parameter: t)
+        }
+        if let t = knownParameter ?? parameterOnCurve(p, P) {
+            return solution(t).map { [$0] } ?? []
+        }
+        // (C(t) − P) × C′(t) 的零点
+        func g(_ t: Double) -> Double? {
+            guard let c = p.point(t), let d = derivative(p, at: t) else { return nil }
+            let v = (c - P).cross(d.normalized)
+            return v.isFinite ? v : nil
+        }
+        var out: [TangentSolution] = []
+        for dom in p.domains {
+            let n = p.samples
+            var prevT = dom.lowerBound
+            var prevV = g(prevT)
+            for i in 1...n {
+                let t = dom.lowerBound + (dom.upperBound - dom.lowerBound) * Double(i) / Double(n)
+                let v = g(t)
+                if let a = prevV, let b = v, a * b < 0 {
+                    var lo = prevT, hi = t, flo = a
+                    for _ in 0..<60 {
+                        let mid = (lo + hi) / 2
+                        guard let fm = g(mid) else { break }
+                        if (fm < 0) == (flo < 0) { lo = mid; flo = fm } else { hi = mid }
+                    }
+                    let tm = (lo + hi) / 2
+                    // 排除跳变（例如函数的间断点）：根附近的值应该很小
+                    if let fm = g(tm), abs(fm) < 1e-6 * max(1, P.length, max(abs(a), abs(b))),
+                       let s = solution(tm),
+                       !out.contains(where: { $0.point.distance(to: s.point) < 1e-7 }) {
+                        out.append(s)
+                    }
+                }
+                prevT = t
+                prevV = v
+            }
+        }
+        return out
+    }
+}

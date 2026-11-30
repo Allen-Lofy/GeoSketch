@@ -101,6 +101,10 @@ struct ToolIcon: View {
         case .angleBisector:
             line(P(0.1, 0.85), P(0.95, 0.85)); line(P(0.1, 0.85), P(0.6, 0.05))
             line(P(0.1, 0.85), P(0.95, 0.35), dash: true)
+        case .tangent:
+            circle(P(0.42, 0.62), w * 0.3)
+            line(P(0.25, 0.12), P(1.0, 0.75))
+            dot(P(0.61, 0.39), 2.6)
         case .angleMark:
             line(P(0.08, 0.88), P(0.95, 0.88)); line(P(0.08, 0.88), P(0.62, 0.1))
             var arc = Path()

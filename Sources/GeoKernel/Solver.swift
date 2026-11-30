@@ -343,6 +343,17 @@ struct SolverContext {
             guard let spec = solidSpec(sid), SolidBuilder.isRevolution(spec) else { return .undefined }
             return .point(SolidBuilder.projector(spec)(SolidBuilder.surfacePoint(spec, angle: a, t: t)))
 
+        case .tangent(let c, let p, let branch):
+            guard let P = pt(p) else { return .undefined }
+            let sols = GeoMath.tangents(of: g(c), through: P,
+                                        knownParameter: GeoMath.knownParameter(of: objects[p]?.definition, on: c))
+            guard branch >= 0, branch < sols.count else { return .undefined }
+            return .line(sols[branch].line)
+
+        case .tangentPoint(let t):
+            guard let l = g(t).asLine else { return .undefined }
+            return .point(l.p)
+
         case .polygon(let ids):
             var pts: [Vec2] = []
             for id in ids {
