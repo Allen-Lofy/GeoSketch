@@ -10,6 +10,21 @@ import GeoKernel
 enum CompareTool {
     static func runIfRequested() {
         let args = CommandLine.arguments
+        // 构造脚本 → .geosketch 文件（准备演示用的文档）
+        if let i = args.firstIndex(of: "--script-to-sketch"), i + 2 < args.count {
+            do {
+                let text = try String(contentsOfFile: args[i + 1], encoding: .utf8)
+                var s = Sketch(objects: try ConstructionScript.parse(text))
+                s.ensureAxisLines()
+                for line in text.components(separatedBy: .newlines) where line.hasPrefix("# view:") {
+                    let n = line.dropFirst(7).split(separator: " ").compactMap { Double($0) }
+                    if n.count == 3 { s.view = ViewState(center: Vec2(n[0], n[1]), scale: n[2]) }
+                }
+                let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try enc.encode(s).write(to: URL(fileURLWithPath: args[i + 2]))
+                exit(0)
+            } catch { FileHandle.standardError.write(Data("错误：\(error)\n".utf8)); exit(1) }
+        }
         guard let i = args.firstIndex(of: "--tikz-compare"), args.count > i + 2 else { return }
         do {
             try run(input: URL(fileURLWithPath: args[i + 1]), outDir: URL(fileURLWithPath: args[i + 2]), args: args)

@@ -10,6 +10,8 @@ struct SketchRenderer {
     var selection: Set<UUID> = []
     var hover: UUID? = nil
     var showHidden = false
+    /// 每个对象的不透明度（视频渲染用：淡入淡出）
+    var opacity: [UUID: Double] = [:]
 
     static let accent = RGBA(0.18, 0.52, 1.0)
     static let labelDefault = RGBA(0.1, 0.1, 0.12)
@@ -28,17 +30,18 @@ struct SketchRenderer {
         let objs = visibleObjects
         let context = evalContext
         // 分层：坐标轴 → 多边形 / 角标记 → 圆 / 线 / 函数 / 立体 → 点
+        func alpha(_ o: GeoObject) -> Double { (o.hidden ? 0.3 : 1) * (opacity[o.id] ?? 1) }
         for layer in 0..<4 {
-            for obj in objs where Self.layer(of: obj.kind) == layer {
+            for obj in objs where Self.layer(of: obj.kind) == layer && alpha(obj) > 0.002 {
                 ctx.saveGState()
-                if obj.hidden { ctx.setAlpha(0.3) }
+                ctx.setAlpha(alpha(obj))
                 drawObject(obj, in: ctx)
                 ctx.restoreGState()
             }
         }
-        for obj in objs {
+        for obj in objs where alpha(obj) > 0.002 {
             ctx.saveGState()
-            if obj.hidden { ctx.setAlpha(0.3) }
+            ctx.setAlpha(alpha(obj))
             drawLabel(obj, context: context, in: ctx)
             ctx.restoreGState()
         }

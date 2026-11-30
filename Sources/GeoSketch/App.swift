@@ -17,6 +17,7 @@ struct GeoSketchApp: App {
     init() {
         // 开发用：--tikz-compare 时只做比对输出然后退出（见 CompareTool）
         CompareTool.runIfRequested()
+        VideoTool.runIfRequested()
     }
 
     var body: some Scene {

@@ -201,6 +201,9 @@ struct EditorCommands: Commands {
             Button("GeoSketch 使用说明") { editor?.helpRequest += 1 }
                 .keyboardShortcut("/", modifiers: [.command, .shift])
                 .disabled(editor == nil)
+            if DebugCapture.dir != nil {
+                Button("截取窗口（调试）") { DebugCapture.capture() }
+            }
         }
         CommandGroup(after: .toolbar) {
             Button("放大") { editor?.zoom(by: 1.25) }

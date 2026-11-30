@@ -1,0 +1,16 @@
+# 宣传视频用：三角形、中线与重心、外接圆、直角标记
+A = (-3.2, -1.8) [labelDx=-16, labelDy=-18]
+B = (3.4, -1.8) [labelDx=6, labelDy=-18]
+C = (-0.6, 2.8)
+t = polygon(A, B, C) [width=0, fill=0.08]
+ab = segment(A, B)
+bc = segment(B, C) [marks=1]
+ca = segment(C, A)
+D = midpoint(B, C) [color=gray, size=3]
+E = midpoint(C, A) [color=gray, size=3]
+F = midpoint(A, B) [color=gray, size=3]
+ad = segment(A, D) [color=gray, width=1, dash=dashed]
+be = segment(B, E) [color=gray, width=1, dash=dashed]
+cf = segment(C, F) [color=gray, width=1, dash=dashed]
+G = triangleCenter(A, B, C, centroid) [color=red]
+k = circle3(A, B, C) [color=blue]
