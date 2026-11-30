@@ -4,6 +4,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case select, point, segment, fixedSegment, line, ray, vector, circle, circleRadius, circle3, arc, polygon, regularPolygon
     case vectorAt
     case midpoint, intersection, perpendicular, parallel, perpBisector, angleBisector
+    case triangleCenters, angleWithSize, compass
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
     case translate, rotate, reflect, centralSymmetry, dilate
     case angleMark, slider, locus
@@ -13,7 +14,8 @@ enum Tool: String, CaseIterable, Identifiable {
 
     static let groups: [[Tool]] = [
         [.select, .point, .segment, .fixedSegment, .line, .ray, .vector, .vectorAt, .circle, .circleRadius, .circle3, .arc, .polygon, .regularPolygon],
-        [.midpoint, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector],
+        [.midpoint, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
+         .triangleCenters, .angleWithSize, .compass],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
         [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
         [.angleMark, .slider, .locus, .text],
@@ -42,6 +44,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .parallel: return "平行线"
         case .perpBisector: return "垂直平分线"
         case .angleBisector: return "角平分线"
+        case .triangleCenters: return "三角形的心（外心、内心、重心、垂心）"
+        case .angleWithSize: return "定角"
+        case .compass: return "圆规"
         case .ellipse: return "椭圆（两焦点 + 曲线上一点）"
         case .hyperbola: return "双曲线（两焦点 + 曲线上一点）"
         case .parabola: return "抛物线（焦点 + 准线）"
@@ -106,6 +111,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .intersection: return step == 0 ? "单击两条线的交叉处，或选择第一个对象" : "选择第二个对象"
         case .perpendicular, .parallel: return "选择一条线和一个点（顺序不限）"
         case .angleBisector: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)]
+        case .triangleCenters: return step == 0 ? "单击一个三角形，或依次选择三个顶点" : "继续选择顶点（\(step)/3）"
+        case .angleWithSize: return step == 0 ? "选择角一边上的点" : "选择角的顶点，然后输入角度"
+        case .compass: return step == 0 ? "选择一条线段（或依次选两个点）作为半径" : (step == 1 ? "选择半径的另一个端点" : "选择圆心")
         case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
         case .parabola: return "选择焦点和准线（顺序不限）"
         case .function: return "单击输入函数、参数方程或圆锥曲线标准方程"
@@ -139,7 +147,9 @@ enum Tool: String, CaseIterable, Identifiable {
              .fixedSegment, .circleRadius, .regularPolygon,
              .arc, .ellipse, .hyperbola:
             return curves
-        case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola, .vectorAt: return [.point, .line]
+        case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola, .vectorAt, .compass: return [.point, .line]
+        case .triangleCenters: return [.point, .polygon]
+        case .angleWithSize: return [.point]
         case .intersection: return [.line, .circle, .function, .conic, .arc]
         case .tangent: return [.point, .circle, .function, .conic, .arc]
         case .functionPoints: return [.function]

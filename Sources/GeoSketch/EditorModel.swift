@@ -20,6 +20,7 @@ enum ActiveSheet: Identifiable {
     /// 定长线段的长度 / 圆的半径 / 正多边形的边数
     case valuePrompt(ValuePrompt)
     case region(upper: UUID, lower: UUID?)
+    case triangleCenters(a: UUID, b: UUID, c: UUID)
     var id: String {
         switch self {
         case .function(let e): return "fn-\(e?.uuidString ?? "new")"
@@ -30,6 +31,7 @@ enum ActiveSheet: Identifiable {
         case .workspace: return "workspace"
         case .valuePrompt(let v): return "prompt-\(v)"
         case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
+        case .triangleCenters(let a, let b, let c): return "tc-\(a)-\(b)-\(c)"
         }
     }
 }
@@ -734,11 +736,14 @@ final class EditorModel: ObservableObject {
                 create(tool == .midpoint ? .midpoint(a: a, b: b) : .perpendicularBisector(a: a, b: b), action: tool.title)
                 return
             }
+            let isNew = !sketch.contains(hitTest(p, kinds: [.point]) ?? UUID())
             let id = resolvePoint(at: p)
             if pending.last == id { return }
             pending.append(id)
             if pending.count == 2 {
                 let (a, b) = (pending[0], pending[1])
+                // 向量的终点是新建的点时不画圆点（箭头已经标出终点），仍然可以拖动箭头尖
+                if tool == .vector, isNew { document.sketch[b]?.style.showDot = false }
                 let def: Definition
                 switch tool {
                 case .segment: def = .lineThrough(a: a, b: b, kind: .segment)
@@ -815,6 +820,45 @@ final class EditorModel: ObservableObject {
             sessionStart = nil
             activeSheet = .slider(at: viewport.toWorld(p))
 
+        case .triangleCenters:
+            if pending.isEmpty, hitTest(p, kinds: [.point]) == nil, let poly = hitTest(p, kinds: [.polygon]),
+               case .polygon(let pts)? = sketch[poly]?.definition, pts.count == 3 {
+                activeSheet = .triangleCenters(a: pts[0], b: pts[1], c: pts[2])
+                return
+            }
+            let id = resolvePoint(at: p)
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 3 {
+                let (a, b, c) = (pending[0], pending[1], pending[2])
+                pending = []
+                activeSheet = .triangleCenters(a: a, b: b, c: c)
+            }
+
+        case .angleWithSize:
+            let id = resolvePoint(at: p)
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 2 {
+                let (a, v) = (pending[0], pending[1])
+                pending = []
+                activeSheet = .valuePrompt(.angle(side: a, vertex: v))
+            }
+
+        case .compass:
+            if pending.isEmpty, hitTest(p, kinds: [.point]) == nil, let seg = hitTest(p, kinds: [.line]),
+               case .lineThrough(let a, let b, let k)? = sketch[seg]?.definition, k.isFinite {
+                pending = [a, b]
+                status.message = "半径取 \(sketch[a]?.name ?? "")\(sketch[b]?.name ?? "")，再选择圆心"
+                return
+            }
+            let id = resolvePoint(at: p)
+            if pending.count < 2, pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 3 {
+                create(.compassCircle(center: pending[2], a: pending[0], b: pending[1]), action: "圆规")
+            }
+
         case .functionPoints:
             guard let fid = hitTest(p, kinds: [.function]), case .function(let f)? = geometry[fid], f.isGraph else {
                 status.message = "请单击一个函数图像 y = f(x)"
@@ -873,7 +917,10 @@ final class EditorModel: ObservableObject {
             guard case .lineThrough(let a, let b, .vector)? = sketch[pending[0]]?.definition else { pending = []; return }
             let start = resolvePoint(at: p)
             // 终点 = 起点按向量平移的像，这样拖动原向量时新向量跟着变（平行四边形法则等）
-            let end = document.sketch.add(.transformed(source: start, transform: .translate(from: a, to: b), kind: .point))
+            let endDef = Definition.transformed(source: start, transform: .translate(from: a, to: b), kind: .point)
+            var endStyle = Style.default(for: endDef)
+            endStyle.showDot = false
+            let end = document.sketch.add(endDef, style: endStyle)
             let id = document.sketch.add(.lineThrough(a: start, b: end, kind: .vector),
                                          style: sketch[pending[0]]?.style)
             finishSession("平移向量", created: id)
@@ -1534,6 +1581,26 @@ final class EditorModel: ObservableObject {
 
     func commitValuePrompt(_ prompt: ValuePrompt, value: String) {
         switch prompt {
+        case .angle(let a, let v):
+            // 定角：A 绕顶点 V 旋转得到 A′，画出边 VA′ 和角标记（显示度数）
+            var mark: UUID?
+            perform("定角") { s in
+                let want = (s[a]?.name ?? "A") + "'"
+                let name = s.objects.contains { $0.name == want } ? s.nextName(for: .point) : want
+                let a2 = s.add(.transformed(source: a, transform: .rotate(center: v, angle: value), kind: .point), name: name,
+                               style: Style.default(for: .freePoint(x: 0, y: 0)))
+                let hasSide = s.objects.contains {
+                    if case .lineThrough(let x, let y, _) = $0.definition { return Set([x, y]) == Set([a, v]) }
+                    return false
+                }
+                if !hasSide { s.add(.lineThrough(a: v, b: a, kind: .segment)) }
+                s.add(.lineThrough(a: v, b: a2, kind: .segment))
+                mark = s.add(.angleMark(a: a, vertex: v, c: a2, radius: 20), label: LabelSpec(visible: false, offset: .zero, fontSize: 14))
+            }
+            if let mark {
+                setAngleValueShown(mark, true)
+                selection = [mark]
+            }
         case .radius(let c):
             var id: UUID?
             perform("圆（圆心 + 半径）") { s in id = s.add(.circleRadius(center: c, radius: value)) }
@@ -1601,6 +1668,67 @@ final class EditorModel: ObservableObject {
         } catch {
             return false
         }
+    }
+
+    // MARK: - 三角形的心
+
+    func commitTriangleCenters(a: UUID, b: UUID, c: UUID, choice: Set<String>, aux: Bool) {
+        var created: [UUID] = []
+        perform("三角形的心") { s in
+            let auxStyle = Style(color: .gray, lineWidth: 1, dash: .dashed)
+            let small = Style(color: .gray, pointSize: 3)
+            func name(_ want: String) -> String { s.objects.contains { $0.name == want } ? s.nextName(for: .point) : want }
+            /// 已有的过两点的线（任意类型），没有就建一条隐藏直线
+            func sideLine(_ p: UUID, _ q: UUID) -> UUID {
+                if let l = s.objects.first(where: {
+                    if case .lineThrough(let x, let y, _) = $0.definition { return Set([x, y]) == Set([p, q]) }
+                    return false
+                }) { return l.id }
+                return s.add(.lineThrough(a: p, b: q, kind: .line), hidden: true)
+            }
+            // 三条边（缺的补上）
+            for (p, q) in [(a, b), (b, c), (c, a)] {
+                let exists = s.objects.contains {
+                    if case .lineThrough(let x, let y, let k) = $0.definition { return k.isFinite && Set([x, y]) == Set([p, q]) }
+                    return false
+                }
+                if !exists { s.add(.lineThrough(a: p, b: q, kind: .segment)) }
+            }
+            // 先建各个心，让它们拿到习惯的字母 O、I、G、H（辅助点之后再建）
+            let kinds = TriangleCenterKind.allCases.filter { choice.contains($0.rawValue) }
+            for kind in kinds {
+                created.append(s.add(.triangleCenter(a: a, b: b, c: c, kind: kind), name: name(kind.letter)))
+            }
+            for kind in kinds {
+                if aux {
+                    switch kind {
+                    case .circumcenter:
+                        s.add(.perpendicularBisector(a: a, b: b), style: auxStyle)
+                        s.add(.perpendicularBisector(a: b, b: c), style: auxStyle)
+                        s.add(.perpendicularBisector(a: c, b: a), style: auxStyle)
+                    case .incenter:
+                        s.add(.angleBisector(a: b, vertex: a, c: c), style: auxStyle)
+                        s.add(.angleBisector(a: a, vertex: b, c: c), style: auxStyle)
+                        s.add(.angleBisector(a: a, vertex: c, c: b), style: auxStyle)
+                    case .centroid:
+                        for (v, p, q) in [(a, b, c), (b, c, a), (c, a, b)] {
+                            let m = s.add(.midpoint(a: p, b: q), style: small)
+                            s.add(.lineThrough(a: v, b: m, kind: .segment), style: auxStyle)
+                        }
+                    case .orthocenter:
+                        for (v, p, q) in [(a, b, c), (b, c, a), (c, a, b)] {
+                            let side = sideLine(p, q)
+                            let h = s.add(.perpendicular(line: side, point: v), hidden: true)
+                            let foot = s.add(.intersection(a: h, b: side, branch: 0), style: small)
+                            s.add(.lineThrough(a: v, b: foot, kind: .segment), style: auxStyle)
+                        }
+                    }
+                }
+            }
+            if choice.contains("circumcircle") { created.append(s.add(.circle3(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
+            if choice.contains("incircle") { created.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
+        }
+        selection = Set(created)
     }
 
     // MARK: - 区域
@@ -2038,7 +2166,7 @@ final class EditorModel: ObservableObject {
                 out.append(Measurement(title: "截面形状", value: .nan, unit: "", text: "截面形状：\(shape)", display: shape))
             }
             return out
-        case .circle, .circle3, .circleRadius:
+        case .circle, .circle3, .circleRadius, .incircle, .compassCircle:
             let c = obj.name
             return [
                 m("半径", "radius(\(c))", text: "r={{radius(\(c))}}"),

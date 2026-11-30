@@ -109,7 +109,8 @@ struct SketchRenderer {
             guard let (a, b) = l.clipped(to: lo, hi) else { return }
             let path = CGMutablePath()
             path.move(to: viewport.toScreen(a))
-            if l.kind == .vector, let head = Self.vectorHead(from: viewport.toScreen(l.p), to: viewport.toScreen(l.q), width: st.lineWidth) {
+            if l.kind == .vector, let head = Self.vectorHead(from: viewport.toScreen(l.p), to: viewport.toScreen(l.q),
+                                                             width: st.lineWidth, scale: st.arrowSize) {
                 // 向量：杆子停在箭头里面，箭头单独填充
                 path.addLine(to: head.shaftEnd)
                 stroke(path, style: st, selected: selected, extra: extra, in: ctx)
@@ -128,6 +129,15 @@ struct SketchRenderer {
             if selected {
                 ctx.setFillColor(Self.accent.withAlpha(0.35))
                 ctx.fillEllipse(in: CGRect(x: sp.x - r - 4, y: sp.y - r - 4, width: 2 * r + 8, height: 2 * r + 8))
+            }
+            if !st.showDot {
+                // 不画圆点的点：只在悬停时画个小圈，提示这里可以拖动
+                if hovered {
+                    ctx.setStrokeColor(Self.accent.withAlpha(0.8))
+                    ctx.setLineWidth(1.2)
+                    ctx.strokeEllipse(in: CGRect(x: sp.x - 5, y: sp.y - 5, width: 10, height: 10))
+                }
+                break
             }
             let rect = CGRect(x: sp.x - r, y: sp.y - r, width: 2 * r, height: 2 * r)
             ctx.setFillColor(st.color.cgColor)
@@ -220,12 +230,12 @@ struct SketchRenderer {
 
     /// 向量的箭头（屏幕坐标）：与坐标轴箭头同形（带凹口），大小随线宽变化。
     /// shaftEnd 是杆子应该停下的位置（藏在箭头里面）。向量太短时返回 nil。
-    static func vectorHead(from a: CGPoint, to tip: CGPoint, width: Double) -> (polygon: [CGPoint], shaftEnd: CGPoint)? {
+    static func vectorHead(from a: CGPoint, to tip: CGPoint, width: Double, scale: Double = 1) -> (polygon: [CGPoint], shaftEnd: CGPoint)? {
         let dx = tip.x - a.x, dy = tip.y - a.y
         let len = hypot(dx, dy)
         guard len > 1 else { return nil }
         let d = CGPoint(x: dx / len, y: dy / len), n = CGPoint(x: -d.y, y: d.x)
-        let k = CGFloat(max(1, width / 1.5))
+        let k = CGFloat(max(1, width / 1.5) * max(0.2, scale))
         let headLen = min(10 * k, len * 0.6), half = headLen * 0.4, notch = headLen * 0.25
         let base = CGPoint(x: tip.x - d.x * headLen, y: tip.y - d.y * headLen)
         let inner = CGPoint(x: base.x + d.x * notch, y: base.y + d.y * notch)

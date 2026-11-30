@@ -288,6 +288,18 @@ struct SolverContext {
             guard let pc = pt(c), let r = number(s), r > 0 else { return .undefined }
             return .circle(center: pc, radius: r)
 
+        case .triangleCenter(let a, let b, let c, let kind):
+            guard let pa = pt(a), let pb = pt(b), let pc = pt(c), let p = GeoMath.triangleCenter(pa, pb, pc, kind) else { return .undefined }
+            return .point(p)
+
+        case .incircle(let a, let b, let c):
+            guard let pa = pt(a), let pb = pt(b), let pc = pt(c), let (i, r) = GeoMath.incircle(pa, pb, pc) else { return .undefined }
+            return .circle(center: i, radius: r)
+
+        case .compassCircle(let o, let a, let b):
+            guard let po = pt(o), let pa = pt(a), let pb = pt(b), pa.distance(to: pb) > geoEpsilon else { return .undefined }
+            return .circle(center: po, radius: pa.distance(to: pb))
+
         case .functionPoint(let c, let kind, let i):
             guard case .function(let f) = g(c), i >= 0 else { return .undefined }
             let pts = FunctionFeatures.points(f, kind)

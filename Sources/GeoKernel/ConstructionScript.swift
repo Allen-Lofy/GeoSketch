@@ -91,6 +91,9 @@ public enum ConstructionScript {
         case .circle3(let a, let b, let c): return ("circle3", [r(a), r(b), r(c)])
         case .circleRadius(let c, let rad): return ("circleRadius", [r(c), quote(rad)])
         case .functionPoint(let c, let k, let i): return ("functionPoint", [r(c), k.rawValue, "\(i)"])
+        case .triangleCenter(let a, let b, let c, let k): return ("triangleCenter", [r(a), r(b), r(c), k.rawValue])
+        case .incircle(let a, let b, let c): return ("incircle", [r(a), r(b), r(c)])
+        case .compassCircle(let o, let a, let b): return ("compass", [r(o), r(a), r(b)])
         case .region(let u, let l, let a, let b): return ("region", [r(u)] + (l.map { [r($0)] } ?? []) + [quote(a), quote(b)])
         case .regularVertex(let a, let b, let n, let i): return ("regularVertex", [r(a), r(b), "\(n)", "\(i)"])
         case .polygon(let pts): return ("polygon", pts.map(r))
@@ -166,6 +169,8 @@ public enum ConstructionScript {
         if s.pointSize != d.pointSize { a.append("size=\(num(s.pointSize))") }
         if s.fillOpacity != d.fillOpacity { a.append("fill=\(num(s.fillOpacity))") }
         if s.marks != d.marks { a.append("marks=\(s.marks)") }
+        if s.showDot != d.showDot { a.append("dot=\(s.showDot)") }
+        if s.arrowSize != d.arrowSize { a.append("arrow=\(num(s.arrowSize))") }
         return a
     }
 
@@ -572,6 +577,16 @@ public enum ConstructionScript {
                                 branch: try a.int(2, default: 0))
             case "tangentPoint": return .tangentPoint(tangent: try a.ref(0, kinds: [.line]))
             case "circle": return .circle(center: try a.ref(0, kinds: [.point]), through: try a.ref(1, kinds: [.point]))
+            case "triangleCenter":
+                let kindName = try a.word(3)
+                guard let k = TriangleCenterKind(rawValue: kindName) else {
+                    throw fail("三角形的心应为 circumcenter（外心）、incenter（内心）、centroid（重心）或 orthocenter（垂心）")
+                }
+                return .triangleCenter(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]), kind: k)
+            case "incircle":
+                return .incircle(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]))
+            case "compass":
+                return .compassCircle(center: try a.ref(0, kinds: [.point]), a: try a.ref(1, kinds: [.point]), b: try a.ref(2, kinds: [.point]))
             case "functionPoint":
                 let kindName = try a.word(1)
                 guard let k = FunctionPointKind(rawValue: kindName) else { throw fail("functionPoint 的类型应为 zero（零点）或 extremum（极值点）") }
@@ -713,6 +728,8 @@ public enum ConstructionScript {
                 case "size": style.pointSize = try number(v, key)
                 case "fill": style.fillOpacity = try number(v, key)
                 case "marks": style.marks = Int(try number(v, key))
+                case "dot": style.showDot = try bool(v, key)
+                case "arrow": style.arrowSize = try number(v, key)
                 case "label": label.text = try str(v, key)
                 case "showLabel": label.visible = try bool(v, key)
                 case "labelDx": label.offset.x = try number(v, key)
@@ -723,7 +740,7 @@ public enum ConstructionScript {
                 case "hidden": hidden = try bool(v, key)
                 case "locked": locked = try bool(v, key)
                 default:
-                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill marks label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
+                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill marks dot arrow label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
                 }
             }
             // 写了 label 却没说显示与否：默认显示

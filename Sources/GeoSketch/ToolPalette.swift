@@ -105,6 +105,26 @@ struct ToolIcon: View {
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5)); dot(P(0.5 + 0.283, 0.5 - 0.283))
         case .circle3:
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.1, 0.5)); dot(P(0.7, 0.15)); dot(P(0.7, 0.85))
+        case .triangleCenters:
+            var p = Path()
+            p.addLines([P(0.08, 0.88), P(0.92, 0.88), P(0.4, 0.1)]); p.closeSubpath()
+            ctx.stroke(p, with: shading, lineWidth: 1.5)
+            line(P(0.08, 0.88), P(0.66, 0.49), dash: true)
+            line(P(0.92, 0.88), P(0.24, 0.49), dash: true)
+            line(P(0.4, 0.1), P(0.5, 0.88), dash: true)
+            dot(P(0.47, 0.62), 3)
+        case .angleWithSize:
+            line(P(0.08, 0.88), P(0.95, 0.88)); line(P(0.08, 0.88), P(0.55, 0.12))
+            var arc = Path()
+            arc.addArc(center: P(0.08, 0.88), radius: w * 0.4, startAngle: .degrees(0), endAngle: .degrees(-58), clockwise: true)
+            ctx.stroke(arc, with: shading, lineWidth: 1.5)
+            ctx.draw(Text("θ").font(.system(size: 8, weight: .semibold, design: .serif)).italic(), at: P(0.68, 0.62))
+        case .compass:
+            line(P(0.5, 0.08), P(0.2, 0.9)); line(P(0.5, 0.08), P(0.8, 0.9))
+            dot(P(0.5, 0.08), 2.6)
+            var arc = Path()
+            arc.addArc(center: P(0.2, 0.9), radius: w * 0.6, startAngle: .degrees(-50), endAngle: .degrees(-5), clockwise: false)
+            ctx.stroke(arc, with: shading, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
         case .functionPoints:
             var c = Path()
             c.move(to: P(0.05, 0.1))

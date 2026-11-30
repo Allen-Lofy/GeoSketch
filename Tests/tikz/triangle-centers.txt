@@ -1,0 +1,20 @@
+# 三角形的心 + 圆规 + 定角 + 不画圆点的向量终点
+A = (-3, -1.5)
+B = (3.5, -1.5)
+C = (-0.5, 3)
+t = polygon(A, B, C) [width=0, fill=0.08]
+ab = segment(A, B)
+bc = segment(B, C)
+ca = segment(C, A)
+m1 = perpendicularBisector(A, B) [color=gray, width=1, dash=dashed]
+m2 = perpendicularBisector(B, C) [color=gray, width=1, dash=dashed]
+O = triangleCenter(A, B, C, circumcenter) [color=red]
+G = triangleCenter(A, B, C, centroid) [color=red]
+H = triangleCenter(A, B, C, orthocenter) [color=red]
+e = line(O, H) [color=orange, width=1]
+k = incircle(A, B, C) [color=blue]
+I = triangleCenter(A, B, C, incenter) [color=blue]
+P = (5, 2)
+cc = compass(P, A, I) [color=purple]
+Q = (5, -1) [dot=false]
+v = vector(P, Q) [width=2, arrow=1.8]

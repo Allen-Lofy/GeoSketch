@@ -242,6 +242,28 @@ public enum GeoMath {
     }
 
     /// 三点外接圆
+    /// 三角形的心；三点共线时为 nil
+    public static func triangleCenter(_ a: Vec2, _ b: Vec2, _ c: Vec2, _ kind: TriangleCenterKind) -> Vec2? {
+        guard let (o, _) = circumcircle(a, b, c) else { return nil }
+        switch kind {
+        case .circumcenter: return o
+        case .centroid: return (a + b + c) / 3
+        case .orthocenter: return a + b + c - o * 2
+        case .incenter:
+            let la = b.distance(to: c), lb = c.distance(to: a), lc = a.distance(to: b)
+            let p = la + lb + lc
+            return (a * la + b * lb + c * lc) / p
+        }
+    }
+
+    /// 内切圆：内心与半径 r = 2S / 周长
+    public static func incircle(_ a: Vec2, _ b: Vec2, _ c: Vec2) -> (Vec2, Double)? {
+        guard let i = triangleCenter(a, b, c, .incenter) else { return nil }
+        let area = abs((b - a).cross(c - a)) / 2
+        let p = a.distance(to: b) + b.distance(to: c) + c.distance(to: a)
+        return (i, 2 * area / p)
+    }
+
     public static func circumcircle(_ a: Vec2, _ b: Vec2, _ c: Vec2) -> (Vec2, Double)? {
         let d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
         let scale = max(1, (b - a).lengthSquared, (c - a).lengthSquared)

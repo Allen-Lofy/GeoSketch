@@ -36,6 +36,10 @@ extension ConstructionScript {
     c = circle(O, A)                     圆心 O，过 A
     c = circle3(A, B, C)                 过三点
     c = circleRadius(O, "2")             圆心 + 半径（表达式，可写滑块名字，例如 "r"、"2a"）
+    c = compass(O, A, B)                 圆规：以 O 为圆心、|AB| 为半径（随 A、B 变化）
+    I = triangleCenter(A, B, C, incenter)  三角形的心：circumcenter 外心、incenter 内心、centroid 重心、orthocenter 垂心
+    k = incircle(A, B, C)                内切圆（外接圆用 circle3(A, B, C)）
+    定角：A′ = rotate(A, V, "60")（A 绕顶点 V 逆时针转 60°），再 angleMark(A, V, A′)
     定长线段 AB（长 3，B 可绕 A 转动）：  k = circleRadius(A, "3") [hidden]
                                          B = pointOnCircle(k, 0)
                                          s = segment(A, B)
@@ -90,7 +94,7 @@ extension ConstructionScript {
     ## 属性（方括号里，都可省略）
     color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）
     width=2   dash=dashed|dotted|solid   size=4（点的大小）   fill=0.2（填充透明度）
-    marks=1（线段等长标记数 / 角标记弧数）
+    marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
     label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
     autoLabel  hidden  locked  name="真实名字"
 

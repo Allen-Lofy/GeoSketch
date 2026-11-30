@@ -239,6 +239,7 @@ struct TikZExporter {
             var center = pt(c)
             if case .circle(let cid, _) = obj.definition { center = ref(cid, c) }
             if case .circleRadius(let cid, _) = obj.definition { center = ref(cid, c) }
+            if case .compassCircle(let cid, _, _) = obj.definition { center = ref(cid, c) }
             let path = "\(center) circle[radius=\(num(r))]"
             out.add("% \(obj.name)")
             if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }
@@ -248,7 +249,8 @@ struct TikZExporter {
             if case .axisLine = obj.definition { return }
             guard st.lineWidth > 0 else { return }
             var path: String?
-            if l.kind == .vector, let head = SketchRenderer.vectorHead(from: vp.toScreen(l.p), to: vp.toScreen(l.q), width: st.lineWidth) {
+            if l.kind == .vector, let head = SketchRenderer.vectorHead(from: vp.toScreen(l.p), to: vp.toScreen(l.q),
+                                                                       width: st.lineWidth, scale: st.arrowSize) {
                 // 向量：杆子 + 填充的箭头（与画布同形）
                 var start = pt(l.p)
                 if case .lineThrough(let a, _, _) = obj.definition { start = ref(a, l.p) }
@@ -271,6 +273,7 @@ struct TikZExporter {
             if l.kind == .segment, st.marks > 0 { drawTicks(l, count: st.marks, style: st, out: out) }
 
         case .point(let p):
+            guard st.showDot else { return }
             let r = st.pointSize
             let name = ref(obj.id, p)
             out.add("\\filldraw[fill=\(color(st.color, out)), draw=\(color(st.color.darker, out)), line width=\(bp(1))] \(name) circle[radius=\(bp(r))];")

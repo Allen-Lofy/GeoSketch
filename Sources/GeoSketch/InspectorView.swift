@@ -76,6 +76,10 @@ struct PropertiesView: View {
                 }
                 Section {
                     Toggle("隐藏", isOn: editor.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
+                    if objs.contains(where: { $0.hidden }) {
+                        Text("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     if objs.contains(where: { $0.definition.isFree }) {
                         Toggle("锁定位置", isOn: editor.binding(\.locked, fallback: false, action: "锁定", coalesce: false))
                     }
@@ -247,9 +251,17 @@ private struct StyleSection: View {
                     Text("|||").tag(3)
                 }
             }
+            if objs.contains(where: { if case .lineThrough(_, _, .vector) = $0.definition { return true }; return false }) {
+                NumberField(title: "箭头大小", value: editor.binding(\.style.arrowSize, fallback: 1, action: "箭头大小"),
+                            range: 0.5...3, step: 0.1, limits: 0.2...6)
+            }
             if kinds.contains(.point) {
-                NumberField(title: "点大小", value: editor.binding(\.style.pointSize, fallback: 4, action: "点大小"),
-                            range: 1.5...9, step: 0.5, limits: 0.5...30)
+                Toggle("显示圆点", isOn: editor.binding(\.style.showDot, fallback: true, action: "显示圆点", coalesce: false))
+                    .help("关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
+                if objs.allSatisfy({ $0.style.showDot }) {
+                    NumberField(title: "点大小", value: editor.binding(\.style.pointSize, fallback: 4, action: "点大小"),
+                                range: 1.5...9, step: 0.5, limits: 0.5...30)
+                }
             }
             if !kinds.isDisjoint(with: [.circle, .polygon, .angle]) {
                 NumberField(title: "填充", value: editor.binding(\.style.fillOpacity, fallback: 0, action: "填充"),

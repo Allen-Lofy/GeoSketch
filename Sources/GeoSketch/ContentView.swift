@@ -48,6 +48,7 @@ struct ContentView: View {
                 case .workspace: WorkspaceSheet()
                 case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
                 case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
+                case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
                 }
             }
         }

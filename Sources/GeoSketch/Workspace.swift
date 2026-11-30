@@ -13,7 +13,18 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
 
     static let all = ToolWorkspace(id: "builtin.all", name: "全部工具", tools: Tool.allCases.map(\.rawValue))
 
+    /// 默认工作区：平面、函数、立体各取最常用的，其余在“全部工具”里
+    static let common = ToolWorkspace(id: "builtin.common", name: "常用", tools: [
+        "point", "segment", "fixedSegment", "line", "circle", "circleRadius", "polygon", "regularPolygon", "vector",
+        "midpoint", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
+        "function", "tangent", "functionPoints", "region",
+        "rotate", "reflect",
+        "angleMark", "slider", "text",
+        "solid", "section",
+    ])
+
     static let builtins: [ToolWorkspace] = [
+        common,
         all,
         ToolWorkspace(id: "builtin.basic", name: "简洁", tools: [
             "point", "segment", "line", "circle", "polygon", "midpoint", "intersection",
@@ -46,16 +57,16 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private init() {
-        currentID = UserDefaults.standard.string(forKey: "toolWorkspace") ?? ToolWorkspace.all.id
+        currentID = UserDefaults.standard.string(forKey: "toolWorkspace") ?? ToolWorkspace.common.id
         if let data = UserDefaults.standard.data(forKey: "customToolWorkspaces"),
            let list = try? JSONDecoder().decode([ToolWorkspace].self, from: data) {
             custom = list
         }
-        if workspace(currentID) == nil { currentID = ToolWorkspace.all.id }
+        if workspace(currentID) == nil { currentID = ToolWorkspace.common.id }
     }
 
     var all: [ToolWorkspace] { ToolWorkspace.builtins + custom }
-    var current: ToolWorkspace { workspace(currentID) ?? .all }
+    var current: ToolWorkspace { workspace(currentID) ?? .common }
 
     func workspace(_ id: String) -> ToolWorkspace? { all.first { $0.id == id } }
 
@@ -88,7 +99,7 @@ final class WorkspaceStore: ObservableObject {
 
     func delete(_ id: String) {
         // 先切走再删：否则菜单里的 Picker 会短暂指向不存在的选项，SwiftUI 可能把选择改成别的工作区
-        if currentID == id { currentID = ToolWorkspace.all.id }
+        if currentID == id { currentID = ToolWorkspace.common.id }
         custom.removeAll { $0.id == id }
         persist()
     }

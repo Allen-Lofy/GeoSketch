@@ -320,6 +320,9 @@ extension Sketch {
         case .tangent(let c, let p, _): return "过 \(n(p)) 的 \(n(c)) 的切线"
         case .tangentPoint(let t): return "\(n(t)) 的切点"
         case .circle(let c, let t): return "以 \(n(c)) 为圆心、过 \(n(t)) 的圆"
+        case .triangleCenter(let a, let b, let c, let k): return "△\(n(a))\(n(b))\(n(c)) 的\(k.title)"
+        case .incircle(let a, let b, let c): return "△\(n(a))\(n(b))\(n(c)) 的内切圆"
+        case .compassCircle(let o, let a, let b): return "以 \(n(o)) 为圆心、\(n(a))\(n(b)) 为半径的圆"
         case .functionPoint(let c, let k, let i): return "\(n(c)) 的第 \(i + 1) 个\(k.title)"
         case .region(let u, let l, let a, let b):
             return "\(n(u)) 与 \(l.map(n) ?? "x 轴") 之间（x 从 \(a) 到 \(b)）的区域"

@@ -145,6 +145,7 @@ struct TransformParamSheet: View {
 
 /// 新建时需要输入的数值
 enum ValuePrompt: Hashable {
+    case angle(side: UUID, vertex: UUID)
     case length(start: UUID)
     case radius(center: UUID)
     case sides(a: UUID, b: UUID)
@@ -159,8 +160,11 @@ struct ValuePromptSheet: View {
 
     private var isSides: Bool { if case .sides = prompt { return true }; return false }
 
+    private var isAngle: Bool { if case .angle = prompt { return true }; return false }
+
     private var title: String {
         switch prompt {
+        case .angle: return "角度（°）"
         case .length: return "线段长度"
         case .radius: return "半径"
         case .sides: return "正多边形的边数"
@@ -175,24 +179,26 @@ struct ValuePromptSheet: View {
         }
         guard let e = try? ExprParser.parse(text) else { return "表达式不正确" }
         guard let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return "无法计算（滑块名字写对了吗？）" }
+        if isAngle { return v != 0 ? nil : "角度不能为 0" }
         return v > 0 ? nil : "需要大于 0"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
-            TextField(isSides ? "例如 3、4、6" : "例如 3、sqrt(2)、2a", text: $text)
+            TextField(isSides ? "例如 3、4、6" : (isAngle ? "例如 60、-45、2a" : "例如 3、sqrt(2)、2a"), text: $text)
                 .font(.system(.body, design: .monospaced))
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
             HStack(spacing: 6) {
-                ForEach(isSides ? ["3", "4", "5", "6", "8"] : ["1", "2", "3", "sqrt(2)", "sqrt(3)"], id: \.self) { v in
-                    Button(isSides ? ["3": "正三角形", "4": "正方形", "5": "五边形", "6": "六边形", "8": "八边形"][v]! : v) { text = v }
+                ForEach(isSides ? ["3", "4", "5", "6", "8"] : (isAngle ? ["30", "45", "60", "90", "120", "-60"] : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]), id: \.self) { v in
+                    Button(isSides ? ["3": "正三角形", "4": "正方形", "5": "五边形", "6": "六边形", "8": "八边形"][v]! : (isAngle ? v + "°" : v)) { text = v }
                         .controlSize(.small)
                 }
             }
             Text(isSides
                  ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。"
-                 : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。")
+                 : (isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。"
+                            : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。"))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -208,7 +214,7 @@ struct ValuePromptSheet: View {
         }
         .padding(18)
         .frame(width: 380)
-        .onAppear { text = isSides ? "4" : "3" }
+        .onAppear { text = isSides ? "4" : (isAngle ? "60" : "3") }
     }
 }
 
@@ -261,5 +267,60 @@ struct RegionSheet: View {
         .padding(18)
         .frame(width: 400)
         .onAppear { (aText, bText) = editor.suggestedBounds(upper: upper, lower: lower) }
+    }
+}
+
+/// 三角形的心：选要作的心、圆和辅助线
+struct TriangleCenterSheet: View {
+    @ObservedObject var editor: EditorModel
+    let a: UUID, b: UUID, c: UUID
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("triangleCenterChoice") private var choice = "centroid"
+    @AppStorage("triangleCenterAux") private var aux = true
+
+    private var chosen: Set<String> { Set(choice.split(separator: ",").map(String.init)) }
+
+    private func binding(_ key: String) -> Binding<Bool> {
+        Binding(get: { chosen.contains(key) }, set: { on in
+            var s = chosen
+            if on { s.insert(key) } else { s.remove(key) }
+            choice = s.sorted().joined(separator: ",")
+        })
+    }
+
+    var body: some View {
+        let n = { (id: UUID) in editor.sketch[id]?.name ?? "?" }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("△\(n(a))\(n(b))\(n(c)) 的心").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                GridRow {
+                    Toggle("外心 O（垂直平分线的交点）", isOn: binding("circumcenter"))
+                    Toggle("外接圆", isOn: binding("circumcircle"))
+                }
+                GridRow {
+                    Toggle("内心 I（角平分线的交点）", isOn: binding("incenter"))
+                    Toggle("内切圆", isOn: binding("incircle"))
+                }
+                GridRow { Toggle("重心 G（中线的交点）", isOn: binding("centroid")) }
+                GridRow { Toggle("垂心 H（高的交点）", isOn: binding("orthocenter")) }
+            }
+            .toggleStyle(.checkbox)
+            Toggle("同时画出辅助线（虚线）", isOn: $aux).toggleStyle(.checkbox)
+            Text("拖动三个顶点，这些点和圆会跟着变。辅助线：外心画垂直平分线，内心画角平分线，重心画中线，垂心画高。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("确定") {
+                    editor.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(chosen.isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 440)
     }
 }
