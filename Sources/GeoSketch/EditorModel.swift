@@ -19,6 +19,7 @@ enum ActiveSheet: Identifiable {
     case workspace
     /// 定长线段的长度 / 圆的半径 / 正多边形的边数
     case valuePrompt(ValuePrompt)
+    case region(upper: UUID, lower: UUID?)
     var id: String {
         switch self {
         case .function(let e): return "fn-\(e?.uuidString ?? "new")"
@@ -28,6 +29,7 @@ enum ActiveSheet: Identifiable {
         case .tikz: return "tikz"
         case .workspace: return "workspace"
         case .valuePrompt(let v): return "prompt-\(v)"
+        case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
         }
     }
 }
@@ -724,11 +726,11 @@ final class EditorModel: ObservableObject {
             let id = resolvePoint(at: p)
             finishSession("新建点", created: id)
 
-        case .segment, .line, .ray, .circle, .midpoint, .perpBisector:
+        case .segment, .line, .ray, .vector, .circle, .midpoint, .perpBisector:
             if pending.isEmpty, tool == .midpoint || tool == .perpBisector,
                hitTest(p, kinds: [.point]) == nil,
                let seg = hitTest(p, kinds: [.line]),
-               case .lineThrough(let a, let b, .segment)? = sketch[seg]?.definition {
+               case .lineThrough(let a, let b, let k)? = sketch[seg]?.definition, k.isFinite {
                 create(tool == .midpoint ? .midpoint(a: a, b: b) : .perpendicularBisector(a: a, b: b), action: tool.title)
                 return
             }
@@ -742,6 +744,7 @@ final class EditorModel: ObservableObject {
                 case .segment: def = .lineThrough(a: a, b: b, kind: .segment)
                 case .line: def = .lineThrough(a: a, b: b, kind: .line)
                 case .ray: def = .lineThrough(a: a, b: b, kind: .ray)
+                case .vector: def = .lineThrough(a: a, b: b, kind: .vector)
                 case .circle: def = .circle(center: a, through: b)
                 case .midpoint: def = .midpoint(a: a, b: b)
                 default: def = .perpendicularBisector(a: a, b: b)
@@ -811,6 +814,69 @@ final class EditorModel: ObservableObject {
         case .slider:
             sessionStart = nil
             activeSheet = .slider(at: viewport.toWorld(p))
+
+        case .functionPoints:
+            guard let fid = hitTest(p, kinds: [.function]), case .function(let f)? = geometry[fid], f.isGraph else {
+                status.message = "请单击一个函数图像 y = f(x)"
+                return
+            }
+            let lo = viewport.worldMin.x, hi = viewport.worldMax.x
+            var made: [UUID] = []
+            var counts: [String] = []
+            for kind in FunctionPointKind.allCases {
+                let pts = FunctionFeatures.points(f, kind)
+                var n = 0
+                for (i, q) in pts.enumerated() where q.x >= lo && q.x <= hi && n < 12 {
+                    // 已经标过的不重复
+                    let exists = sketch.objects.contains {
+                        if case .functionPoint(let c, let k, let j) = $0.definition { return c == fid && k == kind && j == i }
+                        return false
+                    }
+                    if exists { continue }
+                    made.append(document.sketch.add(.functionPoint(curve: fid, kind: kind, index: i)))
+                    n += 1
+                }
+                counts.append("\(n) 个\(kind.title)")
+            }
+            finishSession("零点与极值点", created: made.first)
+            selection = Set(made)
+            status.message = made.isEmpty ? "当前画面里没有新的零点或极值点" : "标出了 " + counts.joined(separator: "、")
+
+        case .region:
+            let kinds: Set<ObjectKind> = [.function, .line]
+            func usable(_ id: UUID) -> Bool { geometry[id].flatMap(FunctionFeatures.evaluator) != nil }
+            if pending.isEmpty {
+                guard let u = hitTest(p, kinds: kinds), usable(u) else {
+                    status.message = "请单击函数图像 y = f(x) 或一条不竖直的直线"
+                    return
+                }
+                pending = [u]
+                return
+            }
+            let upper = pending[0]
+            var lower: UUID?
+            if let l = hitTest(p, kinds: kinds), l != upper, usable(l) {
+                if case .axisLine(_, 0)? = sketch[l]?.definition { lower = nil } else { lower = l }
+            }
+            pending = []
+            activeSheet = .region(upper: upper, lower: lower)
+
+        case .vectorAt:
+            if pending.isEmpty {
+                guard let v = hitTest(p, kinds: [.line]), case .lineThrough(_, _, .vector)? = sketch[v]?.definition else {
+                    status.message = "请先选择一个向量"
+                    return
+                }
+                pending = [v]
+                return
+            }
+            guard case .lineThrough(let a, let b, .vector)? = sketch[pending[0]]?.definition else { pending = []; return }
+            let start = resolvePoint(at: p)
+            // 终点 = 起点按向量平移的像，这样拖动原向量时新向量跟着变（平行四边形法则等）
+            let end = document.sketch.add(.transformed(source: start, transform: .translate(from: a, to: b), kind: .point))
+            let id = document.sketch.add(.lineThrough(a: start, b: end, kind: .vector),
+                                         style: sketch[pending[0]]?.style)
+            finishSession("平移向量", created: id)
 
         case .fixedSegment, .circleRadius:
             let id = resolvePoint(at: p)
@@ -1304,9 +1370,9 @@ final class EditorModel: ObservableObject {
             }
         }
         switch tool {
-        case .segment, .line, .ray:
+        case .segment, .line, .ray, .vector:
             if let a = pts.first, a != mw {
-                strokeLine(LineGeom(p: a, q: mw, kind: tool == .segment ? .segment : tool == .ray ? .ray : .line))
+                strokeLine(LineGeom(p: a, q: mw, kind: tool == .ray ? .ray : tool == .line ? .line : .segment))
             }
         case .circle:
             if let c = pts.first {
@@ -1504,6 +1570,106 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    // MARK: - 输入栏
+
+    /// 输入过的内容（↑↓ 可以翻）
+    @Published var inputHistory: [String] = []
+
+    /// 执行输入栏里的构造脚本。成功返回 true（清空输入框）
+    func runInput(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return false }
+        let before = Set(sketch.objects.map(\.id))
+        do {
+            var objs = try ConstructionScript.apply(t, to: sketch.objects)
+            var s = Sketch(objects: objs)
+            s.ensureAxisLines()
+            objs = s.objects
+            perform("输入") { $0.objects = objs }
+            let created = Set(objs.map(\.id)).subtracting(before)
+            if !created.isEmpty { selection = created }
+            if inputHistory.last != t { inputHistory.append(t) }
+            let bad = ConstructionScript.problems(objs).filter { p in created.contains { sketch[$0].map { p.hasPrefix($0.name + "（") } ?? false } }
+            status.message = bad.isEmpty
+                ? (created.isEmpty ? "已重新定义" : "已创建 " + objs.filter { created.contains($0.id) }.map(\.name).joined(separator: "、"))
+                : "已执行，但这些对象此刻作不出来：" + bad.joined(separator: "；")
+            return true
+        } catch let e as ScriptError {
+            NSSound.beep()
+            status.message = "输入有误：" + e.message
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - 区域
+
+    /// 区域的默认上下限：画面中心附近相邻的两个交点（或与 x 轴的交点）；没有就取画面中间一段
+    func suggestedBounds(upper: UUID, lower: UUID?) -> (String, String) {
+        let lo = viewport.worldMin.x, hi = viewport.worldMax.x, mid = (lo + hi) / 2
+        let fallback = (AxesLayoutFormat.format((mid - (hi - lo) / 6).rounded()), AxesLayoutFormat.format((mid + (hi - lo) / 6).rounded()))
+        guard let up = geometry[upper].flatMap(FunctionFeatures.evaluator) else { return fallback }
+        let low = lower.flatMap { geometry[$0].flatMap(FunctionFeatures.evaluator) }
+        func d(_ x: Double) -> Double? {
+            guard let a = up(x) else { return nil }
+            if let low { return low(x).map { a - $0 } }
+            return a
+        }
+        var roots: [Double] = []
+        let n = 3000
+        var px = lo, pv = d(lo)
+        for i in 1...n {
+            let x = lo + (hi - lo) * Double(i) / Double(n)
+            let v = d(x)
+            if let a = pv, let b = v, a * b <= 0, a != b {
+                var l = px, h = x, fl = a
+                for _ in 0..<60 {
+                    let m = (l + h) / 2
+                    guard let fm = d(m) else { break }
+                    if (fm < 0) == (fl < 0) { l = m; fl = fm } else { h = m }
+                }
+                roots.append((l + h) / 2)
+            }
+            px = x; pv = v
+        }
+        // 采样点恰好落在根上时，相邻两个区间会各报一次：去重
+        var uniq: [Double] = []
+        for r in roots where !uniq.contains(where: { abs($0 - r) < 1e-6 * max(1, hi - lo) }) { uniq.append(r) }
+        roots = uniq
+        guard roots.count >= 2 else { return fallback }
+        var best = (roots[0], roots[1])
+        for i in 0..<(roots.count - 1) where abs((roots[i] + roots[i + 1]) / 2 - mid) < abs((best.0 + best.1) / 2 - mid) {
+            best = (roots[i], roots[i + 1])
+        }
+        let f = { (x: Double) in AxesLayoutFormat.format(x, decimals: 4) }
+        return (f(best.0), f(best.1))
+    }
+
+    func commitRegion(upper: UUID, lower: UUID?, a: String, b: String) {
+        var id: UUID?
+        perform("区域") { s in id = s.add(.region(upper: upper, lower: lower, a: a, b: b)) }
+        if let id { selection = [id] }
+    }
+
+    func editRegionBounds(_ id: UUID, a: String, b: String) {
+        guard (try? ExprParser.parse(a)) != nil, (try? ExprParser.parse(b)) != nil else { return }
+        edit([id], action: "修改区域范围") { o in
+            if case .region(let u, let l, _, _) = o.definition { o.definition = .region(upper: u, lower: l, a: a, b: b) }
+        }
+    }
+
+    /// 区域的定积分与面积
+    func regionIntegrals(upper: UUID, lower: UUID?, a: Double, b: Double) -> (signed: Double, area: Double)? {
+        guard let up = geometry[upper].flatMap(FunctionFeatures.evaluator) else { return nil }
+        var low: ((Double) -> Double?)?
+        if let lower {
+            guard let e = geometry[lower].flatMap(FunctionFeatures.evaluator) else { return nil }
+            low = e
+        }
+        return FunctionFeatures.integrals(upper: up, lower: low, a: a, b: b)
+    }
+
     /// 定长线段 / 圆心半径的圆：修改长度（半径）
     func editRadius(_ circle: UUID, _ value: String) {
         guard (try? ExprParser.parse(value)) != nil else { return }
@@ -1645,7 +1811,7 @@ final class EditorModel: ObservableObject {
             case .pointOnLine(let l, let t):
                 let range: (Double, Double)
                 switch g[l]?.asLine?.kind {
-                case .segment?: range = (0, 1)
+                case .segment?, .vector?: range = (0, 1)
                 case .ray?: range = (0, 6)
                 default: range = (-4, 4)
                 }
@@ -1801,6 +1967,17 @@ final class EditorModel: ObservableObject {
         }
         let sp = space
         switch obj.definition {
+        case .lineThrough(let a, let b, .vector):
+            let v = "\\overrightarrow{\(n(a))\(n(b))}"
+            var out = [m("模长", "len(\(n(a)),\(n(b)))", text: "|\(v)|={{len(\(n(a)),\(n(b)))}}")].compactMap { $0 }
+            if let pa = geometry[a]?.asPoint, let pb = geometry[b]?.asPoint {
+                let f = { (x: Double) in AxesLayoutFormat.format(x, decimals: 3) }
+                let d = pb - pa
+                out.append(Measurement(title: "坐标", value: .nan, unit: "",
+                                       text: "\(v)=({{x(\(n(b)))-x(\(n(a)))}},{{y(\(n(b)))-y(\(n(a)))}})",
+                                       display: "(\(f(d.x)), \(f(d.y)))"))
+            }
+            return out
         case .lineThrough(let a, let b, .segment):
             var out = [m("长度", "len(\(n(a)),\(n(b)))", text: "|\(n(a))\(n(b))|={{len(\(n(a)),\(n(b)))}}")].compactMap { $0 }
             if let pa = sp[a], let pb = sp[b], pa.solid == pb.solid {
@@ -1826,6 +2003,15 @@ final class EditorModel: ObservableObject {
             out.append(Measurement(title: "切点", value: .nan, unit: "", text: "(\(f(l.p.x)),\(f(l.p.y)))",
                                    display: "(\(f(l.p.x)), \(f(l.p.y)))"))
             return out
+        case .region(let u, let l, let sa, let sb):
+            let vars = solved.variables
+            func num(_ s: String) -> Double? { (try? ExprParser.parse(s)).flatMap { try? $0.evaluate(EvalContext(variables: vars)) } }
+            guard let a = num(sa), let b = num(sb), let r = regionIntegrals(upper: u, lower: l, a: a, b: b) else { return [] }
+            let fu = n(u), fl = l.map(n)
+            let integrand = fl.map { "(\(fu)(x)-\($0)(x))" } ?? "\(fu)(x)"
+            let lim = "_{\(AxesLayoutFormat.format(a, decimals: 3))}^{\(AxesLayoutFormat.format(b, decimals: 3))}"
+            return [fixed("定积分", r.signed, "\\int\(lim)\(integrand)\\,dx"),
+                    fixed("面积", r.area, "S")]
         case .ellipse, .hyperbola, .parabola, .conicEquation:
             guard case .conic(let k)? = geometry[obj.id] else { return [] }
             if k.kind == .parabola {

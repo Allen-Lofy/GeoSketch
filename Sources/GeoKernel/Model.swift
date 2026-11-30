@@ -66,7 +66,9 @@ public enum ObjectKind: String, Codable, Sendable {
 }
 
 public enum LineKind: String, Codable, Sendable, CaseIterable {
-    case segment, ray, line
+    case segment, ray, line, vector
+    /// 有两个端点（线段、向量）
+    public var isFinite: Bool { self == .segment || self == .vector }
 }
 
 /// 对象的构造方式（持久化的部分）。几何位置由 Solver 根据它实时计算。
@@ -94,6 +96,10 @@ public enum Definition: Codable, Equatable, Sendable {
     case circleRadius(center: UUID, radius: String)
     /// 以 AB 为一边、逆时针方向的正 n 边形的第 index 个顶点（A 为 0、B 为 1）
     case regularVertex(a: UUID, b: UUID, n: Int, index: Int)
+    /// 函数图像的第 index 个零点 / 极值点（按 x 从小到大）
+    case functionPoint(curve: UUID, kind: FunctionPointKind, index: Int)
+    /// 曲线 upper 与 lower（省略时为 x 轴）之间、x ∈ [a, b] 的区域（a、b 为表达式）
+    case region(upper: UUID, lower: UUID?, a: String, b: String)
     // 其他
     case polygon(points: [UUID])
     case axes(AxesSpec)
@@ -133,11 +139,11 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var kind: ObjectKind {
         switch self {
-        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex: return .point
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint: return .point
         case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent: return .line
         case .tangentPoint: return .point
         case .circle, .circle3, .circleRadius: return .circle
-        case .polygon: return .polygon
+        case .polygon, .region: return .polygon
         case .axes: return .axes
         case .text: return .text
         case .function, .parametric: return .function
@@ -178,6 +184,8 @@ public enum Definition: Codable, Equatable, Sendable {
         case .circle3(let a, let b, let c): return [a, b, c]
         case .circleRadius(let c, _): return [c]
         case .regularVertex(let a, let b, _, _): return [a, b]
+        case .functionPoint(let c, _, _): return [c]
+        case .region(let u, let l, _, _): return [u] + (l.map { [$0] } ?? [])
         case .polygon(let pts): return pts
         }
     }
@@ -221,6 +229,8 @@ public enum Definition: Codable, Equatable, Sendable {
         case .tangentPoint(let t): return .tangentPoint(tangent: r(t))
         case .circleRadius(let c, let rad): return .circleRadius(center: r(c), radius: rad)
         case .regularVertex(let a, let b, let n, let i): return .regularVertex(a: r(a), b: r(b), n: n, index: i)
+        case .functionPoint(let c, let k, let i): return .functionPoint(curve: r(c), kind: k, index: i)
+        case .region(let u, let l, let a, let b): return .region(upper: r(u), lower: l.map(r), a: a, b: b)
         case .circle(let c, let t): return .circle(center: r(c), through: r(t))
         case .circle3(let a, let b, let c): return .circle3(a: r(a), b: r(b), c: r(c))
         case .polygon(let pts): return .polygon(points: pts.map(r))
@@ -306,6 +316,10 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .blue, pointSize: 4)
         case .midpoint, .intersection, .tangentPoint, .regularVertex:
             return Style(color: .gray, pointSize: 3.5)
+        case .functionPoint:
+            return Style(color: .red, pointSize: 3.5)
+        case .region:
+            return Style(color: .blue, lineWidth: 0, fillOpacity: 0.25)
         case .polygon:
             return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)
         case .axes:

@@ -474,6 +474,7 @@ private struct ExtraDefinitionSection: View {
     @ObservedObject var editor: EditorModel
     let obj: GeoObject
     @State private var valueText = ""
+    @State private var valueText2 = ""
 
     var body: some View {
         switch obj.definition {
@@ -502,6 +503,22 @@ private struct ExtraDefinitionSection: View {
                 }
             default:
                 EmptyView()
+            }
+        case .region(_, _, let a, let b):
+            Section("区域范围") {
+                HStack {
+                    Text("x 从")
+                    TextField("", text: $valueText)
+                        .font(.system(.body, design: .monospaced))
+                        .onSubmit { editor.editRegionBounds(obj.id, a: valueText, b: valueText2) }
+                    Text("到")
+                    TextField("", text: $valueText2)
+                        .font(.system(.body, design: .monospaced))
+                        .onSubmit { editor.editRegionBounds(obj.id, a: valueText, b: valueText2) }
+                }
+                .onAppear { valueText = a; valueText2 = b }
+                .onChange(of: obj.id) { _, _ in valueText = a; valueText2 = b }
+                Text("可以写表达式或滑块名字，按回车生效。").font(.caption).foregroundStyle(.secondary)
             }
         case .circleRadius(_, let r):
             Section("半径") {

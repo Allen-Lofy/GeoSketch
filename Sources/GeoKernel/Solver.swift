@@ -53,7 +53,7 @@ public enum Solver {
         case .pointOnLine(let l, _):
             guard let lg = ctx.g(l).asLine else { return nil }
             switch lg.kind {
-            case .segment: return 0...1
+            case .segment, .vector: return 0...1
             case .ray: return 0...20
             case .line: return -10...10
             }
@@ -287,6 +287,21 @@ struct SolverContext {
         case .circleRadius(let c, let s):
             guard let pc = pt(c), let r = number(s), r > 0 else { return .undefined }
             return .circle(center: pc, radius: r)
+
+        case .functionPoint(let c, let kind, let i):
+            guard case .function(let f) = g(c), i >= 0 else { return .undefined }
+            let pts = FunctionFeatures.points(f, kind)
+            return i < pts.count ? .point(pts[i]) : .undefined
+
+        case .region(let u, let l, let sa, let sb):
+            guard let up = FunctionFeatures.evaluator(g(u)), let a = number(sa), let b = number(sb) else { return .undefined }
+            var low: ((Double) -> Double?)?
+            if let l {
+                guard let e = FunctionFeatures.evaluator(g(l)) else { return .undefined }
+                low = e
+            }
+            let pts = FunctionFeatures.regionPolygon(upper: up, lower: low, a: a, b: b)
+            return pts.count >= 3 ? .polygon(pts) : .undefined
 
         case .regularVertex(let a, let b, let n, let k):
             guard let pa = pt(a), let pb = pt(b), n >= 3, k >= 0, k < n, pa.distance(to: pb) > geoEpsilon else { return .undefined }

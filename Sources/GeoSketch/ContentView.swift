@@ -47,6 +47,7 @@ struct ContentView: View {
                 case .tikz: TikZSheet(editor: editor)
                 case .workspace: WorkspaceSheet()
                 case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
+                case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
                 }
             }
         }
@@ -92,12 +93,41 @@ struct ContentView: View {
 struct StatusBar: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject var status: StatusModel
+    @State private var input = ""
+    @State private var historyIndex: Int?
+    @FocusState private var inputFocused: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             Text(status.message ?? editor.hint)
                 .lineLimit(1)
-            Spacer()
+                .layoutPriority(-1)
+            Spacer(minLength: 8)
+            // 输入栏：直接输入构造脚本（A = (1, 2)、c = circleRadius(A, "2")、midpoint(A, B)…）
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                TextField("输入：A = (1, 2)   c = circleRadius(A, \"2\")   midpoint(A, B)", text: $input)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11, design: .monospaced))
+                    .focused($inputFocused)
+                    .onSubmit {
+                        if editor.runInput(input) {
+                            input = ""
+                            historyIndex = nil
+                        }
+                    }
+                    .onKeyPress(.upArrow) { recall(-1) }
+                    .onKeyPress(.downArrow) { recall(1) }
+                    .onKeyPress(.escape) {
+                        inputFocused = false
+                        return .handled
+                    }
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .frame(width: 300)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(inputFocused ? 0.09 : 0.05)))
+            .help("输入构造脚本，回车执行；↑↓ 翻历史。可引用已有对象，给已有名字赋值会重新定义它。完整语法见 说明 → 输入栏")
             if !editor.animating.isEmpty {
                 Button {
                     editor.stopAllAnimations()
@@ -132,6 +162,16 @@ struct StatusBar: View {
         .padding(.vertical, 6)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+    }
+
+    private func recall(_ step: Int) -> KeyPress.Result {
+        let h = editor.inputHistory
+        guard !h.isEmpty else { return .ignored }
+        var i = (historyIndex ?? h.count) + step
+        i = min(max(i, 0), h.count)
+        historyIndex = i
+        input = i < h.count ? h[i] : ""
+        return .handled
     }
 }
 

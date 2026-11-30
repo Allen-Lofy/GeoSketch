@@ -250,11 +250,11 @@ extension GeoMath {
         case .line(let l):
             let dom: ClosedRange<Double>
             switch l.kind {
-            case .segment: dom = 0...1
+            case .segment, .vector: dom = 0...1
             case .ray: dom = 0...400
             case .line: dom = -400...400
             }
-            return Param(point: { l.point(at: $0) }, domains: [dom], samples: l.kind == .segment ? 200 : 4000, bounded: l.kind == .segment)
+            return Param(point: { l.point(at: $0) }, domains: [dom], samples: l.kind.isFinite ? 200 : 4000, bounded: l.kind.isFinite)
         case .circle(let c, let r):
             return Param(point: { c + Vec2(cos($0), sin($0)) * r }, domains: [0...(2 * .pi)], samples: 720, bounded: true)
         case .arc(let a):

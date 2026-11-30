@@ -105,6 +105,42 @@ struct ToolIcon: View {
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5)); dot(P(0.5 + 0.283, 0.5 - 0.283))
         case .circle3:
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.1, 0.5)); dot(P(0.7, 0.15)); dot(P(0.7, 0.85))
+        case .functionPoints:
+            var c = Path()
+            c.move(to: P(0.05, 0.1))
+            c.addCurve(to: P(0.95, 0.1), control1: P(0.35, 1.25), control2: P(0.65, 1.25))
+            ctx.stroke(c, with: shading, lineWidth: 1.5)
+            line(P(0, 0.62), P(1, 0.62), dash: true)
+            dot(P(0.5, 0.94)); dot(P(0.215, 0.62)); dot(P(0.785, 0.62))
+        case .region:
+            var c = Path()
+            c.move(to: P(0.08, 0.88)); c.addLine(to: P(0.08, 0.55))
+            c.addCurve(to: P(0.92, 0.12), control1: P(0.4, 0.55), control2: P(0.7, 0.4))
+            c.addLine(to: P(0.92, 0.88)); c.closeSubpath()
+            ctx.fill(c, with: .color(.primary.opacity(0.25)))
+            var top = Path()
+            top.move(to: P(0.02, 0.6)); top.addCurve(to: P(0.98, 0.05), control1: P(0.4, 0.55), control2: P(0.7, 0.4))
+            ctx.stroke(top, with: shading, lineWidth: 1.5)
+            line(P(0, 0.88), P(1, 0.88))
+        case .vector, .vectorAt:
+            let a = tool == .vector ? P(0.15, 0.85) : P(0.1, 0.6), b = tool == .vector ? P(0.85, 0.15) : P(0.62, 0.08)
+            line(a, b); dot(a)
+            var head = Path()
+            let d = CGPoint(x: (b.x - a.x), y: (b.y - a.y)), l = hypot(d.x, d.y)
+            let u = CGPoint(x: d.x / l, y: d.y / l), n = CGPoint(x: -u.y, y: u.x), s = w * 0.28
+            head.addLines([b, CGPoint(x: b.x - u.x * s + n.x * s * 0.45, y: b.y - u.y * s + n.y * s * 0.45),
+                           CGPoint(x: b.x - u.x * s - n.x * s * 0.45, y: b.y - u.y * s - n.y * s * 0.45)])
+            head.closeSubpath()
+            ctx.fill(head, with: shading)
+            if tool == .vectorAt {
+                let a2 = P(0.38, 0.92), b2 = P(0.9, 0.4)
+                line(a2, b2, dash: true); dot(a2)
+                var h2 = Path()
+                h2.addLines([b2, CGPoint(x: b2.x - u.x * s + n.x * s * 0.45, y: b2.y - u.y * s + n.y * s * 0.45),
+                             CGPoint(x: b2.x - u.x * s - n.x * s * 0.45, y: b2.y - u.y * s - n.y * s * 0.45)])
+                h2.closeSubpath()
+                ctx.fill(h2, with: shading)
+            }
         case .circleRadius:
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5))
             line(P(0.5, 0.5), P(0.9, 0.5))

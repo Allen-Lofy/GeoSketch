@@ -20,13 +20,14 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
             "perpendicular", "parallel", "angleMark", "text",
         ]),
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
-            "point", "segment", "fixedSegment", "line", "ray", "circle", "circleRadius", "circle3", "arc",
+            "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
             "polygon", "regularPolygon", "midpoint", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector",
             "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "angleMark", "text",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
-            "point", "segment", "line", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
-            "ellipse", "hyperbola", "parabola", "function", "tangent", "angleMark", "slider", "locus", "text",
+            "point", "segment", "line", "vector", "vectorAt", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
+            "ellipse", "hyperbola", "parabola", "function", "tangent", "functionPoints", "region",
+            "angleMark", "slider", "locus", "text",
         ]),
         ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: [
             "point", "segment", "line", "polygon", "midpoint", "intersection", "perpendicular",
@@ -86,9 +87,10 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func delete(_ id: String) {
+        // 先切走再删：否则菜单里的 Picker 会短暂指向不存在的选项，SwiftUI 可能把选择改成别的工作区
+        if currentID == id { currentID = ToolWorkspace.all.id }
         custom.removeAll { $0.id == id }
         persist()
-        if currentID == id { currentID = ToolWorkspace.all.id }
     }
 
     /// 右键菜单“隐藏这个工具”：内置工作区会先复制一份自定义的

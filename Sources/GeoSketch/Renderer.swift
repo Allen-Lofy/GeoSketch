@@ -109,8 +109,18 @@ struct SketchRenderer {
             guard let (a, b) = l.clipped(to: lo, hi) else { return }
             let path = CGMutablePath()
             path.move(to: viewport.toScreen(a))
-            path.addLine(to: viewport.toScreen(b))
-            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+            if l.kind == .vector, let head = Self.vectorHead(from: viewport.toScreen(l.p), to: viewport.toScreen(l.q), width: st.lineWidth) {
+                // 向量：杆子停在箭头里面，箭头单独填充
+                path.addLine(to: head.shaftEnd)
+                stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+                ctx.setFillColor(st.color.cgColor)
+                ctx.addLines(between: head.polygon)
+                ctx.closePath()
+                ctx.fillPath()
+            } else {
+                path.addLine(to: viewport.toScreen(b))
+                stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+            }
 
         case .point(let p):
             let sp = viewport.toScreen(p)
@@ -201,9 +211,27 @@ struct SketchRenderer {
             break
         }
         // 线段上的等长标记
-        if case .line(let l) = geo, l.kind == .segment, st.marks > 0 {
+        if case .line(let l) = geo, l.kind.isFinite, st.marks > 0 {
             drawTicks(l, count: st.marks, style: st, in: ctx)
         }
+    }
+
+    // MARK: 向量箭头
+
+    /// 向量的箭头（屏幕坐标）：与坐标轴箭头同形（带凹口），大小随线宽变化。
+    /// shaftEnd 是杆子应该停下的位置（藏在箭头里面）。向量太短时返回 nil。
+    static func vectorHead(from a: CGPoint, to tip: CGPoint, width: Double) -> (polygon: [CGPoint], shaftEnd: CGPoint)? {
+        let dx = tip.x - a.x, dy = tip.y - a.y
+        let len = hypot(dx, dy)
+        guard len > 1 else { return nil }
+        let d = CGPoint(x: dx / len, y: dy / len), n = CGPoint(x: -d.y, y: d.x)
+        let k = CGFloat(max(1, width / 1.5))
+        let headLen = min(10 * k, len * 0.6), half = headLen * 0.4, notch = headLen * 0.25
+        let base = CGPoint(x: tip.x - d.x * headLen, y: tip.y - d.y * headLen)
+        let inner = CGPoint(x: base.x + d.x * notch, y: base.y + d.y * notch)
+        let poly = [tip, CGPoint(x: base.x + n.x * half, y: base.y + n.y * half), inner,
+                    CGPoint(x: base.x - n.x * half, y: base.y - n.y * half)]
+        return (poly, CGPoint(x: inner.x + d.x * 1, y: inner.y + d.y * 1))
     }
 
     // MARK: 滑块
@@ -532,7 +560,7 @@ struct SketchRenderer {
             return vp.toScreen(p)
         case .line(let l):
             switch l.kind {
-            case .segment, .line: return vp.toScreen((l.p + l.q) / 2)
+            case .segment, .line, .vector: return vp.toScreen((l.p + l.q) / 2)
             case .ray: return vp.toScreen(l.p + l.direction.normalized * (60 / vp.scale))
             }
         case .circle(let c, let r):
@@ -690,7 +718,7 @@ struct SketchRenderer {
             case .point(let p)?, .text(let p)?: add(p)
             case .circle(let c, let r)?: add(c - Vec2(r, r)); add(c + Vec2(r, r))
             case .polygon(let pts)?: pts.forEach(add)
-            case .line(let l)? where l.kind == .segment: add(l.p); add(l.q)
+            case .line(let l)? where l.kind.isFinite: add(l.p); add(l.q)
             case .solid(let g)?: (g.outlinePoints + g.fill).forEach(add)
             case .angle(let a)?: add(a.vertex)
             case .conic(let k)? where k.kind == .ellipse:

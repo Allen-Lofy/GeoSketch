@@ -1,9 +1,10 @@
 import GeoKernel
 
 enum Tool: String, CaseIterable, Identifiable {
-    case select, point, segment, fixedSegment, line, ray, circle, circleRadius, circle3, arc, polygon, regularPolygon
+    case select, point, segment, fixedSegment, line, ray, vector, circle, circleRadius, circle3, arc, polygon, regularPolygon
+    case vectorAt
     case midpoint, intersection, perpendicular, parallel, perpBisector, angleBisector
-    case ellipse, hyperbola, parabola, function, tangent
+    case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
     case translate, rotate, reflect, centralSymmetry, dilate
     case angleMark, slider, locus
     case solid, section, text
@@ -11,9 +12,9 @@ enum Tool: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     static let groups: [[Tool]] = [
-        [.select, .point, .segment, .fixedSegment, .line, .ray, .circle, .circleRadius, .circle3, .arc, .polygon, .regularPolygon],
+        [.select, .point, .segment, .fixedSegment, .line, .ray, .vector, .vectorAt, .circle, .circleRadius, .circle3, .arc, .polygon, .regularPolygon],
         [.midpoint, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector],
-        [.ellipse, .hyperbola, .parabola, .function, .tangent],
+        [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
         [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
         [.angleMark, .slider, .locus, .text],
         [.solid, .section],
@@ -27,6 +28,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .fixedSegment: return "定长线段"
         case .line: return "直线"
         case .ray: return "射线"
+        case .vector: return "向量"
+        case .vectorAt: return "平移向量（作相等向量）"
         case .circle: return "圆（圆心 + 圆上一点）"
         case .circle3: return "圆（过三点）"
         case .circleRadius: return "圆（圆心 + 半径）"
@@ -44,6 +47,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .parabola: return "抛物线（焦点 + 准线）"
         case .function: return "函数图像 / 曲线方程"
         case .tangent: return "切线"
+        case .functionPoints: return "零点与极值点"
+        case .region: return "区域（定积分）"
         case .translate: return "平移"
         case .rotate: return "旋转"
         case .reflect: return "轴对称"
@@ -87,6 +92,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .select: return "单击选择，拖动移动；在空白处拖动可框选；双击编辑标注；双指滑动平移，捏合或 ⌘+滚轮缩放"
         case .point: return "在空白处、线或曲线上、交点处、立体图形的棱上或圆柱圆锥的圆周 / 母线上单击创建点"
         case .segment, .line, .ray: return step == 0 ? "选择或创建第一个点" : "选择或创建第二个点"
+        case .vector: return step == 0 ? "选择或创建向量的起点" : "选择或创建向量的终点"
+        case .vectorAt: return step == 0 ? "选择一个向量" : "选择或创建新的起点，作与它相等的向量"
         case .circle: return step == 0 ? "选择圆心" : "选择圆上一点"
         case .circle3: return "依次选择圆上的三个点（\(step)/3）"
         case .fixedSegment: return "选择或创建线段的起点，然后输入长度"
@@ -102,6 +109,10 @@ enum Tool: String, CaseIterable, Identifiable {
         case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
         case .parabola: return "选择焦点和准线（顺序不限）"
         case .function: return "单击输入函数、参数方程或圆锥曲线标准方程"
+        case .functionPoints: return "单击函数图像，标出当前画面里的零点和极值点"
+        case .region:
+            return step == 0 ? "单击上方的曲线（函数图像或直线）"
+                             : "单击下方的曲线；或单击空白处，取曲线与 x 轴之间的区域"
         case .tangent:
             return step == 0 ? "选择曲线（圆、圆锥曲线、函数图像、参数曲线）和一个点，顺序不限；点在曲线上作该点处的切线，在曲线外作过该点的所有切线"
                              : "再选择另一个：曲线，或者点（可以直接点在曲线上新建切点）"
@@ -124,13 +135,15 @@ enum Tool: String, CaseIterable, Identifiable {
         let curves: Set<ObjectKind> = [.point, .line, .circle, .function, .conic, .arc]
         switch self {
         case .select: return nil
-        case .point, .segment, .line, .ray, .circle, .circle3, .polygon, .angleBisector, .angleMark,
+        case .point, .segment, .line, .ray, .vector, .circle, .circle3, .polygon, .angleBisector, .angleMark,
              .fixedSegment, .circleRadius, .regularPolygon,
              .arc, .ellipse, .hyperbola:
             return curves
-        case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola: return [.point, .line]
+        case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola, .vectorAt: return [.point, .line]
         case .intersection: return [.line, .circle, .function, .conic, .arc]
         case .tangent: return [.point, .circle, .function, .conic, .arc]
+        case .functionPoints: return [.function]
+        case .region: return [.function, .line]
         case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
             return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus]
         case .locus: return [.point, .slider]

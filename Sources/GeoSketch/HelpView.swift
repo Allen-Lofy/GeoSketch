@@ -51,6 +51,24 @@ extension Tool {
             return ToolHelp(steps: ["单击线段的起点（已有的点，或在空白处新建）", "输入长度，例如 3、sqrt(2)，也可以写滑块的名字"],
                             tips: ["终点只能绕起点转动，长度始终不变；以后可以在右侧属性里改长度",
                                    "终点是“圆上的点”，可以播放动画，也能用来作轨迹"])
+        case .functionPoints:
+            return ToolHelp(steps: ["单击一个函数图像 y = f(x)", "自动标出当前画面里的所有零点和极值点"],
+                            tips: ["函数变化时（例如拖动滑块）点会跟着移动", "画面外的点不会标出：先平移、缩放到想要的范围再点",
+                                   "选中点，在“测量”里可以把坐标加到画布上"])
+        case .region:
+            return ToolHelp(steps: ["单击上方的曲线（函数图像或不竖直的直线）",
+                                    "单击下方的曲线；或者单击空白处，取曲线与 x 轴之间的区域",
+                                    "确认上下限（默认取相邻的两个交点）"],
+                            tips: ["测量里有定积分和面积（曲线交叉时面积按绝对值累加）",
+                                   "上下限可以写滑块名字，拖动滑块看面积变化", "填充颜色和透明度在“样式”里调"])
+        case .vector:
+            return ToolHelp(steps: ["单击向量的起点", "单击终点（终点画箭头）"],
+                            tips: ["标注可以写 \\vec{a} 或 \\overrightarrow{AB}；属性里的“测量”有模长和坐标",
+                                   "求交点、中点、垂线等都可以直接用在向量上"])
+        case .vectorAt:
+            return ToolHelp(steps: ["单击一个向量", "单击（或新建）新的起点，作出与它相等的向量"],
+                            tips: ["新向量的终点会随原向量变化：用它画平行四边形法则、三角形法则",
+                                   "例如 AB + AD：从 B 作与 AD 相等的向量，终点就是 AB + AD 的终点"])
         case .circleRadius:
             return ToolHelp(steps: ["单击圆心", "输入半径（可以写表达式或滑块名字）"],
                             tips: ["半径之后可以在右侧属性里修改；写成滑块名字时，拖动滑块圆会跟着变"])
@@ -172,6 +190,15 @@ struct HelpTopic: Identifiable {
             "每次单击单独记一步撤销：⌘Z 只撤销上一下，不会把整个图形一起撤掉",
             "⌘0 显示全部，⌘= / ⌘- 缩放，⇧⌘H 显示被隐藏的对象",
             "工具太多：窗口 → 工作区，切换到“简洁”“平面几何”“立体几何”等，只显示常用工具；也可以编辑、存储自己的工作区，或在工具栏上右键隐藏某个工具",
+        ]),
+        HelpTopic(id: "input", title: "输入栏", icon: "chevron.right.square", lines: [
+            "底部状态栏的输入框可以直接输入构造，回车执行，↑↓ 翻历史",
+            "A = (1, 2) 新建点；B = point(sqrt(2), pi/3) 可以写表达式",
+            "c = circleRadius(A, \"2\")、s = segment(A, B)、v = vector(A, B)、f = function(\"x^2-1\")",
+            "名字可以省略：midpoint(A, B) 自动命名；一行可以用分号写多条",
+            "给已有的名字赋值会重新定义它：A = (3, 0) 移动 A，A = midpoint(B, C) 把 A 改成中点",
+            "属性写在方括号里：s = segment(A, B) [color=red, dash=dashed]",
+            "全部构造和属性与 MCP 的构造脚本相同（README 和 script_reference）",
         ]),
         HelpTopic(id: "latex", title: "LaTeX 标注", icon: "textformat", lines: [
             "双击任何对象编辑标注，窗口里有常用符号按钮（∠、△、°、分数、根号…）",

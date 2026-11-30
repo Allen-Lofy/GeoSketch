@@ -22,7 +22,7 @@ public struct LineGeom: Equatable, Sendable {
         switch kind {
         case .line: return true
         case .ray: return t >= -tolerance
-        case .segment: return t >= -tolerance && t <= 1 + tolerance
+        case .segment, .vector: return t >= -tolerance && t <= 1 + tolerance
         }
     }
 
@@ -30,7 +30,7 @@ public struct LineGeom: Equatable, Sendable {
         switch kind {
         case .line: return t
         case .ray: return max(0, t)
-        case .segment: return min(1, max(0, t))
+        case .segment, .vector: return min(1, max(0, t))
         }
     }
 
@@ -44,7 +44,7 @@ public struct LineGeom: Equatable, Sendable {
         guard d.lengthSquared > 0 else { return nil }
         var t0 = -Double.infinity, t1 = Double.infinity
         switch kind {
-        case .segment: t0 = 0; t1 = 1
+        case .segment, .vector: t0 = 0; t1 = 1
         case .ray: t0 = 0
         case .line: break
         }

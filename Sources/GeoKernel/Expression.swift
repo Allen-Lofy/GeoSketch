@@ -375,7 +375,7 @@ extension Expr {
                 }
             }
             switch try geo(0) {
-            case .line(let l) where l.kind == .segment: return l.p.distance(to: l.q)
+            case .line(let l) where l.kind.isFinite: return l.p.distance(to: l.q)
             case .circle(_, let r): return 2 * .pi * r
             default: throw ExprError("len 需要一条线段，或两个点")
             }

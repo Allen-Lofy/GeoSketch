@@ -1,0 +1,18 @@
+# 向量（平行四边形法则）+ 函数零点极值点 + 区域
+# view: 1 0.5 45
+ax = axes(grid=false)
+A = (-5, -2)
+B = (-2, -1.5)
+D = (-4.5, 0.5)
+u = vector(A, B) [color=blue, width=2]
+w = vector(A, D) [color=red, width=2]
+C = translate(D, A, B)
+bc = vector(D, C) [color=blue, dash=dashed]
+s = vector(A, C) [width=2.5]
+f = function("x^3/6-x")
+Z1 = functionPoint(f, zero, 0)
+Z2 = functionPoint(f, zero, 1)
+Z3 = functionPoint(f, zero, 2)
+M1 = functionPoint(f, extremum, 0)
+M2 = functionPoint(f, extremum, 1)
+S = region(f, "0", "2.4494897")

@@ -90,6 +90,8 @@ public enum ConstructionScript {
         case .circle(let c, let p): return ("circle", [r(c), r(p)])
         case .circle3(let a, let b, let c): return ("circle3", [r(a), r(b), r(c)])
         case .circleRadius(let c, let rad): return ("circleRadius", [r(c), quote(rad)])
+        case .functionPoint(let c, let k, let i): return ("functionPoint", [r(c), k.rawValue, "\(i)"])
+        case .region(let u, let l, let a, let b): return ("region", [r(u)] + (l.map { [r($0)] } ?? []) + [quote(a), quote(b)])
         case .regularVertex(let a, let b, let n, let i): return ("regularVertex", [r(a), r(b), "\(n)", "\(i)"])
         case .polygon(let pts): return ("polygon", pts.map(r))
         case .axes(let s):
@@ -244,7 +246,8 @@ public enum ConstructionScript {
 
     struct Statement {
         var line: Int
-        var name: String
+        /// nil：没写名字，自动命名
+        var name: String?
         var ctor: String
         var args: [RawArg]
         var attrs: [RawArg]
@@ -256,22 +259,65 @@ public enum ConstructionScript {
         return try builder.build()
     }
 
+    /// 在已有对象的基础上执行脚本（输入栏用）：可以引用已有对象；名字可省略（自动命名）；
+    /// 给已有的名字赋值表示重新定义（例如 A = (2, 3) 移动自由点，A = midpoint(B, C) 改成中点）。
+    /// 返回执行后的全部对象（已按依赖排好序）。
+    public static func apply(_ text: String, to objects: [GeoObject]) throws -> [GeoObject] {
+        let stmts = try statements(text)
+        var builder = Builder(statements: stmts, base: objects)
+        return try builder.build()
+    }
+
+    /// 按分号拆开同一行里的多条语句（引号、括号里的分号不算）
+    static func splitSemicolons(_ line: String) -> [String] {
+        var parts: [String] = [], cur = ""
+        var depth = 0, inString = false, escaped = false
+        for ch in line {
+            if inString {
+                if escaped { escaped = false } else if ch == "\\" { escaped = true } else if ch == "\"" { inString = false }
+            } else if ch == "\"" { inString = true
+            } else if "([{".contains(ch) { depth += 1
+            } else if ")]}".contains(ch) { depth -= 1
+            } else if ch == ";", depth == 0 { parts.append(cur); cur = ""; continue }
+            cur.append(ch)
+        }
+        parts.append(cur)
+        return parts
+    }
+
     static func statements(_ text: String) throws -> [Statement] {
         var out: [Statement] = []
         for (i, rawLine) in text.components(separatedBy: .newlines).enumerated() {
-            let n = i + 1
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("//") { continue }
+          let n = i + 1
+          let whole = rawLine.trimmingCharacters(in: .whitespaces)
+          if whole.isEmpty || whole.hasPrefix("#") || whole.hasPrefix("//") { continue }
+          for piece in splitSemicolons(whole) {
+            let line = piece.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
             var s = Substring(line)
-            guard let name = takeName(&s) else { throw ScriptError(line: n, message: "每行应写成 名字 = 构造(参数)，例如 A = point(0, 0)") }
-            skipSpaces(&s)
-            guard s.first == "=" else { throw ScriptError(line: n, message: "名字 \(name) 后面缺少 =") }
-            s = s.dropFirst()
-            skipSpaces(&s)
-            let ctor = String(s.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
-            guard !ctor.isEmpty else { throw ScriptError(line: n, message: "= 后面应是构造名，例如 point、segment、circle") }
-            s = s.dropFirst(ctor.count)
-            skipSpaces(&s)
+            // 名字 = …；名字可以省略（直接写构造）
+            var name: String?
+            let save = s
+            if let nm = takeName(&s) {
+                skipSpaces(&s)
+                if s.first == "=" {
+                    name = nm
+                    s = s.dropFirst()
+                    skipSpaces(&s)
+                } else {
+                    s = save
+                }
+            }
+            var ctor = "point"
+            if s.first != "(" {
+                // (x, y) 是 point(x, y) 的简写
+                ctor = String(s.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+                guard !ctor.isEmpty else {
+                    throw ScriptError(line: n, message: "应写成 名字 = 构造(参数)，例如 A = point(0, 0)、A = (1, 2) 或 c = circle(A, B)")
+                }
+                s = s.dropFirst(ctor.count)
+                skipSpaces(&s)
+            }
             guard s.first == "(" else { throw ScriptError(line: n, message: "\(ctor) 后面缺少 (") }
             guard let argsText = takeGroup(&s, open: "(", close: ")") else { throw ScriptError(line: n, message: "括号不配对") }
             skipSpaces(&s)
@@ -284,6 +330,7 @@ public enum ConstructionScript {
             guard s.isEmpty else { throw ScriptError(line: n, message: "无法理解行尾的 “\(s)”") }
             out.append(Statement(line: n, name: name, ctor: ctor,
                                  args: try splitArgs(argsText, line: n), attrs: try splitArgs(attrsText, line: n)))
+          }
         }
         return out
     }
@@ -398,10 +445,19 @@ public enum ConstructionScript {
         var declared = Set<String>()
         var line = 0
 
-        init(statements: [Statement]) {
+        /// 执行前已有的对象（只有它们可以被重新定义）
+        var existing = Set<UUID>()
+
+        init(statements: [Statement], base: [GeoObject] = []) {
             self.statements = statements
+            sketch = Sketch(objects: base)
+            for o in base {
+                names[o.name] = o.id
+                declared.insert(o.name)
+                existing.insert(o.id)
+            }
             for s in statements {
-                declared.insert(s.name)
+                if let n = s.name { declared.insert(n) }
                 if let first = s.args.first, first.key == nil {
                     let target = first.text.hasPrefix("`") ? String(first.text.dropFirst().dropLast()) : first.text
                     if s.ctor == "vertex" { explicitVertices.insert(target) }
@@ -413,20 +469,50 @@ public enum ConstructionScript {
         func fail(_ m: String) -> ScriptError { ScriptError(line: line, message: m) }
 
         mutating func build() throws -> [GeoObject] {
+            var redefined = false
             for st in statements {
                 line = st.line
-                guard names[st.name] == nil else { throw fail("名字 \(st.name) 重复了") }
                 var args = Args(raw: st.args, line: st.line, names: names, sketch: sketch)
                 let def = try definition(st.ctor, &args)
                 try args.finish(st.ctor)
-                let (name, style, label, hidden, locked) = try attributes(st, def)
+                if let n = st.name, let old = names[n] {
+                    guard existing.contains(old), let obj = sketch[old] else { throw fail("名字 \(n) 重复了") }
+                    // 重新定义已有对象
+                    guard obj.kind == def.kind else {
+                        throw fail("\(n) 是\(obj.kind.chineseName)，不能重新定义成\(def.kind.chineseName)")
+                    }
+                    let forbidden = sketch.descendants(of: [old]).union([old])
+                    guard !def.dependencies.contains(where: forbidden.contains) else {
+                        throw fail("\(n) 不能依赖它自己（或依赖它的对象）")
+                    }
+                    let (name, style, label, hidden, locked) = try attributes(st, def, baseName: n, base: obj)
+                    sketch[old] = GeoObject(id: old, name: name, definition: def, style: style, label: label,
+                                            hidden: hidden, locked: locked)
+                    redefined = true
+                    continue
+                }
+                let auto = st.name ?? autoName(for: def.kind)
+                let (name, style, label, hidden, locked) = try attributes(st, def, baseName: auto, base: nil)
                 let id = sketch.add(def, name: name, style: style, label: label, hidden: hidden, locked: locked)
-                names[st.name] = id
+                names[auto] = id   // 脚本里用左边的名字引用（name= 属性只改显示名）
                 autoChildren(st, def, id)
             }
+            if redefined { sketch.sortTopologically() }
             for o in sketch.objects where o.kind == .solid { sketch.syncSolidVertices(o.id) }
             guard sketch.isWellFormed else { throw ScriptError(line: 0, message: "对象之间的引用关系有误") }
             return sketch.objects
+        }
+
+        /// 没写名字时：和 App 一样按类型取下一个空闲名字（也避开脚本里后面声明的名字）
+        mutating func autoName(for kind: ObjectKind) -> String {
+            var probe = sketch
+            var n = probe.nextName(for: kind)
+            while declared.contains(n) {
+                probe.objects.append(GeoObject(name: n, definition: .freePoint(x: 0, y: 0)))
+                n = probe.nextName(for: kind)
+            }
+            declared.insert(n)
+            return n
         }
 
         /// 立体图形的顶点、坐标轴的 x / y 轴直线：脚本没有写出时自动生成，可以直接用默认名字引用
@@ -446,13 +532,13 @@ public enum ConstructionScript {
                 return want + "_v"
             }
             switch def {
-            case .solid(let spec) where !explicitVertices.contains(st.name):
+            case .solid(let spec) where !explicitVertices.contains(st.name ?? ""):
                 for (i, n) in SolidBuilder.vertexNames(spec).enumerated() {
                     let name = unique(n) { "" }
                     let vid = sketch.add(.solidVertex(solid: id, index: i), name: name, label: LabelSpec(offset: .zero, auto: true))
                     names[name] = vid
                 }
-            case .axes where !explicitAxisLines.contains(st.name):
+            case .axes where !explicitAxisLines.contains(st.name ?? ""):
                 let style = sketch[id]?.style
                 for axis in 0..<2 {
                     let n = unique(axis == 0 ? "x轴" : "y轴") { axis == 0 ? "xAxis" : "yAxis" }
@@ -473,7 +559,7 @@ public enum ConstructionScript {
             case "midpoint": return .midpoint(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]))
             case "intersection":
                 return .intersection(a: try a.ref(0), b: try a.ref(1), branch: try a.int(2, default: 0))
-            case "segment", "line", "ray":
+            case "segment", "line", "ray", "vector":
                 return .lineThrough(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), kind: LineKind(rawValue: ctor)!)
             case "perpendicular": return .perpendicular(line: try a.ref(0, kinds: [.line]), point: try a.ref(1, kinds: [.point]))
             case "parallel": return .parallel(line: try a.ref(0, kinds: [.line]), point: try a.ref(1, kinds: [.point]))
@@ -486,6 +572,17 @@ public enum ConstructionScript {
                                 branch: try a.int(2, default: 0))
             case "tangentPoint": return .tangentPoint(tangent: try a.ref(0, kinds: [.line]))
             case "circle": return .circle(center: try a.ref(0, kinds: [.point]), through: try a.ref(1, kinds: [.point]))
+            case "functionPoint":
+                let kindName = try a.word(1)
+                guard let k = FunctionPointKind(rawValue: kindName) else { throw fail("functionPoint 的类型应为 zero（零点）或 extremum（极值点）") }
+                return .functionPoint(curve: try a.ref(0, kinds: [.function]), kind: k, index: try a.int(2, default: 0))
+            case "region":
+                // region(f, "a", "b") 或 region(f, g, "a", "b")
+                let upper = try a.ref(0, kinds: [.function, .line])
+                if a.positionalCount >= 4 {
+                    return .region(upper: upper, lower: try a.ref(1, kinds: [.function, .line]), a: try a.expression(2), b: try a.expression(3))
+                }
+                return .region(upper: upper, lower: nil, a: try a.expression(1), b: try a.expression(2))
             case "circleRadius": return .circleRadius(center: try a.ref(0, kinds: [.point]), radius: try a.expression(1))
             case "regularVertex":
                 let n = try a.int(2), i = try a.int(3)
@@ -587,13 +684,14 @@ public enum ConstructionScript {
             }
         }
 
-        func attributes(_ st: Statement, _ def: Definition) throws
+        /// base 不为空时（重新定义）：在原有样式上修改
+        func attributes(_ st: Statement, _ def: Definition, baseName: String, base: GeoObject?) throws
             -> (String, Style, LabelSpec, Bool, Bool) {
             var axesStyle: Style?
             if case .axisLine(let a, _) = def { axesStyle = sketch[a]?.style }
-            var style = ConstructionScript.defaultStyle(for: def, axesStyle: axesStyle)
-            var label = ConstructionScript.defaultLabel(for: def)
-            var name = st.name, hidden = false, locked = false
+            var style = base?.style ?? ConstructionScript.defaultStyle(for: def, axesStyle: axesStyle)
+            var label = base?.label ?? ConstructionScript.defaultLabel(for: def)
+            var name = baseName, hidden = base?.hidden ?? false, locked = base?.locked ?? false
             for at in st.attrs {
                 let v = at.text
                 guard let key = at.key else {

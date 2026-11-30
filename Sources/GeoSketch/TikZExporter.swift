@@ -185,7 +185,9 @@ struct TikZExporter {
             let dx = q.x - p.x, dy = q.y - p.y, len = max(hypot(dx, dy), 1e-12)
             var best = -1.0, idx = a
             for i in (a + 1)..<b {
-                let d = abs((pts[i].x - p.x) * dy - (pts[i].y - p.y) * dx) / len
+                // 首尾重合（闭合的多边形）时没有弦，改用到端点的距离
+                let d = len < 1e-9 ? hypot(pts[i].x - p.x, pts[i].y - p.y)
+                                   : abs((pts[i].x - p.x) * dy - (pts[i].y - p.y) * dx) / len
                 if d > best { best = Double(d); idx = i }
             }
             if best > Double(tolerance) {
@@ -227,7 +229,8 @@ struct TikZExporter {
             if case .polygon(let ids) = obj.definition, ids.count == pts.count {
                 refs = zip(ids, pts).map { ref($0, $1) }
             }
-            let path = refs.joined(separator: " -- ") + " -- cycle"
+            // 区域等采样得到的多边形：简化后输出
+            let path = (pts.count > 24 ? worldPolyline(pts) : refs.joined(separator: " -- ")) + " -- cycle"
             out.add("% \(obj.name)")
             if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }
             if st.lineWidth > 0 { out.add("\\draw[\(strokeOptions(st, out: out))] \(path);") }
@@ -245,6 +248,15 @@ struct TikZExporter {
             if case .axisLine = obj.definition { return }
             guard st.lineWidth > 0 else { return }
             var path: String?
+            if l.kind == .vector, let head = SketchRenderer.vectorHead(from: vp.toScreen(l.p), to: vp.toScreen(l.q), width: st.lineWidth) {
+                // 向量：杆子 + 填充的箭头（与画布同形）
+                var start = pt(l.p)
+                if case .lineThrough(let a, _, _) = obj.definition { start = ref(a, l.p) }
+                out.add("\\draw[\(strokeOptions(st, out: out))] \(start) -- \(pt(vp.toWorld(head.shaftEnd))); % \(obj.name)")
+                out.add("\\fill[\(color(st.color, out))] \(head.polygon.map { pt(vp.toWorld($0)) }.joined(separator: " -- ")) -- cycle;")
+                if st.marks > 0 { drawTicks(l, count: st.marks, style: st, out: out) }
+                return
+            }
             if l.kind == .segment, case .lineThrough(let a, let b, _) = obj.definition {
                 path = "\(ref(a, l.p)) -- \(ref(b, l.q))"
             } else {

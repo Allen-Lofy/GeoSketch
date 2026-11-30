@@ -311,6 +311,7 @@ extension Sketch {
             case .segment: return "线段 \(n(a))\(n(b))"
             case .ray: return "射线 \(n(a))\(n(b))"
             case .line: return "直线 \(n(a))\(n(b))"
+            case .vector: return "向量 \(n(a))\(n(b))"
             }
         case .perpendicular(let l, let p): return "过 \(n(p)) 垂直于 \(n(l)) 的直线"
         case .parallel(let l, let p): return "过 \(n(p)) 平行于 \(n(l)) 的直线"
@@ -319,6 +320,9 @@ extension Sketch {
         case .tangent(let c, let p, _): return "过 \(n(p)) 的 \(n(c)) 的切线"
         case .tangentPoint(let t): return "\(n(t)) 的切点"
         case .circle(let c, let t): return "以 \(n(c)) 为圆心、过 \(n(t)) 的圆"
+        case .functionPoint(let c, let k, let i): return "\(n(c)) 的第 \(i + 1) 个\(k.title)"
+        case .region(let u, let l, let a, let b):
+            return "\(n(u)) 与 \(l.map(n) ?? "x 轴") 之间（x 从 \(a) 到 \(b)）的区域"
         case .circleRadius(let c, let r): return "以 \(n(c)) 为圆心、半径为 \(r) 的圆"
         case .regularVertex(let a, let b, let k, _): return "以 \(n(a))\(n(b)) 为边的正\(k)边形的顶点"
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"

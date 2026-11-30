@@ -211,3 +211,55 @@ struct ValuePromptSheet: View {
         .onAppear { text = isSides ? "4" : "3" }
     }
 }
+
+/// 区域（定积分）：输入上下限，实时显示积分和面积
+struct RegionSheet: View {
+    @ObservedObject var editor: EditorModel
+    let upper: UUID
+    let lower: UUID?
+    @Environment(\.dismiss) private var dismiss
+    @State private var aText = ""
+    @State private var bText = ""
+
+    private func value(_ s: String) -> Double? {
+        guard let e = try? ExprParser.parse(s), let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return nil }
+        return v
+    }
+
+    private var preview: String {
+        guard let a = value(aText), let b = value(bText) else { return "上下限要写成数字或表达式，例如 0、pi、-sqrt(2)" }
+        guard a != b else { return "上下限不能相同" }
+        guard let r = editor.regionIntegrals(upper: upper, lower: lower, a: a, b: b) else { return "这个范围内曲线没有定义" }
+        return "定积分 ≈ " + AxesLayoutFormat.format(r.signed, decimals: 4) + "，面积 ≈ " + AxesLayoutFormat.format(r.area, decimals: 4)
+    }
+
+    var body: some View {
+        let un = editor.sketch[upper]?.name ?? "?", ln = lower.flatMap { editor.sketch[$0]?.name } ?? "x 轴"
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(un) 与 \(ln) 之间的区域").font(.headline)
+            HStack {
+                Text("x 从")
+                TextField("a", text: $aText).frame(width: 90).font(.system(.body, design: .monospaced))
+                Text("到")
+                TextField("b", text: $bText).frame(width: 90).font(.system(.body, design: .monospaced))
+            }
+            Text(preview).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            Text("默认取画面中间相邻的两个交点。上下限可以写表达式或滑块名字，之后在右侧属性里也能改。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("确定") {
+                    editor.commitRegion(upper: upper, lower: lower, a: aText, b: bText)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(value(aText) == nil || value(bText) == nil || value(aText) == value(bText))
+            }
+        }
+        .padding(18)
+        .frame(width: 400)
+        .onAppear { (aText, bText) = editor.suggestedBounds(upper: upper, lower: lower) }
+    }
+}

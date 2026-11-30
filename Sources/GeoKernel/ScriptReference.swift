@@ -22,7 +22,8 @@ extension ConstructionScript {
     T = tangentPoint(t)                  切线 t 的切点
 
     ## 线
-    s = segment(A, B)    l = line(A, B)    r = ray(A, B)
+    s = segment(A, B)    l = line(A, B)    r = ray(A, B)    v = vector(A, B)（向量，终点画箭头）
+    相等向量：D = translate(C, A, B) 然后 w = vector(C, D)（以 C 为起点、与 AB 相等）
     p = perpendicular(l, P)              过 P 垂直于 l
     q = parallel(l, P)                   过 P 平行于 l
     m = perpendicularBisector(A, B)      垂直平分线
@@ -50,6 +51,8 @@ extension ConstructionScript {
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
     g = parametric("cos(t)", "sin(t)", 0, 2*pi)  参数方程 (x(t), y(t))，t 的范围
+    Z = functionPoint(f, zero, 0)        函数图像的第 0 个零点（按 x 从小到大）；extremum 为极值点
+    S = region(f, "0", "2")              f 与 x 轴之间、x 从 0 到 2 的区域（填充）；region(f, g, "a", "b") 为两条曲线之间
     e = ellipse(F1, F2, P)               两焦点 + 曲线上一点
     h = hyperbola(F1, F2, P)
     p = parabola(F, l)                   焦点 + 准线（直线）
