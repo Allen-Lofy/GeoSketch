@@ -1,0 +1,6 @@
+# view: 0 0 50
+f = function("\lfloor x\rfloor")
+g = function("\{x\}") [color=red]
+h = function("\sqrt[3]{x}", xMin=-4, xMax=4) [color=blue]
+k = function("\tan x") [color=green]
+m = function("x^3") [color=gray]

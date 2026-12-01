@@ -22,16 +22,23 @@ public enum ExprParser {
     static let mathFunctions: Set<String> = [
         "sin", "cos", "tan", "cot", "sec", "csc", "asin", "acos", "atan", "arcsin", "arccos", "arctan",
         "sinh", "cosh", "tanh", "sqrt", "cbrt", "abs", "ln", "log", "lg", "exp", "floor", "ceil",
-        "round", "sign",
+        "round", "sign", "sgn", "frac",
     ]
     /// 多参数 / 几何度量函数（必须带括号）
     static let otherFunctions: Set<String> = [
         "min", "max", "len", "dist", "angle", "area", "perimeter", "slope", "radius", "x", "y",
-        "len3d", "angle3d",
+        "len3d", "angle3d", "mod", "root",
+    ]
+    /// LaTeX 里可以直接写的希腊字母（作变量名）
+    static let greek: Set<String> = [
+        "pi", "theta", "alpha", "beta", "gamma", "delta", "lambda", "mu", "omega", "phi", "varphi",
+        "rho", "sigma", "tau", "varepsilon", "epsilon",
     ]
 
     enum Token: Equatable {
         case num(Double), ident(String), op(Character), lparen, rparen, comma, bar
+        /// ⌊ ⌋、⌈ ⌉、\{ \}（小数部分）
+        case lfloor, rfloor, lceil, rceil, lfrac, rfrac
     }
 
     public static func parse(_ source: String) throws -> Expr {
@@ -49,6 +56,11 @@ public enum ExprParser {
         while i < chars.count {
             let c = chars[i]
             if c.isWhitespace { i += 1; continue }
+            // LaTeX 写法：\sqrt{x}、\frac{a}{b}、\sin x、\lfloor x\rfloor ……
+            if c == "\\" {
+                try latexCommand(chars, &i, &out)
+                continue
+            }
             if c.isASCIIDigit || (c == "." && i + 1 < chars.count && chars[i + 1].isASCIIDigit) {
                 var j = i
                 while j < chars.count, chars[j].isASCIIDigit || chars[j] == "." { j += 1 }
@@ -91,8 +103,13 @@ public enum ExprParser {
             case "²": out.append(.op("^")); out.append(.num(2))
             case "³": out.append(.op("^")); out.append(.num(3))
             case "√": out.append(.ident("sqrt"))
-            case "(", "[": out.append(.lparen)
-            case ")", "]": out.append(.rparen)
+            case "(", "[", "{": out.append(.lparen)
+            case ")", "]", "}": out.append(.rparen)
+            case "⌊": out.append(.lfloor)
+            case "⌋": out.append(.rfloor)
+            case "⌈": out.append(.lceil)
+            case "⌉": out.append(.rceil)
+            case "%": out.append(.op("%"))
             case ",": out.append(.comma)
             case "|": out.append(.bar)
             default: throw ExprError("不认识的符号“\(c)”")
@@ -100,6 +117,94 @@ public enum ExprParser {
             i += 1
         }
         return out
+    }
+
+    /// 读 LaTeX 命令（i 指向反斜杠），把它翻译成普通记号
+    static func latexCommand(_ chars: [Character], _ i: inout Int, _ out: inout [Token]) throws {
+        var j = i + 1
+        guard j < chars.count else { throw ExprError("反斜杠后面缺少命令") }
+        // \{ \} \| 以及 \, \; \! \  （间距）
+        if !(chars[j].isASCII && chars[j].isLetter) {
+            switch chars[j] {
+            case "{": out.append(.lfrac)
+            case "}": out.append(.rfrac)
+            case "|": out.append(.bar)
+            case ",", ";", "!", " ", ":", ">": break
+            default: throw ExprError("不认识的命令“\\\(chars[j])”")
+            }
+            i = j + 1
+            return
+        }
+        while j < chars.count, chars[j].isASCII, chars[j].isLetter { j += 1 }
+        let cmd = String(chars[(i + 1)..<j])
+        i = j
+        func skipSpaces() { while i < chars.count, chars[i] == " " { i += 1 } }
+        /// {…} 或单个字符 / 一串数字
+        func group() throws -> String {
+            skipSpaces()
+            guard i < chars.count else { throw ExprError("\\\(cmd) 后面缺少内容") }
+            let open = chars[i], close: Character = open == "{" ? "}" : (open == "[" ? "]" : " ")
+            if close == " " {
+                var k = i + 1
+                if open.isASCIIDigit { while k < chars.count, chars[k].isASCIIDigit { k += 1 } }
+                defer { i = k }
+                return String(chars[i..<k])
+            }
+            var depth = 0, k = i
+            while k < chars.count {
+                if chars[k] == open { depth += 1 }
+                if chars[k] == close { depth -= 1; if depth == 0 { break } }
+                k += 1
+            }
+            guard k < chars.count else { throw ExprError("\\\(cmd) 缺少“\(close)”") }
+            defer { i = k + 1 }
+            return String(chars[(i + 1)..<k])
+        }
+        switch cmd {
+        case "left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "displaystyle":
+            // \left. 之类的空定界符
+            if (cmd == "left" || cmd == "right"), i < chars.count, chars[i] == "." { i += 1 }
+        case "cdot", "times", "ast": out.append(.op("*"))
+        case "div": out.append(.op("/"))
+        case "bmod", "mod": out.append(.op("%"))
+        case "lfloor": out.append(.lfloor)
+        case "rfloor": out.append(.rfloor)
+        case "lceil": out.append(.lceil)
+        case "rceil": out.append(.rceil)
+        case "lvert", "rvert", "vert", "mid": out.append(.bar)
+        case "lbrace": out.append(.lfrac)
+        case "rbrace": out.append(.rfrac)
+        case "frac", "dfrac", "tfrac": out.append(.ident("\\frac"))
+        case "sqrt":
+            skipSpaces()
+            if i < chars.count, chars[i] == "[" {
+                let n = try group()
+                out.append(contentsOf: [.ident("\\root"), .lparen] + (try tokenize(n)) + [.rparen])
+            } else {
+                out.append(.ident("sqrt"))
+            }
+        case "log":
+            if i < chars.count, chars[i] == "_" {
+                i += 1
+                let base = try group()
+                out.append(contentsOf: [.ident("\\log"), .lparen] + (try tokenize(base)) + [.rparen])
+            } else {
+                out.append(.ident("log"))
+            }
+        case "operatorname", "mathrm", "text", "mathit", "rm":
+            let name = try group().trimmingCharacters(in: .whitespaces)
+            out.append(contentsOf: splitIdentifier(name))
+        default:
+            if mathFunctions.contains(cmd) || otherFunctions.contains(cmd) || greek.contains(cmd) {
+                out.append(.ident(cmd))
+            } else if let f = mathFunctions.sorted(by: { $0.count > $1.count }).first(where: { cmd.hasPrefix($0) }) {
+                // \sinx → \sin x
+                out.append(.ident(f))
+                out.append(contentsOf: splitIdentifier(String(cmd.dropFirst(f.count))))
+            } else {
+                throw ExprError("不认识的命令“\\\(cmd)”")
+            }
+        }
     }
 
     /// sinx → sin x；2pix 之类交给求值阶段拆分
@@ -130,6 +235,12 @@ public enum ExprParser {
                 case .rparen: return ")"
                 case .comma: return ","
                 case .bar: return "|"
+                case .lfloor: return "⌊"
+                case .rfloor: return "⌋"
+                case .lceil: return "⌈"
+                case .rceil: return "⌉"
+                case .lfrac: return "\\{"
+                case .rfrac: return "\\}"
                 }
             }.joined(separator: " ")
         }
@@ -146,7 +257,7 @@ public enum ExprParser {
         mutating func term() throws -> Expr {
             var lhs = try unary()
             while true {
-                if case .op(let c)? = peek, c == "*" || c == "/" {
+                if case .op(let c)? = peek, c == "*" || c == "/" || c == "%" {
                     pos += 1
                     lhs = .binary(c, lhs, try unary())
                 } else if startsOperand(peek) {
@@ -160,7 +271,7 @@ public enum ExprParser {
 
         func startsOperand(_ t: Token?) -> Bool {
             switch t {
-            case .num?, .ident?, .lparen?: return true
+            case .num?, .ident?, .lparen?, .lfloor?, .lceil?, .lfrac?: return true
             default: return false
             }
         }
@@ -189,12 +300,29 @@ public enum ExprParser {
                 let e = try expression()
                 guard case .rparen? = next() else { throw ExprError("缺少右括号") }
                 return e
+            case .lfloor, .lceil, .lfrac:
+                let (name, close): (String, Token) = t == .lfloor ? ("floor", .rfloor) : (t == .lceil ? ("ceil", .rceil) : ("frac", .rfrac))
+                let e = try expression()
+                guard next() == close else { throw ExprError(name == "frac" ? "缺少右侧的 \\}" : (name == "floor" ? "缺少 \\rfloor" : "缺少 \\rceil")) }
+                return .call(name, [e])
             case .bar:
                 absDepth += 1
                 let e = try expression()
                 absDepth -= 1
                 guard case .bar? = next() else { throw ExprError("缺少右侧的 |") }
                 return .call("abs", [e])
+            case .ident("\\frac"):
+                // \frac{a}{b}
+                let a = try primary(), b = try primary()
+                return .binary("/", a, b)
+            case .ident("\\root"):
+                // \sqrt[n]{x}
+                let n = try primary()
+                return .call("root", [n, try argument()])
+            case .ident("\\log"):
+                // \log_a x、\log_{a}(x)
+                let base = try primary()
+                return .call("log", [base, try argument()])
             case .ident(let name):
                 if case .lparen? = peek, ExprParser.mathFunctions.contains(name) || ExprParser.otherFunctions.contains(name) {
                     pos += 1
@@ -209,6 +337,14 @@ public enum ExprParser {
                     }
                     return .call(name, args)
                 }
+                if ExprParser.mathFunctions.contains(name), case .op("^")? = peek {
+                    // \sin^2 x = (sin x)²
+                    pos += 1
+                    let p = try primary()
+                    let arg: Expr
+                    if case .lparen? = peek { arg = try primary() } else { arg = try power() }
+                    return .binary("^", .call(name, [arg]), p)
+                }
                 if ExprParser.mathFunctions.contains(name) {
                     // sin x、sin 2x：参数为紧跟的一个幂
                     return .call(name, [try power()])
@@ -217,6 +353,12 @@ public enum ExprParser {
             default:
                 throw ExprError("这里需要一个数或变量")
             }
+        }
+
+        /// 函数的参数：括号里的整体，或紧跟的一个幂（\sqrt[3] x、\log_2 8）
+        mutating func argument() throws -> Expr {
+            if case .lparen? = peek { return try primary() }
+            return try power()
         }
     }
 }
@@ -278,6 +420,7 @@ extension Expr {
             case "-": return a - b
             case "*": return a * b
             case "/": return a / b
+            case "%": return Self.mod(a, b)
             case "^":
                 // 负数开奇数次方：(-8)^(1/3) = -2
                 if a < 0, b != b.rounded() {
@@ -291,6 +434,9 @@ extension Expr {
             return try Self.call(name, args, ctx)
         }
     }
+
+    /// 取模：结果与除数同号（-1 mod 3 = 2）
+    static func mod(_ a: Double, _ b: Double) -> Double { a - b * floor(a / b) }
 
     static func lookup(_ name: String, _ ctx: EvalContext) throws -> Double {
         if let v = ctx.variables[name] { return v }
@@ -353,7 +499,14 @@ extension Expr {
         case "floor": return floor(try num(0))
         case "ceil": return ceil(try num(0))
         case "round": return (try num(0)).rounded()
-        case "sign": let v = try num(0); return v > 0 ? 1 : (v < 0 ? -1 : 0)
+        case "sign", "sgn": let v = try num(0); return v > 0 ? 1 : (v < 0 ? -1 : 0)
+        case "frac": let v = try num(0); return v - floor(v)
+        case "mod": return mod(try num(0), try num(1))
+        case "root":
+            // n 次方根；负数开奇数次方取负根
+            let n = try num(0), v = try num(1)
+            if v < 0, n == n.rounded(), Int(n) % 2 != 0 { return -pow(-v, 1 / n) }
+            return pow(v, 1 / n)
         case "min": return try args.indices.map(num).min() ?? .nan
         case "max": return try args.indices.map(num).max() ?? .nan
 
@@ -463,7 +616,7 @@ extension Expr {
         case .binary(let op, _, _):
             switch op {
             case "+", "-": return 1
-            case "*", "/": return 2
+            case "*", "/", "%": return 2
             default: return 4
             }
         }
@@ -501,6 +654,8 @@ extension Expr {
                 s = juxtapose ? left + right : left + "\\cdot " + right
             case "/":
                 s = "\\frac{" + l.latexString(parentPrec: 0) + "}{" + r.latexString(parentPrec: 0) + "}"
+            case "%":
+                s = l.latexString(parentPrec: 2) + "\\bmod " + r.latexString(parentPrec: 3)
             default: // ^
                 var base = l.latexString(parentPrec: 5)
                 if case .call(let f, _) = l, f != "abs" { base = "\\left(" + l.latexString(parentPrec: 0) + "\\right)" }
@@ -520,6 +675,17 @@ extension Expr {
             case "acos", "arccos": s = "\\arccos" + Self.fnArg(args)
             case "atan", "arctan": s = "\\arctan" + Self.fnArg(args)
             case "lg": s = "\\lg" + Self.fnArg(args)
+            case "floor": s = "\\left\\lfloor " + inner + "\\right\\rfloor "
+            case "ceil": s = "\\left\\lceil " + inner + "\\right\\rceil "
+            case "frac": s = "\\left\\{" + inner + "\\right\\}"
+            case "sign", "sgn": s = "\\operatorname{sgn}" + Self.fnArg(args)
+            case "round": s = "\\operatorname{round}\\left(" + inner + "\\right)"
+            case "root" where args.count == 2:
+                s = "\\sqrt[" + args[0].latexString(parentPrec: 0) + "]{" + args[1].latexString(parentPrec: 0) + "}"
+            case "mod" where args.count == 2:
+                s = args[0].latexString(parentPrec: 2) + "\\bmod " + args[1].latexString(parentPrec: 3)
+            case "log" where args.count == 2:
+                s = "\\log_{" + args[0].latexString(parentPrec: 0) + "}" + Self.fnArg([args[1]])
             case "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "ln", "log", "min", "max":
                 s = "\\" + name + Self.fnArg(args)
             default:

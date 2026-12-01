@@ -63,7 +63,7 @@ struct CurveInputPanel: View {
                        sliders: editor.solved.variables.keys.sorted())
                 .padding(10)
         }
-        .frame(height: 196)
+        .frame(height: 206)
         .background(.bar)
         .onAppear { load(); push() }
         .onDisappear { editor.curvePreview = nil }
@@ -77,11 +77,11 @@ struct CurveInputPanel: View {
         switch mode {
         case .graph:
             row("y =") { MathField(text: $expr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
-            domainRow("x 从", "不限", "不限", presets: [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", "2pi")])
+            domainRow("x 从", "不限", "不限", presets: [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)])
         case .parametric:
             row("x(t) =") { MathField(text: $xExpr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
             row("y(t) =") { MathField(text: $yExpr, focus: focus, onSubmit: commit, onCancel: cancel) }
-            domainRow("t 从", "0", "2pi", presets: [("0 ~ 2π", "0", "2pi"), ("−π ~ π", "-pi", "pi"), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")])
+            domainRow("t 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")])
         case .conic:
             HStack(spacing: 8) {
                 Picker("", selection: $conicKind) {
@@ -122,7 +122,7 @@ struct CurveInputPanel: View {
             if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1)
             } else {
-                Text("回车确定 · Esc 取消 · 可直接打 x²、√x、2π，也可以用滑块名字作参数")
+                Text(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -305,34 +305,37 @@ struct MathKeypad: View {
     var variable: String
     var sliders: [String]
 
-    /// 显示文字、插入到光标前的、插入到光标后的、说明
-    private typealias Key = (label: String, before: String, after: String, help: String)
+    /// 显示文字、插入的模板（# 是光标 / 选中文字的位置）、说明
+    private typealias Key = (label: String, template: String, help: String)
 
     private var rows: [[Key]] {
         [
-            [(variable, variable, "", "变量"), ("π", "pi", "", "圆周率"), ("e", "e", "", "自然常数"),
-             ("( )", "(", ")", "括号（先选中一段再点会把它括起来）"), ("|x|", "abs(", ")", "绝对值")],
-            [("x²", "^2", "", "平方"), ("xⁿ", "^", "", "乘方"), ("√", "sqrt(", ")", "平方根"),
-             ("a/b", "/", "", "除"), ("·", "*", "", "乘")],
-            [("sin", "sin(", ")", ""), ("cos", "cos(", ")", ""), ("tan", "tan(", ")", ""),
-             ("ln", "ln(", ")", "自然对数"), ("eˣ", "exp(", ")", "e 的幂")],
-            [("arcsin", "asin(", ")", ""), ("arccos", "acos(", ")", ""), ("arctan", "atan(", ")", ""),
-             ("log", "log(", ")", "以 10 为底（log(b, x) 以 b 为底）"), ("∛", "cbrt(", ")", "立方根")],
+            [(variable, variable, "变量"), ("π", #"\pi "#, #"\pi"#), ("e", "e", "自然常数"),
+             ("( )", "(#)", "括号（先选中一段再点会把它括起来）"), ("|x|", "|#|", "绝对值")],
+            [("x²", "^{2}", "平方（选中一段再点：整体平方）"), ("xⁿ", "^{#}", "乘方"), ("√", #"\sqrt{#}"#, #"\sqrt{x}"#),
+             ("∛", #"\sqrt[3]{#}"#, #"\sqrt[3]{x}，其他次数改方括号里的数"#), ("a/b", #"\frac{#}{}"#, #"\frac{a}{b}（选中一段再点：它作分子）"#)],
+            [("sin", #"\sin(#)"#, ""), ("cos", #"\cos(#)"#, ""), ("tan", #"\tan(#)"#, ""),
+             ("ln", #"\ln(#)"#, "自然对数"), ("eˣ", "e^{#}", "e 的幂")],
+            [("arcsin", #"\arcsin(#)"#, ""), ("arccos", #"\arccos(#)"#, ""), ("arctan", #"\arctan(#)"#, ""),
+             ("logₐ", #"\log_{#}()"#, #"\log_{a}(x)；不写底数 \log x 是以 10 为底"#), ("·", #"\cdot "#, "乘号")],
+            [("⌊x⌋", #"\lfloor #\rfloor "#, "向下取整（不超过 x 的最大整数）"), ("⌈x⌉", #"\lceil #\rceil "#, "向上取整"),
+             ("{x}", #"\{#\}"#, "小数部分 x − ⌊x⌋"), ("sgn", #"\operatorname{sgn}(#)"#, "符号函数"),
+             ("mod", #" \bmod "#, #"取模：x \bmod 3"#)],
         ]
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             ForEach(rows.indices, id: \.self) { r in
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     ForEach(rows[r], id: \.label) { k in key(k) }
                 }
             }
             if !sliders.isEmpty {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Text("滑块").font(.caption).foregroundStyle(.secondary)
                     ForEach(sliders.prefix(6), id: \.self) { name in
-                        key((name, name, "", "滑块 \(name)"))
+                        key((name, name, "滑块 \(name)"))
                     }
                 }
             }
@@ -341,16 +344,16 @@ struct MathKeypad: View {
 
     private func key(_ k: Key) -> some View {
         Button {
-            focus.insert(k.before, k.after)
+            focus.insert(template: k.template)
         } label: {
             Text(k.label)
                 .font(k.label.count > 3 ? .system(size: 11) : .system(size: 14, design: .serif))
-                .frame(width: 50, height: 26)
+                .frame(width: 50, height: 23)
                 .contentShape(Rectangle())
         }
         .buttonStyle(KeyStyle())
         .focusable(false)
-        .help(k.help)
+        .help(k.help.isEmpty ? k.template.replacingOccurrences(of: "#", with: "x") : k.help)
     }
 
     struct KeyStyle: ButtonStyle {
@@ -376,8 +379,9 @@ final class MathFocus: ObservableObject {
         if let tv = f.currentEditor() as? NSTextView { selection = tv.selectedRange() }
     }
 
-    /// 在光标处插入 before + 选中的文字 + after，光标停在 after 之前（没有选中文字时）或之后
-    func insert(_ before: String, _ after: String) {
+    /// 按模板插入：# 处放选中的文字。没有选中文字时光标停在 # 处；
+    /// 有选中文字时光标跳到其后第一个空的 {} / () / []（例如 \frac{选中}{|}），没有就放到末尾。
+    func insert(template: String) {
         guard let f = field, let window = f.window else { return }
         if f.currentEditor() == nil {
             window.makeFirstResponder(f)
@@ -388,16 +392,29 @@ final class MathFocus: ObservableObject {
         var sel = tv.selectedRange()
         sel.location = min(sel.location, ns.length)
         sel.length = min(sel.length, ns.length - sel.location)
-        let chosen = ns.substring(with: sel)
-        var b = before
-        // 选中一段再点 x² / xⁿ：先括起来，(x+1)^2
-        if !chosen.isEmpty, before.hasPrefix("^"), chosen.count > 1 { b = "(" + chosen + ")" + before } else { b += chosen }
-        let text = b + after
+        var chosen = ns.substring(with: sel)
+        var tpl = template
+        // 选中一段再点 x² / xⁿ：先括起来，(x+1)^{2}
+        if tpl.hasPrefix("^"), !chosen.isEmpty {
+            if chosen.count > 1 { chosen = "(" + chosen + ")" }
+            tpl = chosen + tpl
+            chosen = ""
+        }
+        let parts = tpl.components(separatedBy: "#")
+        let head = parts[0], tail = parts.count > 1 ? parts[1...].joined() : ""
+        let text = head + chosen + tail
         if tv.shouldChangeText(in: sel, replacementString: text) {
             tv.replaceCharacters(in: sel, with: text)
             tv.didChangeText()
         }
-        let caret = sel.location + (chosen.isEmpty ? (b as NSString).length : (text as NSString).length)
+        var caret = sel.location + (head as NSString).length
+        if parts.count == 1 {
+            caret = sel.location + (text as NSString).length
+        } else if !chosen.isEmpty {
+            let t = tail as NSString
+            let empty = ["{}", "()", "[]"].map { t.range(of: $0) }.filter { $0.location != NSNotFound }.min { $0.location < $1.location }
+            caret += (chosen as NSString).length + (empty.map { $0.location + 1 } ?? t.length)
+        }
         tv.setSelectedRange(NSRange(location: caret, length: 0))
         selection = tv.selectedRange()
     }

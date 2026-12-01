@@ -303,13 +303,41 @@ struct SketchRenderer {
             let hi = min(vp.worldMax.x, f.tMax ?? .infinity)
             guard hi > lo else { return [] }
             let n = max(2, Int((hi - lo) * vp.scale / 1.5))
-            for i in 0...n { push(f.point(at: lo + (hi - lo) * Double(i) / Double(n))) }
+            var prev: (x: Double, p: Vec2)?
+            for i in 0...n {
+                let x = lo + (hi - lo) * Double(i) / Double(n)
+                let p = f.point(at: x)
+                // 跳跃间断（取整函数、小数部分……）：在跳跃处断开，不画竖线
+                if let a = prev, let p, abs(p.y - a.p.y) * vp.scale > 3,
+                   let (l, r) = jump(f, a.x, x, a.p.y, p.y, vp.scale) {
+                    push(l)
+                    flush()
+                    push(r)
+                }
+                push(p)
+                prev = p.map { (x, $0) }
+            }
         } else if let a = f.tMin, let b = f.tMax {
             let n = 800
             for i in 0...n { push(f.point(at: a + (b - a) * Double(i) / Double(n))) }
         }
         flush()
         return runs
+    }
+
+    /// 在 [x0, x1] 里二分找跳跃：区间缩到不足 1e-6 像素时两端的差仍然明显（> 1.5 像素），就是跳跃间断。
+    /// 返回跳跃左、右两侧的点；连续（只是陡）的曲线返回 nil。
+    static func jump(_ f: FunctionGeom, _ x0: Double, _ x1: Double, _ y0: Double, _ y1: Double, _ scale: Double) -> (Vec2, Vec2)? {
+        var a = x0, b = x1, ya = y0, yb = y1
+        for _ in 0..<60 {
+            if (b - a) * scale < 1e-6 { break }
+            let m = (a + b) / 2
+            guard let pm = f.point(at: m) else { return nil }
+            // 跳跃在差得多的那一半
+            if abs(pm.y - ya) >= abs(yb - pm.y) { b = m; yb = pm.y } else { a = m; ya = pm.y }
+        }
+        guard abs(yb - ya) * scale > 1.5 else { return nil }
+        return (Vec2(a, ya), Vec2(b, yb))
     }
 
     private func drawAngle(_ a: AngleGeom, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {

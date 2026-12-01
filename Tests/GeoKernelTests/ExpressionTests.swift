@@ -69,3 +69,65 @@ private func ev(_ s: String, x: Double = 0) throws -> Double {
     #expect(try ev("6÷2×3") == 9)
     #expect(try ev("A_1+1".replacingOccurrences(of: "A_1", with: "x"), x: 1) == 2)
 }
+
+/// LaTeX 写法：输入面板里的函数名都用反斜杠
+@Test func latexSyntax() throws {
+    #expect(try ev(#"\sqrt{x}"#, x: 9) == 3)
+    #expect(try ev(#"\sqrt x"#, x: 16) == 4)
+    #expect(abs(try ev(#"\sqrt[3]{x}"#, x: -8) + 2) < 1e-12)
+    #expect(abs(try ev(#"\sqrt[4]{x}"#, x: 81) - 3) < 1e-12)
+    #expect(try ev(#"\frac{x+1}{2}"#, x: 3) == 2)
+    #expect(try ev(#"\frac{1}{2}x"#, x: 6) == 3)
+    #expect(try ev(#"\dfrac{x}{4}"#, x: 8) == 2)
+    #expect(try ev(#"x^{2}+2x"#, x: 3) == 15)
+    #expect(abs(try ev(#"e^{x}"#, x: 1) - M_E) < 1e-12)
+    #expect(abs(try ev(#"2\sin x\cos x"#, x: 0.3) - sin(0.6)) < 1e-12)
+    #expect(abs(try ev(#"\sin(2x)"#, x: 0.3) - sin(0.6)) < 1e-12)
+    #expect(abs(try ev(#"\sin^{2}x+\cos^2 x"#, x: 0.5) - 1) < 1e-12)
+    #expect(abs(try ev(#"\tan^{2}(x)"#, x: 0.5) - pow(tan(0.5), 2)) < 1e-12)
+    #expect(abs(try ev(#"2\pi"#) - 2 * .pi) < 1e-12)
+    #expect(try ev(#"3\cdot x"#, x: 2) == 6)
+    #expect(try ev(#"6\div 3\times x"#, x: 2) == 4)
+    #expect(abs(try ev(#"\log_2 8"#) - 3) < 1e-12)
+    #expect(abs(try ev(#"\log_{3}(x)"#, x: 27) - 3) < 1e-12)
+    #expect(abs(try ev(#"\ln(e^{2})"#) - 2) < 1e-12)
+    #expect(try ev(#"\left|x-3\right|"#, x: 1) == 2)
+    #expect(try ev(#"\left(x+1\right)^{2}"#, x: 2) == 9)
+}
+
+/// 取整一类
+@Test func roundingFunctions() throws {
+    #expect(try ev(#"\lfloor x\rfloor"#, x: -1.5) == -2)
+    #expect(try ev(#"\left\lfloor x \right\rfloor"#, x: 2.7) == 2)
+    #expect(try ev(#"\lceil x\rceil"#, x: 2.1) == 3)
+    #expect(try ev("⌊x⌋+⌈x⌉", x: 2.5) == 5)
+    #expect(abs(try ev(#"\{x\}"#, x: -1.25) - 0.75) < 1e-12)
+    #expect(abs(try ev("frac(x)", x: 3.4) - 0.4) < 1e-12)
+    #expect(try ev(#"\operatorname{round}(x)"#, x: 2.5) == 3)
+    #expect(try ev(#"\operatorname{sgn}(x)"#, x: -4) == -1)
+    #expect(try ev("sgn x", x: 0) == 0)
+    #expect(try ev(#"x \bmod 3"#, x: -1) == 2)
+    #expect(try ev("mod(x, 3)", x: 7) == 1)
+    #expect(try ev(#"2\lfloor x\rfloor x"#, x: 1.5) == 3)
+    #expect(try ev(#"\max(x, 2)"#, x: 1) == 2)
+}
+
+/// 输出的 LaTeX 能原样解析回来，数值一致（标注和编辑往返）
+@Test func latexRoundTrip() throws {
+    for src in [#"\lfloor x\rfloor"#, #"\lceil x/2\rceil"#, #"\{x\}"#, #"\operatorname{sgn}(x)"#, #"\sqrt[3]{x}"#,
+                #"\log_{2}(x)"#, #"x\bmod 3"#, "round(x)", "sqrt(x+1)", "2sin(x)+cos(x)^2", "abs(x-1)", "exp(x)"] {
+        let e = try ExprParser.parse(src)
+        let back = try ExprParser.parse(e.latex)
+        for x in [0.7, 1.3, 2.9, 5.5] {
+            let ctx = EvalContext(variables: ["x": x])
+            #expect(abs(try e.evaluate(ctx) - back.evaluate(ctx)) < 1e-9, "\(src) → \(e.latex)")
+        }
+    }
+}
+
+/// 打错的 LaTeX 给出看得懂的错误
+@Test func latexErrors() throws {
+    #expect(throws: ExprError.self) { try ExprParser.parse(#"\foo x"#) }
+    #expect(throws: ExprError.self) { try ExprParser.parse(#"\lfloor x"#) }
+    #expect(throws: ExprError.self) { try ExprParser.parse(#"\frac{1}"#) }
+}
