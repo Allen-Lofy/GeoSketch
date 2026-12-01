@@ -98,6 +98,8 @@ final class EditorModel: ObservableObject {
         case marquee(start: CGPoint, base: Set<UUID>)
         case pan(last: CGPoint)
         case slider(id: UUID, base: Sketch)
+        /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
+        case inverse(id: UUID, offset: Vec2, base: Sketch, handles: [UUID])
     }
 
     init(document: SketchDocument) {
@@ -1187,6 +1189,17 @@ final class EditorModel: ObservableObject {
             default: return false
             }
         }
+        // 只拖一个依赖点（交点、中点……），且它上游有曲线上的点：固定曲线，反过来移动那些点
+        if movable.count == 1, onObject.isEmpty, let id = movable.first, let obj = base[id],
+           obj.kind == .point, !obj.definition.isFree, let at = geometry[id]?.asPoint {
+            let inv = InverseDrag.handles(for: id, in: base)
+            if !inv.isEmpty {
+                drag = .inverse(id: id, offset: at - viewport.toWorld(p), base: base, handles: inv)
+                let names = inv.compactMap { base[$0]?.name }.joined(separator: "、")
+                status.message = "拖动 \(obj.name)：\(names) 沿所在的线跟着移动"
+                return
+            }
+        }
         let handles = base.freeHandles(for: movable.subtracting(onObject))
         drag = .objects(start: viewport.toWorld(p), base: base, handles: handles, onObject: onObject)
     }
@@ -1283,6 +1296,15 @@ final class EditorModel: ObservableObject {
             setSliderValue(id, screenX: p.x)
             recordTraces()
 
+        case .inverse(let id, let offset, let base, let handles):
+            guard tool == .select, base.objects.count == sketch.objects.count,
+                  zip(base.objects, sketch.objects).allSatisfy({ $0.id == $1.id }) else {
+                drag = .none
+                return
+            }
+            document.sketch = InverseDrag.solve(document.sketch, point: id, to: viewport.toWorld(p) + offset, handles: handles)
+            recordTraces()
+
         case .label(let id, let start, let startOffset, _):
             let off = startOffset + Vec2(p.x - start.x, p.y - start.y)
             document.sketch[id]?.label.offset = off
@@ -1315,6 +1337,7 @@ final class EditorModel: ObservableObject {
             }
         case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
         case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
+        case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
         default: break
         }
         drag = .none
