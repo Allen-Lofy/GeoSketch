@@ -5,6 +5,14 @@
 
 --midi 同时导出同一首曲子的 MIDI（每小节换一次延音踏板），可以拿到 GarageBand 等软件里换真钢琴音源。
 
+真钢琴版的做法（宣传片现在用的就是这个）：
+  1. python scripts/make-bgm.py build/video/out/bgm.wav --midi build/video/out/bgm.mid
+  2. open -a GarageBand build/video/out/bgm.mid（自动用 Steinway Grand Piano），
+     Share → Export Song to Disk… 导出 WAVE 到 build/video/out/bgm-piano.wav
+  3. cd build/video/out && ffmpeg -i GeoSketch.mp4 -i bgm-piano.wav -map 0:v -map 1:a -c:v copy \
+       -af "atrim=0:122,afade=t=in:st=0:d=0.3,afade=t=out:st=118:d=4,loudnorm=I=-22:TP=-2:LRA=7" \
+       -c:a aac -b:a 192k -ar 48000 -shortest -movflags +faststart GeoSketch-配乐.mp4
+
 C 大调，80 BPM（一小节 3 秒）。钢琴独奏：左手低音 + 右手四分音符分解和弦 + 中段旋律，合成混响。
 段落按宣传片的分镜安排：0–8 秒开场只有铺底，结尾回到 C 淡出。
 需要 numpy、scipy。
