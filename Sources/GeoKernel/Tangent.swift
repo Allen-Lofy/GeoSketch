@@ -106,6 +106,20 @@ extension GeoMath {
                 prevV = v
             }
         }
-        return out
+        return orderedFromPoint(out, P)
+    }
+
+    /// 过曲线外一点的多条切线按“从 P 看过去”的方位排序（以切点的平均位置为正前方，从右到左）。
+    /// 不按切点参数排：P 移动时切点会越过参数的起点（例如椭圆最右端），编号随之对调，切点名字就跳到另一边。
+    static func orderedFromPoint(_ sols: [TangentSolution], _ P: Vec2) -> [TangentSolution] {
+        guard sols.count > 1 else { return sols }
+        let mean = sols.reduce(Vec2(0, 0)) { $0 + $1.point } * (1 / Double(sols.count))
+        let ahead = mean - P
+        guard ahead.length > 1e-12 else { return sols }
+        func bearing(_ s: TangentSolution) -> Double {
+            let v = s.point - P
+            return atan2(ahead.cross(v), ahead.dot(v))
+        }
+        return sols.sorted { bearing($0) < bearing($1) }
     }
 }

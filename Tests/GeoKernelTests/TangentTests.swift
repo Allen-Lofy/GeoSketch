@@ -124,3 +124,31 @@ private func slope(_ l: LineGeom) -> Double { l.direction.y / l.direction.x }
     #expect(back.object(k)?.definition.dependencies == [t])
     #expect(s.describe(s.object(t)!).contains("切线"))
 }
+
+/// 极点极线：曲线外一点绕曲线转一圈，两条切线的编号不能对调（以前按切点参数排序，切点越过参数起点时 A、B 互换）
+@Test func externalTangentsKeepTheirOrderWhilePointMoves() throws {
+    let s = Sketch(objects: try ConstructionScript.parse("""
+    F1 = (-2, 0)
+    F2 = (2, 0)
+    P0 = (0, 1.8)
+    e = ellipse(F1, F2, P0)
+    O = (0, 0)
+    R = (2, 0)
+    k = circle(O, R)
+    """))
+    let geo = Solver.solve(s).geometry
+    for name in ["e", "k"] {
+        let curve = geo[s.objects.first { $0.name == name }!.id]!
+        var prev: [Vec2]?
+        for i in 0...720 {
+            let a = 2 * Double.pi * Double(i) / 720
+            let P = Vec2(5 * cos(a), 4 * sin(a))
+            let pts = GeoMath.tangents(of: curve, through: P).map(\.point)
+            #expect(pts.count == 2)
+            if let prev, pts.count == 2 {
+                for j in 0..<2 { #expect(pts[j].distance(to: prev[j]) < 0.3, "\(name) 第 \(i) 步切点 \(j) 跳了") }
+            }
+            prev = pts
+        }
+    }
+}
