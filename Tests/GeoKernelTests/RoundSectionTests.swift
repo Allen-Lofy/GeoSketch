@@ -210,3 +210,20 @@ private func spec(_ kind: SolidKind, r: Double = 2, h: Double = 4, top: Double =
     let mapped = Definition.solidSurfacePoint(solid: solid, angle: 1, t: 0).remapped([solid: other])
     #expect(mapped == .solidSurfacePoint(solid: other, angle: 1, t: 0))
 }
+
+/// 动点沿棱移动时，多面体截面每一帧都应完整闭合（以前拼接靠格式化坐标比对，偶尔因舍入断开 → 视频里截面闪烁）
+@Test func cubeSectionStaysClosedWhilePointMoves() {
+    var spec = SolidSpec(kind: .cuboid)
+    spec.width = 3.2; spec.depth = 3.2; spec.height = 3.2
+    let v = SolidBuilder.vertices3D(spec)
+    let q = Vec3.lerp(v[1], v[5], 0.5), r = Vec3.lerp(v[6], v[7], 0.5)
+    for k in 0...2000 {
+        let t = 0.15 + 0.35 * Double(k) / 2000
+        let p = Vec3.lerp(v[0], v[1], t)
+        let sec = SolidBuilder.section(spec, plane: p, q, r)
+        #expect(sec != nil)
+        guard let sec else { continue }
+        #expect(sec.points.count >= 5, "t = \(t) 只有 \(sec.points.count) 个顶点")
+        #expect(sec.visible.count == sec.points.count, "t = \(t) 截面没有闭合")
+    }
+}

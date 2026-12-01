@@ -7,7 +7,7 @@ ab = segment(A, B)
 bc = segment(B, C) [marks=1]
 ca = segment(C, A)
 D = midpoint(B, C) [color=gray, size=3]
-E = midpoint(C, A) [color=gray, size=3]
+E = midpoint(C, A) [color=gray, size=3, labelDx=-20, labelDy=-2]
 F = midpoint(A, B) [color=gray, size=3]
 ad = segment(A, D) [color=gray, width=1, dash=dashed]
 be = segment(B, E) [color=gray, width=1, dash=dashed]

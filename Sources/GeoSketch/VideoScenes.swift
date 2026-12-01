@@ -85,13 +85,13 @@ enum VideoScenes {
         let base = make("""
         A = (-3.2, -1.8) [labelDx=-16, labelDy=-18]
         B = (3.4, -2.0) [labelDx=6, labelDy=-18]
-        C = (-0.5, 2.6)
+        C = (-0.5, 2.6) [labelDx=-20, labelDy=8]
         ab = segment(A, B)
         bc = segment(B, C)
         ca = segment(C, A)
         m1 = perpendicularBisector(A, B) [color=gray, width=1, dash=dashed]
         m2 = perpendicularBisector(B, C) [color=gray, width=1, dash=dashed]
-        O = intersection(m1, m2) [color=red]
+        O = intersection(m1, m2) [color=red, labelDx=-22, labelDy=2]
         k = circle(O, A) [color=blue, width=2]
         """, center: Vec2(0.3, -1.1), scale: 44)
         return V.Scene(title: "01 · 作图", duration: 14, captions: [
@@ -431,20 +431,21 @@ enum VideoScenes {
     static func ai() -> V.Scene {
         let thumb = make("""
         A = (-3.4, -1.6) [labelDx=-14, labelDy=-16]
-        B = (3.4, -1.6) [labelDx=4, labelDy=-16]
-        C = (1.6, 2.8)
+        B = (3.6, -1.6) [labelDx=4, labelDy=-16]
+        C = (2.8, 2.4)
         ab = segment(A, B)
         bc = segment(B, C)
         ca = segment(C, A)
-        O = triangleCenter(A, B, C, circumcenter) [color=red, labelDx=6, labelDy=-16]
-        I = triangleCenter(A, B, C, incenter) [color=blue, labelDx=-16, labelDy=2]
-        G = triangleCenter(A, B, C, centroid) [color=red, labelDx=6, labelDy=2]
-        H = triangleCenter(A, B, C, orthocenter) [color=red]
-        k = incircle(A, B, C) [color=blue]
-        """, center: Vec2(0.2, 0.5), scale: 34)
+        k = incircle(A, B, C) [color=blue, width=1]
+        O = triangleCenter(A, B, C, circumcenter) [color=red, labelDx=-18, labelDy=-18]
+        G = triangleCenter(A, B, C, centroid) [color=red, labelDx=-4, labelDy=-21]
+        H = triangleCenter(A, B, C, orthocenter) [color=red, labelDx=-16, labelDy=-20]
+        I = triangleCenter(A, B, C, incenter) [color=blue]
+        e = segment(O, H) [color=gray, width=1, dash=dashed]
+        """, center: Vec2(0.1, 0.35), scale: 44)
         let icon = image("Icon/icon_1024.png")
         let ask = "帮我做一个“三角形四心”的模板，放进平面几何"
-        let reply = "好的，已用 create_template 新建模板“三角形四心”（平面几何），包含外心、内心、重心、垂心和内切圆。"
+        let reply = "好的，已用 create_template 新建模板“三角形四心”（平面几何），包含外心、内心、重心、垂心、欧拉线和内切圆。"
         return V.Scene(title: "08 · AI 助手", duration: 12, captions: [
             .init(text: "接入 MCP：让 AI 帮你画图、整理模板", start: 0.6, end: 6.8),
         ], titleEnd: 6.8) { t in
@@ -475,7 +476,7 @@ enum VideoScenes {
                     // 右：模板库里出现新模板
                     let m = V.seg(t, 4.6, 5.4)
                     if m > 0 {
-                        let card = CGRect(x: 560, y: 150 - 10 * (1 - m), width: 330, height: 280)
+                        let card = CGRect(x: 530, y: 118 - 10 * (1 - m), width: 380, height: 330)
                         ctx.saveGState(); ctx.setAlpha(m)
                         ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 14, color: CGColor(gray: 0, alpha: 0.18))
                         ctx.setFillColor(CGColor(gray: 1, alpha: 1))
@@ -484,7 +485,7 @@ enum VideoScenes {
                         V.text("模板库 · 平面几何", at: CGPoint(x: card.minX + 16, y: card.maxY - 30), size: 13, color: CGColor(gray: 0.45, alpha: 1))
                         ctx.saveGState()
                         ctx.translateBy(x: card.minX + 15, y: card.minY + 44)
-                        let vp = Viewport(thumb.view, size: CGSize(width: 300, height: 190))
+                        let vp = Viewport(thumb.view, size: CGSize(width: 350, height: 240))
                         SketchRenderer(sketch: thumb, geometry: Solver.solve(thumb).geometry, viewport: vp).draw(in: ctx)
                         ctx.restoreGState()
                         V.text("三角形四心", at: CGPoint(x: card.midX, y: card.minY + 16), size: 15, weight: .semibold, center: true)

@@ -220,28 +220,31 @@ public enum SolidBuilder {
         let scale = max(1, verts.map { $0.length }.max() ?? 1)
         let eps = 1e-9 * scale * nrm.length
         func side(_ v: Vec3) -> Double { let s = nrm.dot(v - p); return abs(s) < eps ? 0 : s }
-        // 每个面与平面的交线段 → 拼成多边形
-        struct Hit { var point: Vec3; var key: String }
-        func key(_ v: Vec3) -> String { String(format: "%.7f,%.7f,%.7f", v.x, v.y, v.z) }
+        // 每个面与平面的交线段 → 拼成多边形。
+        // 交点按“顶点”或“棱（两端顶点编号，小号在前）”标识：同一条棱在相邻两个面里方向相反，
+        // 按固定方向插值，两边得到的点完全一致，拼接不会因舍入误差断开。
+        struct Hit { var point: Vec3; var key: Int }
+        let n = verts.count
         var segs: [(Hit, Hit, Bool)] = []
         for (fi, f) in faces.enumerated() {
-            var hits: [Hit] = []
-            for i in f.indices {
-                let a = verts[f[i]], b = verts[f[(i + 1) % f.count]]
-                let sa = side(a), sb = side(b)
-                if sa == 0 { hits.append(Hit(point: a, key: key(a))) }
-                if sa * sb < 0 {
-                    let t = sa / (sa - sb)
-                    let x = Vec3.lerp(a, b, t)
-                    hits.append(Hit(point: x, key: key(x)))
-                }
-            }
-            var uniq: [Hit] = []
-            for h in hits where !uniq.contains(where: { $0.key == h.key }) { uniq.append(h) }
             // 整个面都在平面内：截面就是这个面
             if f.allSatisfy({ side(verts[$0]) == 0 }) {
                 return (f.map { verts[$0] }, f.map { _ in faceVisible[fi] })
             }
+            var hits: [Hit] = []
+            for i in f.indices {
+                let ia = f[i], ib = f[(i + 1) % f.count]
+                let sa = side(verts[ia]), sb = side(verts[ib])
+                if sa == 0 { hits.append(Hit(point: verts[ia], key: ia)) }
+                if sa * sb < 0 {
+                    let (lo, hi) = ia < ib ? (ia, ib) : (ib, ia)
+                    let sl = side(verts[lo]), sh = side(verts[hi])
+                    let x = Vec3.lerp(verts[lo], verts[hi], sl / (sl - sh))
+                    hits.append(Hit(point: x, key: n + lo * n + hi))
+                }
+            }
+            var uniq: [Hit] = []
+            for h in hits where !uniq.contains(where: { $0.key == h.key }) { uniq.append(h) }
             if uniq.count == 2 { segs.append((uniq[0], uniq[1], faceVisible[fi])) }
         }
         guard segs.count >= 3 else { return nil }
