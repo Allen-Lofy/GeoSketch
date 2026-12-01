@@ -138,7 +138,10 @@ private struct ObjectSection: View {
             case .pointOnLine, .pointOnCircle, .intersection, .pointOnCurve:
                 Button("变为自由点") { editor.detach(obj.id) }
                     .help("解除附着，之后可以自由拖动")
-            case .function, .parametric:
+            case .function:
+                Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
+                DerivativeRow(editor: editor, obj: obj)
+            case .parametric:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
             case .conicEquation:
                 Button("编辑方程…") { editor.curveInput = CurveInput(editing: obj.id) }
@@ -314,10 +317,22 @@ private struct MeasureSection: View {
                 ForEach(items) { m in
                     HStack {
                         Text(m.title)
-                        Spacer()
-                        Text(m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit))
-                            .monospacedDigit()
-                            .textSelection(.enabled)
+                            .lineLimit(1)
+                            .fixedSize()
+                        Spacer(minLength: 4)
+                        if let ex = m.exact {
+                            // 精确值（1/3、e²−1、π/4…）+ 近似值
+                            LatexView(latex: ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ"), fontSize: 16, color: .labelColor)
+                                .frame(width: 72, height: 30)
+                            Text("≈" + AxesLayoutFormat.format(m.value, decimals: 3))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        } else {
+                            Text(m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit))
+                                .monospacedDigit()
+                                .textSelection(.enabled)
+                        }
                         Button {
                             editor.addMeasurementText(m, near: obj)
                         } label: {
@@ -589,4 +604,26 @@ private struct ExtraDefinitionSection: View {
     }
 
     private func isRotate(_ t: TransformSpec) -> Bool { if case .rotate = t { return true }; return false }
+}
+
+// MARK: - 导函数
+
+/// 函数图像：显示符号求导的结果，可以一键作出导函数图像
+private struct DerivativeRow: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    var body: some View {
+        switch editor.derivative(of: obj.id) {
+        case .success(let d):
+            VStack(alignment: .leading, spacing: 6) {
+                LatexView(latex: "\(obj.name)'(x)=" + d.latex, fontSize: 17, color: .labelColor)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                Button("作导函数图像") { editor.createDerivative(of: obj.id) }
+                    .help("作出导函数的图像，并标注它的表达式")
+            }
+        case .failure(let e):
+            Text(e.description).font(.caption).foregroundStyle(.secondary)
+        }
+    }
 }

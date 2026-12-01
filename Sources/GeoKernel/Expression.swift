@@ -631,7 +631,8 @@ extension Expr {
             let greek = ["pi", "theta", "alpha", "beta", "gamma", "lambda", "mu", "omega", "phi", "varphi"]
             s = greek.contains(n) ? "\\" + n : n
         case .negate(let e):
-            s = "-" + e.latexString(parentPrec: 3)
+            // −(a·b)、−a/b 不需要括号，只有和、差要加
+            s = "-" + e.latexString(parentPrec: 2)
         case .binary(let op, let l, let r):
             switch op {
             case "+":
@@ -650,13 +651,43 @@ extension Expr {
                 default:
                     juxtapose = false
                 }
+                // 2ax、2\left(x+1\right)^{2}：前面已经是连写的乘积，或数字后面跟括号，也直接连写
+                switch (l, r) {
+                case (.binary("*", _, _), .variable), (.binary("*", _, _), .binary("^", .variable, _)):
+                    juxtapose = true
+                case (.number, .binary("^", .binary, _)), (.variable, .binary("^", .binary, _)):
+                    juxtapose = true
+                default:
+                    break
+                }
                 if case .number = r { juxtapose = false }
-                s = juxtapose ? left + right : left + "\\cdot " + right
+                if juxtapose {
+                    // x e^{x}：字母挨着字母时留个空格（显示不变），否则 xe^{x} 会被读成名字 xe 的幂
+                    let space = left.last?.isLetter == true && right.first?.isLetter == true
+                    s = left + (space ? " " : "") + right
+                } else {
+                    s = left + "\\cdot " + right
+                }
             case "/":
                 s = "\\frac{" + l.latexString(parentPrec: 0) + "}{" + r.latexString(parentPrec: 0) + "}"
             case "%":
                 s = l.latexString(parentPrec: 2) + "\\bmod " + r.latexString(parentPrec: 3)
             default: // ^
+                // \cos^{2}x：三角、双曲函数的正整数次幂按教材写法
+                if case .call(let f, let args) = l, args.count == 1,
+                   ["sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh"].contains(f),
+                   case .number(let k) = r, k > 0, k == k.rounded(), k < 10 {
+                    s = "\\" + f + "^{" + AxesLayoutFormat.format(k) + "}" + Self.fnArg(args)
+                    break
+                }
+                // x^{p/q} 写成根式：\sqrt[3]{x^{2}}
+                if case .binary("/", .number(let p), .number(let q)) = r, p > 0, p == p.rounded(),
+                   q == q.rounded(), q >= 2, q <= 9 {
+                    let inner = p == 1 ? l.latexString(parentPrec: 0)
+                                       : l.latexString(parentPrec: 5) + "^{" + AxesLayoutFormat.format(p) + "}"
+                    s = (q == 2 ? "\\sqrt{" : "\\sqrt[" + AxesLayoutFormat.format(q) + "]{") + inner + "}"
+                    break
+                }
                 var base = l.latexString(parentPrec: 5)
                 if case .call(let f, _) = l, f != "abs" { base = "\\left(" + l.latexString(parentPrec: 0) + "\\right)" }
                 s = base + "^{" + r.latexString(parentPrec: 0) + "}"
@@ -699,6 +730,7 @@ extension Expr {
 
     private static func fnArg(_ args: [Expr]) -> String {
         if args.count == 1, case .variable(let n) = args[0], n.count == 1 { return " " + n }
+        if args.count == 1, case .number(let v) = args[0], v >= 0 { return " " + AxesLayoutFormat.format(v) }
         return "\\left(" + args.map { $0.latexString(parentPrec: 0) }.joined(separator: ",") + "\\right)"
     }
 }
@@ -706,7 +738,7 @@ extension Expr {
 // MARK: - 动态文本：把 {{表达式}} 换成当前数值
 
 public enum DynamicText {
-    /// 默认保留 2 位小数；{{len(A,B):3}} 指定 3 位
+    /// 默认保留 2 位小数；{{len(A,B):3}} 指定 3 位；{{…:exact}} 显示精确值（认不出来时 3 位小数）
     public static func substitute(_ text: String, context: EvalContext) -> String {
         guard text.contains("{{") else { return text }
         var out = ""
@@ -720,12 +752,21 @@ public enum DynamicText {
             }
             var body = String(after[..<close.lowerBound])
             var decimals = 2
-            if let colon = body.lastIndex(of: ":"), let d = Int(body[body.index(after: colon)...].trimmingCharacters(in: .whitespaces)) {
-                decimals = max(0, min(8, d))
-                body = String(body[..<colon])
+            var exact = false
+            if let colon = body.lastIndex(of: ":") {
+                let opt = body[body.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                if let d = Int(opt) {
+                    decimals = max(0, min(8, d))
+                    body = String(body[..<colon])
+                } else if opt == "exact" {
+                    // {{…:exact}}：能识别成分数、e²、π/4 这类精确值就显示精确值，否则保留 3 位小数
+                    exact = true
+                    decimals = 3
+                    body = String(body[..<colon])
+                }
             }
             if let e = try? cachedParse(body), let v = try? e.evaluate(context), v.isFinite {
-                out += AxesLayoutFormat.format(v, decimals: decimals)
+                out += (exact ? ExactValue.latex(v) : nil) ?? AxesLayoutFormat.format(v, decimals: decimals)
             } else {
                 out += "?"
             }

@@ -2143,6 +2143,45 @@ final class EditorModel: ObservableObject {
         let text: String
         /// 非数值的测量结果（例如截面形状）
         var display: String? = nil
+
+        /// 精确值（分数、e²、π/4、√2…）的 LaTeX；认不出来、或本来就是整数时为 nil。角度只认分数。
+        var exact: String? {
+            guard display == nil, value.isFinite, abs(value - value.rounded()) > 1e-9 else { return nil }
+            return ExactValue.latex(value, rationalOnly: unit == "°")
+        }
+    }
+
+    /// 函数图像 y = f(x) 的导函数（符号求导，已化简）
+    func derivative(of id: UUID) -> Result<Expr, Symbolic.DerivativeError> {
+        guard case .function(let src, _, _)? = sketch[id]?.definition else {
+            return .failure(.init(description: "只有 y = f(x) 的函数图像能求导"))
+        }
+        do {
+            return .success(try Symbolic.derivative(try ExprParser.parse(src)))
+        } catch let e as Symbolic.DerivativeError {
+            return .failure(e)
+        } catch {
+            return .failure(.init(description: "表达式无法解析"))
+        }
+    }
+
+    /// 作出导函数的图像，标注 f'(x) = …
+    func createDerivative(of id: UUID) {
+        guard let obj = sketch[id], case .function(_, let lo, let hi) = obj.definition else { return }
+        switch derivative(of: id) {
+        case .failure(let e):
+            status.message = e.description
+        case .success(let d):
+            var newId: UUID?
+            let label = "\(obj.name)'(x)=" + d.latex
+            perform("作导函数") { s in
+                newId = s.add(.function(expr: d.latex, xMin: lo, xMax: hi),
+                              style: Style(color: RGBA(0.92, 0.47, 0.12), lineWidth: 2),
+                              label: LabelSpec(text: label, visible: true, offset: Vec2(6, 6), fontSize: 16))
+            }
+            if let newId { selection = [newId] }
+            status.message = "已作出 \(obj.name)'(x) 的图像"
+        }
     }
 
     func measurements(for obj: GeoObject) -> [Measurement] {
@@ -2153,7 +2192,8 @@ final class EditorModel: ObservableObject {
             return Measurement(title: title, value: v, unit: unit, text: text)
         }
         func fixed(_ title: String, _ v: Double, _ text: String) -> Measurement {
-            Measurement(title: title, value: v, unit: "", text: text + "=" + AxesLayoutFormat.format(v, decimals: 3))
+            // 能识别成精确值（1/3、e²−1、π/4…）就写精确值
+            Measurement(title: title, value: v, unit: "", text: text + "=" + (ExactValue.latex(v) ?? AxesLayoutFormat.format(v, decimals: 3)))
         }
         let sp = space
         switch obj.definition {

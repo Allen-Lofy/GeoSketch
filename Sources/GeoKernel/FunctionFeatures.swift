@@ -120,8 +120,55 @@ public enum FunctionFeatures {
         return top + bottom.reversed()
     }
 
-    /// ∫ₐᵇ (upper − lower) dx 与 ∫ₐᵇ |upper − lower| dx（辛普森法）
+    /// ∫ₐᵇ (upper − lower) dx 与 ∫ₐᵇ |upper − lower| dx。
+    /// 先用自适应辛普森法算到约 1e-13 的精度（精确值识别要用），算不动时退回固定 2000 段的辛普森法。
     public static func integrals(upper: (Double) -> Double?, lower: ((Double) -> Double?)?, a: Double, b: Double) -> (signed: Double, area: Double)? {
+        func g(_ x: Double) -> Double? {
+            guard let u = upper(x), let l = lower.map({ $0(x) }) ?? 0, u.isFinite, l.isFinite else { return nil }
+            return u - l
+        }
+        if let s = adaptive(g, a, b), let area = adaptive({ g($0).map(abs) }, a, b) {
+            return (s, area)
+        }
+        return simpson(upper: upper, lower: lower, a: a, b: b)
+    }
+
+    /// 自适应辛普森积分：把区间分成 16 段，每段误差估计超出就继续细分（最多 50 层、40 万次求值）
+    public static func adaptive(_ f: (Double) -> Double?, _ a: Double, _ b: Double, tol: Double = 1e-13) -> Double? {
+        guard a.isFinite, b.isFinite else { return nil }
+        if a == b { return 0 }
+        var evals = 0
+        func rec(_ a: Double, _ b: Double, _ fa: Double, _ fm: Double, _ fb: Double, _ whole: Double,
+                 _ tol: Double, _ depth: Int) -> Double? {
+            let m = (a + b) / 2, lm = (a + m) / 2, rm = (m + b) / 2
+            guard let flm = f(lm), let frm = f(rm) else { return nil }
+            evals += 2
+            if evals > 400_000 { return nil }
+            let left = (m - a) / 6 * (fa + 4 * flm + fm)
+            let right = (b - m) / 6 * (fm + 4 * frm + fb)
+            let delta = left + right - whole
+            if depth <= 0 || abs(delta) <= 15 * tol { return left + right + delta / 15 }
+            guard let l = rec(a, m, fa, flm, fm, left, tol / 2, depth - 1),
+                  let r = rec(m, b, fm, frm, fb, right, tol / 2, depth - 1) else { return nil }
+            return l + r
+        }
+        let panels = 16
+        var total = 0.0
+        let scale = max(1, abs(b - a))
+        for i in 0..<panels {
+            let x0 = a + (b - a) * Double(i) / Double(panels)
+            let x1 = a + (b - a) * Double(i + 1) / Double(panels)
+            let xm = (x0 + x1) / 2
+            guard let f0 = f(x0), let fm = f(xm), let f1 = f(x1) else { return nil }
+            let whole = (x1 - x0) / 6 * (f0 + 4 * fm + f1)
+            guard let v = rec(x0, x1, f0, fm, f1, whole, tol * scale / Double(panels), 50) else { return nil }
+            total += v
+        }
+        return total.isFinite ? total : nil
+    }
+
+    /// 固定 2000 段的辛普森法（自适应算不动时的后备）
+    static func simpson(upper: (Double) -> Double?, lower: ((Double) -> Double?)?, a: Double, b: Double) -> (signed: Double, area: Double)? {
         let n = 2000
         let h = (b - a) / Double(n)
         var s = 0.0, area = 0.0
