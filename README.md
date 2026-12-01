@@ -1,119 +1,177 @@
-# GeoSketch
+<p align="center">
+  <img src="Icon/icon_1024.png" width="120" alt="GeoSketch 图标">
+</p>
 
-一个 macOS 上的动态几何画板（类似几何画板 / GeoGebra 的作图部分），用 Swift + SwiftUI + AppKit 编写，LaTeX 标注由 [SwiftMath](https://github.com/mgriebling/SwiftMath) 渲染。
+<h1 align="center">GeoSketch</h1>
 
-## 构建与运行
+<p align="center">
+  为数学讲义而生的 macOS 几何画板<br>
+  动态作图 · LaTeX 标注 · 函数与圆锥曲线 · 立体几何 · 一键导出 TikZ
+</p>
 
-只需要 Command Line Tools（不需要 Xcode）：
+<p align="center">
+  <a href="https://github.com/Allen-Lofy/GeoSketch/releases/latest"><b>⬇︎ 下载 macOS 版</b></a>
+  &nbsp;·&nbsp; Apple 芯片 / Intel 通用 &nbsp;·&nbsp; macOS 14 及以上 &nbsp;·&nbsp; 免费
+</p>
 
-```bash
-./build.sh            # 生成 build/GeoSketch.app
-open build/GeoSketch.app
-swift test            # 运行几何内核单元测试
-```
+![GeoSketch 主界面：三角形的外接圆，标注里的正弦定理随图形实时计算](docs/images/main.jpg)
 
-## 第一阶段已实现
+GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题、备课设计。和几何画板、GeoGebra 一样可以动态作图，又补上了做讲义时最需要的几样：**标注直接写 LaTeX**，**立体几何好画**，**图能原样导出成 TikZ** 粘贴进 LaTeX 文档。
 
-- 作图：点、线段、直线、射线、圆（圆心+点 / 三点）、多边形（自动生成各边）
-- 构造：中点、交点、垂线、平行线、垂直平分线、角平分线；点可落在线 / 圆上或交点处
-- 动态联动：拖动自由点，依赖它的对象实时重算（依赖图 + 拓扑序）
-- LaTeX：对象标注、独立 LaTeX 文本、常用符号快捷按钮、实时预览；支持中英混排（`\text{中文}`）
-- 坐标轴对象：网格、刻度、数字、箭头可开关，刻度间距自动或手动，网格吸附
-- 模板：8 个内置模板；可把所选对象（自动带上依赖）或整个画板存为模板，支持重命名 / 删除
-- 文档：`.geosketch`（JSON），自动保存、撤销 / 重做
-- 导出：PDF（矢量）、PNG（3 倍）、拷贝为 PDF；没有坐标轴时自动裁到内容范围
+## 拖一下，关系始终成立
 
-## 第二阶段已实现
+<img src="docs/images/drag.gif" width="440" align="right" alt="拖动顶点，垂直平分线、外心、外接圆一起更新">
 
-- 表达式引擎：`+ − × ÷ ^`、隐式乘法（`2x`、`3(x+1)`、`sinx`）、`|x|`、常用函数、`pi`、`e`
-- 度量与动态文本：标注里写 `{{len(A,B)}}`、`{{angle(A,B,C)}}`、`{{area(poly1)}}`、`{{x(A)}}` 等会实时更新；`{{…:3}}` 指定小数位；属性面板“测量”一键添加
-- 函数图像：`y = f(x)`（可限定定义域）、参数方程；自动生成 `y = …` 的 LaTeX 标注；可在图像上取点并沿曲线拖动
-- 角标记（90° 自动画直角符号，可选 1–3 条弧、显示度数）；线段等长标记
-- 立体几何：长方体、棱柱、棱锥、圆柱、圆锥、圆台、球；斜二测（或正视俯视）投影，被挡住的棱 / 底面后半自动画虚线，圆锥母线与底面椭圆相切；顶点是可继续作图的点
-- 作图时每次点击单独一步撤销
+点、线、圆、垂线、平行线、中点、交点、角平分线……一步步构造出来的图形，拖动任何一个点，所有依赖它的对象都会实时重算。
 
-## 第三阶段已实现
+- 拖点时自动吸附网格、坐标轴，并与其他点对齐；靠近线或圆会“粘”上去，变成线上的点。
+- 交点、中点这类由别的点决定的点也能拖：它所依赖的、在线上或曲线上的点会沿着线跟着动。比如拖两条切线的交点，切点沿着椭圆移动，正好用来研究极点与极线。
+- 线上、圆上、曲线上的点可以自动运动，打开“追踪”能留下轨迹，也能作出完整的轨迹曲线。
 
-- 圆锥曲线：椭圆 / 双曲线（两焦点 + 一点）、抛物线（焦点 + 准线）、标准方程（可用滑块参数）；测量 a、b、c、e
-- 圆弧 / 扇形（圆心 + 起点 + 终点方向），弧长、圆心角、扇形面积
-- 求交：直线、圆、圆弧、圆锥曲线、函数图像两两求交（函数与 x 轴交点即零点）
-- 变换：平移、旋转、轴对称、中心对称、位似；可先选中多个对象再选工具；像保持构造关系（A′B′C′）；旋转角 / 位似比可用表达式和滑块
-- 参数滑块：名字即变量，可用于函数、方程、旋转角、位似比、动态文本；拖动或播放动画
-- 动画：滑块、线上 / 圆上 / 曲线上 / 棱上的点可自动运动；点可“追踪”留下痕迹
-- 轨迹：由驱动点（或滑块）带动的点的轨迹曲线，随图形实时更新、可导出
-- 立体几何进阶：棱上取点；空间长度 len3d、空间角度 angle3d；角标记按空间角度识别直角；三点截面（自动区分可见 / 不可见边）及截面面积
-- 旋转体截面：在圆柱 / 圆锥 / 圆台的底面圆周、母线上取点（可拖动、可输入精确方位角和高度比例）；截出椭圆、矩形、抛物线、双曲线、三角形 / 梯形（轴截面），自动判断截面形状
-- 切线：圆、圆弧、圆锥曲线、函数图像、参数曲线；点在曲线上作该点切线，在曲线外作出所有切线并标出切点；测量切线斜率、方程、切点
-- 说明面板：右侧“说明”页（工具栏 ? 按钮或 ⇧⌘/），按工具分组的使用步骤和技巧，可搜索，自动显示当前工具的用法
+<br clear="right">
 
-## 第四阶段已实现
+## 标注就是 LaTeX
 
-- 定长线段、圆（圆心 + 半径）、正多边形；向量与平移向量（相等向量，平行四边形法则）
-- 函数图像的零点与极值点、曲线下 / 两曲线间的区域（定积分与面积）
-- 输入栏（状态栏右侧）：直接输入构造脚本，可引用已有对象、省略名字、`A = (1, 2)` 简写、给已有名字赋值即重新定义
-- 说明页点 ? 才显示；窗口 → 工作区：按需只显示部分工具，可自定义
-- 三角形的心（外心、内心、重心、垂心，外接圆、内切圆，可带辅助线）、定角、圆规
-- 点可以“不画圆点”（仍可拖动，向量终点默认如此）；向量箭头大小可调；默认工作区“常用”
+任何对象的标注、画布上的任何文字都直接写 LaTeX，中文和公式可以混排。
 
-## 导出 TikZ
+把测量值写进标注，比如 `{{len(B,C)}}`、`{{angle(B,A,C)}}`、`{{area(poly1)}}`，拖动图形时数值实时更新，见上面那张图里的正弦定理。
 
-文件 → 导出 TikZ…（⇧⌘T）：生成可粘贴进 LaTeX 讲义的 `tikzpicture`，和画布效果一致。
-- 与画布用同一套几何与尺寸规则：线宽、虚线、点、标注位置、坐标轴刻度都一一对应；可调整整体大小（60% 时标注约为五号字）
-- 线段、圆、椭圆、圆弧用 TikZ 原语，点用 `\coordinate (A)` 命名；函数图像、双曲线等采样后简化
-- 导言区只需 `\usepackage{tikz}`（含 `\text` 时加 amsmath，含中文需 ctex）
+## 函数、切线与积分
 
-比对工具：`scripts/tikz-compare.sh` 把 `Tests/tikz/*.txt` 里的样例分别用画布渲染和 TikZ 编译（xelatex），
-在 `build/tikz-compare/<样例>/compare.png` 生成 左 = 画布、中 = TikZ、右 = 叠加（红 = 只有画布、蓝 = 只有 TikZ）的对比图。
+<img src="docs/images/tangent.gif" width="460" align="right" alt="切线沿曲线滑动，斜率实时显示">
 
-## MCP：让 Claude 管理模板
+- **曲线类型**：函数图像 `y = f(x)`、参数方程、圆锥曲线方程都能画。
+- **零点和极值点**：点一下就能标出来。
+- **切线**：可以作曲线上一点的切线，也可以过曲线外一点作所有切线。
+- **定积分**：可以画曲线下或两曲线之间的区域，同时算出定积分和面积。
+- **滑块参数**：表达式里可以用滑块的名字，比如 `a x^2 + b`，拖动滑块，图像跟着变。
 
-`build.sh` 会把模板库的 MCP 服务一起打包到 `build/GeoSketch.app/Contents/MacOS/geosketch-mcp`（stdio，无额外依赖）。
-它读写的就是 App 的模板文件夹（`~/Library/Application Support/GeoSketch`），App 开着时模板库会自动刷新。
+<br clear="right">
 
-接入 Claude Code：
+**输入面板**：选“函数”工具，画布下方会出现输入面板，边输入边在画布上看到曲线。
+- **写法**：表达式用 LaTeX，比如 `\frac{3}{x^{2}+1}`、`\sqrt[3]{x}`、`\sin^{2}x`、`\log_{2}(x)`；也有取整函数 `\lfloor x\rfloor`、`\lceil x\rceil` 和小数部分 `\{x\}`。
+- **符号键盘**：点一下插入到光标处，光标自动停在该填的位置。
 
-```bash
-claude mcp add geosketch -s user -- "$PWD/build/GeoSketch.app/Contents/MacOS/geosketch-mcp"
-```
+![输入面板：输入的同时曲线实时画在画布上，右侧是符号键盘](docs/images/function-panel.jpg)
 
-接入 Claude Desktop：在 `~/Library/Application Support/Claude/claude_desktop_config.json` 的 `mcpServers` 里加
+## 立体几何
 
-```json
-"geosketch": { "command": "/完整路径/GeoSketch.app/Contents/MacOS/geosketch-mcp" }
-```
+<img src="docs/images/section.gif" width="300" align="right" alt="正方体截面随点移动变形">
 
-提供的工具：list_templates、get_template、create_template、update_template、delete_template（移到废纸篓）、
-restore_template、set_favorite、validate_script、script_reference。
-模板内容用“构造脚本”表示（`Sources/GeoKernel/ConstructionScript.swift`，语法见 `ScriptReference.swift`），例如：
+- **立体图形**：长方体、棱柱、棱锥、圆柱、圆锥、圆台、球，用斜二测画法绘制，被挡住的棱自动画成虚线。
+- **截面**：在棱上、母线上、底面圆周上取点，过三点作截面。截面的可见和不可见部分自动区分，并给出截面形状和面积。
+- **空间测量**：可以测空间中的长度和角度，比如 `len3d`、`angle3d`。
 
-```
-A = point(-2, 0)
-B = point(2, 0)
-c = circle(A, B)
-P = point(0, 6)
-t = tangent(c, P) [color=red]
-```
+<br clear="right">
 
-冒烟测试（在临时目录里跑，不碰真实模板）：`scripts/mcp-smoke.sh`
+![立体几何：正方体与圆柱的截面，右侧显示截面面积、周长和形状](docs/images/solids.jpg)
 
-## 操作
+## 一键导出 TikZ
+
+文件 → 导出 TikZ…（⇧⌘T），生成可以直接粘贴进 LaTeX 讲义的 `tikzpicture`。
+
+- **和画布一致**：用的是和画布同一套尺寸规则，线宽、虚线、点、标注位置、坐标轴刻度一一对应，编译出来和画布上一样。
+- **代码可读**：点会命名成 `\coordinate (A)`，线段、圆、圆弧用 TikZ 原生命令，方便手动修改。
+- **其他格式**：也能导出 PDF（矢量）、PNG，或者直接拷贝成 PDF 粘贴到别处。
+
+![左：画布；右：导出的 TikZ 编译结果](docs/images/tikz.png)
+
+## 模板库与 AI 助手
+
+- **模板库**：常用图形存成模板一键插入，内置坐标系、单位圆、三角形和各种立体图形，可以收藏、分类、重命名。
+- **输入栏**：在状态栏的输入栏里写一行脚本就能作图，比如 `A = (1, 2)`、`incircle(A, B, C)`。
+- **工作区**：只显示你常用的工具；默认的“常用”工作区简洁又够用。
+- **AI 助手**：App 内置 MCP 服务，接入 Claude 等 AI 后，可以让它帮你画图、新建和整理模板。
+
+![右侧模板库：内置的立体图形，以及自己保存的“极点与极线”](docs/images/templates.jpg)
+
+## 更多
+
+- **三角形**：外心、内心、重心、垂心，外接圆、内切圆，可以带辅助线。
+- **常用作图**：定长线段、圆心加半径、正多边形、定角、圆规、向量。
+- **圆锥曲线**：椭圆、双曲线、抛物线，可以用焦点画，也可以用标准方程画；能测 a、b、c、e，也能和其他曲线求交点。
+- **变换**：平移、旋转、轴对称、中心对称、位似。旋转角和位似比可以绑定滑块。
+- **文档**：自动保存，支持撤销和重做；文件格式 `.geosketch`（JSON）。
+
+## 安装
+
+1. 从 [Releases](https://github.com/Allen-Lofy/GeoSketch/releases/latest) 下载 `GeoSketch-x.y.z.dmg`，打开后把 GeoSketch 拖进“应用程序”。
+2. GeoSketch 没有经过苹果公证，第一次打开会被拦截：
+   - 打开“系统设置 → 隐私与安全性”，在页面下方点“仍要打开”；
+   - 如果提示“已损坏”，在终端运行：
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/GeoSketch.app
+     ```
+
+## 常用操作
 
 | 操作 | 方式 |
 |---|---|
 | 切换工具 | V 选择、P 点、S 线段、L 直线、R 射线、C 圆、G 多边形、M 中点、I 交点、T 文本 |
 | 编辑标注 | 双击对象，或在右侧属性面板点“编辑…” |
 | 移动标注 | 直接拖动标注文字 |
-| 平移 / 缩放 | 触控板双指 / 捏合；空格或右键拖动；⌘+滚轮；⌘0 显示全部 |
-| 吸附 | 拖点时吸附网格交点、坐标轴、网格线，并与其他点水平 / 竖直对齐（粉色虚线提示，触控板轻震）；按住 ⌘ 拖动可关闭 |
-| 附着 | 单独拖一个自由点靠近线 / 圆 / 交点时会吸上去，松手后附着（之后只能沿它移动）；属性面板“变为自由点”可解除 |
-| 取消 / 删除 | Esc / Delete；方向键微调（Shift ×10） |
+| 平移 / 缩放 | 触控板双指 / 捏合；空格或右键拖动；⌘ + 滚轮；⌘0 显示全部 |
+| 吸附 | 拖点时自动吸附；按住 ⌘ 拖动可以暂时关闭 |
+| 取消 / 删除 | Esc / Delete；方向键微调（按住 Shift 移动 10 倍） |
+| 使用说明 | 右上角 ? 按钮（⇧⌘/），按工具分组，可搜索 |
 
-## 目录
+---
+
+## 开发
+
+用 Swift、SwiftUI 和 AppKit 编写，LaTeX 由 [SwiftMath](https://github.com/mgriebling/SwiftMath) 渲染。只需要 Command Line Tools，不需要 Xcode：
+
+```bash
+./build.sh                        # 生成 build/GeoSketch.app
+open build/GeoSketch.app
+swift test                        # 几何内核单元测试
+scripts/make-release.sh 0.2.0     # 打包通用版 DMG 到 build/release/
+```
 
 ```
-Sources/GeoKernel/   纯几何内核（模型、求解、模板），无 UI 依赖，可单测
-Sources/GeoSketch/   App：画布、交互、渲染、LaTeX、检查器、模板库、导出
-Tests/               内核单元测试
+Sources/GeoKernel/      几何内核：模型、求解、表达式、构造脚本、模板库（不依赖 UI，可单测）
+Sources/GeoSketch/      App：画布、交互、渲染、LaTeX、检查器、模板库、TikZ 导出
+Sources/GeoSketchMCP/   模板库的 MCP 服务
+Tests/                  内核单元测试；Tests/tikz/ 是 TikZ 比对样例
 ```
 
-用户模板保存在 `~/Library/Application Support/GeoSketch/Templates/`。
+### 接入 MCP（让 AI 管理模板）
+
+MCP 服务打包在 `GeoSketch.app/Contents/MacOS/geosketch-mcp`（stdio，无额外依赖），读写的就是 App 的模板文件夹 `~/Library/Application Support/GeoSketch`。App 开着时，模板库会自动刷新。
+
+```bash
+claude mcp add geosketch -s user -- /Applications/GeoSketch.app/Contents/MacOS/geosketch-mcp
+```
+
+Claude Desktop：在 `~/Library/Application Support/Claude/claude_desktop_config.json` 的 `mcpServers` 里加：
+
+```json
+"geosketch": { "command": "/Applications/GeoSketch.app/Contents/MacOS/geosketch-mcp" }
+```
+
+提供的工具：
+
+| 用途 | 工具 |
+|---|---|
+| 查看模板 | `list_templates`、`get_template` |
+| 新建与修改 | `create_template`、`update_template` |
+| 删除与恢复 | `delete_template`（移到废纸篓）、`restore_template` |
+| 收藏 | `set_favorite` |
+| 脚本 | `validate_script`、`script_reference` |
+
+模板用“构造脚本”表示（语法见 `Sources/GeoKernel/ScriptReference.swift`）：
+
+```
+A = (-2, 0)
+B = (2, 0)
+c = circle(A, B)
+P = (0, 6)
+t = tangent(c, P) [color=red]
+```
+
+### TikZ 比对
+
+`scripts/tikz-compare.sh` 把 `Tests/tikz/*.txt` 里的样例分别用画布渲染、用 TikZ 编译（xelatex），在 `build/tikz-compare/<样例>/compare.png` 生成对比图：
+- 左：画布
+- 中：TikZ
+- 右：叠加（红色只在画布上有，蓝色只在 TikZ 里有）
