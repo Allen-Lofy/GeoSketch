@@ -3,7 +3,7 @@
 
     python scripts/make-bgm.py build/video/out/bgm.wav [--seconds 122]
 
-C 大调，80 BPM（一小节 3 秒）。柔和铺底 + 钢琴分解和弦 + 中段旋律 + 低音 + 合成混响。
+C 大调，80 BPM（一小节 3 秒）。钢琴独奏：左手低音 + 右手四分音符分解和弦 + 中段旋律，合成混响。
 段落按宣传片的分镜安排：0–8 秒开场只有铺底，结尾回到 C 淡出。
 需要 numpy、scipy。
 """
@@ -51,50 +51,47 @@ def add(sig, start, pan=0.0, gain=1.0):
     R[i:i + len(sig)] += sig * np.sin(a)
 
 
-def piano(f, dur=2.6, vel=1.0):
-    """简易钢琴：衰减的泛音叠加，轻微非谐性，起音 4 ms"""
+def piano(f, dur=3.0, vel=0.6):
+    """钢琴：三根略微失谐的弦（产生真钢琴的轻微拍音）、非谐泛音、
+    高泛音衰减更快（余音越来越暗）、两段式衰减（击弦声 + 长余音）、琴槌噪声。
+    力度越小音色越暗。"""
     t = np.arange(int(dur * SR)) / SR
     s = np.zeros_like(t)
-    for k in range(1, 9):
-        fk = f * k * (1 + 0.0004 * k * k)
-        if fk > 12000:
+    B = 0.00012 * (f / 260) ** 1.2                    # 非谐系数（高音弦更硬）
+    d0 = 0.9 * (f / 260) ** 0.55                      # 基频衰减率：高音短、低音长
+    bright = 0.45 + 0.5 * vel                         # 力度 → 亮度
+    for k in range(1, 18):
+        fk = f * k * np.sqrt(1 + B * k * k)
+        if fk > 9000:
             break
-        amp = (1 / k ** 1.6) * (0.6 if k == 2 else 1.0)
-        s += amp * np.exp(-t * (1.2 + 0.9 * k) * (f / 400) ** 0.3) * np.sin(2 * np.pi * fk * t + rng.uniform(0, 6.28))
-    s *= np.minimum(1, t / 0.004)
-    s *= np.minimum(1, (dur - t) / 0.15)       # 尾部收掉，避免爆音
-    return s * vel * 0.22
-
-
-def pad(freqs, dur, attack=1.6, release=1.8):
-    """柔和铺底：每个音三个略微失谐的正弦 + 2 倍频，慢起慢收，再低通"""
-    t = np.arange(int(dur * SR)) / SR
-    s = np.zeros_like(t)
-    for f in freqs:
-        for d in (-0.003, 0, 0.0035):
+        amp = np.exp(-(k - 1) / (2.2 * bright)) / k ** 0.6
+        if k == 1 and f < 140:
+            amp *= 0.45                               # 低音弦的基频本来就弱，主要靠泛音
+        if k == 7 or k == 9:
+            amp *= 0.3                                # 击弦点在 1/7–1/9 处，这几个泛音弱
+        dk = d0 * (1 + 0.32 * (k - 1) ** 1.25)
+        env = 0.72 * np.exp(-dk * t) + 0.28 * np.exp(-dk * t / 5.5)
+        for cents in (-0.9, 0.0, 1.1):                # 三根弦
             ph = rng.uniform(0, 6.28)
-            s += np.sin(2 * np.pi * f * (1 + d) * t + ph) + 0.18 * np.sin(4 * np.pi * f * (1 + d) * t + ph)
-    env = np.minimum(1, t / attack) * np.minimum(1, np.maximum(0, (dur - t) / release))
-    s *= env * (1 + 0.08 * np.sin(2 * np.pi * 0.21 * t))   # 慢慢“呼吸”
-    sos = butter(2, 1800, "low", fs=SR, output="sos")
-    return sosfilt(sos, s) * 0.035 / max(1, len(freqs) ** 0.5)
+            s += (amp / 3) * env * np.sin(2 * np.pi * fk * 2 ** (cents / 1200) * t + ph)
+    # 琴槌噪声：很短、很轻
+    nlen = int(0.012 * SR)
+    noise = rng.standard_normal(nlen) * np.exp(-np.arange(nlen) / (0.003 * SR)) * 0.05 * vel
+    sos = butter(2, [min(f * 3, 3000), min(f * 9, 9000)], "band", fs=SR, output="sos")
+    s[:nlen] += sosfilt(sos, noise)
+    s *= np.minimum(1, t / 0.003)
+    s *= np.minimum(1, (dur - t) / 0.4)               # 松踏板，慢慢收掉
+    return s * vel * 0.3
 
 
-def bass(f, dur):
-    t = np.arange(int(dur * SR)) / SR
-    s = np.sin(2 * np.pi * f * t) + 0.25 * np.sin(4 * np.pi * f * t)
-    env = np.minimum(1, t / 0.03) * np.exp(-t * 0.5) * np.minimum(1, (dur - t) / 0.2)
-    return s * env * 0.11
-
-
-# 和弦：低音、铺底和弦音、分解和弦用的音
+# 和弦：左手低音、分解和弦用的音（右手）
 CH = {
-    "C":  ("C2", ["C4", "E4", "G4"], ["C3", "G3", "C4", "E4", "G4", "E4", "C4", "G3"]),
-    "G":  ("G2", ["B3", "D4", "G4"], ["G2", "D3", "G3", "B3", "D4", "B3", "G3", "D3"]),
-    "Am": ("A2", ["A3", "C4", "E4"], ["A2", "E3", "A3", "C4", "E4", "C4", "A3", "E3"]),
-    "F":  ("F2", ["A3", "C4", "F4"], ["F2", "C3", "F3", "A3", "C4", "A3", "F3", "C3"]),
-    "Em": ("E2", ["G3", "B3", "E4"], ["E2", "B2", "E3", "G3", "B3", "G3", "E3", "B2"]),
-    "Dm": ("D2", ["A3", "D4", "F4"], ["D2", "A2", "D3", "F3", "A3", "F3", "D3", "A2"]),
+    "C":  ("C2", ["C3", "G3", "E4", "G3"]),
+    "G":  ("G2", ["B2", "D3", "G3", "D3"]),
+    "Am": ("A2", ["A2", "E3", "C4", "E3"]),
+    "F":  ("F2", ["F2", "C3", "A3", "C3"]),
+    "Em": ("E2", ["B2", "E3", "G3", "E3"]),
+    "Dm": ("D2", ["A2", "D3", "F3", "D3"]),
 }
 
 # 39 小节（117 秒）+ 结尾和弦的和弦表，对应分镜：
@@ -122,55 +119,53 @@ for i, ch in enumerate(bars):
     t0 = i * BAR
     if t0 >= SECONDS:
         break
-    root, pad_notes, arp = CH[ch]
-    last = t0 + BAR >= SECONDS - 6
+    root, arp = CH[ch]
+    human = lambda: rng.uniform(-0.012, 0.012)         # 不要卡得太死
 
-    # 铺底：全程
-    add(pad([hz(n) for n in pad_notes], BAR + 1.8), t0, gain=1.0)
+    # 左手：小节第一拍一个低音，踏板踩住到小节末
+    vel_l = 0.38 if t0 < 8 else 0.44
+    add(piano(hz(root), BAR + 1.2, vel_l), t0 + 0.005, pan=-0.25)
 
-    # 低音：开场后进入
-    if t0 >= 8:
-        add(bass(hz(root), BAR * 0.95), t0, pan=0.0)
-
-    # 分解和弦：开场只有每小节两个音；之后八分音符
+    # 右手：开场每小节两个音；之后四分音符分解和弦（导出段落只弹两个）
     if t0 < 8:
-        for k, n in enumerate([arp[2], arp[4]]):
-            add(piano(hz(n), 3.0, 0.7), t0 + k * 2 * BEAT, pan=0.15 * (-1) ** k)
+        picks = [(0, arp[2]), (2, arp[1])]
+    elif 96 <= t0 < 111:
+        picks = [(0, arp[1]), (2, arp[2])]
     else:
-        step = BEAT / 2
-        density = 8 if not (96 <= t0 < 111) else 4          # 导出段落稍微收一点
-        for k in range(0, 8, 8 // density):
-            n = arp[k]
-            vel = 0.55 + 0.15 * (k % 4 == 0) + rng.uniform(-0.05, 0.05)
-            add(piano(hz(n), 2.2, vel), t0 + k * step + rng.uniform(0, 0.008), pan=-0.35 + 0.1 * (k % 8))
+        picks = list(enumerate(arp))
+    for beat, n in picks:
+        vel = 0.36 + (0.06 if beat == 0 else 0) + rng.uniform(-0.04, 0.04)
+        add(piano(hz(n), BAR + 0.8 - beat * BEAT, vel), t0 + beat * BEAT + 0.02 + human(), pan=-0.05 + 0.08 * beat)
 
-    # 旋律
+    # 旋律：比伴奏稍微突出一点，但仍然轻
     if 27 <= t0 < 81:
         for k, n in enumerate(MELODY[ch]):
             if n:
-                add(piano(hz(n), 2.4, 0.62), t0 + k * BEAT + 0.01, pan=0.2)
+                add(piano(hz(n), 2.8, 0.42 + rng.uniform(-0.03, 0.03)), t0 + k * BEAT + 0.03 + human(), pan=0.18)
 
-# 结尾：C 大三和弦 + 高音，长长地响
+# 结尾：C 大三和弦慢慢琶音上去，长长地响
 end_t = len(bars) * BAR
 if end_t < SECONDS:
-    for k, n in enumerate(["C3", "G3", "C4", "E4", "G4", "C5"]):
-        add(piano(hz(n), 6.0, 0.6), end_t + k * 0.06, pan=-0.3 + 0.12 * k)
-    add(pad([hz("C4"), hz("E4"), hz("G4")], 6.0, attack=0.4, release=4.0), end_t)
-    add(bass(hz("C2"), 5.0), end_t)
+    for k, n in enumerate(["C2", "G2", "C3", "E3", "G3", "C4", "E4"]):  # noqa
+        add(piano(hz(n), 6.5, 0.42), end_t + k * 0.11, pan=-0.3 + 0.1 * k)
 
 # 混响：两条不同的指数衰减噪声脉冲响应（左右声道），干湿混合
 def ir(seed):
     r = np.random.default_rng(seed)
-    t = np.arange(int(2.4 * SR)) / SR
-    h = r.standard_normal(len(t)) * np.exp(-t / 0.55)
-    h[: int(0.012 * SR)] = 0            # 预延迟
-    sos = butter(1, 4500, "low", fs=SR, output="sos")
+    t = np.arange(int(3.2 * SR)) / SR
+    h = r.standard_normal(len(t)) * np.exp(-t / 0.75)
+    h[: int(0.018 * SR)] = 0            # 预延迟
+    sos = butter(1, 3200, "low", fs=SR, output="sos")
     return sosfilt(sos, h) / np.sqrt(np.sum(h ** 2))
 
 wetL = fftconvolve(L, ir(1))[:N]
 wetR = fftconvolve(R, ir(2))[:N]
-outL = L * 0.82 + wetL * 0.32
-outR = R * 0.82 + wetR * 0.32
+outL = L * 0.78 + wetL * 0.40
+outR = R * 0.78 + wetR * 0.40
+
+# 高通 70 Hz：去掉低频轰鸣，小扬声器上也更干净
+hp = butter(2, 70, "high", fs=SR, output="sos")
+outL, outR = sosfilt(hp, outL), sosfilt(hp, outR)
 
 # 淡入淡出
 t = np.arange(N) / SR
