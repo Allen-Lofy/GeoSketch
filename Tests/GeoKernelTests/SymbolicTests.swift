@@ -108,3 +108,31 @@ private let functions = [
     #expect(DynamicText.substitute("u={{t*1.2345678:exact}}", context: ctx) == "u=0.617")
     #expect(DynamicText.substitute("{{1/3}}", context: ctx) == "0.33")
 }
+
+/// 积分上下限按输入原样写成 LaTeX
+@Test func integralLimitsStaySymbolic() throws {
+    #expect(try ExprParser.parse(#"\sqrt{7}"#).latex == #"\sqrt{7}"#)
+    #expect(try ExprParser.parse("e").latex == "e")
+    #expect(try ExprParser.parse(#"\pi"#).latex == #"\pi"#)
+    #expect(try ExprParser.parse(#"\frac{\pi}{2}"#).latex == #"\frac{\pi}{2}"#)
+    #expect(try ExprParser.parse("2pi").latex == #"2\pi"#)
+    #expect(try ExprParser.parse(#"\sqrt{7}"#).variableNames.isEmpty)
+    #expect(try ExprParser.parse(#"\pi+e"#).variableNames.isEmpty)
+    #expect(try ExprParser.parse("2u").variableNames == ["u"])
+    // ∫₀^√7 x² dx = 7√7/3
+    let v = FunctionFeatures.integrals(upper: { $0 * $0 }, lower: nil, a: 0, b: 7.0.squareRoot())!.signed
+    #expect(ExactValue.latex(v) == #"\frac{7\sqrt{7}}{3}"#)
+    // ∫₁^e ln x dx = 1，∫₀^π sin x dx = 2
+    #expect(ExactValue.latex(FunctionFeatures.integrals(upper: { log($0) }, lower: nil, a: 1, b: M_E)!.signed) == "1")
+}
+
+/// 属性栏描述里把 LaTeX 换成可读文字
+@Test func mathTextPlain() {
+    #expect(MathText.plain(#"\sqrt{7}"#) == "√7")
+    #expect(MathText.plain(#"\frac{\pi}{2}"#) == "π/2")
+    #expect(MathText.plain(#"\frac{x^{2}}{2}-1"#) == "(x^2)/2-1")
+    #expect(MathText.plain(#"2\pi"#) == "2π")
+    #expect(MathText.plain("e") == "e")
+    #expect(MathText.plain(#"\sqrt[3]{x+1}"#) == "3√(x+1)")
+    #expect(MathText.plain("x^3/6-x") == "x^3/6-x")
+}

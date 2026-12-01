@@ -2239,7 +2239,13 @@ final class EditorModel: ObservableObject {
             guard let a = num(sa), let b = num(sb), let r = regionIntegrals(upper: u, lower: l, a: a, b: b) else { return [] }
             let fu = n(u), fl = l.map(n)
             let integrand = fl.map { "(\(fu)(x)-\($0)(x))" } ?? "\(fu)(x)"
-            let lim = "_{\(AxesLayoutFormat.format(a, decimals: 3))}^{\(AxesLayoutFormat.format(b, decimals: 3))}"
+            /// 上下限按输入原样写成 LaTeX（\sqrt{7}、e、\pi、\frac{\pi}{2}）；用了滑块变量时写数值，
+            /// 因为这条标注的积分值是添加时算好的，写成变量名会和滑块变化后的值对不上
+            func limit(_ src: String, _ v: Double) -> String {
+                if let e = try? ExprParser.parse(src), e.variableNames.isEmpty { return e.latex }
+                return AxesLayoutFormat.format(v, decimals: 3)
+            }
+            let lim = "_{\(limit(sa, a))}^{\(limit(sb, b))}"
             return [fixed("定积分", r.signed, "\\int\(lim)\(integrand)\\,dx"),
                     fixed("面积", r.area, "S")]
         case .ellipse, .hyperbola, .parabola, .conicEquation:

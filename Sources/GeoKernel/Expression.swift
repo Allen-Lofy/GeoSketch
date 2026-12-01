@@ -603,6 +603,19 @@ extension Expr {
     }
 }
 
+extension Expr {
+    /// 表达式里出现的变量名（不含常数 pi、e）
+    public var variableNames: Set<String> {
+        switch self {
+        case .number: return []
+        case .variable(let n): return n == "pi" || n == "e" ? [] : [n]
+        case .negate(let a): return a.variableNames
+        case .binary(_, let l, let r): return l.variableNames.union(r.variableNames)
+        case .call(_, let args): return args.reduce(into: Set<String>()) { $0.formUnion($1.variableNames) }
+        }
+    }
+}
+
 // MARK: - 转成 LaTeX（函数图像的默认标注）
 
 extension Expr {

@@ -325,14 +325,14 @@ extension Sketch {
         case .compassCircle(let o, let a, let b): return "以 \(n(o)) 为圆心、\(n(a))\(n(b)) 为半径的圆"
         case .functionPoint(let c, let k, let i): return "\(n(c)) 的第 \(i + 1) 个\(k.title)"
         case .region(let u, let l, let a, let b):
-            return "\(n(u)) 与 \(l.map(n) ?? "x 轴") 之间（x 从 \(a) 到 \(b)）的区域"
-        case .circleRadius(let c, let r): return "以 \(n(c)) 为圆心、半径为 \(r) 的圆"
+            return "\(n(u)) 与 \(l.map(n) ?? "x 轴") 之间（x 从 \(MathText.plain(a)) 到 \(MathText.plain(b))）的区域"
+        case .circleRadius(let c, let r): return "以 \(n(c)) 为圆心、半径为 \(MathText.plain(r)) 的圆"
         case .regularVertex(let a, let b, let k, _): return "以 \(n(a))\(n(b)) 为边的正\(k)边形的顶点"
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
         case .axes: return "坐标轴"
         case .text: return "文本"
-        case .function(let e, _, _): return "函数 y = \(e)"
+        case .function(let e, _, _): return "函数 y = \(MathText.plain(e))"
         case .parametric(let x, let y, _, _): return "参数曲线 (\(x), \(y))"
         case .pointOnCurve(let c, _): return "\(n(c)) 上的点"
         case .angleMark(let a, let v, let c, _): return "∠\(n(a))\(n(v))\(n(c))"
@@ -357,5 +357,41 @@ extension Sketch {
             return "\(n(s)) 母线上的点"
         case .section(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的截面"
         }
+    }
+}
+
+
+/// 把表达式里的 LaTeX 写法换成可读的纯文本（用于属性栏里的描述）：\sqrt{7} → √7，\frac{a}{b} → a/b，\pi → π
+public enum MathText {
+    public static func plain(_ s: String) -> String {
+        var t = s
+        // 1. 先换符号（π、θ、⌊⌋…），后面去括号时它们才算“单个字符”
+        for (a, b) in [("\\left", ""), ("\\right", ""), ("\\cdot", "·"), ("\\times", "×"), ("\\div", "÷"),
+                       ("\\pi", "π"), ("\\theta", "θ"), ("\\alpha", "α"), ("\\beta", "β"),
+                       ("\\lfloor", "⌊"), ("\\rfloor", "⌋"), ("\\lceil", "⌈"), ("\\rceil", "⌉"), ("\\bmod", " mod ")] {
+            t = t.replacingOccurrences(of: a, with: b)
+        }
+        // 2. 结构由内向外展开：每条规则只处理不含花括号的最内层，反复执行直到没有变化
+        let rules: [(String, String)] = [
+            (#"\^\{([^{}]*)\}"#, "^($1)"),
+            (#"\\sqrt\[([^{}\[\]]*)\]\{([^{}]*)\}"#, "$1√($2)"),
+            (#"\\sqrt\{([^{}]*)\}"#, "√($1)"),
+            (#"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}"#, "($1)/($2)"),
+            (#"\\(?:operatorname|mathrm|text)\{([^{}]*)\}"#, "$1"),
+        ]
+        for _ in 0..<12 {
+            let before = t
+            for (pattern, template) in rules {
+                guard let r = try? NSRegularExpression(pattern: pattern) else { continue }
+                t = r.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: template)
+            }
+            if t == before { break }
+        }
+        // 3. 单个字符、数字或 x^2 这种简单幂外面的括号去掉：√(7) → √7，(π)/(2) → π/2
+        if let r = try? NSRegularExpression(pattern: #"\(([A-Za-z0-9.πθαβ]+)\)"#) {
+            t = r.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: "$1")
+        }
+        t = t.replacingOccurrences(of: "\\", with: "")
+        return t.replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
     }
 }
