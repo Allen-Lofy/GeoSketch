@@ -1,0 +1,49 @@
+#!/bin/zsh
+# 打包发布版：通用二进制（Apple 芯片 + Intel）的 GeoSketch.app → build/release/GeoSketch-<版本>.dmg
+#   scripts/make-release.sh 0.1.0
+set -euo pipefail
+cd "$(dirname "$0")/.."
+VERSION="${1:?用法：scripts/make-release.sh <版本号，例如 0.1.0>}"
+
+# 1. 先按平常的方式打包（本机架构），再编 x86_64，合成通用二进制
+./build.sh release >/dev/null
+swift build -c release --arch x86_64 >/dev/null
+APP="build/GeoSketch.app"
+for exe in GeoSketch geosketch-mcp; do
+  lipo -create ".build/arm64-apple-macosx/release/$exe" ".build/x86_64-apple-macosx/release/$exe" \
+       -output "$APP/Contents/MacOS/$exe"
+done
+
+# 2. 版本号
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
+
+# 3. 重新签名（ad-hoc：没有开发者证书）
+codesign --force --deep --sign - "$APP" >/dev/null 2>&1
+codesign --verify --deep --strict "$APP"
+
+# 4. DMG：App + “应用程序”快捷方式 + 首次打开说明
+OUT="build/release"
+STAGE="$OUT/stage"
+rm -rf "$STAGE"; mkdir -p "$STAGE"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/应用程序"
+cat > "$STAGE/首次打开必读.txt" <<'TXT'
+GeoSketch 没有经过苹果公证（没有付费开发者证书），第一次打开时 macOS 会拦截：
+
+1. 把 GeoSketch 拖进“应用程序”文件夹。
+2. 双击打开，系统提示“无法验证开发者”或“未打开”时，点“完成”/“取消”。
+3. 打开“系统设置 → 隐私与安全性”，在页面下方找到 GeoSketch，点“仍要打开”，输入密码确认。
+   （macOS 14 也可以直接在“应用程序”里右键 GeoSketch → 打开。）
+
+之后就能正常双击打开了。
+
+如果提示“已损坏，无法打开”，在“终端”里运行下面这行再打开：
+  xattr -dr com.apple.quarantine /Applications/GeoSketch.app
+TXT
+DMG="$OUT/GeoSketch-$VERSION.dmg"
+rm -f "$DMG"
+hdiutil create -volname "GeoSketch $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+rm -rf "$STAGE"
+echo "完成：$DMG（$(du -h "$DMG" | cut -f1)）"
+lipo -info "$APP/Contents/MacOS/GeoSketch"

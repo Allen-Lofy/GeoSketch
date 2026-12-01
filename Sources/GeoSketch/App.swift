@@ -15,6 +15,8 @@ struct GeoSketchApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     init() {
+        // 发布版的 SwiftMath 字体在 Contents/Resources 里，先加载好（见 SwiftMathResources）
+        SwiftMathResources.preload()
         // 开发用：--tikz-compare 时只做比对输出然后退出（见 CompareTool）
         CompareTool.runIfRequested()
         VideoTool.runIfRequested()

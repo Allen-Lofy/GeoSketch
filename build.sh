@@ -13,8 +13,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/GeoSketch" "$APP/Contents/MacOS/GeoSketch"
 # 模板库的 MCP 服务（给 Claude 等 MCP 客户端用，见 README）
 cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
-# SwiftMath 在 Bundle.main.bundleURL（即 .app 根目录）下查找字体资源包
-cp -R "$BIN/SwiftMath_SwiftMath.bundle" "$APP/"
+# SwiftMath 的字体资源包放进 Contents/Resources（.app 根目录不能放文件，否则无法签名）；
+# 启动时由 SwiftMathResources.preload() 引导 SwiftMath 去那里找
+cp -R "$BIN/SwiftMath_SwiftMath.bundle" "$APP/Contents/Resources/"
 
 # 图标
 if [[ ! -f Icon/AppIcon.icns ]]; then
@@ -68,6 +69,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# 注意：资源包放在 .app 根目录会让整体 codesign 报 “unsealed contents”。
-# 本机使用时，链接器已对可执行文件做了 ad-hoc 签名，可以直接运行；分发前需改用 Xcode 工程。
+# ad-hoc 签名整个 .app（没有开发者证书；别人下载后需要在“隐私与安全性”里允许打开）
+codesign --force --deep --sign - "$APP" >/dev/null 2>&1
+codesign --verify --deep --strict "$APP"
 echo "完成：$PWD/$APP"
