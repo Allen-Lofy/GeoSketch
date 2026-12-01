@@ -1816,11 +1816,74 @@ final class EditorModel: ObservableObject {
         if let id { selection = [id] }
     }
 
+    /// 表达式能用当前的滑块变量算出有限的值（边输入边生效时，半截的输入不应用）
+    func evaluates(_ s: String) -> Bool {
+        guard let e = try? ExprParser.parse(s), let v = try? e.evaluate(EvalContext(variables: solved.variables)) else { return false }
+        return v.isFinite
+    }
+
     func editRegionBounds(_ id: UUID, a: String, b: String) {
-        guard (try? ExprParser.parse(a)) != nil, (try? ExprParser.parse(b)) != nil else { return }
-        edit([id], action: "修改区域范围") { o in
+        guard evaluates(a), evaluates(b) else { return }
+        edit([id], action: "修改区域范围", coalesce: true) { o in
             if case .region(let u, let l, _, _) = o.definition { o.definition = .region(upper: u, lower: l, a: a, b: b) }
         }
+    }
+
+    /// 线上 / 圆上 / 曲线上的点：输入 x（axis = 0）或 y（axis = 1），在所在的对象上找对应的、离当前位置最近的点
+    @discardableResult
+    func setPointCoordinate(_ id: UUID, axis: Int, value: Double) -> Bool {
+        guard let def = sketch[id]?.definition, value.isFinite else { return false }
+        let name = axis == 0 ? "横" : "纵"
+        var newDef: Definition?
+        switch def {
+        case .pointOnLine(let l, let t):
+            guard let lg = geometry[l]?.asLine else { return false }
+            let d = lg.direction, p0 = axis == 0 ? lg.p.x : lg.p.y, dv = axis == 0 ? d.x : d.y
+            guard abs(dv) > 1e-12 * max(1, d.length) else {
+                status.message = "这条线与\(axis == 0 ? "y" : "x") 轴平行，\(name)坐标不能改"
+                return false
+            }
+            let nt = (value - p0) / dv
+            if !lg.contains(parameter: nt) { status.message = "线上没有\(name)坐标为 \(AxesLayoutFormat.format(value)) 的点" }
+            newDef = .pointOnLine(line: l, t: lg.clamp(nt.isFinite ? nt : t))
+        case .pointOnCircle(let c, let angle):
+            var center = Vec2(0, 0), r = 0.0
+            var arc: ArcGeom?
+            switch geometry[c] {
+            case .circle(let cc, let rr)?: center = cc; r = rr
+            case .arc(let a)?: center = a.center; r = a.radius; arc = a
+            default: return false
+            }
+            let k = (value - (axis == 0 ? center.x : center.y)) / r
+            guard abs(k) <= 1 + 1e-12 else {
+                status.message = "圆上没有\(name)坐标为 \(AxesLayoutFormat.format(value)) 的点"
+                return false
+            }
+            let base = axis == 0 ? acos(min(1, max(-1, k))) : asin(min(1, max(-1, k)))
+            let candidates = axis == 0 ? [base, -base] : [base, .pi - base]
+            func dist(_ a: Double) -> Double {
+                let d = (a - angle).truncatingRemainder(dividingBy: 2 * .pi)
+                return min(abs(d), 2 * .pi - abs(d))
+            }
+            var best = candidates.min { dist($0) < dist($1) }!
+            if let arc { best = arc.clamp(angle: best) }
+            newDef = .pointOnCircle(circle: c, angle: best)
+        case .pointOnCurve(let c, let t):
+            guard let geo = geometry[c] else { return false }
+            if axis == 0, case .function(let f) = geo, f.isGraph {
+                newDef = .pointOnCurve(curve: c, t: f.clamp(value))
+            } else if let nt = GeoMath.curveParameter(geo, axis: axis, value: value, near: t) {
+                newDef = .pointOnCurve(curve: c, t: nt)
+            } else {
+                status.message = "曲线上没有\(name)坐标为 \(AxesLayoutFormat.format(value)) 的点"
+                return false
+            }
+        default:
+            return false
+        }
+        guard let newDef else { return false }
+        edit([id], action: "修改坐标", coalesce: true) { $0.definition = newDef }
+        return true
     }
 
     /// 区域的定积分与面积
@@ -1836,8 +1899,8 @@ final class EditorModel: ObservableObject {
 
     /// 定长线段 / 圆心半径的圆：修改长度（半径）
     func editRadius(_ circle: UUID, _ value: String) {
-        guard (try? ExprParser.parse(value)) != nil else { return }
-        edit([circle], action: "修改长度") { o in
+        guard evaluates(value) else { return }
+        edit([circle], action: "修改长度", coalesce: true) { o in
             if case .circleRadius(let c, _) = o.definition { o.definition = .circleRadius(center: c, radius: value) }
         }
     }
@@ -1854,7 +1917,8 @@ final class EditorModel: ObservableObject {
 
     /// 修改旋转角 / 位似比
     func editTransformValue(_ id: UUID, _ value: String) {
-        edit([id], action: "修改变换参数") { o in
+        guard evaluates(value) else { return }
+        edit([id], action: "修改变换参数", coalesce: true) { o in
             guard case .transformed(let src, let t, let k) = o.definition else { return }
             switch t {
             case .rotate(let c, _): o.definition = .transformed(source: src, transform: .rotate(center: c, angle: value), kind: k)

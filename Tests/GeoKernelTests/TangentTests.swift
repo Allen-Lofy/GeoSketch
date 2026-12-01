@@ -152,3 +152,26 @@ private func slope(_ l: LineGeom) -> Double { l.direction.y / l.direction.x }
         }
     }
 }
+
+/// 在属性栏里输入曲线上的点的 x / y：找到曲线上对应的、离当前位置最近的点
+@Test func curveParameterForCoordinate() throws {
+    let s = Sketch(objects: try ConstructionScript.parse("""
+    f = function("x^2")
+    F1 = (-2, 0)
+    F2 = (2, 0)
+    P0 = (0, 1.8)
+    e = ellipse(F1, F2, P0)
+    """))
+    let g = Solver.evaluate(s)
+    let f = g[s.objects.first { $0.name == "f" }!.id]!
+    let e = g[s.objects.first { $0.name == "e" }!.id]!
+    // y = x² 上 y = 4 的点：离 x = −1 近的是 x = −2，离 x = 1.5 近的是 x = 2
+    #expect(abs(GeoMath.curveParameter(f, axis: 1, value: 4, near: -1)! + 2) < 1e-9)
+    #expect(abs(GeoMath.curveParameter(f, axis: 1, value: 4, near: 1.5)! - 2) < 1e-9)
+    #expect(GeoMath.curveParameter(f, axis: 1, value: -1, near: 0) == nil)          // 抛物线上没有 y = −1 的点
+    // 椭圆上 x = 1 的点有上下两个，取离当前参数近的
+    let tTop = GeoMath.curveParameter(e, axis: 0, value: 1, near: 1.2)!
+    guard case .conic(let k) = e, let found = k.point(at: tTop), let start = k.point(at: 1.2) else { Issue.record("不是圆锥曲线"); return }
+    #expect(abs(found.x - 1) < 1e-9)
+    #expect((found.y > 0) == (start.y > 0))       // 和原来的位置在同一侧（上半或下半）
+}

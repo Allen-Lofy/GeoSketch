@@ -123,3 +123,54 @@ extension GeoMath {
         return sols.sorted { bearing($0) < bearing($1) }
     }
 }
+
+extension GeoMath {
+    /// 曲线上横坐标（axis = 0）或纵坐标（axis = 1）等于 value 的点的参数，取离 near 最近的一个。
+    /// 用于在属性栏里直接输入曲线上的点的 x 或 y。没有这样的点时返回 nil。
+    public static func curveParameter(_ curve: Geometry, axis: Int, value: Double, near: Double) -> Double? {
+        guard let p = param(curve) else { return nil }
+        func g(_ t: Double) -> Double? {
+            guard let q = p.point(t) else { return nil }
+            let v = (axis == 0 ? q.x : q.y) - value
+            return v.isFinite ? v : nil
+        }
+        var roots: [Double] = []
+        for dom in p.domains {
+            let n = max(400, min(p.samples, 4000))
+            var prevT = dom.lowerBound, prevV = g(prevT)
+            if let v = prevV, abs(v) < 1e-12 { roots.append(prevT) }
+            for i in 1...n {
+                let t = dom.lowerBound + (dom.upperBound - dom.lowerBound) * Double(i) / Double(n)
+                let v = g(t)
+                if let a = prevV, let b = v {
+                    if abs(b) < 1e-12 {
+                        roots.append(t)
+                    } else if a * b < 0 {
+                        var lo = prevT, hi = t, flo = a
+                        for _ in 0..<60 {
+                            let mid = (lo + hi) / 2
+                            guard let fm = g(mid) else { break }
+                            if (fm < 0) == (flo < 0) { lo = mid; flo = fm } else { hi = mid }
+                        }
+                        let tm = (lo + hi) / 2
+                        // 排除跳变（函数的间断点）
+                        if let fm = g(tm), abs(fm) < 1e-6 * max(1, abs(value)) { roots.append(tm) }
+                    }
+                }
+                prevT = t; prevV = v
+            }
+        }
+        // 闭合曲线（椭圆、圆）按周期比较距离
+        let period: Double? = {
+            if case .conic(let k) = curve, k.kind == .ellipse { return 2 * .pi }
+            if case .circle = curve { return 2 * .pi }
+            return nil
+        }()
+        func dist(_ t: Double) -> Double {
+            guard let period else { return abs(t - near) }
+            let d = (t - near).truncatingRemainder(dividingBy: period)
+            return min(abs(d), period - abs(d))
+        }
+        return roots.min { dist($0) < dist($1) }
+    }
+}

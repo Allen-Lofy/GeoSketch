@@ -135,7 +135,11 @@ private struct ObjectSection: View {
             switch obj.definition {
             case .freePoint:
                 CoordinateFields(editor: editor, id: obj.id)
-            case .pointOnLine, .pointOnCircle, .intersection, .pointOnCurve:
+            case .pointOnLine, .pointOnCircle, .pointOnCurve:
+                CoordinateFields(editor: editor, id: obj.id)
+                Button("变为自由点") { editor.detach(obj.id) }
+                    .help("解除附着，之后可以自由拖动")
+            case .intersection:
                 Button("变为自由点") { editor.detach(obj.id) }
                     .help("解除附着，之后可以自由拖动")
             case .function:
@@ -166,30 +170,61 @@ private struct ObjectSection: View {
     }
 }
 
+/// 点的坐标输入：自由点直接改坐标；线上 / 圆上 / 曲线上的点在所在对象上找对应的点。
+/// 可以写表达式（\sqrt{2}、\frac{\pi}{3}），输入后立即生效。
 private struct CoordinateFields: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
 
-    private func coord(_ isX: Bool) -> Binding<Double> {
-        Binding(
-            get: {
-                guard case .freePoint(let x, let y)? = editor.sketch[id]?.definition else { return 0 }
-                return isX ? x : y
-            },
-            set: { v in
-                editor.edit([id], action: "修改坐标") { o in
-                    guard case .freePoint(let x, let y) = o.definition else { return }
-                    o.definition = isX ? .freePoint(x: v, y: y) : .freePoint(x: x, y: v)
-                }
+    private func current(_ axis: Int) -> String {
+        guard let p = editor.geometry[id]?.asPoint else { return "" }
+        return AxesLayoutFormat.format(axis == 0 ? p.x : p.y, decimals: 4)
+    }
+
+    private func apply(_ axis: Int, _ text: String) {
+        guard editor.evaluates(text), let e = try? ExprParser.parse(text),
+              let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)) else { return }
+        if case .freePoint(let x, let y)? = editor.sketch[id]?.definition {
+            editor.edit([id], action: "修改坐标", coalesce: true) { o in
+                o.definition = axis == 0 ? .freePoint(x: v, y: y) : .freePoint(x: x, y: v)
             }
-        )
+        } else {
+            editor.setPointCoordinate(id, axis: axis, value: v)
+        }
     }
 
     var body: some View {
         HStack {
-            TextField("x", value: coord(true), format: .number.precision(.fractionLength(0...4)))
-            TextField("y", value: coord(false), format: .number.precision(.fractionLength(0...4)))
+            Text("x").foregroundStyle(.secondary)
+            LiveField(value: current(0)) { apply(0, $0) }
+            Text("y").foregroundStyle(.secondary)
+            LiveField(value: current(1)) { apply(1, $0) }
         }
+        .id(id)
+    }
+}
+
+/// 输入后立即生效的输入框：内容能算出值就应用（半截的输入不应用）；没有聚焦时跟随外部变化（拖动、撤销）
+struct LiveField: View {
+    let value: String
+    let apply: (String) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    init(value: String, apply: @escaping (String) -> Void) {
+        self.value = value
+        self.apply = apply
+    }
+
+    var body: some View {
+        TextField("", text: $text)
+            .font(.system(.body, design: .monospaced))
+            .focused($focused)
+            .onAppear { text = value }
+            .onChange(of: value) { _, v in if !focused { text = v } }
+            .onChange(of: text) { _, t in if focused && t != value { apply(t) } }
+            .onChange(of: focused) { _, f in if !f { text = value } }
+            .onSubmit { apply(text) }
     }
 }
 
@@ -520,13 +555,10 @@ private struct ExtraDefinitionSection: View {
                 Section(t.title) {
                     HStack {
                         Text(isRotate(t) ? "角度（°）" : "位似比")
-                        TextField("", text: $valueText)
-                            .font(.system(.body, design: .monospaced))
-                            .onSubmit { editor.editTransformValue(obj.id, valueText) }
+                        LiveField(value: v) { editor.editTransformValue(obj.id, $0) }
                     }
-                    .onAppear { valueText = v }
-                    .onChange(of: obj.id) { _, _ in valueText = v }
-                    Text("可以写滑块的名字或表达式，按回车生效。").font(.caption).foregroundStyle(.secondary)
+                    .id(obj.id)
+                    Text("可以写滑块的名字或表达式，输入后立即生效。").font(.caption).foregroundStyle(.secondary)
                 }
             default:
                 EmptyView()
@@ -535,42 +567,31 @@ private struct ExtraDefinitionSection: View {
             Section("区域范围") {
                 HStack {
                     Text("x 从")
-                    TextField("", text: $valueText)
-                        .font(.system(.body, design: .monospaced))
-                        .onSubmit { editor.editRegionBounds(obj.id, a: valueText, b: valueText2) }
+                    LiveField(value: a) { editor.editRegionBounds(obj.id, a: $0, b: b) }
                     Text("到")
-                    TextField("", text: $valueText2)
-                        .font(.system(.body, design: .monospaced))
-                        .onSubmit { editor.editRegionBounds(obj.id, a: valueText, b: valueText2) }
+                    LiveField(value: b) { editor.editRegionBounds(obj.id, a: a, b: $0) }
                 }
-                .onAppear { valueText = a; valueText2 = b }
-                .onChange(of: obj.id) { _, _ in valueText = a; valueText2 = b }
-                Text("可以写表达式或滑块名字，按回车生效。").font(.caption).foregroundStyle(.secondary)
+                .id(obj.id)
+                Text(#"可以写表达式（\sqrt{7}、e、\pi）或滑块名字，输入后立即生效。"#).font(.caption).foregroundStyle(.secondary)
             }
         case .circleRadius(_, let r):
             Section("半径") {
                 HStack {
                     Text("r =")
-                    TextField("", text: $valueText)
-                        .font(.system(.body, design: .monospaced))
-                        .onSubmit { editor.editRadius(obj.id, valueText) }
+                    LiveField(value: r) { editor.editRadius(obj.id, $0) }
                 }
-                .onAppear { valueText = r }
-                .onChange(of: obj.id) { _, _ in valueText = r }
-                Text("可以写表达式或滑块名字，按回车生效。").font(.caption).foregroundStyle(.secondary)
+                .id(obj.id)
+                Text("可以写表达式或滑块名字，输入后立即生效。").font(.caption).foregroundStyle(.secondary)
             }
         case .lineThrough(_, _, .segment):
             if let c = editor.fixedLengthCircle(of: obj), case .circleRadius(_, let r)? = editor.sketch[c]?.definition {
                 Section("定长线段") {
                     HStack {
                         Text("长度")
-                        TextField("", text: $valueText)
-                            .font(.system(.body, design: .monospaced))
-                            .onSubmit { editor.editRadius(c, valueText) }
+                        LiveField(value: r) { editor.editRadius(c, $0) }
                     }
-                    .onAppear { valueText = r }
-                    .onChange(of: obj.id) { _, _ in valueText = r }
-                    Text("拖动终点可以绕起点转动，长度不变。可以写表达式或滑块名字，按回车生效。")
+                    .id(obj.id)
+                    Text("拖动终点可以绕起点转动，长度不变。可以写表达式或滑块名字，输入后立即生效。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
