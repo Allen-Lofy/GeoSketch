@@ -10,8 +10,13 @@ struct LabelEditRequest: Identifiable {
 }
 
 /// 其他弹出面板：函数输入、立体图形选择、滑块、变换参数
+/// 画布下方的曲线输入面板（新建或编辑函数 / 参数方程 / 圆锥曲线方程）
+struct CurveInput: Identifiable, Equatable {
+    let id = UUID()
+    var editing: UUID?
+}
+
 enum ActiveSheet: Identifiable {
-    case function(edit: UUID?)
     case solid(at: Vec2)
     case slider(at: Vec2)
     case transformParam(rotate: Bool, sources: [UUID], center: UUID)
@@ -23,7 +28,6 @@ enum ActiveSheet: Identifiable {
     case triangleCenters(a: UUID, b: UUID, c: UUID)
     var id: String {
         switch self {
-        case .function(let e): return "fn-\(e?.uuidString ?? "new")"
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
         case .slider(let p): return "slider-\(p.x)-\(p.y)"
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
@@ -54,6 +58,12 @@ final class EditorModel: ObservableObject {
         didSet {
             guard oldValue != tool else { return }
             cancelSession()
+            // 选中“函数”工具直接打开输入面板；换成别的工具时关掉还没确定的新建面板
+            if tool == .function, curveInput == nil {
+                curveInput = CurveInput(editing: nil)
+            } else if oldValue == .function, curveInput?.editing == nil {
+                closeCurveInput()
+            }
             // 先选中对象再选变换工具：直接把所选对象作为变换的对象
             if tool.isTransform {
                 transformSources = Set(selectedObjects.filter(Sketch.isTransformable).map(\.id))
@@ -74,6 +84,9 @@ final class EditorModel: ObservableObject {
     @Published var hover: UUID?
     @Published var editRequest: LabelEditRequest?
     @Published var activeSheet: ActiveSheet?
+    /// 曲线输入面板；打开时输入的内容实时画在画布上（curvePreview）
+    @Published var curveInput: CurveInput?
+    @Published var curvePreview: Definition?
     @Published var showHidden = false
     /// 当前构造中已选的输入
     @Published private(set) var pending: [UUID] = []
@@ -1118,7 +1131,7 @@ final class EditorModel: ObservableObject {
 
         case .function:
             sessionStart = nil
-            activeSheet = .function(edit: nil)
+            if curveInput == nil { curveInput = CurveInput(editing: nil) }
 
         case .solid:
             sessionStart = nil
@@ -2034,6 +2047,32 @@ final class EditorModel: ObservableObject {
     }
 
     // MARK: - 函数图像
+
+    func closeCurveInput() {
+        curveInput = nil
+        curvePreview = nil
+        if tool == .function { tool = .select }
+    }
+
+    /// 画布实际显示的画板：曲线输入面板打开时，把正在输入的曲线放进去（新建的加一个临时对象，编辑的替换定义）
+    var display: (sketch: Sketch, geometry: [UUID: Geometry], preview: UUID?) {
+        guard let def = curvePreview else { return (sketch, geometry, nil) }
+        if let cached = displayCache, cached.revision == document.revision, cached.definition == def {
+            return (cached.sketch, cached.geometry, cached.preview)
+        }
+        var s = sketch
+        let pid: UUID
+        if let id = curveInput?.editing, s.contains(id) {
+            s[id]?.definition = def
+            pid = id
+        } else {
+            pid = s.add(def)
+        }
+        let g = Solver.solve(s).geometry
+        displayCache = (document.revision, def, s, g, pid)
+        return (s, g, pid)
+    }
+    private var displayCache: (revision: Int, definition: Definition, sketch: Sketch, geometry: [UUID: Geometry], preview: UUID)?
 
     func commitFunction(edit id: UUID?, definition def: Definition, label: String?) {
         if let id {

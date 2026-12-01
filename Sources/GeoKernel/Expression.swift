@@ -49,14 +49,14 @@ public enum ExprParser {
         while i < chars.count {
             let c = chars[i]
             if c.isWhitespace { i += 1; continue }
-            if c.isNumber || (c == "." && i + 1 < chars.count && chars[i + 1].isNumber) {
+            if c.isASCIIDigit || (c == "." && i + 1 < chars.count && chars[i + 1].isASCIIDigit) {
                 var j = i
-                while j < chars.count, chars[j].isNumber || chars[j] == "." { j += 1 }
+                while j < chars.count, chars[j].isASCIIDigit || chars[j] == "." { j += 1 }
                 // 科学计数法 1e-3
                 if j < chars.count, chars[j] == "e" || chars[j] == "E",
-                   j + 1 < chars.count, chars[j + 1].isNumber || ((chars[j + 1] == "-" || chars[j + 1] == "+") && j + 2 < chars.count && chars[j + 2].isNumber) {
+                   j + 1 < chars.count, chars[j + 1].isASCIIDigit || ((chars[j + 1] == "-" || chars[j + 1] == "+") && j + 2 < chars.count && chars[j + 2].isASCIIDigit) {
                     j += 2
-                    while j < chars.count, chars[j].isNumber { j += 1 }
+                    while j < chars.count, chars[j].isASCIIDigit { j += 1 }
                 }
                 guard let v = Double(String(chars[i..<j])) else { throw ExprError("数字格式错误") }
                 out.append(.num(v))
@@ -66,7 +66,7 @@ public enum ExprParser {
             if c.isLetter || c == "π" || c == "θ" {
                 var j = i + 1
                 if c != "π" {
-                    while j < chars.count, chars[j].isLetter || chars[j].isNumber || chars[j] == "_" || chars[j] == "'" {
+                    while j < chars.count, chars[j].isLetter || chars[j].isASCIIDigit || chars[j] == "_" || chars[j] == "'" {
                         // A_1、A_{1} 这类名字
                         j += 1
                     }
@@ -88,6 +88,9 @@ public enum ExprParser {
                 if c == "*", i + 1 < chars.count, chars[i + 1] == "*" { out.append(.op("^")); i += 1 }
                 else { out.append(.op("*")) }
             case "÷": out.append(.op("/"))
+            case "²": out.append(.op("^")); out.append(.num(2))
+            case "³": out.append(.op("^")); out.append(.num(3))
+            case "√": out.append(.ident("sqrt"))
             case "(", "[": out.append(.lparen)
             case ")", "]": out.append(.rparen)
             case ",": out.append(.comma)
@@ -577,4 +580,9 @@ public enum DynamicText {
         cache[s] = e
         return e
     }
+}
+
+extension Character {
+    /// 0–9（不含 ²、³ 这类上标数字）
+    var isASCIIDigit: Bool { isASCII && isNumber }
 }

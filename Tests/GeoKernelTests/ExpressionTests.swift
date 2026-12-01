@@ -57,3 +57,15 @@ private func ev(_ s: String, x: Double = 0) throws -> Double {
     #expect(try ExprParser.parse("sqrt(x)").latex == "\\sqrt{x}")
     #expect(try ExprParser.parse("2sin(x)").latex == "2\\sin x")
 }
+
+/// 输入面板：直接打出来或粘贴的数学符号
+@Test func unicodeMathSymbols() throws {
+    #expect(try ev("x²", x: 3) == 9)
+    #expect(try ev("2x³", x: 2) == 16)
+    #expect(try ev("√x", x: 9) == 3)
+    #expect(try ev("√(x+7)", x: 9) == 4)
+    #expect(try ev("x²+3x−1", x: 2) == 9)
+    #expect(abs(try ev("2π") - 2 * .pi) < 1e-12)
+    #expect(try ev("6÷2×3") == 9)
+    #expect(try ev("A_1+1".replacingOccurrences(of: "A_1", with: "x"), x: 1) == 2)
+}

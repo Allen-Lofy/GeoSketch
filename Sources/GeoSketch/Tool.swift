@@ -116,7 +116,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .compass: return step == 0 ? "选择一条线段（或依次选两个点）作为半径" : (step == 1 ? "选择半径的另一个端点" : "选择圆心")
         case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
         case .parabola: return "选择焦点和准线（顺序不限）"
-        case .function: return "单击输入函数、参数方程或圆锥曲线标准方程"
+        case .function: return "在下方面板输入函数、参数方程或圆锥曲线标准方程，回车确定"
         case .functionPoints: return "单击函数图像，标出当前画面里的零点和极值点"
         case .region:
             return step == 0 ? "单击上方的曲线（函数图像或直线）"

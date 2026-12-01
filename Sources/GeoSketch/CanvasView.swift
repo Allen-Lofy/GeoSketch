@@ -43,8 +43,9 @@ final class CanvasNSView: NSView {
         editor.viewSize = bounds.size
         ctx.setFillColor(.white)
         ctx.fill(bounds)
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport,
-                               selection: editor.highlighted, hover: editor.hover,
+        let d = editor.display
+        let r = SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: editor.viewport,
+                               selection: d.preview.map { editor.highlighted.union([$0]) } ?? editor.highlighted, hover: editor.hover,
                                showHidden: editor.showHidden)
         r.draw(in: ctx)
         editor.drawOverlay(in: ctx)

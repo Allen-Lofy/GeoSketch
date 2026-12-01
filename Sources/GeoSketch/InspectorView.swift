@@ -139,9 +139,9 @@ private struct ObjectSection: View {
                 Button("变为自由点") { editor.detach(obj.id) }
                     .help("解除附着，之后可以自由拖动")
             case .function, .parametric:
-                Button("编辑函数…") { editor.activeSheet = .function(edit: obj.id) }
+                Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
             case .conicEquation:
-                Button("编辑方程…") { editor.activeSheet = .function(edit: obj.id) }
+                Button("编辑方程…") { editor.curveInput = CurveInput(editing: obj.id) }
             default:
                 EmptyView()
             }

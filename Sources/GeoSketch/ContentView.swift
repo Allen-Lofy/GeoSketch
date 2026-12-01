@@ -36,10 +36,15 @@ struct ContentView: View {
                     CanvasRepresentable(editor: editor)
                     StatusBar(editor: editor, status: editor.status)
                 }
+                if let input = editor.curveInput {
+                    Divider()
+                    CurveInputPanel(editor: editor, editing: input.editing)
+                        .id(input.id)
+                        .transition(.move(edge: .bottom))
+                }
             }
             .sheet(item: $editor.activeSheet) { sheet in
                 switch sheet {
-                case .function(let id): FunctionSheet(editor: editor, editing: id)
                 case .solid(let p): SolidPickerSheet(editor: editor, at: p)
                 case .slider(let p): SliderSheet(editor: editor, at: p)
                 case .transformParam(let r, let src, let c):
