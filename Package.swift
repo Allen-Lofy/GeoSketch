@@ -20,6 +20,7 @@ let package = Package(
             path: "Sources/GeoSketch"
         ),
         .executableTarget(name: "GeoSketchMCP", dependencies: ["GeoKernel"], path: "Sources/GeoSketchMCP"),
-        .testTarget(name: "GeoKernelTests", dependencies: ["GeoKernel"], path: "Tests/GeoKernelTests")
+        .testTarget(name: "GeoKernelTests", dependencies: ["GeoKernel"], path: "Tests/GeoKernelTests"),
+        .testTarget(name: "GeoSketchTests", dependencies: ["GeoSketch", "GeoKernel"], path: "Tests/GeoSketchTests")
     ]
 )

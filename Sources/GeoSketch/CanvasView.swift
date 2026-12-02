@@ -14,6 +14,10 @@ final class CanvasNSView: NSView {
         self.editor = editor
         super.init(frame: .zero)
         wantsLayer = true
+        ShortcutMonitor.register(self)
+        editor.focusCanvas = { [weak self] in
+            DispatchQueue.main.async { self?.window?.makeFirstResponder(self) }
+        }
         editor.objectWillChange
             .sink { [weak self] _ in self?.needsDisplay = true }
             .store(in: &cancellables)
@@ -66,21 +70,39 @@ final class CanvasNSView: NSView {
 
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
-        editor.mouseDown(at: point(e), clickCount: e.clickCount, shift: e.modifierFlags.contains(.shift), panning: spaceDown)
+        editor.mouseDown(at: point(e), clickCount: e.clickCount, shift: e.modifierFlags.contains(.shift),
+                         command: e.modifierFlags.contains(.command), panning: spaceDown)
         updateCursor()
     }
     override func mouseDragged(with e: NSEvent) { editor.mouseDragged(to: point(e)) }
     override func mouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)); updateCursor() }
 
+    /// 右键按下的位置；拖动了就是平移，没动就是单击
+    private var rightPress: CGPoint?
+
     override func rightMouseDown(with e: NSEvent) {
+        window?.makeFirstResponder(self)
+        rightPress = point(e)
+        startPan(e)
+    }
+    private func startPan(_ e: NSEvent) {
         editor.mouseDown(at: point(e), clickCount: 1, shift: false, panning: true)
         NSCursor.closedHand.set()
     }
-    override func rightMouseDragged(with e: NSEvent) { editor.mouseDragged(to: point(e)) }
-    override func rightMouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)); updateCursor() }
-    override func otherMouseDown(with e: NSEvent) { rightMouseDown(with: e) }
-    override func otherMouseDragged(with e: NSEvent) { rightMouseDragged(with: e) }
-    override func otherMouseUp(with e: NSEvent) { rightMouseUp(with: e) }
+    override func rightMouseDragged(with e: NSEvent) {
+        if let p = rightPress, p.distance(to: point(e)) < 4 { return }
+        rightPress = nil
+        editor.mouseDragged(to: point(e))
+    }
+    override func rightMouseUp(with e: NSEvent) {
+        editor.mouseUp(at: point(e))
+        if rightPress != nil { editor.stepBack() }
+        rightPress = nil
+        updateCursor()
+    }
+    override func otherMouseDown(with e: NSEvent) { startPan(e) }
+    override func otherMouseDragged(with e: NSEvent) { editor.mouseDragged(to: point(e)) }
+    override func otherMouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)); updateCursor() }
 
     override func mouseMoved(with e: NSEvent) {
         editor.mouseMoved(to: point(e))
@@ -143,12 +165,7 @@ final class CanvasNSView: NSView {
         default:
             break
         }
-        if mods.isEmpty, let ch = e.charactersIgnoringModifiers?.lowercased().first,
-           let tool = Tool.allCases.first(where: { $0.shortcut == ch }) {
-            editor.tool = tool
-            updateCursor()
-            return
-        }
+        // 工具等快捷键由 ShortcutMonitor 在这之前处理
         super.keyDown(with: e)
     }
 

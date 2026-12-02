@@ -4,6 +4,7 @@ import GeoKernel
 struct ToolPalette: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject var workspaces = WorkspaceStore.shared
+    @ObservedObject private var shortcuts = ShortcutStore.shared
     private let columns = [GridItem(.fixed(34), spacing: 4), GridItem(.fixed(34), spacing: 4)]
 
     /// 当前工作区里的工具（按分组，空组不显示）
@@ -31,7 +32,7 @@ struct ToolPalette: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .help(tool.title + (tool.shortcut.map { "（\(String($0).uppercased())）" } ?? ""))
+                            .help(tool.title + (shortcuts.combo(tool).map { "（\($0.display)）" } ?? ""))
                             .contextMenu {
                                 if tool != .select {
                                     Button("在工具栏中隐藏“\(tool.title)”") { workspaces.hide(tool) }
@@ -57,7 +58,7 @@ struct ToolPalette: View {
         Picker("工作区", selection: $workspaces.currentID) {
             ForEach(workspaces.all) { Text($0.name).tag($0.id) }
         }
-        Button("编辑工作区…") { editor.activeSheet = .workspace }
+        Button("编辑工作区…") { SettingsWindow.show(.workspaces) }
     }
 }
 

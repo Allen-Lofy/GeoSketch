@@ -21,7 +21,7 @@ public enum ConstructionScript {
 
     // MARK: 默认样式 / 标注（与 App 新建对象时一致；导出时只写出与默认不同的部分）
 
-    static func defaultLabel(for def: Definition) -> LabelSpec {
+    public static func defaultLabel(for def: Definition) -> LabelSpec {
         switch def {
         case .solid, .axes, .slider, .axisLine: return LabelSpec(visible: false)
         case .solidVertex: return LabelSpec(offset: .zero, auto: true)

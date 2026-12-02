@@ -46,6 +46,7 @@ struct InspectorView: View {
 
 struct PropertiesView: View {
     @ObservedObject var editor: EditorModel
+    @ObservedObject private var shortcuts = ShortcutStore.shared
     @State private var askTemplateName = false
 
     var body: some View {
@@ -97,15 +98,23 @@ struct PropertiesView: View {
         }
     }
 
+    private var toolKeys: String {
+        let t: [(Tool, String)] = [(.select, "选择"), (.point, "点"), (.segment, "线段"), (.line, "直线"), (.circle, "圆"),
+                                   (.polygon, "多边形"), (.midpoint, "中点"), (.intersection, "交点"), (.text, "文本")]
+        let parts = t.compactMap { tool, name in shortcuts.combo(tool).map { "\($0.display) \(name)" } }
+        return parts.joined(separator: "，") + (parts.isEmpty ? "快捷键在 设置（⌘,）里自定义" : "（可在 ⌘, 设置里改）")
+    }
+
     private var emptyState: some View {
         Section("提示") {
             VStack(alignment: .leading, spacing: 6) {
                 Text("未选择对象").font(.headline)
                 Group {
                     Text("• 左侧选择工具后在画布上点击作图")
-                    Text("• V 选择，P 点，S 线段，L 直线，R 射线，C 圆，G 多边形，M 中点，I 交点，T 文本")
+                    Text("• " + toolKeys)
                     Text("• 双击对象编辑 LaTeX 标注，拖动标注可调整位置")
                     Text("• Esc 取消当前构造，Delete 删除所选")
+                    Text("• ⌘ 或 ⇧ 单击多选；作图点错了，单击右键退回一步")
                     Text("• 空格 / 右键拖动平移，捏合或 ⌘+滚轮缩放")
                     Text("• 不知道某个工具怎么用？点右上角的 ? 看说明")
                     Text("• 工具太多：窗口 → 工作区，只显示常用的工具")
@@ -120,17 +129,12 @@ struct PropertiesView: View {
 private struct ObjectSection: View {
     @ObservedObject var editor: EditorModel
     let obj: GeoObject
-    @State private var name = ""
 
     var body: some View {
         Section("对象") {
             LabeledContent("类型", value: editor.sketch.describe(obj))
             if obj.kind != .axes {
-                TextField("名称", text: $name)
-                    .onSubmit(rename)
-                    .onAppear { name = obj.name }
-                    .onChange(of: obj.id) { _, _ in name = obj.name }
-                    .onChange(of: obj.name) { _, new in name = new }
+                NameField(editor: editor, object: .init(id: obj.id, name: obj.name)).id("name-\(obj.id)")
             }
             switch obj.definition {
             case .freePoint:
@@ -156,17 +160,6 @@ private struct ObjectSection: View {
                 Button("编辑 LaTeX 文本…") { editor.editRequest = LabelEditRequest(target: .object(obj.id)) }
             }
         }
-    }
-
-    private func rename() {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty, n != obj.name else { name = obj.name; return }
-        if editor.sketch.objects.contains(where: { $0.name == n }) {
-            editor.status.message = "名称“\(n)”已被使用"
-            name = obj.name
-            return
-        }
-        editor.edit([obj.id], action: "重命名") { $0.name = n }
     }
 }
 
@@ -247,9 +240,9 @@ private struct LabelSection: View {
             }
             NumberField(title: "字号", value: editor.binding(\.label.fontSize, fallback: 16, action: "标注字号"),
                         range: 8...48, step: 1, limits: 4...120, decimals: 0)
-            ColorPicker("标注颜色", selection: Binding(
-                get: { Color(nsColor: (objs.first?.label.color ?? SketchRenderer.labelDefault).nsColor) },
-                set: { c in editor.edit(editor.selection, action: "标注颜色", coalesce: true) { $0.label.color = RGBA(NSColor(c)) } }
+            ColorField("标注颜色", color: Binding(
+                get: { objs.first?.label.color ?? SketchRenderer.labelDefault },
+                set: { c in editor.edit(editor.selection, action: "标注颜色", coalesce: true) { $0.label.color = c } }
             ))
             Button("重置标注位置") {
                 editor.edit(editor.selection, action: "重置标注位置") { o in
@@ -268,10 +261,7 @@ private struct StyleSection: View {
         let kinds = Set(objs.map(\.kind))
         Section("样式") {
             let color = editor.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
-            ColorPicker(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", selection: Binding(
-                get: { Color(nsColor: color.wrappedValue.nsColor) },
-                set: { color.wrappedValue = RGBA(NSColor($0)) }
-            ))
+            ColorField(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", color: color)
             if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle]) {
                 NumberField(title: "线宽", value: editor.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true),
                             range: 0...6, step: 0.25, limits: 0...20)
@@ -328,9 +318,9 @@ private struct AxesSection: View {
             TextField("y 轴名称（LaTeX）", text: editor.axesBinding(id, \.yLabel, fallback: "y"))
         }
         Section("样式") {
-            ColorPicker("颜色", selection: Binding(
-                get: { Color(nsColor: (editor.sketch[id]?.style.color ?? .gray).nsColor) },
-                set: { c in editor.edit([id], action: "颜色", coalesce: true) { $0.style.color = RGBA(NSColor(c)) } }
+            ColorField("颜色", color: Binding(
+                get: { editor.sketch[id]?.style.color ?? .gray },
+                set: { c in editor.edit([id], action: "颜色", coalesce: true) { $0.style.color = c } }
             ))
             NumberField(title: "线宽", value: editor.binding(\.style.lineWidth, fallback: 1, action: "线宽"),
                         range: 0.5...4, step: 0.25, limits: 0.25...20)

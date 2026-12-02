@@ -16,6 +16,7 @@ struct NumberField: View {
     var decimals: Int = 2
 
     @State private var text = ""
+    @State private var token = UUID()
     @FocusState private var focused: Bool
 
     private var allowed: ClosedRange<Double> { limits ?? range }
@@ -36,7 +37,7 @@ struct NumberField: View {
                 .monospacedDigit()
                 .frame(width: 54)
                 .focused($focused)
-                .onSubmit(commit)
+                .onSubmit { commit(); FieldCommit.begin(token, commit) }   // 回车后还在输入框里
             if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
             Stepper("", onIncrement: { set(snapped(value) + step) }, onDecrement: { set(snapped(value) - step) })
                 .labelsHidden()
@@ -44,7 +45,16 @@ struct NumberField: View {
         }
         .onAppear { text = format(value) }
         .onChange(of: value) { _, v in if !focused { text = format(v) } }
-        .onChange(of: focused) { _, f in if !f { commit() } }
+        .onChange(of: focused) { _, f in
+            if f {
+                FieldCommit.begin(token, commit)
+            } else if FieldCommit.isActive(token) {   // 已经由 flush 生效过的不再写一次（选中的对象可能换了）
+                commit()
+            } else {
+                text = format(value)
+            }
+        }
+        .onDisappear { FieldCommit.end(token) }
     }
 
     /// 微调时先对齐到步长的整数倍（例如 3.29 → 3.5 / 3）
@@ -62,6 +72,7 @@ struct NumberField: View {
     }
 
     private func commit() {
+        FieldCommit.end(token)
         let t = text.trimmingCharacters(in: .whitespaces)
         if let e = try? ExprParser.parse(t), let v = try? e.evaluate(EvalContext()), v.isFinite {
             set(v)

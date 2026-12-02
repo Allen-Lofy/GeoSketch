@@ -68,6 +68,7 @@ enum Tool: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 默认快捷键；实际用的见 ShortcutStore
     var shortcut: Character? {
         switch self {
         case .select: return "v"

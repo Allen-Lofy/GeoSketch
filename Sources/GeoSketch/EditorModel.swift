@@ -21,7 +21,6 @@ enum ActiveSheet: Identifiable {
     case slider(at: Vec2)
     case transformParam(rotate: Bool, sources: [UUID], center: UUID)
     case tikz
-    case workspace
     /// 定长线段的长度 / 圆的半径 / 正多边形的边数
     case valuePrompt(ValuePrompt)
     case region(upper: UUID, lower: UUID?)
@@ -32,7 +31,6 @@ enum ActiveSheet: Identifiable {
         case .slider(let p): return "slider-\(p.x)-\(p.y)"
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
         case .tikz: return "tikz"
-        case .workspace: return "workspace"
         case .valuePrompt(let v): return "prompt-\(v)"
         case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
         case .triangleCenters(let a, let b, let c): return "tc-\(a)-\(b)-\(c)"
@@ -91,6 +89,10 @@ final class EditorModel: ObservableObject {
     /// 当前构造中已选的输入
     @Published private(set) var pending: [UUID] = []
 
+    /// 偏好设置（测试时可以换成独立的一份）
+    var settings = SettingsStore.shared
+    private var prefs: AppSettings { settings.value }
+
     let status = StatusModel()
     var viewSize = CGSize(width: 800, height: 600)
     private(set) var mouseScreen: CGPoint?
@@ -108,7 +110,8 @@ final class EditorModel: ObservableObject {
         case none
         case objects(start: Vec2, base: Sketch, handles: Set<UUID>, onObject: Set<UUID>)
         case label(id: UUID, start: CGPoint, startOffset: Vec2, base: Sketch)
-        case marquee(start: CGPoint, base: Set<UUID>)
+        /// toggle：按住 ⌘ 框选，框到的和原来选中的取反（和访达一样）
+        case marquee(start: CGPoint, base: Set<UUID>, toggle: Bool)
         case pan(last: CGPoint)
         case slider(id: UUID, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
@@ -211,6 +214,28 @@ final class EditorModel: ObservableObject {
         registerUndo(from: old, action: action)
         if coalesce { coalesceKey = key; coalesceTime = Date() }
     }
+
+    /// 改名；返回 false 表示没有改
+    func rename(_ id: UUID, to raw: String) -> Bool {
+        let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let o = sketch[id], !n.isEmpty, n != o.name else { return false }
+        if o.kind == .slider, sketch.objects.first(where: { $0.name == n })?.kind != .slider, let why = sliderNameProblem(n, excluding: id) {
+            status.message = why
+            return false
+        }
+        // 名字被别人用着：对方如果是滑块，它的新名字必须还能当变量，所以只和滑块互换
+        if o.kind != .slider, sketch.objects.contains(where: { $0.name == n && $0.kind == .slider }) {
+            status.message = "“\(n)”是滑块的名字，不能用"
+            return false
+        }
+        var pushed: UUID?
+        perform("重命名") { pushed = $0.rename(id, to: n) }
+        if let p = pushed, let other = sketch[p] { status.message = "已改名为 \(n)；原来的 \(n) 改叫 \(other.name)" }
+        return true
+    }
+
+    /// 让画布拿到键盘焦点（由画布设置）
+    var focusCanvas: () -> Void = {}
 
     // MARK: - 视图
 
@@ -451,12 +476,14 @@ final class EditorModel: ObservableObject {
     private(set) var attach: (id: UUID, target: AttachTarget)?
 
     private func attachTarget(for w: Vec2, excluding: Set<UUID>) -> AttachTarget? {
+        guard prefs.snapAttach else { return nil }
+        let k = prefs.snapStrength
         let vp = viewport, g = geometry
         let sp = vp.toScreen(w)
         // 拖动时不附着到坐标轴（坐标轴只做坐标吸附），避免点被“困”在轴上
         let axisLines = Set(sketch.objects.filter { if case .axisLine = $0.definition { return true }; return false }.map(\.id))
-        let curves = curvesNear(sp, tolerance: 10, excluding: excluding.union(axisLines))
-        if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: sp, tolerance: 12),
+        let curves = curvesNear(sp, tolerance: 10 * k, excluding: excluding.union(axisLines))
+        if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: sp, tolerance: 12 * k),
            let ga = g[a], let gb = g[b], let p = GeoMath.intersections(ga, gb)[br] {
             return AttachTarget(point: p, definition: .intersection(a: a, b: b, branch: br), curves: [a, b])
         }
@@ -505,16 +532,16 @@ final class EditorModel: ObservableObject {
     private func snap(_ w: Vec2, excluding: Set<UUID> = []) -> SnapResult {
         var r = SnapResult(point: w)
         if NSEvent.modifierFlags.contains(.command) { return r }
-        let scale = viewport.scale
+        let scale = viewport.scale, k = prefs.snapStrength
         var xCands: [(value: Double, tol: Double, guide: Bool)] = []
         var yCands: [(value: Double, tol: Double, guide: Bool)] = []
 
         for obj in sketch.objects where !obj.hidden {
             guard case .axes(let spec) = obj.definition else { continue }
-            if spec.showGrid {
+            if spec.showGrid && prefs.snapGrid {
                 let step = AxesLayout.step(spec, scale: scale)
                 let node = Vec2((w.x / step).rounded() * step, (w.y / step).rounded() * step)
-                if node.distance(to: w) * scale <= 12 {
+                if node.distance(to: w) * scale <= 12 * k {
                     r.point = node
                     r.snapped = true
                     return r
@@ -522,18 +549,18 @@ final class EditorModel: ObservableObject {
                 xCands.append((node.x, 6, false))
                 yCands.append((node.y, 6, false))
             }
-            if spec.showYAxis { xCands.append((0, 8, false)) }
-            if spec.showXAxis { yCands.append((0, 8, false)) }
+            if spec.showYAxis && prefs.snapAxes { xCands.append((0, 8, false)) }
+            if spec.showXAxis && prefs.snapAxes { yCands.append((0, 8, false)) }
         }
         let g = geometry
-        for obj in sketch.objects where obj.kind == .point && !obj.hidden && !excluding.contains(obj.id) {
+        for obj in sketch.objects where prefs.snapAlign && obj.kind == .point && !obj.hidden && !excluding.contains(obj.id) {
             guard let p = g[obj.id]?.asPoint else { continue }
             xCands.append((p.x, 7, true))
             yCands.append((p.y, 7, true))
         }
 
         func best(_ v: Double, _ cands: [(value: Double, tol: Double, guide: Bool)]) -> (value: Double, tol: Double, guide: Bool)? {
-            cands.filter { abs($0.value - v) * scale <= $0.tol }
+            cands.filter { abs($0.value - v) * scale <= $0.tol * k }
                 .min { abs($0.value - v) < abs($1.value - v) }
         }
         if let c = best(w.x, xCands) {
@@ -555,7 +582,7 @@ final class EditorModel: ObservableObject {
     }
 
     private func feedback(key: String?) {
-        if key != nil && key != lastSnapKey {
+        if key != nil && key != lastSnapKey && prefs.haptics {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         lastSnapKey = key
@@ -568,10 +595,51 @@ final class EditorModel: ObservableObject {
         if let start = sessionStart { registerUndo(from: start, action: action) }
         sessionStart = nil
         pending = []
+        finishedConstruction = true
         if let created { selection = [created] }
+    }
+    /// 这次单击完成了一个图形（设置“作完图回到选择工具”用）
+    private var finishedConstruction = false
+
+    /// 作图过程中的一次单击，用于右键退回
+    private struct Step {
+        var pending: [UUID]
+        var sources: Set<UUID>
+        var before: [GeoObject]
+        var after: [GeoObject]
+    }
+    private var steps: [Step] = []
+
+    /// 右键单击：退回作图的上一步，那一步新建的点也一起去掉。没有正在作的图时返回 false
+    @discardableResult
+    func stepBack() -> Bool {
+        guard !pending.isEmpty || (tool.isTransform && !transformSources.isEmpty) else { return false }
+        var done = false
+        // 中途用过 ⌘Z 的话，有的步骤已经不起作用了，跳过
+        while !done, let s = steps.popLast() {
+            let made = Set(s.after.map(\.id)).subtracting(s.before.map(\.id)).filter { sketch.contains($0) }
+            let wanted = s.pending.filter { sketch.contains($0) }, sources = s.sources.filter { sketch.contains($0) }
+            done = !made.isEmpty || wanted != pending || sources != transformSources
+            if !made.isEmpty {
+                if document.sketch.objects == s.after, let u = undoManager, u.canUndo {
+                    u.undo()
+                } else {
+                    perform("退回上一步") { $0.remove(made) }
+                }
+            }
+            pending = wanted.filter { sketch.contains($0) }
+            transformSources = sources.filter { sketch.contains($0) }
+        }
+        if !done {
+            if pending.isEmpty { transformSources = [] } else { pending.removeLast() }
+        }
+        if pending.isEmpty && transformSources.isEmpty { steps = [] }
+        status.message = "已退回上一步"
+        return true
     }
 
     func cancelSession() {
+        steps = []
         if let start = sessionStart { registerUndo(from: start, action: "新建点") }
         sessionStart = nil
         pending = []
@@ -731,9 +799,15 @@ final class EditorModel: ObservableObject {
         pending = pending.filter { sketch.contains($0) }
         // 每次点击单独记一步撤销：多点了一个点，⌘Z 只会撤掉这个点，不会连带上一个图形
         sessionStart = document.sketch
+        let before = document.sketch.objects, pendingBefore = pending, sourcesBefore = transformSources
         defer {
             if let start = sessionStart { registerUndo(from: start, action: "新建点") }
             sessionStart = nil
+            if pending.isEmpty && transformSources.isEmpty {
+                steps = []
+            } else if pending != pendingBefore || transformSources != sourcesBefore {
+                steps.append(Step(pending: pendingBefore, sources: sourcesBefore, before: before, after: document.sketch.objects))
+            }
         }
         switch tool {
         case .select:
@@ -1141,14 +1215,23 @@ final class EditorModel: ObservableObject {
 
     // MARK: - 鼠标事件（来自画布）
 
-    func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, panning: Bool) {
+    func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
+        FieldCommit.flush()
         mouseScreen = p
+        press = (p, multi: false, moved: false)
+        deselectOnUp = nil
+        selectOnlyOnUp = nil
         status.message = nil
         if panning { drag = .pan(last: p); return }
         // 作图工具的单击不会拖动对象；清掉可能残留的拖动状态（例如上一次按下后弹出了窗口，没收到松开），
         // 否则随后的微小移动会把画板还原成那次拖动开始时的样子
         drag = .none
-        guard tool == .select else { toolClick(at: p); return }
+        guard tool == .select else {
+            finishedConstruction = false
+            toolClick(at: p)
+            if finishedConstruction && prefs.returnToSelect { tool = .select }
+            return
+        }
 
         // 拖动滑块的轨道 / 滑钮改变数值；拖动滑块的名字移动滑块
         if let sid = hitTest(p, kinds: [.slider]), case .slider(let sg)? = geometry[sid] {
@@ -1165,7 +1248,10 @@ final class EditorModel: ObservableObject {
         let labelHit = pointHit == nil ? hitLabel(p) : nil
         let objHit = (pointHit == nil && labelHit == nil) ? hitTest(p) : nil
 
-        if clickCount == 2, let id = pointHit ?? labelHit ?? objHit, sketch[id]?.kind != .axes {
+        // ⌘ 或 ⇧：多选。已经选中的要等松手才取消，这样才能接着拖动所有选中的对象
+        let multi = shift || command
+        press?.multi = multi
+        if clickCount == 2, !multi, let id = pointHit ?? labelHit ?? objHit, sketch[id]?.kind != .axes {
             selection = [id]
             editRequest = LabelEditRequest(target: .object(id))
             drag = .none
@@ -1173,14 +1259,20 @@ final class EditorModel: ObservableObject {
         }
 
         if let id = pointHit ?? objHit {
-            if shift {
-                if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            if multi {
+                if selection.contains(id) { deselectOnUp = id } else { selection.insert(id) }
             } else if !selection.contains(id) {
                 selection = [id]
+            } else {
+                selectOnlyOnUp = id   // 没有接着拖动的话，松手时只选它一个
             }
             beginObjectDrag(at: p)
         } else if let id = labelHit, let obj = sketch[id] {
-            if !shift { selection = [id] }
+            if multi {
+                if selection.contains(id) { deselectOnUp = id } else { selection.insert(id) }
+            } else {
+                selection = [id]
+            }
             var startOffset = obj.label.offset
             if obj.label.auto, let geo = geometry[id], let a = SketchRenderer.labelAnchor(geo, viewport),
                let r = SketchRenderer.labelRect(obj, geometry: geometry, viewport: viewport, context: evalContext) {
@@ -1188,8 +1280,8 @@ final class EditorModel: ObservableObject {
             }
             drag = .label(id: id, start: p, startOffset: startOffset, base: sketch)
         } else {
-            if !shift { selection = [] }
-            drag = .marquee(start: p, base: selection)
+            if !multi { selection = [] }
+            drag = .marquee(start: p, base: selection, toggle: command)
         }
     }
 
@@ -1217,8 +1309,17 @@ final class EditorModel: ObservableObject {
         drag = .objects(start: viewport.toWorld(p), base: base, handles: handles, onObject: onObject)
     }
 
+    /// 这次按下的位置；多选单击时手抖几个像素不算拖动
+    private var press: (point: CGPoint, multi: Bool, moved: Bool)?
+    private var deselectOnUp: UUID?
+    private var selectOnlyOnUp: UUID?
+
     func mouseDragged(to p: CGPoint) {
         mouseScreen = p
+        if let pr = press, !pr.moved {
+            if pr.multi, pr.point.distance(to: p) < 4 { return }
+            press?.moved = true
+        }
         switch drag {
         case .none:
             break
@@ -1323,14 +1424,19 @@ final class EditorModel: ObservableObject {
             document.sketch[id]?.label.offset = off
             document.sketch[id]?.label.auto = false
 
-        case .marquee(let start, let base):
+        case .marquee(let start, let base, let toggle):
             let rect = CGRect(from: start, to: p)
             marquee = rect
-            selection = base.union(objects(in: rect))
+            selection = toggle ? base.symmetricDifference(objects(in: rect)) : base.union(objects(in: rect))
         }
     }
 
     func mouseUp(at p: CGPoint) {
+        if let id = deselectOnUp, press?.moved == false { selection.remove(id) }
+        if let id = selectOnlyOnUp, press?.moved == false { selection = [id] }
+        deselectOnUp = nil
+        selectOnlyOnUp = nil
+        press = nil
         switch drag {
         case .objects(_, let base, _, _):
             if let (id, t) = attach, document.sketch.contains(id),
@@ -1379,18 +1485,25 @@ final class EditorModel: ObservableObject {
         if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
     }
 
-    /// 框选：框内的点 / 文本，以及所有父对象都被选中的对象
-    private func objects(in rect: CGRect) -> Set<UUID> {
+    /// 框选：框内的点 / 文本，所有父对象都被选中的对象，以及整个落在框里的图形。
+    /// 最后一条用于没有父对象的图形（函数图像、参数曲线、方程画的圆锥曲线、立体图形、滑块），
+    /// 和父对象被隐藏的图形。
+    func objects(in rect: CGRect) -> Set<UUID> {
         let vp = viewport, g = geometry
+        let lo = vp.toWorld(CGPoint(x: rect.minX, y: rect.minY)), hi = vp.toWorld(CGPoint(x: rect.maxX, y: rect.maxY))
         var result = Set<UUID>()
         for obj in sketch.objects where !obj.hidden || showHidden {
-            switch g[obj.id] {
-            case .point(let w)?, .text(let w)?:
-                if rect.contains(vp.toScreen(w)) { result.insert(obj.id) }
-            case .axes?, nil:
-                break
-            default:
-                if !obj.parents.isEmpty, obj.parents.allSatisfy(result.contains) { result.insert(obj.id) }
+            if case .axisLine = obj.definition { continue }
+            guard let geo = g[obj.id] else { continue }
+            if case .axes = geo { continue }
+            if case .slider(let sg) = geo {
+                let (p0, len) = SketchRenderer.sliderTrack(sg, vp)
+                if rect.contains(p0), rect.contains(CGPoint(x: p0.x + len, y: p0.y)) { result.insert(obj.id) }
+                continue
+            }
+            let byParents = !obj.parents.isEmpty && obj.kind != .point && obj.parents.allSatisfy(result.contains)
+            if byParents || Marquee.encloses(geo, lo: lo, hi: hi, viewLo: vp.worldMin, viewHi: vp.worldMax) {
+                result.insert(obj.id)
             }
         }
         return result
@@ -1508,7 +1621,7 @@ final class EditorModel: ObservableObject {
     }
 
     /// 用多边形工具画出的多边形：自身不描边，边由独立线段负责
-    private func hasOwnEdges(_ o: GeoObject) -> Bool {
+    func hasOwnEdges(_ o: GeoObject) -> Bool {
         o.kind == .polygon && o.style.lineWidth <= 0 && !edges(ofPolygon: o.id).isEmpty
     }
 
@@ -2396,12 +2509,18 @@ final class EditorModel: ObservableObject {
 
     /// 角标记：显示 / 隐藏角度数值
     func setAngleValueShown(_ id: UUID, _ shown: Bool) {
-        guard case .angleMark(let a, let v, let c, _)? = sketch[id]?.definition else { return }
-        let n = { (x: UUID) in self.sketch[x]?.name ?? "?" }
+        guard let text = angleValueLabel(id) else { return }
         edit([id], action: shown ? "显示角度" : "隐藏角度") { o in
-            if shown { o.label.text = "{{angle(\(n(a)),\(n(v)),\(n(c))):0}}^\\circ" }
+            if shown { o.label.text = text }
             o.label.visible = shown
         }
+    }
+
+    /// 角标记的度数标注；不是角标记时为 nil
+    func angleValueLabel(_ id: UUID) -> String? {
+        guard case .angleMark(let a, let v, let c, _)? = sketch[id]?.definition else { return nil }
+        let n = { (x: UUID) in self.sketch[x]?.name ?? "?" }
+        return "{{angle(\(n(a)),\(n(v)),\(n(c))):0}}^\\circ"
     }
 
     func makeTemplate(name: String, wholeSketch: Bool, category: String = "其他") -> SketchTemplate {

@@ -5,7 +5,7 @@ struct ContentView: View {
     @ObservedObject var document: SketchDocument
     @StateObject private var editor: EditorModel
     @Environment(\.undoManager) private var undoManager
-    @State private var showInspector = true
+    @State private var showInspector = SettingsStore.shared.value.showInspector
     @State private var inspectorTab = 0
     @State private var showingHelp = false
 
@@ -50,7 +50,6 @@ struct ContentView: View {
                 case .transformParam(let r, let src, let c):
                     TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
                 case .tikz: TikZSheet(editor: editor)
-                case .workspace: WorkspaceSheet()
                 case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
                 case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
                 case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
@@ -99,6 +98,7 @@ struct ContentView: View {
 struct StatusBar: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject var status: StatusModel
+    @ObservedObject private var settings = SettingsStore.shared
     @State private var input = ""
     @State private var historyIndex: Int?
     @FocusState private var inputFocused: Bool
@@ -109,31 +109,8 @@ struct StatusBar: View {
                 .lineLimit(1)
                 .layoutPriority(-1)
             Spacer(minLength: 8)
-            // 输入栏：直接输入构造脚本（A = (1, 2)、c = circleRadius(A, "2")、midpoint(A, B)…）
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
-                TextField("输入：A = (1, 2)   c = circleRadius(A, \"2\")   midpoint(A, B)", text: $input)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11, design: .monospaced))
-                    .focused($inputFocused)
-                    .onSubmit {
-                        if editor.runInput(input) {
-                            input = ""
-                            historyIndex = nil
-                        }
-                    }
-                    .onKeyPress(.upArrow) { recall(-1) }
-                    .onKeyPress(.downArrow) { recall(1) }
-                    .onKeyPress(.escape) {
-                        inputFocused = false
-                        return .handled
-                    }
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .frame(width: 300)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(inputFocused ? 0.09 : 0.05)))
-            .help("输入构造脚本，回车执行；↑↓ 翻历史。可引用已有对象，给已有名字赋值会重新定义它。完整语法见 说明 → 输入栏")
+            // 输入栏：直接输入构造脚本（A = (1, 2)、c = circleRadius(A, "2")、midpoint(A, B)…），默认不显示
+            if settings.value.showCommandInput { commandInput }
             if !editor.animating.isEmpty {
                 Button {
                     editor.stopAllAnimations()
@@ -146,7 +123,7 @@ struct StatusBar: View {
                 Button("清除追踪") { editor.clearTraces() }
                     .buttonStyle(.borderless)
             }
-            if let c = status.coordinate {
+            if settings.value.showCoordinates, let c = status.coordinate {
                 Text(String(format: "x: %.2f   y: %.2f", c.x, c.y))
                     .monospacedDigit()
             }
@@ -170,6 +147,33 @@ struct StatusBar: View {
         .overlay(alignment: .top) { Divider() }
     }
 
+    private var commandInput: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+            TextField("输入：A = (1, 2)   c = circleRadius(A, \"2\")   midpoint(A, B)", text: $input)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11, design: .monospaced))
+                .focused($inputFocused)
+                .onSubmit {
+                    if editor.runInput(input) {
+                        input = ""
+                        historyIndex = nil
+                    }
+                }
+                .onKeyPress(.upArrow) { recall(-1) }
+                .onKeyPress(.downArrow) { recall(1) }
+                .onKeyPress(.escape) {
+                    inputFocused = false
+                    return .handled
+                }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .frame(width: 300)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(inputFocused ? 0.09 : 0.05)))
+        .help("输入构造脚本，回车执行；↑↓ 翻历史。可引用已有对象，给已有名字赋值会重新定义它。完整语法见 说明 → 输入栏")
+    }
+
     private func recall(_ step: Int) -> KeyPress.Result {
         let h = editor.inputHistory
         guard !h.isEmpty else { return .ignored }
@@ -183,42 +187,78 @@ struct StatusBar: View {
 
 struct EditorCommands: Commands {
     @FocusedObject var editor: EditorModel?
+    @ObservedObject private var shortcuts = ShortcutStore.shared
+
+    /// 菜单项。没有 ⌘ 的快捷键写在标题后面（见 KeyCombo.menuShortcut）
+    private func item(_ c: EditorCommand, title: String? = nil) -> some View {
+        let combo = shortcuts.combo(c)
+        let key = combo?.menuShortcut
+        let suffix = combo != nil && key == nil ? "（\(combo!.display)）" : ""
+        return Button((title ?? c.title) + suffix) { editor?.run(c) }
+            .keyboardShortcut(key)
+            .disabled(editor == nil)
+    }
+
+    private func free(_ c: KeyCombo) -> KeyboardShortcut? { shortcuts.action(for: c) == nil ? c.menuShortcut : nil }
 
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("设置…") { SettingsWindow.show() }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+        // ⌘H 等默认给画板用了：系统菜单项保留，但不再占着快捷键
+        CommandGroup(replacing: .appVisibility) {
+            Button("隐藏 GeoSketch") { NSApp.hide(nil) }.keyboardShortcut(free(KeyCombo("h", .command)))
+            Button("隐藏其他") { NSApp.hideOtherApplications(nil) }.keyboardShortcut(free(KeyCombo("h", [.command, .option])))
+            Button("全部显示") { NSApp.unhideAllApplications(nil) }
+        }
         CommandGroup(after: .importExport) {
-            Button("导出 PDF…") { editor.map(Exporter.exportPDF) }
-                .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(editor == nil)
-            Button("导出 PNG…") { editor.map(Exporter.exportPNG) }
-                .disabled(editor == nil)
-            Button("拷贝为 PDF") { editor.map(Exporter.copyToPasteboard) }
-                .keyboardShortcut("c", modifiers: [.command, .option])
-                .disabled(editor == nil)
-            Button("导出 TikZ…") { editor?.activeSheet = .tikz }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-                .disabled(editor == nil)
+            item(.exportPDF)
+            item(.exportPNG)
+            item(.copyPDF)
+            item(.exportTikZ)
+        }
+        CommandMenu("操作") {
+            item(.hideSelection)
+            item(.hideAllPoints)
+            item(.showAllHidden)
+            Divider()
+            item(.toggleLabels)
+            item(.showPointLabels)
+            item(.hideAllLabels)
+            item(.resetLabels)
+            Divider()
+            item(.selectParents)
+            item(.selectChildren)
+            item(.selectSameKind)
+            item(.selectAllPoints)
+            item(.invertSelection)
+            Divider()
+            item(.toggleLock)
+            Menu("变换") {
+                ForEach(Tool.allCases.filter(\.isTransform)) { t in
+                    Button(t.title + (shortcuts.combo(t).map { "（\($0.display)）" } ?? "")) { editor?.tool = t }
+                }
+            }
+            .disabled(editor == nil)
+            Divider()
+            Button("设置快捷键…") { SettingsWindow.show(.shortcuts) }
         }
         CommandGroup(after: .windowArrangement) {
             Divider()
-            WorkspaceMenu(editor: editor)
+            WorkspaceMenu()
         }
         CommandGroup(replacing: .help) {
-            Button("GeoSketch 使用说明") { editor?.helpRequest += 1 }
-                .keyboardShortcut("/", modifiers: [.command, .shift])
-                .disabled(editor == nil)
+            item(.help)
             if DebugCapture.dir != nil {
                 Button("截取窗口（调试）") { DebugCapture.capture() }
             }
         }
         CommandGroup(after: .toolbar) {
-            Button("放大") { editor?.zoom(by: 1.25) }
-                .keyboardShortcut("=", modifiers: .command)
-            Button("缩小") { editor?.zoom(by: 1 / 1.25) }
-                .keyboardShortcut("-", modifiers: .command)
-            Button("显示全部") { editor?.zoomToFit() }
-                .keyboardShortcut("0", modifiers: .command)
-            Button(editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象") { editor?.showHidden.toggle() }
-                .keyboardShortcut("h", modifiers: [.command, .shift])
+            item(.zoomIn)
+            item(.zoomOut)
+            item(.zoomFit)
+            item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
             Divider()
         }
     }

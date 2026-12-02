@@ -17,7 +17,7 @@ extension Tool {
         switch self {
         case .select:
             return ToolHelp(steps: [
-                "单击选中对象，按住 ⇧ 单击可以多选",
+                "单击选中对象，按住 ⌘ 或 ⇧ 单击可以多选，再点一次取消；按住 ⌘ 框选是取反（和访达一样）",
                 "拖动对象移动它；线上、圆上的点只能沿着所在的线移动",
                 "交点、中点这类由别的点决定的点也能拖：它所依赖的线上 / 曲线上的点会跟着移动，曲线本身不变（例如拖两条切线的交点，切点沿椭圆移动）",
                 "在空白处拖动，框选一片区域里的对象",
@@ -25,6 +25,7 @@ extension Tool {
             ], tips: [
                 "方向键微移所选对象，⇧ + 方向键一次移动 10 倍",
                 "拖动点时会吸附到网格、坐标轴和其他点的对齐线上；拖到线或圆上会“粘”上去。按住 ⌘ 暂时关闭吸附",
+                "作图时点错了：单击右键退回一步，那一步新建的点也会去掉；Esc 结束当前作图",
                 "双指滑动、按住空格拖动或右键拖动可以平移画布；捏合或 ⌘ + 滚轮缩放",
             ])
         case .point:
@@ -207,6 +208,7 @@ struct HelpTopic: Identifiable {
             "工具太多：窗口 → 工作区，切换到“简洁”“平面几何”“立体几何”等，只显示常用工具；也可以编辑、存储自己的工作区，或在工具栏上右键隐藏某个工具",
         ]),
         HelpTopic(id: "input", title: "输入栏", icon: "chevron.right.square", lines: [
+            "默认不显示；在 设置（⌘,）→ 常规 里打开",
             "底部状态栏的输入框可以直接输入构造，回车执行，↑↓ 翻历史",
             "A = (1, 2) 新建点；B = point(sqrt(2), pi/3) 可以写表达式",
             "c = circleRadius(A, \"2\")、s = segment(A, B)、v = vector(A, B)、f = function(\"x^2-1\")",
@@ -240,10 +242,11 @@ struct HelpTopic: Identifiable {
             "导出时自动裁到图形的范围",
             "⇧⌘T 导出 TikZ：可粘贴进 LaTeX 讲义的 tikzpicture 代码，和画布效果一致；可调整大小，标注字号可跟随正文",
         ]),
-        HelpTopic(id: "keys", title: "快捷键", icon: "keyboard", lines: [
-            "V 选择　P 点　S 线段　L 直线　R 射线　C 圆　G 多边形",
-            "M 中点　I 交点　A 角标记　F 函数　T 文本",
-            "⌘Z 撤销　⇧⌘Z 重做　⌘? 打开这份说明",
+        HelpTopic(id: "settings", title: "设置、工作区与批量操作", icon: "gearshape", lines: [
+            "⌘, 打开设置：常规、吸附、快捷键、工作区；改动立即生效，可以导出成文件、在另一台电脑上导入",
+            "工作区决定工具栏显示哪些工具。自带的工作区也可以改名、增减工具、删除；“恢复自带工作区”可以还原",
+            "菜单栏“操作”：批量隐藏、显示 / 取消标签、选择父对象或子对象、反选、锁定",
+            "框选：整个落在框里的图形会选中；函数图像这种伸出画面的曲线，看得见的部分有一半以上在框里就会选中",
         ]),
     ]
 }
@@ -252,8 +255,17 @@ struct HelpTopic: Identifiable {
 
 struct HelpView: View {
     @ObservedObject var editor: EditorModel
+    @ObservedObject private var shortcuts = ShortcutStore.shared
     @State private var query = ""
     @State private var expanded: Set<Tool> = []
+
+    /// 快捷键可以自定义，所以这一条按当前设置生成
+    private var topics: [HelpTopic] {
+        let tools = Tool.allCases.compactMap { t in shortcuts.combo(t).map { "\($0.display) \(t.title)" } }
+        let commands = EditorCommand.allCases.compactMap { c in shortcuts.combo(c).map { "\($0.display) \(c.title)" } }
+        return HelpTopic.all + [HelpTopic(id: "keys", title: "快捷键", icon: "keyboard",
+                                          lines: ["在 设置（⌘,）→ 快捷键 里可以全部自定义"] + tools + commands + ["⌘Z 撤销　⇧⌘Z 重做"])]
+    }
 
     private func matches(_ tool: Tool) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -304,7 +316,7 @@ struct HelpView: View {
     }
 
     private var anyMatch: Bool {
-        Tool.allCases.contains(where: matches) || HelpTopic.all.contains(where: matches)
+        Tool.allCases.contains(where: matches) || topics.contains(where: matches)
     }
 
     /// 正在使用的工具
@@ -380,8 +392,8 @@ struct HelpView: View {
 
     @ViewBuilder
     private func shortcutBadge(_ tool: Tool) -> some View {
-        if let k = tool.shortcut {
-            Text(String(k).uppercased())
+        if let k = shortcuts.combo(tool) {
+            Text(k.display)
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .padding(.horizontal, 5).padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.5)))
@@ -391,7 +403,7 @@ struct HelpView: View {
 
     @ViewBuilder
     private var topicList: some View {
-        let topics = HelpTopic.all.filter(matches)
+        let topics = topics.filter(matches)
         if !topics.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("通用功能")
