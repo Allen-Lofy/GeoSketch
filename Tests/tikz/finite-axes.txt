@@ -1,0 +1,13 @@
+ax = axes(xMin=-3.5, xMax=4.5, yMin=-2.5, yMax=3.5)
+f = function("x^2/4-1", xMin=-3.4, xMax=4) [label="f(x)=\frac{x^2}{4}-1", showLabel=true, autoLabel]
+P = pointOnCurve(f, 2.6) [autoLabel]
+t = tangent(f, P) [color=orange, label="l", showLabel=true, autoLabel]
+A = (-2, 2) [autoLabel]
+B = (1, 2.5) [autoLabel]
+C = (-0.5, 0.6) [autoLabel]
+poly = polygon(A, B, C)
+a = segment(B, C)
+b = segment(A, C)
+c = segment(A, B)
+ang = angleMark(B, C, A) [label="{{angle(B,C,A):0}}^\circ", showLabel=true, autoLabel]
+k = circle3(A, B, C)

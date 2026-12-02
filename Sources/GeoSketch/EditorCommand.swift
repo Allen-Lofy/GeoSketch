@@ -37,7 +37,7 @@ enum EditorCommand: String, CaseIterable {
         case .toggleLabels: return "显示 / 取消所选标签"
         case .showPointLabels: return "显示全部点的标签"
         case .hideAllLabels: return "取消全部标签"
-        case .resetLabels: return "重置所选标签的位置"
+        case .resetLabels: return "自动重排标签"
         case .toggleLock: return "锁定 / 解锁位置"
         case .selectParents: return "选择父对象"
         case .selectChildren: return "选择子对象"
@@ -183,13 +183,13 @@ extension EditorModel {
         status.message = "已\(visible ? "显示" : "取消") \(ids.count) 个标签"
     }
 
+    /// 让标签重新自动避让；没有选中时对全部标签生效
     func resetLabels() {
-        guard !selection.isEmpty else { return needSelection() }
-        edit(selection, action: "重置标签位置") { o in
-            let d = ConstructionScript.defaultLabel(for: o.definition)
-            o.label.offset = d.offset
-            o.label.auto = d.auto
-        }
+        let objs = (selection.isEmpty ? sketch.objects.filter(isListed) : selectedObjects).filter { labelable($0, show: true) }
+        let ids = Set(objs.filter { !$0.label.auto }.map(\.id))
+        guard !ids.isEmpty else { status.message = "标签已经是自动排列的"; return }
+        edit(ids, action: "自动重排标签") { $0.label.auto = true }
+        status.message = "已重排 \(ids.count) 个标签；拖动某个标签可以手动放置"
     }
 
     // MARK: 锁定、父子对象

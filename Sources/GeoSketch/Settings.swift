@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import GeoKernel
 
 /// 偏好设置（工作区和快捷键另外存）
 struct AppSettings: Codable, Equatable {
@@ -10,6 +11,19 @@ struct AppSettings: Codable, Equatable {
     var showCoordinates = true
     /// 状态栏里输入构造脚本的输入栏
     var showCommandInput = false
+    // 标签：新建对象时
+    var labelPoints = true
+    var labelLines = false
+    var labelCircles = false
+    var labelFunctions = true
+    var labelAngles = false
+    /// 自动避让图形和其他标签
+    var labelAuto = true
+    // 坐标系：新插入的坐标系有限延伸
+    var axesFinite = false
+    // 画布与导出
+    var newBackground = RGBA.white
+    var exportBackground = true
     // 吸附
     var snapGrid = true
     var snapAxes = true
@@ -30,6 +44,7 @@ struct AppSettings: Codable, Equatable {
             if JSONSerialization.isValidJSONObject(d), let data = try? JSONSerialization.data(withJSONObject: d),
                let s = try? JSONDecoder().decode(AppSettings.self, from: data) { self = s }
         }
+        newBackground.a = 1
         snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))
     }
 
@@ -43,7 +58,7 @@ struct AppSettings: Codable, Equatable {
 @MainActor
 final class SettingsStore: ObservableObject {
     static let shared = SettingsStore()
-    static let key = "appSettings"
+    nonisolated static let key = "appSettings"
     private let defaults: UserDefaults
 
     @Published var value: AppSettings {
@@ -55,8 +70,13 @@ final class SettingsStore: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let raw = defaults.data(forKey: Self.key).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        value = AppSettings(merging: raw ?? [:])
+        value = Self.stored(defaults)
+    }
+
+    /// 直接读保存的设置（新建文档时可能不在主线程）
+    nonisolated static func stored(_ defaults: UserDefaults = .standard) -> AppSettings {
+        let raw = defaults.data(forKey: key).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return AppSettings(merging: raw ?? [:])
     }
 }
 
@@ -94,11 +114,14 @@ enum PreferencesFile {
 // MARK: - 设置窗口
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general = "常规", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区"
+    case general = "常规", labels = "标签", axes = "坐标系", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .general: return "gearshape"
+        case .labels: return "character.textbox"
+        case .axes: return "grid"
+        case .canvas: return "photo"
         case .snapping: return "scope"
         case .shortcuts: return "keyboard"
         case .workspaces: return "square.grid.2x2"
@@ -148,6 +171,9 @@ struct SettingsView: View {
                 Group {
                     switch nav.pane {
                     case .general: general
+                    case .labels: labels
+                    case .axes: axes
+                    case .canvas: canvas
                     case .snapping: snapping
                     case .shortcuts: ShortcutsPane()
                     case .workspaces: WorkspacePane()
@@ -161,7 +187,7 @@ struct SettingsView: View {
                 Button("导出设置…", action: exportFile)
                 Spacer()
                 Text("改动立即生效").font(.caption).foregroundStyle(.secondary)
-                if nav.pane == .general || nav.pane == .snapping {
+                if nav.pane != .shortcuts && nav.pane != .workspaces {
                     Button("恢复本页默认") { resetPane() }
                 }
             }
@@ -179,6 +205,52 @@ struct SettingsView: View {
                 Toggle("新窗口显示右侧属性栏", isOn: $settings.value.showInspector)
                 Toggle("状态栏显示鼠标坐标", isOn: $settings.value.showCoordinates)
                 Toggle("状态栏显示输入栏（用脚本作图）", isOn: $settings.value.showCommandInput)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var labels: some View {
+        Form {
+            Section("新建时显示标签") {
+                Toggle("点", isOn: $settings.value.labelPoints)
+                Toggle("线（线段、直线、射线……）", isOn: $settings.value.labelLines)
+                Toggle("圆", isOn: $settings.value.labelCircles)
+                Toggle("函数（用方程作标注）", isOn: $settings.value.labelFunctions)
+                Toggle("角标记（显示度数）", isOn: $settings.value.labelAngles)
+            }
+            Section {
+                Toggle("自动避让图形和其他标签", isOn: $settings.value.labelAuto)
+            } footer: {
+                Text("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var axes: some View {
+        Form {
+            Section {
+                Toggle("新插入的坐标系有限延伸", isOn: $settings.value.axesFinite)
+            } footer: {
+                Text("x 轴默认 −5 到 5，y 轴默认 −4 到 4。已有的坐标系在属性栏里改，选中后可以拖动四个端点。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var canvas: some View {
+        Form {
+            Section("新建画板") {
+                ColorField("底色", color: $settings.value.newBackground, allowsAlpha: false)
+            }
+            Section {
+                Toggle("导出和拷贝时带上底色", isOn: $settings.value.exportBackground)
+            } footer: {
+                Text("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
@@ -209,20 +281,17 @@ struct SettingsView: View {
 
     private func resetPane() {
         let d = AppSettings()
+        func reset<T>(_ kp: WritableKeyPath<AppSettings, T>) { settings.value[keyPath: kp] = d[keyPath: kp] }
         switch nav.pane {
         case .general:
-            settings.value.returnToSelect = d.returnToSelect
-            settings.value.showInspector = d.showInspector
-            settings.value.showCoordinates = d.showCoordinates
-            settings.value.showCommandInput = d.showCommandInput
+            reset(\.returnToSelect); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
+        case .labels:
+            reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
+        case .axes: reset(\.axesFinite)
+        case .canvas: reset(\.newBackground); reset(\.exportBackground)
         case .snapping:
-            var v = d
-            v.returnToSelect = settings.value.returnToSelect
-            v.showInspector = settings.value.showInspector
-            v.showCoordinates = settings.value.showCoordinates
-            v.showCommandInput = settings.value.showCommandInput
-            settings.value = v
-        default: break
+            reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
+        case .shortcuts, .workspaces: break
         }
     }
 

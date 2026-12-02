@@ -24,7 +24,7 @@ struct GeoSketchApp: App {
     }
 
     var body: some Scene {
-        DocumentGroup(newDocument: { SketchDocument() }) { file in
+        DocumentGroup(newDocument: { SketchDocument.fresh() }) { file in
             ContentView(document: file.document)
         }
         .defaultSize(width: 1240, height: 800)

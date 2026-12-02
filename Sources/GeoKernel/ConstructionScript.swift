@@ -110,6 +110,8 @@ public enum ConstructionScript {
             if s.showOrigin != d.showOrigin { kw.append("origin=\(s.showOrigin)") }
             if s.showXAxis != d.showXAxis { kw.append("xAxis=\(s.showXAxis)") }
             if s.showYAxis != d.showYAxis { kw.append("yAxis=\(s.showYAxis)") }
+            if s.xFinite { kw += ["xMin=\(num(s.xMin))", "xMax=\(num(s.xMax))"] }
+            if s.yFinite { kw += ["yMin=\(num(s.yMin))", "yMax=\(num(s.yMax))"] }
             return ("axes", kw)
         case .axisLine(let a, let axis): return (axis == 0 ? "xAxis" : "yAxis", [r(a)])
         case .text(let x, let y): return ("text", [num(x), num(y)])
@@ -619,6 +621,15 @@ public enum ConstructionScript {
                 s.showOrigin = try a.bool("origin", default: s.showOrigin)
                 s.showXAxis = try a.bool("xAxis", default: s.showXAxis)
                 s.showYAxis = try a.bool("yAxis", default: s.showYAxis)
+                // 写了范围就是有限延伸，两端要一起写
+                if let lo = try a.optionalNumber("xMin"), let hi = try a.optionalNumber("xMax") {
+                    guard hi > lo else { throw fail("xMax 要比 xMin 大") }
+                    (s.xFinite, s.xMin, s.xMax) = (true, lo, hi)
+                }
+                if let lo = try a.optionalNumber("yMin"), let hi = try a.optionalNumber("yMax") {
+                    guard hi > lo else { throw fail("yMax 要比 yMin 大") }
+                    (s.yFinite, s.yMin, s.yMax) = (true, lo, hi)
+                }
                 return .axes(s)
             case "xAxis", "yAxis": return .axisLine(axes: try a.ref(0, kinds: [.axes]), axis: ctor == "xAxis" ? 0 : 1)
             case "text": return .text(x: try a.number(0), y: try a.number(1))

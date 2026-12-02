@@ -7,6 +7,8 @@ public struct Sketch: Codable, Equatable, Sendable {
     public var formatVersion: Int = 1
     public var objects: [GeoObject] = []
     public var view: ViewState = ViewState()
+    /// 画布底色。白色在导出时就是透明底
+    public var background: RGBA = .white
     /// 正在编辑的用户模板（用模板编辑窗口打开时设置）
     public var templateID: UUID?
 
@@ -295,6 +297,13 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var showOrigin: Bool = true
     public var showXAxis: Bool = true
     public var showYAxis: Bool = true
+    /// 有限延伸：轴只画到 [min, max]（数学单位），端点可以拖动；否则一直画到画面边缘
+    public var xFinite: Bool = false
+    public var yFinite: Bool = false
+    public var xMin: Double = -5
+    public var xMax: Double = 5
+    public var yMin: Double = -4
+    public var yMax: Double = 4
     public init(showGrid: Bool = true, showTicks: Bool = true, showNumbers: Bool = true,
                 showArrows: Bool = true, tickStep: Double = 0,
                 xLabel: String = "x", yLabel: String = "y", showOrigin: Bool = true,
@@ -313,6 +322,7 @@ public struct RGBA: Codable, Equatable, Hashable, Sendable {
     public init(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1) {
         self.r = r; self.g = g; self.b = b; self.a = a
     }
+    public static let white = RGBA(1, 1, 1)
     public static let black = RGBA(0.1, 0.1, 0.12)
     public static let ink = RGBA(0.16, 0.18, 0.24)
     public static let blue = RGBA(0.13, 0.40, 0.85)

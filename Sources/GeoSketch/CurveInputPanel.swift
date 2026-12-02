@@ -22,7 +22,7 @@ struct CurveInputPanel: View {
     @State private var yExpr = "sin(t)"
     @State private var minText = ""
     @State private var maxText = ""
-    @State private var autoLabel = true
+    @State private var autoLabel = SettingsStore.shared.value.labelFunctions
     // 圆锥曲线
     @State private var conicKind: ConicKind = .ellipse
     @State private var vertical = false

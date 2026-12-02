@@ -23,6 +23,13 @@ final class SketchDocument: ReferenceFileDocument {
         self.sketch = sketch
     }
 
+    /// 新建的画板：底色用设置里的
+    static func fresh() -> SketchDocument {
+        var s = Sketch()
+        s.background = SettingsStore.stored().newBackground
+        return SketchDocument(sketch: s)
+    }
+
     required init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)

@@ -22,6 +22,10 @@ enum Exporter {
         var box = CGRect(origin: .zero, size: rect.size)
         guard let ctx = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
         ctx.beginPDFPage(nil)
+        if let bg = background(editor) {
+            ctx.setFillColor(bg.cgColor)
+            ctx.fill(box)
+        }
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: ctx)
         ctx.endPDFPage()
@@ -29,15 +33,21 @@ enum Exporter {
         return data as Data
     }
 
-    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, transparent: Bool = false) -> Data? {
+    /// 导出时要画的底色；白色就是透明底，不画
+    static func background(_ editor: EditorModel) -> RGBA? {
+        let bg = editor.sketch.background
+        return editor.settings.value.exportBackground && bg != .white ? bg : nil
+    }
+
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 3) -> Data? {
         guard let (r, rect) = prepare(editor) else { return nil }
         let w = Int(rect.width * scale), h = Int(rect.height * scale)
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.scaleBy(x: scale, y: scale)
-        if !transparent {
-            ctx.setFillColor(.white)
+        if let bg = background(editor) {
+            ctx.setFillColor(bg.cgColor)
             ctx.fill(CGRect(origin: .zero, size: rect.size))
         }
         ctx.translateBy(x: -rect.minX, y: -rect.minY)

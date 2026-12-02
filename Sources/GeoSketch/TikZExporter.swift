@@ -12,6 +12,8 @@ struct TikZExporter {
         var factor: Double = 0.6
         /// 标注字号跟随文档正文（不写字号命令）
         var documentFontSize = false
+        /// 带上画布底色（白色不画）
+        var background = true
     }
 
     struct Result {
@@ -78,6 +80,11 @@ struct TikZExporter {
             coordLines.append("\\coordinate (\(name)) at \(pt(p));")
         }
 
+        let bg = sketch.background
+        if options.background, bg != .white {
+            out.add("% 底色")
+            out.add("\\fill[\(fillOptions(bg, opacity: 1, out: out))] \(pt(wMin)) rectangle \(pt(wMax));")
+        }
         let objs = sketch.objects.filter { !$0.hidden }
         for layer in 0..<4 {
             for obj in objs where SketchRenderer.layer(of: obj.kind) == layer {
@@ -86,8 +93,9 @@ struct TikZExporter {
         }
         let context = EvalContext.of(sketch, geometry: geometry)
         var labelLines: [String] = []
+        let layout = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context)
         for obj in objs {
-            if let l = label(obj, out: out, context: context) { labelLines.append(l) }
+            if let l = label(obj, out: out, context: context, layout: layout) { labelLines.append(l) }
         }
 
         // 组装
@@ -461,111 +469,32 @@ struct TikZExporter {
         out.add(node(text, at: CGPoint(x: p0.x, y: p0.y + 10), size: item.size, fontSize: 14, color: SketchRenderer.labelDefault, out: out))
     }
 
-    // MARK: - 坐标轴（与 SketchRenderer.drawAxes 一一对应）
+    // MARK: - 坐标轴（和画布共用 AxesPlan）
 
     private func drawAxes(_ spec: AxesSpec, style st: Style, out: Out) {
-        let vp = viewport
-        let w = vp.size.width, h = vp.size.height
-        let step = AxesLayout.step(spec, scale: vp.scale)
-        let lo = vp.worldMin, hi = vp.worldMax
-        let o = vp.toScreen(.zero)
-        let ix = Int(ceil(lo.x / step))...max(Int(ceil(lo.x / step)), Int(floor(hi.x / step)))
-        let iy = Int(ceil(lo.y / step))...max(Int(ceil(lo.y / step)), Int(floor(hi.y / step)))
-        guard ix.count < 2000, iy.count < 2000 else { return }
-        let W = { (p: CGPoint) in self.pt(vp.toWorld(p)) }
+        guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
+        let W = { (p: CGPoint) in self.pt(self.viewport.toWorld(p)) }
+        func draw(_ ls: [AxesPlan.Line], _ options: String, separator: String = " ") {
+            guard !ls.isEmpty else { return }
+            out.add("\\draw[\(options)]" + separator + ls.map { "\(W($0.a)) -- \(W($0.b))" }.joined(separator: separator) + ";")
+        }
         out.add("% 坐标轴")
-        if spec.showGrid {
-            let minor = step / 5
-            if minor * vp.scale >= 9 {
-                var lines: [String] = []
-                for i in Int(ceil(lo.x / minor))...Int(floor(hi.x / minor)) where i % 5 != 0 {
-                    let x = Double(i) * minor
-                    lines.append("(\(num(x)),\(num(lo.y))) -- (\(num(x)),\(num(hi.y)))")
-                }
-                for i in Int(ceil(lo.y / minor))...Int(floor(hi.y / minor)) where i % 5 != 0 {
-                    let y = Double(i) * minor
-                    lines.append("(\(num(lo.x)),\(num(y))) -- (\(num(hi.x)),\(num(y)))")
-                }
-                out.add("\\draw[\(color(st.color, out)), draw opacity=\(num(0.07 * st.color.a, 3)), line width=\(bp(0.5))]\n    " + lines.joined(separator: "\n    ") + ";")
-            }
-            var lines: [String] = []
-            for i in ix { let x = Double(i) * step; lines.append("(\(num(x)),\(num(lo.y))) -- (\(num(x)),\(num(hi.y)))") }
-            for i in iy { let y = Double(i) * step; lines.append("(\(num(lo.x)),\(num(y))) -- (\(num(hi.x)),\(num(y)))") }
-            out.add("\\draw[\(color(st.color, out)), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))]\n    " + lines.joined(separator: "\n    ") + ";")
-        }
         let c = color(st.color, out)
+        draw(plan.minorGrid, "\(c), draw opacity=\(num(0.07 * st.color.a, 3)), line width=\(bp(0.5))", separator: "\n    ")
+        draw(plan.majorGrid, "\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))", separator: "\n    ")
         let axisStyle = "\(c), line width=\(bp(st.lineWidth))"
-        let showX = spec.showXAxis && o.y >= 0 && o.y <= h
-        let showY = spec.showYAxis && o.x >= 0 && o.x <= w
-        let numColor = RGBA(0.25, 0.25, 0.28)
-        let numSize = 12.0
-        let tex = LatexRenderer.shared
-
-        func arrow(_ tip: CGPoint, _ dir: CGPoint) {
-            let len: CGFloat = 10, half: CGFloat = 4
-            let base = CGPoint(x: tip.x - dir.x * len, y: tip.y - dir.y * len)
-            let n = CGPoint(x: -dir.y, y: dir.x)
-            let pts = [tip, CGPoint(x: base.x + n.x * half, y: base.y + n.y * half),
-                       CGPoint(x: base.x + dir.x * 2.5, y: base.y + dir.y * 2.5),
-                       CGPoint(x: base.x - n.x * half, y: base.y - n.y * half)]
-            out.add("\\fill[\(c)] \(pts.map(W).joined(separator: " -- ")) -- cycle;")
+        draw(plan.axes, axisStyle)
+        for a in plan.arrows {
+            out.add("\\fill[\(c)] \(AxesPlan.arrowShape(tip: a.tip, dir: a.dir).map(W).joined(separator: " -- ")) -- cycle;")
         }
-
-        if showX {
-            out.add("\\draw[\(axisStyle)] \(W(CGPoint(x: 0, y: o.y))) -- \(W(CGPoint(x: w - 1, y: o.y)));")
-            if spec.showArrows { arrow(CGPoint(x: w - 1, y: o.y), CGPoint(x: 1, y: 0)) }
-            var ticks: [String] = []
-            for i in ix where i != 0 {
-                let x = vp.toScreen(Vec2(Double(i) * step, 0)).x
-                guard x < w - 22 else { continue }
-                if spec.showTicks { ticks.append("\(W(CGPoint(x: x, y: o.y))) -- \(W(CGPoint(x: x, y: o.y + 4)))") }
-                if spec.showNumbers {
-                    let s = AxesLayout.format(Double(i) * step)
-                    let it = tex.item(s, size: numSize, color: numColor)
-                    out.add(node(s, at: CGPoint(x: x - it.size.width / 2, y: o.y - 5 - it.size.height), size: it.size,
-                                 fontSize: numSize, color: numColor, out: out))
-                }
-            }
-            if !ticks.isEmpty { out.add("\\draw[\(axisStyle)] \(ticks.joined(separator: " "));") }
-            if !spec.xLabel.isEmpty {
-                let it = tex.item(spec.xLabel, size: 16, color: st.color)
-                out.add(node(spec.xLabel, at: CGPoint(x: w - it.size.width - 6, y: o.y + 8), size: it.size, fontSize: 16, color: st.color, out: out))
-            }
-        }
-        if showY {
-            out.add("\\draw[\(axisStyle)] \(W(CGPoint(x: o.x, y: 0))) -- \(W(CGPoint(x: o.x, y: h - 1)));")
-            if spec.showArrows { arrow(CGPoint(x: o.x, y: h - 1), CGPoint(x: 0, y: 1)) }
-            var ticks: [String] = []
-            for i in iy where i != 0 {
-                let y = vp.toScreen(Vec2(0, Double(i) * step)).y
-                guard y < h - 22 else { continue }
-                if spec.showTicks { ticks.append("\(W(CGPoint(x: o.x, y: y))) -- \(W(CGPoint(x: o.x + 4, y: y)))") }
-                if spec.showNumbers {
-                    let s = AxesLayout.format(Double(i) * step)
-                    let it = tex.item(s, size: numSize, color: numColor)
-                    out.add(node(s, at: CGPoint(x: o.x - 6 - it.size.width, y: y - it.size.height / 2), size: it.size,
-                                 fontSize: numSize, color: numColor, out: out))
-                }
-            }
-            if !ticks.isEmpty { out.add("\\draw[\(axisStyle)] \(ticks.joined(separator: " "));") }
-            if !spec.yLabel.isEmpty {
-                let it = tex.item(spec.yLabel, size: 16, color: st.color)
-                out.add(node(spec.yLabel, at: CGPoint(x: o.x + 8, y: h - it.size.height - 6), size: it.size, fontSize: 16, color: st.color, out: out))
-            }
-        }
-        if showX && spec.showOrigin {
-            let originText = showY ? "O" : "0"
-            let size = showY ? 14 : numSize
-            let it = tex.item(originText, size: size, color: numColor)
-            let x = showY ? o.x - 5 - it.size.width : o.x - it.size.width / 2
-            out.add(node(originText, at: CGPoint(x: x, y: o.y - 5 - it.size.height), size: it.size, fontSize: size, color: numColor, out: out))
-        }
+        draw(plan.ticks, axisStyle)
+        for t in plan.texts { out.add(node(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out)) }
     }
 
     // MARK: - 标注
 
-    private func label(_ obj: GeoObject, out: Out, context: EvalContext) -> String? {
-        guard let (item, origin) = SketchRenderer.labelPlacement(obj, geometry: geometry, viewport: viewport, context: context) else { return nil }
+    private func label(_ obj: GeoObject, out: Out, context: EvalContext, layout: [UUID: CGPoint]) -> String? {
+        guard let (item, origin) = SketchRenderer.labelPlacement(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) else { return nil }
         let isText = obj.kind == .text
         let raw = isText ? (obj.label.text ?? "") : obj.labelLatex
         let latex = DynamicText.substitute(raw, context: context)

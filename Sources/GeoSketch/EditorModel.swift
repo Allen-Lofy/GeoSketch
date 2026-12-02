@@ -114,6 +114,8 @@ final class EditorModel: ObservableObject {
         case marquee(start: CGPoint, base: Set<UUID>, toggle: Bool)
         case pan(last: CGPoint)
         case slider(id: UUID, base: Sketch)
+        /// 拖动有限坐标轴的端点
+        case axisEnd(id: UUID, axis: Int, upper: Bool, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
         case inverse(id: UUID, offset: Vec2, base: Sketch, handles: [UUID])
     }
@@ -159,6 +161,15 @@ final class EditorModel: ObservableObject {
         return cachedContext
     }
 
+    private var cachedLayout: (revision: Int, size: CGSize, hidden: Bool, value: [UUID: CGPoint])?
+    /// 自动避让后的标签位置
+    var labelLayout: [UUID: CGPoint] {
+        if let c = cachedLayout, c.revision == document.revision, c.size == viewSize, c.hidden == showHidden { return c.value }
+        let v = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: evalContext, showHidden: showHidden)
+        cachedLayout = (document.revision, viewSize, showHidden, v)
+        return v
+    }
+
     var viewport: Viewport { Viewport(document.sketch.view, size: viewSize) }
 
     var selectedObjects: [GeoObject] { sketch.objects.filter { selection.contains($0.id) } }
@@ -169,7 +180,8 @@ final class EditorModel: ObservableObject {
 
     private func registerUndo(from old: Sketch, action: String) {
         coalesceKey = nil
-        guard old.objects != document.sketch.objects else { return }
+        applyCreationDefaults(since: old)
+        guard old.objects != document.sketch.objects || old.background != document.sketch.background else { return }
         undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(old, action: action) } }
         undoManager?.setActionName(action)
     }
@@ -185,6 +197,37 @@ final class EditorModel: ObservableObject {
         sessionStart = nil
         undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(current, action: action) } }
         undoManager?.setActionName(action)
+    }
+
+    /// 插入模板、输入脚本：对象的标签由它们自己决定，不套用“新建对象”的设置
+    private var keepsOwnLabels = false
+
+    /// 新建的对象按设置显示标签、自动避让。只管还是默认样子的标签
+    private func applyCreationDefaults(since old: Sketch) {
+        guard !keepsOwnLabels, document.sketch.objects.count > old.objects.count else { return }
+        let before = Set(old.objects.map(\.id))
+        var s = document.sketch
+        var changed = false
+        for i in s.objects.indices where !before.contains(s.objects[i].id) {
+            var o = s.objects[i]
+            // 函数的标签在输入面板里已经定好了，只管位置
+            let ownText = o.kind == .function && o.label == LabelSpec(text: o.label.text, visible: o.label.visible)
+            let untouched = o.label == LabelSpec(visible: o.kind == .point)
+                || o.kind == .angle && o.label == LabelSpec(visible: false, offset: .zero, fontSize: 14)
+            guard ownText || untouched else { continue }
+            switch o.kind {
+            case .point: o.label.visible = prefs.labelPoints
+            case .line: if case .axisLine = o.definition { continue } else { o.label.visible = prefs.labelLines }
+            case .circle: o.label.visible = prefs.labelCircles
+            case .angle:
+                if prefs.labelAngles, let t = angleValueLabel(o.id) { o.label.text = t; o.label.visible = true }
+            case .function, .conic, .arc, .locus, .polygon: break
+            case .text, .axes, .solid, .slider: continue
+            }
+            o.label.auto = prefs.labelAuto
+            if o != s.objects[i] { s.objects[i] = o; changed = true }
+        }
+        if changed { document.sketch = s }
     }
 
     /// 一次可撤销的修改
@@ -280,7 +323,7 @@ final class EditorModel: ObservableObject {
                 let d = vp.toScreen(w).distance(to: p)
                 if d <= obj.style.pointSize + 5 { cand = (0, Double(d)) }
             case .text:
-                if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext), r.insetBy(dx: -3, dy: -3).contains(p) {
+                if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext, layout: labelLayout), r.insetBy(dx: -3, dy: -3).contains(p) {
                     cand = (0, 0)
                 }
             case .line(let l):
@@ -302,8 +345,9 @@ final class EditorModel: ObservableObject {
                 if case .axes(let spec) = obj.definition {
                     let o = vp.toScreen(.zero)
                     var d = Double.infinity
-                    if spec.showXAxis { d = min(d, Double(abs(p.y - o.y))) }
-                    if spec.showYAxis { d = min(d, Double(abs(p.x - o.x))) }
+                    let w = vp.toWorld(p), pad = 6 / vp.scale
+                    if spec.showXAxis, !spec.xFinite || (w.x > spec.xMin - pad && w.x < spec.xMax + pad) { d = min(d, Double(abs(p.y - o.y))) }
+                    if spec.showYAxis, !spec.yFinite || (w.y > spec.yMin - pad && w.y < spec.yMax + pad) { d = min(d, Double(abs(p.x - o.x))) }
                     if d <= 5 { cand = (3, d) }
                 }
             case .function(let f):
@@ -355,7 +399,7 @@ final class EditorModel: ObservableObject {
     func hitLabel(_ p: CGPoint) -> UUID? {
         let vp = viewport, g = geometry
         for obj in sketch.objects.reversed() where obj.kind != .text && (!obj.hidden || showHidden) {
-            if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext), r.insetBy(dx: -2, dy: -2).contains(p) {
+            if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext, layout: labelLayout), r.insetBy(dx: -2, dy: -2).contains(p) {
                 return obj.id
             }
         }
@@ -538,7 +582,9 @@ final class EditorModel: ObservableObject {
 
         for obj in sketch.objects where !obj.hidden {
             guard case .axes(let spec) = obj.definition else { continue }
-            if spec.showGrid && prefs.snapGrid {
+            // 有限的网格外面不吸附到网格
+            let onGrid = (!spec.xFinite || (w.x >= spec.xMin && w.x <= spec.xMax)) && (!spec.yFinite || (w.y >= spec.yMin && w.y <= spec.yMax))
+            if spec.showGrid && prefs.snapGrid && onGrid {
                 let step = AxesLayout.step(spec, scale: scale)
                 let node = Vec2((w.x / step).rounded() * step, (w.y / step).rounded() * step)
                 if node.distance(to: w) * scale <= 12 * k {
@@ -1244,6 +1290,11 @@ final class EditorModel: ObservableObject {
             }
         }
 
+        if !shift, !command, let (id, h) = axisHandle(at: p) {
+            drag = .axisEnd(id: id, axis: h.axis, upper: h.upper, base: sketch)
+            return
+        }
+
         let pointHit = hitTest(p, kinds: [.point, .text])
         let labelHit = pointHit == nil ? hitLabel(p) : nil
         let objHit = (pointHit == nil && labelHit == nil) ? hitTest(p) : nil
@@ -1275,7 +1326,7 @@ final class EditorModel: ObservableObject {
             }
             var startOffset = obj.label.offset
             if obj.label.auto, let geo = geometry[id], let a = SketchRenderer.labelAnchor(geo, viewport),
-               let r = SketchRenderer.labelRect(obj, geometry: geometry, viewport: viewport, context: evalContext) {
+               let r = SketchRenderer.labelRect(obj, geometry: geometry, viewport: viewport, context: evalContext, layout: labelLayout) {
                 startOffset = Vec2(r.minX - a.x, r.minY - a.y)
             }
             drag = .label(id: id, start: p, startOffset: startOffset, base: sketch)
@@ -1410,6 +1461,9 @@ final class EditorModel: ObservableObject {
             setSliderValue(id, screenX: p.x)
             recordTraces()
 
+        case .axisEnd(let id, let axis, let upper, _):
+            dragAxisEnd(id, axis: axis, upper: upper, to: p)
+
         case .inverse(let id, let offset, let base, let handles):
             guard tool == .select, base.objects.count == sketch.objects.count,
                   zip(base.objects, sketch.objects).allSatisfy({ $0.id == $1.id }) else {
@@ -1429,6 +1483,87 @@ final class EditorModel: ObservableObject {
             marquee = rect
             selection = toggle ? base.symmetricDifference(objects(in: rect)) : base.union(objects(in: rect))
         }
+    }
+
+    /// 选中的坐标轴的端点（有限延伸时）
+    func axisHandles() -> [(id: UUID, handle: AxesPlan.Handle)] {
+        selectedObjects.flatMap { o -> [(id: UUID, handle: AxesPlan.Handle)] in
+            guard case .axes(let spec) = o.definition, !o.locked,
+                  let plan = AxesPlan.make(spec, style: o.style, viewport: viewport) else { return [] }
+            return plan.handles.map { (o.id, $0) }
+        }
+    }
+
+    private func axisHandle(at p: CGPoint) -> (UUID, AxesPlan.Handle)? {
+        axisHandles().filter { $0.handle.point.distance(to: p) <= 9 }
+            .min { $0.handle.point.distance(to: p) < $1.handle.point.distance(to: p) }.map { ($0.id, $0.handle) }
+    }
+
+    /// 端点吸附到半个刻度（按住 ⌘ 不吸附），两端至少隔一个像素级的距离
+    private func dragAxisEnd(_ id: UUID, axis: Int, upper: Bool, to p: CGPoint) {
+        guard case .axes(var spec)? = sketch[id]?.definition else { return }
+        let w = viewport.toWorld(p)
+        var v = axis == 0 ? w.x : w.y
+        if !NSEvent.modifierFlags.contains(.command) {
+            let half = AxesLayout.step(spec, scale: viewport.scale) / 2
+            v = (v / half).rounded() * half
+        }
+        let gap = 20 / viewport.scale
+        switch (axis, upper) {
+        case (0, false): spec.xMin = min(v, spec.xMax - gap)
+        case (0, true): spec.xMax = max(v, spec.xMin + gap)
+        case (_, false): spec.yMin = min(v, spec.yMax - gap)
+        case (_, true): spec.yMax = max(v, spec.yMin + gap)
+        }
+        document.sketch[id]?.definition = .axes(spec)
+    }
+
+    /// 切换有限 / 无限；改成有限时范围取当前画面里合适的一段
+    func setAxisFinite(_ id: UUID, axis: Int, _ on: Bool) {
+        guard case .axes(var spec)? = sketch[id]?.definition else { return }
+        if on {
+            let step = AxesLayout.step(spec, scale: viewport.scale)
+            let lo = viewport.worldMin, hi = viewport.worldMax
+            let (a, b) = axis == 0 ? (lo.x, hi.x) : (lo.y, hi.y)
+            // 两头各留出一点，最后一个刻度外再伸出半格
+            let m = (b - a) * 0.08
+            var r = ((a + m) / step).rounded(.up) * step - step / 2, t = ((b - m) / step).rounded(.down) * step + step / 2
+            if r >= t { (r, t) = (a, b) }
+            if axis == 0 { (spec.xMin, spec.xMax) = (r, t) } else { (spec.yMin, spec.yMax) = (r, t) }
+        }
+        if axis == 0 { spec.xFinite = on } else { spec.yFinite = on }
+        edit([id], action: on ? "坐标轴有限延伸" : "坐标轴无限延伸") { $0.definition = .axes(spec) }
+    }
+
+    /// 修改坐标轴范围的一端；不合理（两端颠倒、算不出来）时返回 false
+    @discardableResult
+    func setAxisBound(_ id: UUID, axis: Int, upper: Bool, _ text: String) -> Bool {
+        guard case .axes(var spec)? = sketch[id]?.definition, let e = try? ExprParser.parse(text),
+              let v = try? e.evaluate(EvalContext(variables: solved.variables)), v.isFinite else { return false }
+        switch (axis, upper) {
+        case (0, false): spec.xMin = v
+        case (0, true): spec.xMax = v
+        case (_, false): spec.yMin = v
+        case (_, true): spec.yMax = v
+        }
+        guard spec.xMin < spec.xMax, spec.yMin < spec.yMax else { return false }
+        edit([id], action: "坐标轴范围", coalesce: true) { $0.definition = .axes(spec) }
+        return true
+    }
+
+    // MARK: 底色
+
+    func setBackground(_ c: RGBA) {
+        let old = document.sketch
+        guard c != old.background else { return }
+        document.sketch.background = c
+        // 连续拖动取色器只记一步
+        if coalesceKey == "background", Date().timeIntervalSince(coalesceTime) < 1.5 {
+            coalesceTime = Date()
+            return
+        }
+        registerUndo(from: old, action: "画布底色")
+        coalesceKey = "background"; coalesceTime = Date()
     }
 
     func mouseUp(at p: CGPoint) {
@@ -1456,6 +1591,7 @@ final class EditorModel: ObservableObject {
             }
         case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
         case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
+        case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
         default: break
         }
@@ -1551,6 +1687,14 @@ final class EditorModel: ObservableObject {
             }
             ctx.strokePath()
             ctx.restoreGState()
+        }
+        for (_, h) in axisHandles() {
+            let r = CGRect(x: h.point.x - 5, y: h.point.y - 5, width: 10, height: 10)
+            ctx.setFillColor(.white)
+            ctx.fillEllipse(in: r)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(2)
+            ctx.strokeEllipse(in: r)
         }
         guard !pending.isEmpty, let m = mouseScreen else { return }
         let mw = vp.toWorld(m)
@@ -1695,8 +1839,16 @@ final class EditorModel: ObservableObject {
             }
         }
         var newIds: [UUID] = []
+        keepsOwnLabels = true
+        defer { keepsOwnLabels = false }
+        let finite = prefs.axesFinite
         perform("插入模板") { s in
             newIds = s.insert(t.objects)
+            if finite {
+                for id in newIds {
+                    if case .axes(var spec)? = s[id]?.definition { (spec.xFinite, spec.yFinite) = (true, true); s[id]?.definition = .axes(spec) }
+                }
+            }
             if wasEmpty, let v = t.view { s.view = v }
             if let delta {
                 for id in s.freeHandles(for: Set(newIds)) {
@@ -1801,7 +1953,9 @@ final class EditorModel: ObservableObject {
             var s = Sketch(objects: objs)
             s.ensureAxisLines()
             objs = s.objects
+            keepsOwnLabels = true
             perform("输入") { $0.objects = objs }
+            keepsOwnLabels = false
             let created = Set(objs.map(\.id)).subtracting(before)
             if !created.isEmpty { selection = created }
             if inputHistory.last != t { inputHistory.append(t) }

@@ -16,6 +16,7 @@ struct TikZSheet: View {
         var opt = TikZExporter.Options()
         opt.factor = percent / 100
         opt.documentFontSize = documentFont
+        opt.background = editor.settings.value.exportBackground
         return TikZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport,
                             rect: rect, options: opt).export()
     }

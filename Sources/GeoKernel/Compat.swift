@@ -52,6 +52,7 @@ extension LabelSpec {
 extension AxesSpec {
     enum CodingKeys: String, CodingKey {
         case showGrid, showTicks, showNumbers, showArrows, tickStep, xLabel, yLabel, showOrigin, showXAxis, showYAxis
+        case xFinite, yFinite, xMin, xMax, yMin, yMax
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,16 +67,24 @@ extension AxesSpec {
         showOrigin = try c.decodeIfPresent(Bool.self, forKey: .showOrigin) ?? showOrigin
         showXAxis = try c.decodeIfPresent(Bool.self, forKey: .showXAxis) ?? showXAxis
         showYAxis = try c.decodeIfPresent(Bool.self, forKey: .showYAxis) ?? showYAxis
+        xFinite = try c.decodeIfPresent(Bool.self, forKey: .xFinite) ?? xFinite
+        yFinite = try c.decodeIfPresent(Bool.self, forKey: .yFinite) ?? yFinite
+        xMin = try c.decodeIfPresent(Double.self, forKey: .xMin) ?? xMin
+        xMax = try c.decodeIfPresent(Double.self, forKey: .xMax) ?? xMax
+        yMin = try c.decodeIfPresent(Double.self, forKey: .yMin) ?? yMin
+        yMax = try c.decodeIfPresent(Double.self, forKey: .yMax) ?? yMax
     }
 }
 
 extension Sketch {
-    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, templateID }
+    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, background, templateID }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         formatVersion = try c.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
         objects = try c.decodeIfPresent([GeoObject].self, forKey: .objects) ?? []
         view = try c.decodeIfPresent(ViewState.self, forKey: .view) ?? ViewState()
+        let bg = try c.decodeIfPresent(RGBA.self, forKey: .background) ?? .white
+        background = bg.a < 1 ? .white : bg
         templateID = try c.decodeIfPresent(UUID.self, forKey: .templateID)
     }
 }

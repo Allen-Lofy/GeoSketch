@@ -62,9 +62,12 @@ extension RGBA {
 struct ColorField: View {
     let title: String
     @Binding var color: RGBA
+    let allowsAlpha: Bool
     @State private var open = false
 
-    init(_ title: String, color: Binding<RGBA>) { self.title = title; _color = color }
+    init(_ title: String, color: Binding<RGBA>, allowsAlpha: Bool = true) {
+        self.title = title; _color = color; self.allowsAlpha = allowsAlpha
+    }
 
     var body: some View {
         LabeledContent(title) {
@@ -73,7 +76,7 @@ struct ColorField: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
-            .popover(isPresented: $open, arrowEdge: .leading) { ColorEditor(color: $color) }
+            .popover(isPresented: $open, arrowEdge: .leading) { ColorEditor(color: $color, allowsAlpha: allowsAlpha) }
         }
     }
 }
@@ -105,6 +108,7 @@ struct Swatch: View {
 
 struct ColorEditor: View {
     @Binding var color: RGBA
+    var allowsAlpha = true
     @State private var hsv = HSV(h: 0, s: 0, v: 0)
     @State private var hex = ""
     @FocusState private var hexFocused: Bool
@@ -141,11 +145,13 @@ struct ColorEditor: View {
             strip(LinearGradient(colors: (0...6).map { Color(nsColor: HSV(h: Double($0) / 6, s: 1, v: 1).rgba(alpha: 1).nsColor) },
                                  startPoint: .leading, endPoint: .trailing), value: hsv.h) { hsv.h = $0; commit() }
                 .accessibilityLabel("色相")
-            HStack(spacing: 8) {
-                strip(LinearGradient(colors: [Color(nsColor: color.nsColor).opacity(0), Color(nsColor: RGBA(color.r, color.g, color.b).nsColor)],
-                                     startPoint: .leading, endPoint: .trailing), value: color.a) { color.a = $0 }
-                    .accessibilityLabel("不透明度")
-                Text("\(Int((color.a * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 36, alignment: .trailing)
+            if allowsAlpha {
+                HStack(spacing: 8) {
+                    strip(LinearGradient(colors: [Color(nsColor: color.nsColor).opacity(0), Color(nsColor: RGBA(color.r, color.g, color.b).nsColor)],
+                                         startPoint: .leading, endPoint: .trailing), value: color.a) { color.a = $0 }
+                        .accessibilityLabel("不透明度")
+                    Text("\(Int((color.a * 100).rounded()))%").monospacedDigit().font(.caption).frame(width: 36, alignment: .trailing)
+                }
             }
 
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(22), spacing: 6), count: 8), spacing: 6) {
@@ -168,7 +174,7 @@ struct ColorEditor: View {
                     .onChange(of: hex) { _, _ in if hexFocused { applyHex() } }
                 Spacer()
                 Button {
-                    sampler.show { c in if let c { pick(RGBA(c)) } }
+                    sampler.show { c in if let c { var r = RGBA(c); if !allowsAlpha { r.a = 1 }; pick(r) } }
                 } label: {
                     Image(systemName: "eyedropper")
                 }

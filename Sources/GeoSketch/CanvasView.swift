@@ -14,6 +14,7 @@ final class CanvasNSView: NSView {
         self.editor = editor
         super.init(frame: .zero)
         wantsLayer = true
+        clipsToBounds = true   // 超出画布的图形不要画到工具栏上
         ShortcutMonitor.register(self)
         editor.focusCanvas = { [weak self] in
             DispatchQueue.main.async { self?.window?.makeFirstResponder(self) }
@@ -45,12 +46,12 @@ final class CanvasNSView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         editor.viewSize = bounds.size
-        ctx.setFillColor(.white)
+        ctx.setFillColor(editor.sketch.background.cgColor)
         ctx.fill(bounds)
         let d = editor.display
         let r = SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: editor.viewport,
                                selection: d.preview.map { editor.highlighted.union([$0]) } ?? editor.highlighted, hover: editor.hover,
-                               showHidden: editor.showHidden)
+                               showHidden: editor.showHidden, layout: d.preview == nil ? editor.labelLayout : nil)
         r.draw(in: ctx)
         editor.drawOverlay(in: ctx)
     }

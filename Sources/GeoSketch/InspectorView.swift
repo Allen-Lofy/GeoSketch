@@ -53,6 +53,7 @@ struct PropertiesView: View {
         let objs = editor.selectedObjects
         Form {
             if objs.isEmpty {
+                BackgroundSection(editor: editor)
                 emptyState
             } else {
                 if objs.count == 1, let obj = objs.first {
@@ -244,11 +245,8 @@ private struct LabelSection: View {
                 get: { objs.first?.label.color ?? SketchRenderer.labelDefault },
                 set: { c in editor.edit(editor.selection, action: "标注颜色", coalesce: true) { $0.label.color = c } }
             ))
-            Button("重置标注位置") {
-                editor.edit(editor.selection, action: "重置标注位置") { o in
-                    if case .solidVertex = o.definition { o.label.auto = true } else { o.label.offset = Vec2(6, 6) }
-                }
-            }
+            Toggle("自动避让", isOn: editor.binding(\.label.auto, fallback: false, action: "标注自动避让", coalesce: false))
+                .help("自动避开图形和其他标注；手动拖动标注后会关掉")
         }
     }
 }
@@ -299,6 +297,44 @@ private struct StyleSection: View {
     }
 }
 
+private struct BackgroundSection: View {
+    @ObservedObject var editor: EditorModel
+
+    var body: some View {
+        Section("画布") {
+            ColorField("底色", color: Binding(get: { editor.sketch.background }, set: { editor.setBackground($0) }), allowsAlpha: false)
+                .help("白色在导出时是透明底")
+        }
+    }
+}
+
+/// 一条轴的范围：无限 / 有限，有限时填两端
+private struct AxisRangeRows: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+    let axis: Int
+
+    var body: some View {
+        if case .axes(let spec)? = editor.sketch[id]?.definition {
+            let finite = axis == 0 ? spec.xFinite : spec.yFinite
+            let lo = axis == 0 ? spec.xMin : spec.yMin, hi = axis == 0 ? spec.xMax : spec.yMax
+            Picker(axis == 0 ? "x 轴延伸" : "y 轴延伸", selection: Binding(get: { finite }, set: { editor.setAxisFinite(id, axis: axis, $0) })) {
+                Text("无限").tag(false)
+                Text("有限").tag(true)
+            }
+            .pickerStyle(.segmented)
+            if finite {
+                HStack {
+                    Text("从").foregroundStyle(.secondary)
+                    LiveField(value: AxesLayoutFormat.format(lo, decimals: 4)) { editor.setAxisBound(id, axis: axis, upper: false, $0) }
+                    Text("到").foregroundStyle(.secondary)
+                    LiveField(value: AxesLayoutFormat.format(hi, decimals: 4)) { editor.setAxisBound(id, axis: axis, upper: true, $0) }
+                }
+            }
+        }
+    }
+}
+
 private struct AxesSection: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
@@ -307,6 +343,8 @@ private struct AxesSection: View {
         Section("坐标轴") {
             Toggle("x 轴", isOn: editor.axesBinding(id, \.showXAxis, fallback: true))
             Toggle("y 轴", isOn: editor.axesBinding(id, \.showYAxis, fallback: true))
+            AxisRangeRows(editor: editor, id: id, axis: 0)
+            AxisRangeRows(editor: editor, id: id, axis: 1)
             Toggle("网格", isOn: editor.axesBinding(id, \.showGrid, fallback: true))
             Toggle("刻度", isOn: editor.axesBinding(id, \.showTicks, fallback: true))
             Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
