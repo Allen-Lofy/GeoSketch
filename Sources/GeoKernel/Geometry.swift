@@ -145,6 +145,8 @@ public enum Geometry: Equatable, Sendable {
     case slider(SliderGeom)
     /// 轨迹等折线（在未定义处断开）
     case polyline([[Vec2]])
+    /// 图片占的矩形
+    case image(lo: Vec2, hi: Vec2)
     case undefined
 
     public var asPoint: Vec2? {

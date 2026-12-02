@@ -70,10 +70,33 @@ func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: "geosketch.test
         #expect(!e.names(e.selection).contains("A"))
     }
 
-    @Test func axesAreNeverMarqueed() throws {
+    @Test func infiniteAxesAreNotMarqueed() throws {
         let e = try makeEditor("ax = axes()\nA = (1, 1)")
         e.marqueeSelect(-9.9, -7.9, 9.9, 7.9)
         #expect(e.names(e.selection) == ["A"])
+        let f = try makeEditor("ax = axes(xMin=-3, xMax=3, yMin=-2, yMax=2)\nA = (1, 1)")
+        f.marqueeSelect(-5, -4, 5, 4)                        // 有限的整个框住就选中
+        #expect(f.names(f.selection) == ["ax", "A"])
+        f.marqueeSelect(-2, -4, 5, 4)
+        #expect(f.names(f.selection) == ["A"])
+    }
+
+    @Test func selectAllIncludesAxes() throws {
+        let e = try makeEditor("ax = axes()\nA = (1, 1)\nB = (2, 2) [hidden]")
+        e.selectAll()
+        #expect(e.names(e.selection) == ["ax", "A"])         // 不含隐藏的，也不含内部的轴线
+        e.run(EditorCommand.invertSelection)
+        #expect(e.selection.isEmpty)
+        e.selectAll()
+        let before = e.sketch.view
+        e.mouseDown(at: e.point(1, 1), clickCount: 1, shift: false, panning: false)   // 一起拖动：坐标轴不动，点跟着走
+        e.mouseDragged(to: e.point(2, 3)); e.mouseUp(at: e.point(2, 3))
+        #expect(e.geometry[e.id("A")]!.asPoint!.distance(to: Vec2(2, 3)) < 0.01 && e.sketch.view == before)
+        e.selectAll()
+        for c in [EditorCommand.toggleLabels, .resetLabels, .toggleLock, .hideSelection, .showAllHidden] { e.selectAll(); e.run(c) }
+        e.selectAll()
+        e.deleteSelection()
+        #expect(e.sketch.objects.map(\.name).filter { $0 != "B" }.isEmpty)
     }
 }
 
@@ -154,7 +177,7 @@ func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: "geosketch.test
 
     @Test func emptySketchIsSafe() throws {
         let e = try makeEditor("")
-        for c in EditorCommand.allCases where ![.exportPDF, .exportPNG, .copyPDF].contains(c) { e.run(c) }
+        for c in EditorCommand.allCases where ![.insertImage, .exportPDF, .exportPNG, .copyPDF].contains(c) { e.run(c) }
         #expect(e.sketch.objects.isEmpty)
     }
 }

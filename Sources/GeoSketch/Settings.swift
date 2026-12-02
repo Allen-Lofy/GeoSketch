@@ -7,6 +7,8 @@ import GeoKernel
 struct AppSettings: Codable, Equatable {
     // 常规
     var returnToSelect = false
+    /// 删除父对象时，子对象尽量留在原处
+    var deleteKeepsChildren = false
     var showInspector = true
     var showCoordinates = true
     /// 状态栏里输入构造脚本的输入栏
@@ -201,6 +203,17 @@ struct SettingsView: View {
             Section("作图") {
                 Toggle("作完一个图形后回到“选择”工具", isOn: $settings.value.returnToSelect)
             }
+            Section {
+                Picker("删除对象时，依赖它的子对象", selection: $settings.value.deleteKeepsChildren) {
+                    Text("一起删除").tag(false)
+                    Text("尽量保留").tag(true)
+                }
+            } header: {
+                Text("父子对象")
+            } footer: {
+                Text("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("窗口") {
                 Toggle("新窗口显示右侧属性栏", isOn: $settings.value.showInspector)
                 Toggle("状态栏显示鼠标坐标", isOn: $settings.value.showCoordinates)
@@ -284,7 +297,7 @@ struct SettingsView: View {
         func reset<T>(_ kp: WritableKeyPath<AppSettings, T>) { settings.value[keyPath: kp] = d[keyPath: kp] }
         switch nav.pane {
         case .general:
-            reset(\.returnToSelect); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
+            reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
         case .axes: reset(\.axesFinite)

@@ -213,6 +213,7 @@ struct EditorCommands: Commands {
             Button("全部显示") { NSApp.unhideAllApplications(nil) }
         }
         CommandGroup(after: .importExport) {
+            item(.insertImage)
             item(.exportPDF)
             item(.exportPNG)
             item(.copyPDF)

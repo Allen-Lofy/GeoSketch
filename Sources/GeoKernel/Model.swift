@@ -65,6 +65,7 @@ public enum ObjectKind: String, Codable, Sendable {
     case point, line, circle, polygon, axes, text
     case function, angle, solid
     case conic, arc, slider, locus
+    case image
 }
 
 public enum TriangleCenterKind: String, Codable, CaseIterable, Sendable {
@@ -163,6 +164,8 @@ public enum Definition: Codable, Equatable, Sendable {
     /// 圆柱 / 圆锥 / 圆台表面上的点：方位角 angle 处的母线上，从下底（t = 0）到上底或顶点（t = 1）。
     /// t = 0 或 1 时在底面圆周上，拖动时沿圆周走；否则沿母线走。
     case solidSurfacePoint(solid: UUID, angle: Double, t: Double)
+    /// 插入的图片
+    case image(ImageSpec)
     /// 过三点的平面截多面体得到的截面
     case section(a: UUID, b: UUID, c: UUID)
 
@@ -184,12 +187,13 @@ public enum Definition: Codable, Equatable, Sendable {
         case .slider: return .slider
         case .locus: return .locus
         case .section: return .polygon
+        case .image: return .image
         }
     }
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider: return []
+        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image: return []
         case .ellipse(let a, let b, let c), .hyperbola(let a, let b, let c), .arc(let a, let b, let c, _), .section(let a, let b, let c):
             return [a, b, c]
         case .parabola(let f, let d): return [f, d]
@@ -224,7 +228,7 @@ public enum Definition: Codable, Equatable, Sendable {
     /// 可以被直接拖动的“自由”对象
     public var isFree: Bool {
         switch self {
-        case .freePoint, .text, .solid, .slider: return true
+        case .freePoint, .text, .solid, .slider, .image: return true
         default: return false
         }
     }
@@ -233,7 +237,7 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider: return self
+        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image: return self
         case .ellipse(let a, let b, let c): return .ellipse(f1: r(a), f2: r(b), through: r(c))
         case .hyperbola(let a, let b, let c): return .hyperbola(f1: r(a), f2: r(b), through: r(c))
         case .parabola(let f, let d): return .parabola(focus: r(f), directrix: r(d))
@@ -277,6 +281,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .freePoint(let x, let y): return .freePoint(x: x + d.x, y: y + d.y)
         case .text(let x, let y): return .text(x: x + d.x, y: y + d.y)
         case .solid(var spec): spec.origin += d; return .solid(spec)
+        case .image(var spec): spec.center += d; return .image(spec)
         case .slider(let v, let lo, let hi, let st, let x, let y):
             return .slider(value: v, min: lo, max: hi, step: st, x: x + d.x, y: y + d.y)
         default: return self
@@ -285,6 +290,21 @@ public enum Definition: Codable, Equatable, Sendable {
 }
 
 /// 坐标轴对象的参数
+/// 图片：中心和大小用数学单位，随画面一起缩放
+public struct ImageSpec: Codable, Equatable, Sendable {
+    public var center: Vec2
+    public var width: Double
+    public var height: Double
+    public var opacity: Double
+    /// PNG 或 JPEG
+    public var data: Data
+    public init(center: Vec2, width: Double, height: Double, opacity: Double = 1, data: Data) {
+        self.center = center; self.width = width; self.height = height; self.opacity = opacity; self.data = data
+    }
+    public var lo: Vec2 { center - Vec2(width, height) / 2 }
+    public var hi: Vec2 { center + Vec2(width, height) / 2 }
+}
+
 public struct AxesSpec: Codable, Equatable, Sendable {
     public var showGrid: Bool = true
     public var showTicks: Bool = true

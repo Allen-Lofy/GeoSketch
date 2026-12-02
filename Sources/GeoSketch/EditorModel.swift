@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 import GeoKernel
 
 struct LabelEditRequest: Identifiable {
@@ -114,6 +115,8 @@ final class EditorModel: ObservableObject {
         case marquee(start: CGPoint, base: Set<UUID>, toggle: Bool)
         case pan(last: CGPoint)
         case slider(id: UUID, base: Sketch)
+        /// 拖动图片的角：对角 anchor 不动，保持比例
+        case imageCorner(id: UUID, anchor: Vec2, base: Sketch)
         /// 拖动有限坐标轴的端点
         case axisEnd(id: UUID, axis: Int, upper: Bool, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
@@ -222,12 +225,29 @@ final class EditorModel: ObservableObject {
             case .angle:
                 if prefs.labelAngles, let t = angleValueLabel(o.id) { o.label.text = t; o.label.visible = true }
             case .function, .conic, .arc, .locus, .polygon: break
-            case .text, .axes, .solid, .slider: continue
+            case .text, .axes, .solid, .slider, .image: continue
             }
             o.label.auto = prefs.labelAuto
             if o != s.objects[i] { s.objects[i] = o; changed = true }
         }
         if changed { document.sketch = s }
+    }
+
+    /// 粘贴：标签保持原样
+    func performKeepingLabels(_ action: String, _ body: (inout Sketch) -> Void) {
+        keepsOwnLabels = true
+        defer { keepsOwnLabels = false }
+        perform(action, body)
+    }
+    /// 连续粘贴同一份内容的次数，用来错开位置
+    var pasteCount = 0
+
+    func insertImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image] + [UTType(filenameExtension: "docx")].compactMap { $0 }
+        panel.message = "选择图片；也可以选 Word 文档，取回里面用 GeoSketch 画的图"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Clipboard.importFile(url, into: self)
     }
 
     /// 一次可撤销的修改
@@ -308,7 +328,8 @@ final class EditorModel: ObservableObject {
 
     // MARK: - 命中检测（屏幕坐标）
 
-    func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil) -> UUID? {
+    /// 锁定的图片当作背景，平时点不到；右键菜单用 includeLockedImages 才能选中它来解锁
+    func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, includeLockedImages: Bool = false) -> UUID? {
         let vp = viewport
         let g = geometry
         var best: (id: UUID, priority: Int, dist: Double)?
@@ -384,6 +405,9 @@ final class EditorModel: ObservableObject {
                     }
                 }
                 if dmin <= 6 { cand = (1, dmin) }
+            case .image(let a, let b):
+                let w = vp.toWorld(p)
+                if includeLockedImages || !obj.locked, w.x >= a.x, w.x <= b.x, w.y >= a.y, w.y <= b.y { cand = (4, 0) }
             case .undefined:
                 break
             }
@@ -1290,6 +1314,10 @@ final class EditorModel: ObservableObject {
             }
         }
 
+        if !shift, !command, let c = imageCorners().filter({ $0.point.distance(to: p) <= 9 }).min(by: { $0.point.distance(to: p) < $1.point.distance(to: p) }) {
+            drag = .imageCorner(id: c.id, anchor: c.opposite, base: sketch)
+            return
+        }
         if !shift, !command, let (id, h) = axisHandle(at: p) {
             drag = .axisEnd(id: id, axis: h.axis, upper: h.upper, base: sketch)
             return
@@ -1461,6 +1489,15 @@ final class EditorModel: ObservableObject {
             setSliderValue(id, screenX: p.x)
             recordTraces()
 
+        case .imageCorner(let id, let anchor, _):
+            guard case .image(var spec)? = sketch[id]?.definition else { break }
+            let d = viewport.toWorld(p) - anchor
+            let k = max(8 / viewport.scale / min(spec.width, spec.height), abs(d.x) / spec.width, abs(d.y) / spec.height)
+            spec.width *= k
+            spec.height *= k
+            spec.center = anchor + Vec2(d.x < 0 ? -spec.width : spec.width, d.y < 0 ? -spec.height : spec.height) / 2
+            document.sketch[id]?.definition = .image(spec)
+
         case .axisEnd(let id, let axis, let upper, _):
             dragAxisEnd(id, axis: axis, upper: upper, to: p)
 
@@ -1483,6 +1520,24 @@ final class EditorModel: ObservableObject {
             marquee = rect
             selection = toggle ? base.symmetricDifference(objects(in: rect)) : base.union(objects(in: rect))
         }
+    }
+
+    /// 选中的图片的四个角（锁定的不能改）
+    func imageCorners() -> [(id: UUID, point: CGPoint, opposite: Vec2)] {
+        selectedObjects.flatMap { o -> [(id: UUID, point: CGPoint, opposite: Vec2)] in
+            guard case .image(let s) = o.definition, !o.locked else { return [] }
+            let a = s.lo, b = s.hi
+            return [(a, b), (b, a), (Vec2(a.x, b.y), Vec2(b.x, a.y)), (Vec2(b.x, a.y), Vec2(a.x, b.y))].map { (o.id, viewport.toScreen($0.0), $0.1) }
+        }
+    }
+
+    /// 图片宽度（保持比例）
+    func setImageWidth(_ id: UUID, _ text: String) {
+        guard case .image(var s)? = sketch[id]?.definition, let e = try? ExprParser.parse(text),
+              let v = try? e.evaluate(EvalContext(variables: solved.variables)), v.isFinite, v > 0 else { return }
+        s.height *= v / s.width
+        s.width = v
+        edit([id], action: "图片大小", coalesce: true) { $0.definition = .image(s) }
     }
 
     /// 选中的坐标轴的端点（有限延伸时）
@@ -1591,6 +1646,7 @@ final class EditorModel: ObservableObject {
             }
         case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
         case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
+        case .imageCorner(_, _, let base): registerUndo(from: base, action: "缩放图片")
         case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
         default: break
@@ -1631,7 +1687,12 @@ final class EditorModel: ObservableObject {
         for obj in sketch.objects where !obj.hidden || showHidden {
             if case .axisLine = obj.definition { continue }
             guard let geo = g[obj.id] else { continue }
-            if case .axes = geo { continue }
+            // 无限延伸的坐标轴框不住；有限的整个在框里才算
+            if case .axes = geo {
+                if case .axes(let spec) = obj.definition,
+                   let f = AxesPlan.make(spec, style: obj.style, viewport: vp)?.frame, !f.isNull, rect.contains(f) { result.insert(obj.id) }
+                continue
+            }
             if case .slider(let sg) = geo {
                 let (p0, len) = SketchRenderer.sliderTrack(sg, vp)
                 if rect.contains(p0), rect.contains(CGPoint(x: p0.x + len, y: p0.y)) { result.insert(obj.id) }
@@ -1688,8 +1749,8 @@ final class EditorModel: ObservableObject {
             ctx.strokePath()
             ctx.restoreGState()
         }
-        for (_, h) in axisHandles() {
-            let r = CGRect(x: h.point.x - 5, y: h.point.y - 5, width: 10, height: 10)
+        for p in axisHandles().map(\.handle.point) + imageCorners().map(\.point) {
+            let r = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
             ctx.setFillColor(.white)
             ctx.fillEllipse(in: r)
             ctx.setStrokeColor(SketchRenderer.accent.cgColor)
@@ -1807,14 +1868,25 @@ final class EditorModel: ObservableObject {
         // 删除多边形时连同它的边一起删除
         var ids = selection
         for o in selectedObjects where hasOwnEdges(o) { ids.formUnion(edges(ofPolygon: o.id)) }
-        perform("删除") { $0.remove(ids) }
+        if prefs.deleteKeepsChildren {
+            let g = geometry
+            var kept = 0
+            perform("删除") { s in
+                let n = s.descendants(of: ids).count
+                let gone = s.removeKeepingChildren(ids, geometry: g)
+                kept = n - gone.subtracting(ids).count
+            }
+            if kept > 0 { status.message = "已删除；\(kept) 个子对象留在原处" }
+        } else {
+            perform("删除") { $0.remove(ids) }
+        }
         selection = []
     }
 
     func selectAll() {
         selection = Set(sketch.objects.filter {
             if case .axisLine = $0.definition { return false }
-            return !$0.hidden && $0.kind != .axes
+            return !$0.hidden   // 坐标轴也选上
         }.map(\.id))
     }
 

@@ -72,6 +72,8 @@ extension Sketch {
             return first { r in ["poly\(r + 1)"] }
         case .text:
             return first { r in ["text\(r + 1)"] }
+        case .image:
+            return first { r in ["img\(r + 1)"] }
         case .axes:
             return first { r in [r == 0 ? "axes" : "axes\(r + 1)"] }
         case .function:
@@ -159,7 +161,7 @@ extension Sketch {
     public static func isTransformable(_ o: GeoObject) -> Bool {
         switch o.kind {
         case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus: return true
-        case .axes, .text, .function, .slider: return false
+        case .axes, .text, .function, .slider, .image: return false
         }
     }
 
@@ -237,9 +239,15 @@ extension Sketch {
     public mutating func insert(_ fragment: [GeoObject], skipDuplicateAxes: Bool = true) -> [UUID] {
         var map: [UUID: UUID] = [:]
         var newIds: [UUID] = []
-        let hasAxes = objects.contains { $0.kind == .axes }
+        var renamed: [String: String] = [:]
+        // 已有坐标系：片段里的坐标系和轴线都换成已有的
+        let axes = skipDuplicateAxes ? objects.first { $0.kind == .axes }?.id : nil
         for var obj in fragment {
-            if skipDuplicateAxes && hasAxes && obj.kind == .axes { continue }
+            if let axes {
+                if obj.kind == .axes { map[obj.id] = axes; continue }
+                if case .axisLine(_, let i) = obj.definition,
+                   let mine = objects.first(where: { $0.definition == .axisLine(axes: axes, axis: i) }) { map[obj.id] = mine.id; continue }
+            }
             let newId = UUID()
             map[obj.id] = newId
             obj.id = newId
@@ -247,10 +255,25 @@ extension Sketch {
             // 依赖缺失（被跳过的对象）则丢弃
             guard obj.parents.allSatisfy({ contains($0) }) else { continue }
             if objects.contains(where: { $0.name == obj.name }) {
-                obj.name = nextName(for: obj.kind)
+                let name = nextName(for: obj.kind)
+                renamed[obj.name] = name
+                obj.name = name
             }
             objects.append(obj)
             newIds.append(newId)
+        }
+        // 改了名的，片段内部的引用（动态文本、滑块变量）跟着改
+        if !renamed.isEmpty {
+            let mine = Set(newIds)
+            let byNew = Dictionary(objects.filter { mine.contains($0.id) }.map { ($0.name, $0.kind) }, uniquingKeysWith: { a, _ in a })
+            let calls = Set(renamed.filter { byNew[$0.value] == .function }.keys)
+            let variables = renamed.filter { byNew[$0.value] == .slider }
+            for i in objects.indices where mine.contains(objects[i].id) {
+                if let t = objects[i].label.text { objects[i].label.text = Self.renamingDynamic(t, renamed, calls: calls) }
+                if !variables.isEmpty {
+                    objects[i].definition = objects[i].definition.mapExpressions { Self.replacing($0, variables, calls: []) }
+                }
+            }
         }
         ensureAxisLines()
         return newIds
@@ -331,6 +354,7 @@ extension Sketch {
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
         case .axes: return "坐标轴"
+        case .image: return "图片"
         case .text: return "文本"
         case .function(let e, _, _): return "函数 y = \(MathText.plain(e))"
         case .parametric(let x, let y, _, _): return "参数曲线 (\(x), \(y))"

@@ -234,6 +234,8 @@ struct SolverContext {
 
         case .axes:
             return .axes
+        case .image(let s):
+            return .image(lo: s.lo, hi: s.hi)
 
         case .pointOnLine(let lid, let t):
             guard let l = g(lid).asLine else { return .undefined }

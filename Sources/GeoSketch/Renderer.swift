@@ -33,7 +33,7 @@ struct SketchRenderer {
         let context = evalContext
         // 分层：坐标轴 → 多边形 / 角标记 → 圆 / 线 / 函数 / 立体 → 点
         func alpha(_ o: GeoObject) -> Double { (o.hidden ? 0.3 : 1) * (opacity[o.id] ?? 1) }
-        for layer in 0..<4 {
+        for layer in -1..<4 {
             for obj in objs where Self.layer(of: obj.kind) == layer && alpha(obj) > 0.002 {
                 ctx.saveGState()
                 ctx.setAlpha(alpha(obj))
@@ -53,6 +53,7 @@ struct SketchRenderer {
 
     static func layer(of kind: ObjectKind) -> Int {
         switch kind {
+        case .image: return -1
         case .axes: return 0
         case .polygon, .angle: return 1
         case .line, .circle, .function, .solid, .conic, .arc, .locus: return 2
@@ -71,6 +72,22 @@ struct SketchRenderer {
         let extra: CGFloat = hovered ? 1 : 0
 
         switch geo {
+        case .image(let a, let b):
+            guard case .image(let spec) = obj.definition else { break }
+            let rect = CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b))
+            if let img = ImageCache.image(spec.data) {
+                ctx.saveGState()
+                ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * spec.opacity)
+                ctx.interpolationQuality = .high
+                ctx.draw(img, in: rect)
+                ctx.restoreGState()
+            }
+            if selected || hovered {
+                ctx.setStrokeColor(Self.accent.withAlpha(selected ? 0.8 : 0.4))
+                ctx.setLineWidth(1)
+                ctx.stroke(rect)
+            }
+
         case .axes:
             if case .axes(let spec) = obj.definition {
                 drawAxes(spec, style: st, selected: selected || hovered, in: ctx)
@@ -557,7 +574,7 @@ struct SketchRenderer {
         case .polyline(let runs):
             guard let run = runs.first, !run.isEmpty else { return nil }
             return vp.toScreen(run[run.count * 3 / 4])
-        case .axes, .solid, .slider, .undefined:
+        case .axes, .solid, .slider, .image, .undefined:
             return nil
         }
     }
@@ -681,10 +698,10 @@ struct SketchRenderer {
                 guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: vp) else { break }
                 for l in plan.axes { path([l.a, l.b], weight: 0.5) }
                 for t in plan.texts { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.box.width, h: t.box.height)) }
-            case .text, .undefined:
+            case .text, .image, .undefined:
                 break
             }
-            guard o.kind != .axes, o.label.visible || o.kind == .text else { continue }
+            guard o.kind != .axes, o.kind != .image, o.label.visible || o.kind == .text else { continue }
             if o.label.auto, !isVertex(o), o.kind != .text {
                 let raw = DynamicText.substitute(o.labelLatex, context: context)
                 guard geo.isDefined, !raw.isEmpty, let anchor = labelAnchor(geo, vp) else { continue }
@@ -762,6 +779,8 @@ struct SketchRenderer {
             case .slider(let sg):
                 let (p0, len) = Self.sliderTrack(sg, viewport)
                 add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
+            case .image(let a, let b):
+                add(CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b)))
             case .text, .undefined: break
             }
             if let lr = Self.labelRect(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) { add(lr) }
@@ -791,6 +810,7 @@ struct SketchRenderer {
                 for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
             case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
             case .slider(let sg)?: add(sg.position)
+            case .image(let a, let b)?: add(a); add(b)
             case .axes?:
                 guard case .axes(let spec) = obj.definition else { break }
                 if spec.xFinite { add(Vec2(spec.xMin, 0)); add(Vec2(spec.xMax, 0)) }

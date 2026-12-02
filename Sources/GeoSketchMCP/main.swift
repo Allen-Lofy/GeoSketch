@@ -203,7 +203,7 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         if let script = str(args, "script") {
             let objects = try parseScript(script)
             guard !objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
-            t.objects = objects
+            t.objects = t.objects.filter { $0.kind == .image } + objects   // 脚本里写不了图片，原样保留
             changes.append("内容（\(objects.count) 个对象）")
             problems = problemsText(objects)
         }

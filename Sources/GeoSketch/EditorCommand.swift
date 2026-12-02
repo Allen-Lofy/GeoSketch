@@ -4,7 +4,7 @@ import GeoKernel
 /// 菜单命令：菜单、快捷键共用
 enum EditorCommand: String, CaseIterable {
     // 文件
-    case exportPDF, exportPNG, copyPDF, exportTikZ
+    case insertImage, exportPDF, exportPNG, copyPDF, exportTikZ
     // 操作
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
@@ -19,7 +19,7 @@ enum EditorCommand: String, CaseIterable {
 
     var group: Group {
         switch self {
-        case .exportPDF, .exportPNG, .copyPDF, .exportTikZ: return .file
+        case .insertImage, .exportPDF, .exportPNG, .copyPDF, .exportTikZ: return .file
         case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .help: return .view
         default: return .operate
         }
@@ -27,6 +27,7 @@ enum EditorCommand: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .insertImage: return "插入图片…"
         case .exportPDF: return "导出 PDF…"
         case .exportPNG: return "导出 PNG…"
         case .copyPDF: return "拷贝为 PDF"
@@ -83,6 +84,7 @@ extension EditorModel {
     func run(_ c: EditorCommand) {
         FieldCommit.flush()
         switch c {
+        case .insertImage: insertImage()
         case .exportPDF: Exporter.exportPDF(self)
         case .exportPNG: Exporter.exportPNG(self)
         case .copyPDF: Exporter.copyToPasteboard(self)
@@ -104,7 +106,7 @@ extension EditorModel {
         case .selectAllPoints:
             selection = Set(sketch.objects.filter { isListed($0) && $0.kind == .point }.map(\.id))
         case .invertSelection:
-            selection = Set(sketch.objects.filter { isListed($0) && $0.kind != .axes }.map(\.id)).subtracting(selection)
+            selection = Set(sketch.objects.filter { isListed($0) }.map(\.id)).subtracting(selection)
         case .zoomIn: zoom(by: 1.25)
         case .zoomOut: zoom(by: 1 / 1.25)
         case .zoomFit: zoomToFit()
@@ -114,7 +116,7 @@ extension EditorModel {
     }
 
     /// 批量命令会作用到的对象：看得见的，不含坐标轴内部的轴线
-    private func isListed(_ o: GeoObject) -> Bool {
+    func isListed(_ o: GeoObject) -> Bool {
         if case .axisLine = o.definition { return false }
         return !o.hidden || showHidden
     }
@@ -159,7 +161,7 @@ extension EditorModel {
     /// 能显示标签的对象。多边形、圆弧这类对象的名字（poly1、arc1）没有意义，只有写了文字才显示
     private func labelable(_ o: GeoObject, show: Bool) -> Bool {
         switch o.kind {
-        case .text, .axes, .solid, .slider: return false
+        case .text, .axes, .solid, .slider, .image: return false
         case .point, .line, .circle, .function, .angle: return true
         case .polygon, .conic, .arc, .locus: return !show || !(o.label.text ?? "").isEmpty
         }
@@ -204,17 +206,12 @@ extension EditorModel {
 
     func selectRelatives(parents: Bool) {
         guard !selection.isEmpty else { return needSelection() }
-        let found: [GeoObject]
-        if parents {
-            let ids = Set(selectedObjects.flatMap(\.parents))
-            found = sketch.objects.filter { ids.contains($0.id) }
-        } else {
-            found = sketch.objects.filter { $0.parents.contains(where: selection.contains) }
-        }
         let name = parents ? "父对象" : "子对象"
-        let usable = found.filter { isListed($0) && $0.kind != .axes }
+        let usable = relatives(parents: parents)
         guard !usable.isEmpty else {
-            status.message = found.contains(where: \.hidden) ? "\(name)都是隐藏的；先用“显示 → 显示隐藏对象”" : "没有\(name)"
+            let ids = Set(selectedObjects.flatMap(\.parents))
+            let hidden = sketch.objects.contains { $0.hidden && (parents ? ids.contains($0.id) : $0.parents.contains(where: selection.contains)) }
+            status.message = hidden ? "\(name)都是隐藏的；先用“显示 → 显示隐藏对象”" : "没有\(name)"
             return
         }
         selection = Set(usable.map(\.id))

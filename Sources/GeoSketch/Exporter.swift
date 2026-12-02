@@ -6,8 +6,13 @@ import GeoKernel
 @MainActor
 enum Exporter {
     /// 导出用的渲染器和裁剪范围：有坐标轴时导出当前视图，否则裁到内容范围
-    private static func prepare(_ editor: EditorModel) -> (SketchRenderer, CGRect)? {
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport)
+    /// only：只画这些对象（拷贝所选）
+    private static func prepare(_ editor: EditorModel, only: Set<UUID>? = nil) -> (SketchRenderer, CGRect)? {
+        var sketch = editor.sketch
+        if let only {
+            for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true }
+        }
+        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport)
         guard let content = r.contentBounds() else { return nil }
         var rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds)
         rect = rect.integral
@@ -39,8 +44,8 @@ enum Exporter {
         return editor.settings.value.exportBackground && bg != .white ? bg : nil
     }
 
-    static func pngData(_ editor: EditorModel, scale: CGFloat = 3) -> Data? {
-        guard let (r, rect) = prepare(editor) else { return nil }
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, only: Set<UUID>? = nil) -> Data? {
+        guard let (r, rect) = prepare(editor, only: only) else { return nil }
         let w = Int(rect.width * scale), h = Int(rect.height * scale)
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
@@ -53,7 +58,9 @@ enum Exporter {
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: ctx)
         guard let img = ctx.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+        let rep = NSBitmapImageRep(cgImage: img)
+        rep.size = rect.size   // 写进分辨率：粘到 Word 里和画布上一样大
+        return rep.representation(using: .png, properties: [:])
     }
 
     static func exportPDF(_ editor: EditorModel) {
@@ -61,7 +68,12 @@ enum Exporter {
     }
 
     static func exportPNG(_ editor: EditorModel) {
-        save(editor, type: .png, ext: "png") { pngData(editor) }
+        // 内嵌图形数据：这个 PNG 拖回 GeoSketch 可以继续编辑
+        save(editor, type: .png, ext: "png") {
+            guard let png = pngData(editor) else { return nil }
+            let f = Clipboard.Fragment(objects: editor.sketch.objects)
+            return f.text.map { PNGMetadata.embed($0, keyword: Clipboard.keyword, in: png) } ?? png
+        }
     }
 
     static func copyToPasteboard(_ editor: EditorModel) {

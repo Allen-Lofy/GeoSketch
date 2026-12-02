@@ -86,7 +86,7 @@ struct TikZExporter {
             out.add("\\fill[\(fillOptions(bg, opacity: 1, out: out))] \(pt(wMin)) rectangle \(pt(wMax));")
         }
         let objs = sketch.objects.filter { !$0.hidden }
-        for layer in 0..<4 {
+        for layer in -1..<4 {
             for obj in objs where SketchRenderer.layer(of: obj.kind) == layer {
                 drawObject(obj, out: out, coord: coordName, wMin: wMin, wMax: wMax)
             }
@@ -229,6 +229,9 @@ struct TikZExporter {
         func ref(_ id: UUID, _ fallback: Vec2) -> String { coord[id].map { "(\($0))" } ?? pt(fallback) }
 
         switch geo {
+        case .image:
+            out.add("% 图片 \(obj.name) 没有导出：需要另存图片，再用 \\includegraphics 放进来")
+
         case .axes:
             if case .axes(let spec) = obj.definition { drawAxes(spec, style: st, out: out) }
 

@@ -121,6 +121,13 @@ struct ColorEditor: View {
         RGBA(0.0, 0.55, 0.65), RGBA(0.95, 0.35, 0.55), RGBA(0.95, 0.75, 0.1), RGBA(0.45, 0.7, 0.95),
     ]
 
+    /// 右键菜单里的颜色
+    static let named: [(String, RGBA)] = [
+        ("墨色", .ink), ("黑", RGBA(0, 0, 0)), ("灰", .gray), ("蓝", .blue), ("红", .red), ("绿", RGBA(0.15, 0.6, 0.3)),
+        ("橙", RGBA(0.9, 0.45, 0.1)), ("紫", RGBA(0.55, 0.25, 0.75)), ("棕", .brown), ("青", RGBA(0.0, 0.55, 0.65)),
+        ("粉", RGBA(0.95, 0.35, 0.55)), ("白", .white),
+    ]
+
     var body: some View {
         VStack(spacing: 10) {
             // 饱和度（横）× 亮度（竖）

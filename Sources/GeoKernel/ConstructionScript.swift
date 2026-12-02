@@ -23,7 +23,7 @@ public enum ConstructionScript {
 
     public static func defaultLabel(for def: Definition) -> LabelSpec {
         switch def {
-        case .solid, .axes, .slider, .axisLine: return LabelSpec(visible: false)
+        case .solid, .axes, .slider, .axisLine, .image: return LabelSpec(visible: false)
         case .solidVertex: return LabelSpec(offset: .zero, auto: true)
         case .angleMark: return LabelSpec(visible: false, offset: .zero, fontSize: 14)
         case .text: return LabelSpec(offset: .zero)
@@ -57,6 +57,10 @@ public enum ConstructionScript {
 
         var lines: [String] = []
         for o in objects {
+            if o.kind == .image {
+                lines.append("# 图片 \(o.name)：脚本里写不了图片")
+                continue
+            }
             let (ctor, args) = constructor(o.definition, ref: ref)
             var line = "\(token(alias[o.id]!)) = \(ctor)(\(args.joined(separator: ", ")))"
             var attrs: [String] = []
@@ -114,6 +118,7 @@ public enum ConstructionScript {
             if s.yFinite { kw += ["yMin=\(num(s.yMin))", "yMax=\(num(s.yMax))"] }
             return ("axes", kw)
         case .axisLine(let a, let axis): return (axis == 0 ? "xAxis" : "yAxis", [r(a)])
+        case .image: return ("image", [])   // 不会用到：导出时写成注释
         case .text(let x, let y): return ("text", [num(x), num(y)])
         case .function(let e, let lo, let hi):
             var a = [quote(e)]
@@ -938,6 +943,7 @@ extension ObjectKind {
         case .circle: return "圆"
         case .polygon: return "多边形"
         case .axes: return "坐标轴"
+        case .image: return "图片"
         case .text: return "文本"
         case .function: return "函数图像 / 参数曲线"
         case .angle: return "角标记"

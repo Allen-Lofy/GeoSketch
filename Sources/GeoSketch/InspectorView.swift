@@ -63,6 +63,7 @@ struct PropertiesView: View {
                     if obj.kind == .slider { SliderSection(editor: editor, obj: obj) }
                     if obj.kind == .point { MotionSection(editor: editor, obj: obj) }
                     ExtraDefinitionSection(editor: editor, obj: obj)
+                    if obj.kind == .image { ImageSection(editor: editor, id: obj.id) }
                     MeasureSection(editor: editor, obj: obj, extra: nil)
                 } else {
                     Section { Text("已选择 \(objs.count) 个对象").foregroundStyle(.secondary) }
@@ -71,11 +72,12 @@ struct PropertiesView: View {
                 if let axes = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
                     AxesSection(editor: editor, id: axes.id)
                 } else {
-                    if objs.contains(where: { ![.text, .axes, .solid, .slider].contains($0.kind) }) {
+                    if objs.contains(where: { ![.text, .axes, .solid, .slider, .image].contains($0.kind) }) {
                         LabelSection(editor: editor, objs: objs)
                     }
-                    StyleSection(editor: editor, objs: objs)
+                    if objs.contains(where: { $0.kind != .image }) { StyleSection(editor: editor, objs: objs) }
                 }
+                RelativesSection(editor: editor)
                 Section {
                     Toggle("隐藏", isOn: editor.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
                     if objs.contains(where: { $0.hidden }) {
@@ -292,6 +294,69 @@ private struct StyleSection: View {
             if !kinds.isDisjoint(with: [.circle, .polygon, .angle]) {
                 NumberField(title: "填充", value: editor.binding(\.style.fillOpacity, fallback: 0, action: "填充"),
                             range: 0...1, step: 0.05)
+            }
+        }
+    }
+}
+
+private struct ImageSection: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+
+    var body: some View {
+        if case .image(let spec)? = editor.sketch[id]?.definition {
+            Section("图片") {
+                LabeledContent("宽（高按比例）") {
+                    LiveField(value: AxesLayoutFormat.format(spec.width, decimals: 3)) { editor.setImageWidth(id, $0) }
+                        .multilineTextAlignment(.trailing)
+                        .id("image-\(id)")
+                }
+                NumberField(title: "不透明度", value: Binding(get: { spec.opacity }, set: { v in
+                    guard case .image(var s)? = editor.sketch[id]?.definition else { return }
+                    s.opacity = v
+                    editor.edit([id], action: "图片不透明度", coalesce: true) { $0.definition = .image(s) }
+                }), range: 0...1, step: 0.05)
+                Text("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// 父对象、子对象：鼠标移上去在画布上高亮，点一下选中
+private struct RelativesSection: View {
+    @ObservedObject var editor: EditorModel
+
+    var body: some View {
+        let parents = editor.relatives(parents: true), children = editor.relatives(parents: false)
+        if !parents.isEmpty || !children.isEmpty {
+            Section("父子对象") {
+                row("父对象", parents)
+                row("子对象", children)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ title: String, _ objs: [GeoObject]) -> some View {
+        if !objs.isEmpty {
+            DisclosureGroup("\(title)（\(objs.count)）") {
+                ForEach(objs.prefix(30)) { o in
+                    Button { editor.selection = [o.id]; editor.hover = nil } label: {
+                        HStack {
+                            Text(o.name).fontWeight(.medium)
+                            Text(editor.sketch.describe(o)).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { on in
+                        if on { editor.hover = o.id } else if editor.hover == o.id { editor.hover = nil }
+                    }
+                }
+                if objs.count > 1 {
+                    Button("全部选中") { editor.run(title == "父对象" ? EditorCommand.selectParents : .selectChildren) }
+                }
             }
         }
     }

@@ -110,7 +110,7 @@ extension Geometry {
             n.arcs = g.arcs.map { var x = $0; x.center = s.apply($0.center); x.u = s.linear($0.u); x.v = s.linear($0.v); return x }
             n.fill = g.fill.map(s.apply)
             return .solid(n)
-        case .function, .axes, .slider, .undefined:
+        case .function, .axes, .slider, .image, .undefined:
             return .undefined
         }
     }

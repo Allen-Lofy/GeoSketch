@@ -4,7 +4,16 @@ import Combine
 import GeoKernel
 
 /// 画布：负责事件转发和绘制，交互逻辑都在 EditorModel 里
-final class CanvasNSView: NSView {
+final class CanvasNSView: NSView, NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(cut(_:)), #selector(delete(_:)): return !editor.selection.isEmpty
+        case #selector(copy(_:)), #selector(selectAll(_:)): return !editor.sketch.objects.isEmpty
+        case #selector(paste(_:)): return Clipboard.canPaste()
+        default: return true
+        }
+    }
+
     let editor: EditorModel
     private var cancellables = Set<AnyCancellable>()
     private var trackingArea: NSTrackingArea?
@@ -16,6 +25,7 @@ final class CanvasNSView: NSView {
         wantsLayer = true
         clipsToBounds = true   // 超出画布的图形不要画到工具栏上
         ShortcutMonitor.register(self)
+        registerForDraggedTypes([Clipboard.objectsType, Clipboard.officeType, .fileURL, .png, .tiff])
         editor.focusCanvas = { [weak self] in
             DispatchQueue.main.async { self?.window?.makeFirstResponder(self) }
         }
@@ -71,6 +81,11 @@ final class CanvasNSView: NSView {
 
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
+        // ⌃ 单击等于右键；作图途中不弹菜单
+        if e.modifierFlags.contains(.control), editor.pending.isEmpty {
+            showMenu(e)
+            return
+        }
         editor.mouseDown(at: point(e), clickCount: e.clickCount, shift: e.modifierFlags.contains(.shift),
                          command: e.modifierFlags.contains(.command), panning: spaceDown)
         updateCursor()
@@ -97,9 +112,14 @@ final class CanvasNSView: NSView {
     }
     override func rightMouseUp(with e: NSEvent) {
         editor.mouseUp(at: point(e))
-        if rightPress != nil { editor.stepBack() }
+        let clicked = rightPress != nil
         rightPress = nil
+        if clicked, !editor.stepBack() { showMenu(e) }
         updateCursor()
+    }
+    private func showMenu(_ e: NSEvent) {
+        let menu = NSMenu(entries: editor.contextMenu(at: point(e)))
+        NSMenu.popUpContextMenu(menu, with: e, for: self)
     }
     override func otherMouseDown(with e: NSEvent) { startPan(e) }
     override func otherMouseDragged(with e: NSEvent) { editor.mouseDragged(to: point(e)) }
@@ -173,6 +193,17 @@ final class CanvasNSView: NSView {
     override func keyUp(with e: NSEvent) {
         if e.keyCode == 49 { spaceDown = false; updateCursor(); return }
         super.keyUp(with: e)
+    }
+
+    @objc func copy(_ sender: Any?) { FieldCommit.flush(); Clipboard.copy(editor) }
+    @objc func cut(_ sender: Any?) { FieldCommit.flush(); Clipboard.cut(editor) }
+    @objc func paste(_ sender: Any?) { FieldCommit.flush(); Clipboard.paste(editor) }
+
+    // MARK: 拖放
+
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { Clipboard.canPaste(s.draggingPasteboard) ? .copy : [] }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        Clipboard.paste(editor, from: s.draggingPasteboard, at: editor.viewport.toWorld(convert(s.draggingLocation, from: nil)))
     }
 
     @objc override func selectAll(_ sender: Any?) { editor.selectAll() }
