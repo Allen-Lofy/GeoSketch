@@ -47,7 +47,7 @@ extension EditorModel {
               command(.insertImage), .separator,
               .item("全选") { [weak self] in self?.selectAll() }, command(.selectAllPoints), .separator,
               command(.zoomFit), command(.resetLabels)]
-        if sketch.objects.contains(where: \.hidden) {
+        if sketch.objects.contains(where: { $0.hidden && !SmartSnap.isHelper($0) }) {
             m += [.separator, command(.toggleShowHidden, showHidden ? "不显示隐藏对象" : "显示隐藏对象"), command(.showAllHidden)]
         }
         return m
@@ -87,6 +87,21 @@ extension EditorModel {
             m.append(style("填充", \.fillOpacity, 0, stroke: false, [("无", 0), ("10%", 0.1), ("20%", 0.2), ("35%", 0.35), ("50%", 0.5), ("100%", 1)]))
         }
         if m.count > styleCount { m.append(.separator) }
+
+        // 三角形的心：选中三个不共线的点，或一个三角形
+        if let t = selectedTriangle {
+            let names = t.map { sketch[$0]?.name ?? "" }.joined()
+            m.append(.submenu("△\(names) 的心", [
+                command(.markCenters, "四心都标"), .separator,
+            ] + TriangleCenterKind.allCases.map { k in .item(k.title) { [weak self] in self?.markCenters([k]) } } + [
+                .separator,
+                .item("外接圆（带外心）") { [weak self] in self?.markCenters([.circumcenter], circumcircle: true) },
+                .item("内切圆（带内心）") { [weak self] in self?.markCenters([.incenter], incircle: true) },
+                .separator,
+                .item("带辅助线…") { [weak self] in self?.activeSheet = .triangleCenters(a: t[0], b: t[1], c: t[2]) },
+            ]))
+            m.append(.separator)
+        }
 
         // 父子对象
         let parents = relatives(parents: true), children = relatives(parents: false)

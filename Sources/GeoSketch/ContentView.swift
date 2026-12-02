@@ -105,7 +105,7 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(status.message ?? editor.hint)
+            Text(status.smartHint ?? status.message ?? editor.hint)
                 .lineLimit(1)
                 .layoutPriority(-1)
             Spacer(minLength: 8)
@@ -236,6 +236,7 @@ struct EditorCommands: Commands {
             item(.invertSelection)
             Divider()
             item(.toggleLock)
+            item(.markCenters)
             Menu("变换") {
                 ForEach(Tool.allCases.filter(\.isTransform)) { t in
                     Button(t.title + (shortcuts.combo(t).map { "（\($0.display)）" } ?? "")) { editor?.tool = t }

@@ -19,9 +19,9 @@ extension Sketch {
         func freshName() -> String {
             var i = 1
             let used = Set(all.map(\.name)).union(helpers)
-            while used.contains("H_\(i)") { i += 1 }
-            helpers.insert("H_\(i)")
-            return "H_\(i)"
+            while used.contains("\(SmartSnap.helperPrefix)\(i)") { i += 1 }
+            helpers.insert("\(SmartSnap.helperPrefix)\(i)")
+            return "\(SmartSnap.helperPrefix)\(i)"
         }
         func hidden(_ p: Vec2) -> UUID {
             let o = GeoObject(name: freshName(), definition: .freePoint(x: p.x, y: p.y), label: LabelSpec(visible: false), hidden: true)

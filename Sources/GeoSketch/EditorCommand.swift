@@ -9,6 +9,7 @@ enum EditorCommand: String, CaseIterable {
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
     case toggleLock
+    case markCenters
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
     case zoomIn, zoomOut, zoomFit, toggleShowHidden, help
@@ -40,6 +41,7 @@ enum EditorCommand: String, CaseIterable {
         case .hideAllLabels: return "取消全部标签"
         case .resetLabels: return "自动重排标签"
         case .toggleLock: return "锁定 / 解锁位置"
+        case .markCenters: return "标出三角形的四心"
         case .selectParents: return "选择父对象"
         case .selectChildren: return "选择子对象"
         case .selectSameKind: return "选择同类对象"
@@ -97,6 +99,7 @@ extension EditorModel {
         case .hideAllLabels: setLabels(sketch.objects.filter { isListed($0) }, visible: false)
         case .resetLabels: resetLabels()
         case .toggleLock: toggleLock()
+        case .markCenters: markCenters(TriangleCenterKind.allCases)
         case .selectParents: selectRelatives(parents: true)
         case .selectChildren: selectRelatives(parents: false)
         case .selectSameKind:
@@ -150,7 +153,7 @@ extension EditorModel {
     }
 
     func showAllHidden() {
-        let ids = Set(sketch.objects.filter { $0.hidden }.map(\.id))
+        let ids = Set(sketch.objects.filter { $0.hidden && !SmartSnap.isHelper($0) }.map(\.id))   // 自动生成的辅助线不显示
         guard !ids.isEmpty else { status.message = "没有隐藏的对象"; return }
         edit(ids, action: "取消全部隐藏") { $0.hidden = false }
         status.message = "已显示 \(ids.count) 个对象"

@@ -3,6 +3,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 import GeoKernel
 
+/// 智能吸附用的修饰键
+enum SmartKey: String, Codable, CaseIterable, Identifiable {
+    case control, option, command, shift
+    var id: String { rawValue }
+    var symbol: String { [.control: "⌃", .option: "⌥", .command: "⌘", .shift: "⇧"][self]! }
+    var flag: NSEvent.ModifierFlags { [.control: .control, .option: .option, .command: .command, .shift: .shift][self]! }
+}
+
 /// 偏好设置（工作区和快捷键另外存）
 struct AppSettings: Codable, Equatable {
     // 常规
@@ -34,6 +42,13 @@ struct AppSettings: Codable, Equatable {
     /// 吸附范围的倍数
     var snapStrength = 1.0
     var haptics = true
+    // 智能吸附
+    var smartSnap = true
+    /// 建立真实的几何关系；否则只对齐位置
+    var smartRelations = true
+    var relationKey = SmartKey.control
+    var directionKey = SmartKey.command
+    var pauseKey = SmartKey.option
 
     static let strengthRange = 0.25...3.0
 
@@ -47,10 +62,18 @@ struct AppSettings: Codable, Equatable {
                let s = try? JSONDecoder().decode(AppSettings.self, from: data) { self = s }
         }
         newBackground.a = 1
+        if Set([relationKey, directionKey, pauseKey]).count < 3 { (relationKey, directionKey, pauseKey) = (.control, .command, .option) }
         snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))
     }
 
     init() {}
+
+    /// 换一个修饰键；别项正在用的话两项互换
+    mutating func setSmartKey(_ kp: WritableKeyPath<AppSettings, SmartKey>, _ k: SmartKey) {
+        let old = self[keyPath: kp]
+        for other in [\AppSettings.relationKey, \.directionKey, \.pauseKey] where other != kp && self[keyPath: other] == k { self[keyPath: other] = old }
+        self[keyPath: kp] = k
+    }
 
     static func dictionary(_ s: AppSettings) -> [String: Any]? {
         (try? JSONEncoder().encode(s)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -286,10 +309,31 @@ struct SettingsView: View {
                 }
                 Toggle("吸附时触控板震动", isOn: $settings.value.haptics)
             } footer: {
-                Text("按住 ⌘ 拖动可以临时关闭吸附。").font(.caption).foregroundStyle(.secondary)
+                Text("按住 \(settings.value.pauseKey.symbol) 拖动可以临时关闭吸附。").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("作图时按住快捷键智能吸附", isOn: $settings.value.smartSnap)
+                keyPicker("中点、垂足、平行、平行四边形", \.relationKey)
+                keyPicker("水平、竖直、垂直；三角形四心", \.directionKey)
+                keyPicker("暂停吸附", \.pauseKey)
+                Picker("吸附之后", selection: $settings.value.smartRelations) {
+                    Text("建立几何关系").tag(true)
+                    Text("只对齐位置").tag(false)
+                }
+            } header: {
+                Text("智能吸附")
+            } footer: {
+                Text("建立几何关系：拖动之后中点仍是中点、平行的仍平行。选了别项正在用的键，两项会互换。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func keyPicker(_ title: String, _ kp: WritableKeyPath<AppSettings, SmartKey>) -> some View {
+        Picker(title, selection: Binding(get: { settings.value[keyPath: kp] }, set: { settings.value.setSmartKey(kp, $0) })) {
+            ForEach(SmartKey.allCases) { Text($0.symbol).tag($0) }
+        }
     }
 
     private func resetPane() {
@@ -304,6 +348,7 @@ struct SettingsView: View {
         case .canvas: reset(\.newBackground); reset(\.exportBackground)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
+            reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)
         case .shortcuts, .workspaces: break
         }
     }

@@ -1,0 +1,326 @@
+import Foundation
+
+/// 智能吸附：作图时按住快捷键，把要放的点吸到有几何意义的位置，并按这个意义建立构造
+/// （中点仍是中点、平行的仍平行）。这里只算位置和构造方法，不管按键和绘制。
+public enum SmartSnap {
+    public enum Recipe: Equatable, Sendable {
+        case midpoint(UUID, UUID)
+        /// 从 from 出发，作与 a→b 相等的向量（平行四边形的第四个顶点）
+        case translate(from: UUID, a: UUID, b: UUID)
+        /// 过 through 平行（垂直）于 line 的直线上的点
+        case parallel(line: UUID, through: UUID)
+        case perpendicular(line: UUID, through: UUID)
+        /// 从 from 到 line 的垂足
+        case foot(line: UUID, from: UUID)
+        case horizontal(through: UUID)
+        case vertical(through: UUID)
+        case center(TriangleCenterKind, UUID, UUID, UUID)
+    }
+
+    public struct Result: Equatable, Sendable {
+        public var point: Vec2
+        public var recipe: Recipe
+        public var hint: String
+        /// 预览用的虚线（世界坐标）
+        public var guides: [LineGeom]
+        /// 要高亮的对象
+        public var sources: Set<UUID>
+        /// 可选的其他位置（三角形的各个心），预览时标出来
+        public var markers: [Marker] = []
+    }
+
+    public struct Marker: Equatable, Sendable {
+        public var point: Vec2
+        /// “外”“内”“重”“垂”；外层三角形的只画点，不写字
+        public var label: String
+    }
+
+    /// 看得见的线（不含坐标轴的轴线）
+    private static func lines(_ s: Sketch, _ g: [UUID: Geometry]) -> [(obj: GeoObject, line: LineGeom)] {
+        s.objects.compactMap { o in
+            guard !o.hidden, o.kind == .line, case .line(let l)? = g[o.id], l.direction.length > 1e-12 else { return nil }
+            if case .axisLine = o.definition { return nil }
+            return (o, l)
+        }
+    }
+
+    /// 两端都是点的线：线段、向量、直线，和没有单独画边的多边形的边
+    private static func edges(_ s: Sketch, _ g: [UUID: Geometry]) -> [(a: UUID, b: UUID, p: Vec2, q: Vec2, source: UUID)] {
+        var seen = Set<Set<UUID>>()
+        var out: [(UUID, UUID, Vec2, Vec2, UUID)] = []
+        func add(_ a: UUID, _ b: UUID, _ src: UUID) {
+            guard let p = g[a]?.asPoint, let q = g[b]?.asPoint, p.distance(to: q) > 1e-12, seen.insert([a, b]).inserted else { return }
+            out.append((a, b, p, q, src))
+        }
+        for o in s.objects where !o.hidden {
+            switch o.definition {
+            case .lineThrough(let a, let b, _): add(a, b, o.id)
+            case .polygon(let pts): for i in pts.indices { add(pts[i], pts[(i + 1) % pts.count], o.id) }
+            default: break
+            }
+        }
+        return out
+    }
+
+    private static func name(_ s: Sketch, _ id: UUID) -> String { s[id]?.name ?? "" }
+    private static func lineName(_ s: Sketch, _ o: GeoObject) -> String {
+        if case .lineThrough(let a, let b, _) = o.definition { return name(s, a) + name(s, b) }
+        return o.name
+    }
+
+    // MARK: 中点、垂足、平行、平行四边形
+
+    /// start：正在画的线的起点；r：吸附半径（世界单位）
+    public static func relation(_ s: Sketch, _ g: [UUID: Geometry], start: UUID?, mouse: Vec2, radius r: Double) -> Result? {
+        let es = edges(s, g)
+        var best: (d: Double, result: Result)?
+        func offer(_ d: Double, _ make: () -> Result) { if d <= r, best == nil || d < best!.d - 1e-12 { best = (d, make()) } }
+
+        for e in es {
+            let m = (e.p + e.q) / 2
+            offer(m.distance(to: mouse)) {
+                Result(point: m, recipe: .midpoint(e.a, e.b), hint: "\(name(s, e.a))\(name(s, e.b)) 的中点",
+                       guides: [LineGeom(p: e.p, q: e.q, kind: .segment)], sources: [e.source])
+            }
+        }
+        // 垂足和中点一起比，谁近取谁；重合时算中点
+        if let start, let p0 = g[start]?.asPoint {
+            for f in feet(s, g, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse) + 1e-9) { f } }
+        }
+        if let b = best { return b.result }
+        guard let start, let p0 = g[start]?.asPoint else { return nil }
+
+        for e in es where e.a != start && e.b != start {
+            for (a, b, p, q) in [(e.a, e.b, e.p, e.q), (e.b, e.a, e.q, e.p)] {
+                let t = p0 + (q - p)
+                offer(t.distance(to: mouse)) {
+                    Result(point: t, recipe: .translate(from: start, a: a, b: b),
+                           hint: "与 \(name(s, a))\(name(s, b)) 平行且相等",
+                           guides: [LineGeom(p: p, q: q, kind: .segment), LineGeom(p: p0, q: t, kind: .segment), LineGeom(p: q, q: t, kind: .segment)],
+                           sources: [e.source])
+                }
+            }
+        }
+        if let b = best { return b.result }
+
+        for (o, l) in lines(s, g) where l.kind == .line ? l.distance(to: p0) > r * 0.05 : !passes(o, start) {
+            direction(p0, mouse, l.direction, r) { d, t in
+                offer(d) {
+                    Result(point: t, recipe: .parallel(line: o.id, through: start), hint: "平行于 \(lineName(s, o))",
+                           guides: [LineGeom(p: p0, q: p0 + l.direction, kind: .line)], sources: [o.id])
+                }
+            }
+        }
+        return best?.result
+    }
+
+    private static func passes(_ o: GeoObject, _ id: UUID) -> Bool { o.parents.contains(id) }
+
+    /// 鼠标离“从 p0 出发、方向 d 的直线”够近、角度也差不多时，给出投影点
+    private static func direction(_ p0: Vec2, _ mouse: Vec2, _ d: Vec2, _ r: Double, _ body: (Double, Vec2) -> Void) {
+        let v = mouse - p0, u = d.normalized
+        let along = v.dot(u)
+        guard abs(along) > r else { return }
+        let off = abs(v.cross(u))
+        guard off <= r, off <= abs(along) * 0.18 else { return }   // 约 10°
+        body(off, p0 + u * along)
+    }
+
+    /// 从 start 到各条线的垂足，离鼠标够近的
+    private static func feet(_ s: Sketch, _ g: [UUID: Geometry], start: UUID, _ p0: Vec2, _ mouse: Vec2, _ r: Double) -> [Result] {
+        lines(s, g).compactMap { o, l in
+            guard !passes(o, start), l.distance(to: p0) > r * 0.3 else { return nil }
+            let t = l.parameter(of: p0), f = l.point(at: t)
+            let inside = l.contains(parameter: t)
+            var guides = [LineGeom(p: p0, q: f, kind: .segment)]
+            if !inside {
+                // 垂足在延长线上（钝角三角形的高）：只有两点确定的线能延长
+                guard case .lineThrough = o.definition else { return nil }
+                guides.append(LineGeom(p: t < 0 ? l.p : l.q, q: f, kind: .segment))
+            }
+            guard f.distance(to: mouse) <= r else { return nil }
+            return Result(point: f, recipe: .foot(line: o.id, from: start), hint: "到 \(lineName(s, o)) \(inside ? "" : "延长线")的垂足",
+                          guides: guides, sources: [o.id])
+        }
+    }
+
+    // MARK: 水平、竖直、垂直
+
+    public static func axisOrPerpendicular(_ s: Sketch, _ g: [UUID: Geometry], start: UUID, mouse: Vec2, radius r: Double) -> Result? {
+        guard let p0 = g[start]?.asPoint else { return nil }
+        var best: (d: Double, result: Result)?
+        func offer(_ d: Double, _ make: () -> Result) { if d <= r, best == nil || d < best!.d - 1e-12 { best = (d, make()) } }
+        let ls = lines(s, g)
+        // 垂足最优先：鼠标已经在那条线上了
+        for f in feet(s, g, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse)) { f } }
+        if let b = best { return b.result }
+        for (d, recipe, hint) in [(Vec2(1, 0), Recipe.horizontal(through: start), "水平"), (Vec2(0, 1), .vertical(through: start), "竖直")] {
+            direction(p0, mouse, d, r) { off, t in
+                offer(off) { Result(point: t, recipe: recipe, hint: hint, guides: [LineGeom(p: p0, q: p0 + d, kind: .line)], sources: []) }
+            }
+        }
+        let axial = best
+        for (o, l) in ls {
+            direction(p0, mouse, l.direction.perp, r) { off, t in
+                // 和水平、竖直差不多时，取水平、竖直
+                if let a = axial, off > a.d - r * 0.25 { return }
+                offer(off) {
+                    Result(point: t, recipe: .perpendicular(line: o.id, through: start), hint: "垂直于 \(lineName(s, o))",
+                           guides: [LineGeom(p: p0, q: p0 + l.direction.perp, kind: .line)], sources: [o.id])
+                }
+            }
+        }
+        return best?.result
+    }
+
+    // MARK: 三角形的心
+
+    /// 画面上围成的三角形。两个点之间有线相连就算一条边：线段的端点之间、线上的点把线段分成的小段之间都算，
+    /// 所以中线、高、分割线分出来的小三角形也能认出来
+    public static func triangles(_ s: Sketch, _ g: [UUID: Geometry]) -> [[UUID]] {
+        var lineList: [LineGeom] = []
+        var ids = Set<UUID>(), order: [UUID] = []
+        func point(_ id: UUID) { if g[id]?.asPoint != nil, ids.insert(id).inserted { order.append(id) } }
+        for o in s.objects where !o.hidden {
+            if case .axisLine = o.definition { continue }
+            switch o.definition {
+            case .polygon(let p):
+                p.forEach(point)
+                for i in p.indices {
+                    if let a = g[p[i]]?.asPoint, let b = g[p[(i + 1) % p.count]]?.asPoint { lineList.append(LineGeom(p: a, q: b, kind: .segment)) }
+                }
+            case .lineThrough(let a, let b, _):
+                point(a); point(b)
+                if case .line(let l)? = g[o.id] { lineList.append(l) }
+            default:
+                if o.kind == .point { point(o.id) } else if case .line(let l)? = g[o.id] { lineList.append(l) }
+            }
+        }
+        guard order.count >= 3, order.count <= 150, lineList.count <= 150 else { return [] }
+        let pos = order.map { g[$0]!.asPoint! }
+        var near = Array(repeating: Set<Int>(), count: order.count)
+        for l in lineList where l.direction.length > 1e-12 {
+            let eps = 1e-7 * max(1, l.direction.length)
+            let on = pos.indices.filter { l.distance(to: pos[$0]) < eps }
+            for i in on { for j in on where i != j && pos[i].distance(to: pos[j]) > eps { near[i].insert(j) } }
+        }
+        var out: [[UUID]] = []
+        for i in order.indices {
+            for j in near[i].sorted() where j > i {
+                for k in near[i].intersection(near[j]).sorted() where k > j {
+                    let area = abs((pos[j] - pos[i]).cross(pos[k] - pos[i]))
+                    let size = max(pos[i].distance(to: pos[j]), pos[j].distance(to: pos[k]), pos[k].distance(to: pos[i]))
+                    if area > 1e-6 * size * size { out.append([order[i], order[j], order[k]]) }
+                    if out.count >= 600 { return out }
+                }
+            }
+        }
+        return out
+    }
+
+    private static func mark(_ k: TriangleCenterKind) -> String {
+        switch k {
+        case .circumcenter: return "外"
+        case .incenter: return "内"
+        case .centroid: return "重"
+        case .orthocenter: return "垂"
+        }
+    }
+
+    /// 鼠标靠近某个三角形的某个心就取它；否则取鼠标所在的最小的三角形里最近的心
+    public static func center(_ s: Sketch, _ g: [UUID: Geometry], mouse: Vec2, radius r: Double) -> Result? {
+        struct Tri { var ids: [UUID], p: [Vec2], area: Double, inside: Bool, centers: [(kind: TriangleCenterKind, at: Vec2)] }
+        let tris = triangles(s, g).map { t -> Tri in
+            let ids = t.sorted { name(s, $0) < name(s, $1) }   // 按名字排，提示和类型里写成 △ABC
+            let p = ids.map { g[$0]!.asPoint! }
+            return Tri(ids: ids, p: p, area: abs((p[1] - p[0]).cross(p[2] - p[0])), inside: GeoMath.polygonContains(p, mouse),
+                       centers: [TriangleCenterKind.circumcenter, .incenter, .centroid, .orthocenter].compactMap { k in
+                           GeoMath.triangleCenter(p[0], p[1], p[2], k).map { (k, $0) }
+                       })
+        }.sorted { $0.area < $1.area }
+        let containing = tris.filter(\.inside)
+
+        var pick: (tri: Tri, kind: TriangleCenterKind, at: Vec2, d: Double)?
+        func offer(_ t: Tri, limit: Double) {
+            for c in t.centers {
+                let d = c.at.distance(to: mouse)
+                if d <= limit, pick == nil || d < pick!.d - 1e-9 { pick = (t, c.kind, c.at, d) }
+            }
+        }
+        // 先看鼠标所在的三角形，再看别的（外心、垂心可能在三角形外面）
+        for t in containing { offer(t, limit: r) }
+        if pick == nil { for t in tris where !t.inside { offer(t, limit: r) } }
+        if pick == nil, let t = containing.first { offer(t, limit: .infinity) }
+        guard let pick else { return nil }
+
+        var markers: [Marker] = []
+        func show(_ t: Tri, labelled: Bool) {
+            for c in t.centers {
+                if let i = markers.firstIndex(where: { $0.point.distance(to: c.at) < 1e-9 * max(1, c.at.length) }) {
+                    if labelled { markers[i].label += mark(c.kind) }   // 等腰、等边三角形的心会重合
+                } else {
+                    markers.append(Marker(point: c.at, label: labelled ? mark(c.kind) : ""))
+                }
+            }
+        }
+        show(pick.tri, labelled: true)
+        for t in containing.prefix(4) where t.ids != pick.tri.ids { show(t, labelled: false) }
+        return Result(point: pick.at, recipe: .center(pick.kind, pick.tri.ids[0], pick.tri.ids[1], pick.tri.ids[2]),
+                      hint: "△\(pick.tri.ids.map { name(s, $0) }.joined()) 的\(pick.kind.title)",
+                      guides: (0..<3).map { LineGeom(p: pick.tri.p[$0], q: pick.tri.p[($0 + 1) % 3], kind: .segment) },
+                      sources: Set(pick.tri.ids), markers: markers)
+    }
+
+    // MARK: 建立构造
+
+    /// 按吸附的意义新建一个点，返回它的 id。需要的辅助线都隐藏；已有同样的就直接用
+    public static func apply(_ r: Recipe, at p: Vec2, to s: inout Sketch) -> UUID {
+        func find(_ d: Definition) -> UUID? { s.objects.first { $0.definition == d }?.id }
+        func helper(_ d: Definition, locked: Bool = false) -> UUID {
+            if let id = find(d) { return id }
+            let used = Set(s.objects.map(\.name))
+            var i = 1
+            while used.contains("\(helperPrefix)\(i)") { i += 1 }
+            return s.add(d, name: "\(helperPrefix)\(i)", label: LabelSpec(visible: false), hidden: true, locked: locked)
+        }
+        func onLine(_ line: UUID) -> UUID {
+            let g = Solver.evaluate(s)
+            guard case .line(let l)? = g[line] else { return s.add(.freePoint(x: p.x, y: p.y)) }
+            return s.add(.pointOnLine(line: line, t: l.parameter(of: p)))
+        }
+        /// x 轴（y 轴）方向的线：有坐标轴就用坐标轴，没有就用一条隐藏的基准线
+        func baseline(_ axis: Int) -> UUID {
+            for o in s.objects {
+                if case .axisLine(_, let i) = o.definition, i == axis { return o.id }
+            }
+            let a = helper(.freePoint(x: 0, y: 0), locked: true)
+            let b = helper(axis == 0 ? .freePoint(x: 1, y: 0) : .freePoint(x: 0, y: 1), locked: true)
+            return helper(.lineThrough(a: a, b: b, kind: .line))
+        }
+        switch r {
+        case .midpoint(let a, let b):
+            return find(.midpoint(a: a, b: b)) ?? find(.midpoint(a: b, b: a)) ?? s.add(.midpoint(a: a, b: b))
+        case .translate(let from, let a, let b):
+            return s.add(.transformed(source: from, transform: .translate(from: a, to: b), kind: .point))
+        case .parallel(let l, let q): return onLine(helper(.parallel(line: l, point: q)))
+        case .perpendicular(let l, let q): return onLine(helper(.perpendicular(line: l, point: q)))
+        case .foot(let l, let q):
+            // 和整条直线求交：拖动后垂足跑到延长线上也不会消失
+            var base = l
+            if case .lineThrough(let a, let b, let k)? = s[l]?.definition, k != .line {
+                base = find(.lineThrough(a: a, b: b, kind: .line)) ?? find(.lineThrough(a: b, b: a, kind: .line))
+                    ?? helper(.lineThrough(a: a, b: b, kind: .line))
+            }
+            let h = helper(.perpendicular(line: base, point: q))
+            return find(.intersection(a: h, b: base, branch: 0)) ?? s.add(.intersection(a: h, b: base, branch: 0))
+        case .horizontal(let q): return onLine(helper(.parallel(line: baseline(0), point: q)))
+        case .vertical(let q): return onLine(helper(.parallel(line: baseline(1), point: q)))
+        case .center(let k, let a, let b, let c):
+            return find(.triangleCenter(a: a, b: b, c: c, kind: k)) ?? s.add(.triangleCenter(a: a, b: b, c: c, kind: k))
+        }
+    }
+
+    /// 自动生成的隐藏辅助对象的名字前缀
+    public static let helperPrefix = "辅助"
+    public static func isHelper(_ o: GeoObject) -> Bool { o.hidden && o.name.hasPrefix(helperPrefix) }
+}

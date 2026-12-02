@@ -70,10 +70,18 @@ func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: "geosketch.test
         #expect(!e.names(e.selection).contains("A"))
     }
 
-    @Test func infiniteAxesAreNotMarqueed() throws {
+    @Test func marqueeSelectsAxes() throws {
         let e = try makeEditor("ax = axes()\nA = (1, 1)")
         e.marqueeSelect(-9.9, -7.9, 9.9, 7.9)
-        #expect(e.names(e.selection) == ["A"])
+        #expect(e.names(e.selection) == ["ax", "A"])          // 几乎框住整个画面
+        e.marqueeSelect(-6, -5, 6, 5)
+        #expect(e.names(e.selection) == ["ax", "A"])          // 看得见的轴有一半以上在框里
+        e.marqueeSelect(0.5, 0.5, 3, 3)
+        #expect(e.names(e.selection) == ["A"])                // 只框了个点
+        e.marqueeSelect(-2, -2, 2, 2)
+        #expect(e.names(e.selection) == ["A"])                // 原点附近一小块
+        e.marqueeSelect(-9.9, 1, 9.9, 7.9)
+        #expect(e.names(e.selection) == ["A"])                // 没框到原点，只有半条 y 轴
         let f = try makeEditor("ax = axes(xMin=-3, xMax=3, yMin=-2, yMax=2)\nA = (1, 1)")
         f.marqueeSelect(-5, -4, 5, 4)                        // 有限的整个框住就选中
         #expect(f.names(f.selection) == ["ax", "A"])
@@ -304,6 +312,17 @@ func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: "geosketch.test
         #expect(e.names(e.selection) == ["C"])
         box(command: false)
         #expect(e.names(e.selection) == ["B", "C"])
+    }
+
+    @Test func doubleClickMustBeInOnePlace() throws {
+        let e = try makeEditor(script)
+        e.click(-5, -5)
+        e.mouseDown(at: e.point(0, 0), clickCount: 2, shift: false, panning: false)   // 快速点两个不同的地方
+        e.mouseUp(at: e.point(0, 0))
+        #expect(e.editRequest == nil && e.names(e.selection) == ["A"])
+        e.mouseDown(at: e.point(0, 0), clickCount: 2, shift: false, panning: false)
+        e.mouseUp(at: e.point(0, 0))
+        #expect(e.editRequest != nil)
     }
 
     @Test func doubleCommandClickDoesNotOpenEditor() throws {

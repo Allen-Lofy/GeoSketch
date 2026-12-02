@@ -42,7 +42,22 @@ enum ActiveSheet: Identifiable {
 /// 状态栏信息单独放一个对象，鼠标移动时只刷新状态栏
 final class StatusModel: ObservableObject {
     @Published var coordinate: Vec2?
-    @Published var message: String?
+    /// 一次性的提示，过几秒自动消失，回到当前工具的操作提示
+    @Published var message: String? { didSet { expire() } }
+    /// 智能吸附的提示，按住快捷键期间一直显示
+    @Published var smartHint: String?
+
+    static let lifetime = 3.5
+    private var ticket = 0
+    private func expire() {
+        ticket += 1
+        guard message != nil else { return }
+        let mine = ticket
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime) { [weak self] in
+            guard let self, self.ticket == mine else { return }
+            self.message = nil
+        }
+    }
 }
 
 /// 每个窗口一个：工具、选择、交互逻辑、撤销
@@ -57,6 +72,9 @@ final class EditorModel: ObservableObject {
         didSet {
             guard oldValue != tool else { return }
             cancelSession()
+            status.message = nil
+            smart = nil
+            status.smartHint = nil
             // 选中“函数”工具直接打开输入面板；换成别的工具时关掉还没确定的新建面板
             if tool == .function, curveInput == nil {
                 curveInput = CurveInput(editing: nil)
@@ -596,10 +614,10 @@ final class EditorModel: ObservableObject {
     /// 吸附规则（屏幕像素）：
     /// - 网格交点 12px（x、y 同时吸附）
     /// - 坐标轴 8px、网格线 6px、与其他点水平 / 竖直对齐 7px（各方向独立）
-    /// 按住 ⌘ 拖动可临时关闭吸附。
+    /// 按住“暂停吸附”键（默认 ⌥）可临时关闭。
     private func snap(_ w: Vec2, excluding: Set<UUID> = []) -> SnapResult {
         var r = SnapResult(point: w)
-        if NSEvent.modifierFlags.contains(.command) { return r }
+        if snapPaused { return r }
         let scale = viewport.scale, k = prefs.snapStrength
         var xCands: [(value: Double, tol: Double, guide: Bool)] = []
         var yCands: [(value: Double, tol: Double, guide: Bool)] = []
@@ -717,9 +735,81 @@ final class EditorModel: ObservableObject {
         marquee = nil
     }
 
+    // MARK: - 智能吸附
+
+    /// 按住的修饰键（由画布随事件更新）
+    var modifiers: NSEvent.ModifierFlags = [] {
+        didSet { if modifiers != oldValue { refreshSmart() } }
+    }
+    private var snapPaused: Bool { modifiers.contains(prefs.pauseKey.flag) }
+    /// 鼠标当前位置的智能吸附，用于预览
+    private(set) var smart: SmartSnap.Result?
+
+    private static let smartTools: Set<Tool> = [.point, .segment, .line, .ray, .vector, .circle, .circleRadius, .circle3, .arc, .polygon,
+                                                .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize]
+    private static let directionTools: Set<Tool> = [.segment, .line, .ray, .vector, .polygon]
+
+    /// 点 p 处的智能吸附；没按键、这个工具用不上、或者正指着已有的点时为 nil
+    func smartResult(at p: CGPoint) -> SmartSnap.Result? {
+        guard prefs.smartSnap, Self.smartTools.contains(tool), !snapPaused, hitTest(p, kinds: [.point]) == nil else { return nil }
+        let g = geometry, w = viewport.toWorld(p), r = 14 * prefs.snapStrength / viewport.scale
+        let start = pending.last { g[$0]?.asPoint != nil }
+        if modifiers.contains(prefs.relationKey.flag) {
+            return SmartSnap.relation(sketch, g, start: Self.directionTools.contains(tool) ? start : nil, mouse: w, radius: r)
+        }
+        if modifiers.contains(prefs.directionKey.flag) {
+            if let start, Self.directionTools.contains(tool) {
+                return SmartSnap.axisOrPerpendicular(sketch, g, start: start, mouse: w, radius: r)
+            }
+            return pending.isEmpty ? SmartSnap.center(sketch, g, mouse: w, radius: r) : nil
+        }
+        return nil
+    }
+
+    private func refreshSmart() {
+        let new = isDragging ? nil : mouseScreen.flatMap { smartResult(at: $0) }
+        guard new != smart else { return }
+        smart = new
+        status.smartHint = new.map { $0.hint + (makesCircle($0) ? "：单击作\(circleTitle($0))" : "") }
+        if let new { feedback(key: "smart-\(new.recipe)") } else { lastSnapKey = nil }
+        objectWillChange.send()
+    }
+
+    /// 圆工具上吸到外心、内心：单击直接作外接圆、内切圆
+    private func makesCircle(_ r: SmartSnap.Result) -> Bool {
+        guard tool == .circle, pending.isEmpty, case .center(let k, _, _, _) = r.recipe else { return false }
+        return k == .circumcenter || k == .incenter   // 重心、垂心只当圆心用
+    }
+    private func circleTitle(_ r: SmartSnap.Result) -> String {
+        if case .center(.incenter, _, _, _) = r.recipe { return "内切圆" }
+        return "外接圆"
+    }
+
+    /// 在圆工具里单击外心、内心：作圆。返回是否处理了
+    private func createTriangleCircle(at p: CGPoint) -> Bool {
+        guard let r = smartResult(at: p), makesCircle(r), case .center(let kind, let a, let b, let c) = r.recipe else { return false }
+        let def: Definition
+        if prefs.smartRelations {
+            let o = SmartSnap.apply(r.recipe, at: r.point, to: &document.sketch)
+            def = kind == .incenter ? .incircle(a: a, b: b, c: c) : .circle(center: o, through: a)
+        } else {
+            let g = geometry
+            guard let pa = g[a]?.asPoint, let pb = g[b]?.asPoint else { return false }
+            let o = document.sketch.add(.freePoint(x: r.point.x, y: r.point.y))
+            let radius = kind == .incenter ? LineGeom(p: pa, q: pb, kind: .line).distance(to: r.point) : pa.distance(to: r.point)
+            def = .circleRadius(center: o, radius: String(format: "%.10f", radius))
+        }
+        create(def, action: circleTitle(r))
+        return true
+    }
+
     /// 取得一个点：命中已有点，或在交点 / 线上 / 空白处新建
     private func resolvePoint(at p: CGPoint) -> UUID {
         if let id = hitTest(p, kinds: [.point]) { return id }
+        if let m = smartResult(at: p) {
+            return prefs.smartRelations ? SmartSnap.apply(m.recipe, at: m.point, to: &document.sketch)
+                                        : document.sketch.add(.freePoint(x: m.point.x, y: m.point.y))
+        }
         let vp = viewport, g = geometry
         let curves = curvesNear(p)
         if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: p, tolerance: 10) {
@@ -879,6 +969,7 @@ final class EditorModel: ObservableObject {
                 steps.append(Step(pending: pendingBefore, sources: sourcesBefore, before: before, after: document.sketch.objects))
             }
         }
+        if createTriangleCircle(at: p) { return }
         switch tool {
         case .select:
             break
@@ -1330,7 +1421,10 @@ final class EditorModel: ObservableObject {
         // ⌘ 或 ⇧：多选。已经选中的要等松手才取消，这样才能接着拖动所有选中的对象
         let multi = shift || command
         press?.multi = multi
-        if clickCount == 2, !multi, let id = pointHit ?? labelHit ?? objHit, sketch[id]?.kind != .axes {
+        // 两次点在不同的地方不算双击
+        let near = lastClick.map { $0.distance(to: p) < 6 } ?? true
+        lastClick = p
+        if clickCount == 2, near, !multi, let id = pointHit ?? labelHit ?? objHit, sketch[id]?.kind != .axes {
             selection = [id]
             editRequest = LabelEditRequest(target: .object(id))
             drag = .none
@@ -1390,6 +1484,7 @@ final class EditorModel: ObservableObject {
 
     /// 这次按下的位置；多选单击时手抖几个像素不算拖动
     private var press: (point: CGPoint, multi: Bool, moved: Bool)?
+    private var lastClick: CGPoint?
     private var deselectOnUp: UUID?
     private var selectOnlyOnUp: UUID?
 
@@ -1426,9 +1521,9 @@ final class EditorModel: ObservableObject {
                 }.min { $0.distance(to: start) < $1.distance(to: start) }
                 if let anchor {
                     let moving = handles.union(base.descendants(of: handles))
-                    // 只拖一个自由点时：靠近线、圆或交点会吸上去，松手后附着（按住 ⌘ 不附着）
+                    // 只拖一个自由点时：靠近线、圆或交点会吸上去，松手后附着（按住暂停吸附键不附着）
                     let singlePoint = handles.count == 1 && selection.count == 1 && selection == handles
-                        && !NSEvent.modifierFlags.contains(.command)
+                        && !snapPaused
                     if singlePoint, let id = handles.first,
                        let t = attachTarget(for: anchor + delta, excluding: moving) {
                         delta = t.point - anchor
@@ -1437,8 +1532,8 @@ final class EditorModel: ObservableObject {
                         feedback(key: "attach-" + t.curves.map(\.uuidString).joined())
                         let names = t.curves.compactMap { base[$0]?.name }.joined(separator: " 与 ")
                         status.message = t.curves.count == 2
-                            ? "松手后成为 \(names) 的交点（按住 ⌘ 拖动可不吸附）"
-                            : "松手后附着到 \(names) 上（按住 ⌘ 拖动可不吸附）"
+                            ? "松手后成为 \(names) 的交点（按住 \(prefs.pauseKey.symbol) 拖动可不吸附）"
+                            : "松手后附着到 \(names) 上（按住 \(prefs.pauseKey.symbol) 拖动可不吸附）"
                     } else {
                         if attach != nil { status.message = nil }
                         attach = nil
@@ -1554,12 +1649,12 @@ final class EditorModel: ObservableObject {
             .min { $0.handle.point.distance(to: p) < $1.handle.point.distance(to: p) }.map { ($0.id, $0.handle) }
     }
 
-    /// 端点吸附到半个刻度（按住 ⌘ 不吸附），两端至少隔一个像素级的距离
+    /// 端点吸附到半个刻度（按住暂停吸附键不吸附），两端至少隔一个像素级的距离
     private func dragAxisEnd(_ id: UUID, axis: Int, upper: Bool, to p: CGPoint) {
         guard case .axes(var spec)? = sketch[id]?.definition else { return }
         let w = viewport.toWorld(p)
         var v = axis == 0 ? w.x : w.y
-        if !NSEvent.modifierFlags.contains(.command) {
+        if !snapPaused {
             let half = AxesLayout.step(spec, scale: viewport.scale) / 2
             v = (v / half).rounded() * half
         }
@@ -1656,6 +1751,7 @@ final class EditorModel: ObservableObject {
         marquee = nil
         guides = (nil, nil)
         lastSnapKey = nil
+        refreshSmart()
         objectWillChange.send()
     }
 
@@ -1664,6 +1760,8 @@ final class EditorModel: ObservableObject {
         guard let p else {
             hover = nil
             status.coordinate = nil
+            smart = nil
+            status.smartHint = nil
             return
         }
         status.coordinate = viewport.toWorld(p)
@@ -1674,6 +1772,7 @@ final class EditorModel: ObservableObject {
             if h == nil && tool == .select { h = hitLabel(p) }
         }
         if h != hover { hover = h }
+        refreshSmart()
         if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
     }
 
@@ -1687,10 +1786,9 @@ final class EditorModel: ObservableObject {
         for obj in sketch.objects where !obj.hidden || showHidden {
             if case .axisLine = obj.definition { continue }
             guard let geo = g[obj.id] else { continue }
-            // 无限延伸的坐标轴框不住；有限的整个在框里才算
             if case .axes = geo {
-                if case .axes(let spec) = obj.definition,
-                   let f = AxesPlan.make(spec, style: obj.style, viewport: vp)?.frame, !f.isNull, rect.contains(f) { result.insert(obj.id) }
+                if case .axes(let spec) = obj.definition, let plan = AxesPlan.make(spec, style: obj.style, viewport: vp),
+                   Self.encloses(rect, axes: plan) { result.insert(obj.id) }
                 continue
             }
             if case .slider(let sg) = geo {
@@ -1704,6 +1802,15 @@ final class EditorModel: ObservableObject {
             }
         }
         return result
+    }
+
+    /// 框住坐标轴：有限的两条轴线都在框里；无限延伸的框不全，看得见的部分有一半以上在框里就算（和函数图像一样）
+    private static func encloses(_ rect: CGRect, axes plan: AxesPlan) -> Bool {
+        guard !plan.axes.isEmpty else { return false }
+        if plan.frame != nil { return plan.axes.allSatisfy { rect.contains($0.a) && rect.contains($0.b) } }
+        let box = LabelLayout.Box(x: rect.minX, y: rect.minY, w: rect.width, h: rect.height)
+        let total = plan.axes.reduce(0) { $0 + Double($1.a.distance(to: $1.b)) }
+        return plan.axes.reduce(0) { $0 + box.length(of: $1.a.vec, $1.b.vec) } >= total * 0.5
     }
 
     var isDragging: Bool {
@@ -1757,8 +1864,9 @@ final class EditorModel: ObservableObject {
             ctx.setLineWidth(2)
             ctx.strokeEllipse(in: r)
         }
+        if let r = smart { drawSmart(r, in: ctx) }
         guard !pending.isEmpty, let m = mouseScreen else { return }
-        let mw = vp.toWorld(m)
+        let mw = smart?.point ?? vp.toWorld(m)
         let g = geometry
         let pts = pending.compactMap { g[$0]?.asPoint }
         ctx.saveGState()
@@ -1802,6 +1910,55 @@ final class EditorModel: ObservableObject {
         ctx.restoreGState()
     }
 
+    /// 智能吸附的预览：相关的线、吸到的位置、提示文字
+    private func drawSmart(_ r: SmartSnap.Result, in ctx: CGContext) {
+        let vp = viewport, color = RGBA(0.95, 0.35, 0.55)
+        ctx.saveGState()
+        ctx.setStrokeColor(color.withAlpha(0.85))
+        ctx.setLineWidth(1.2)
+        ctx.setLineDash(phase: 0, lengths: [5, 4])
+        for l in r.guides {
+            if let (a, b) = l.clipped(to: vp.worldMin, vp.worldMax) { ctx.move(to: vp.toScreen(a)); ctx.addLine(to: vp.toScreen(b)) }
+        }
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        // 三角形的各个心
+        for m in r.markers where m.point != r.point {
+            let q = vp.toScreen(m.point), k: CGFloat = m.label.isEmpty ? 2 : 3.5
+            ctx.setFillColor(m.label.isEmpty ? color.withAlpha(0.45) : CGColor.white)
+            ctx.setLineWidth(1.4)
+            let dot = CGRect(x: q.x - k, y: q.y - k, width: 2 * k, height: 2 * k)
+            ctx.fillEllipse(in: dot)
+            if !m.label.isEmpty {
+                ctx.strokeEllipse(in: dot)
+                NSAttributedString(string: m.label, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color.nsColor])
+                    .draw(at: CGPoint(x: q.x + 5, y: q.y - 14))
+            }
+        }
+        let c = vp.toScreen(r.point)
+        ctx.setFillColor(.white)
+        ctx.fillEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        ctx.setLineWidth(2)
+        ctx.strokeEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        // 圆工具：先画出将要作的圆
+        if makesCircle(r), case .center(let kind, let a, let b, _) = r.recipe, let pa = geometry[a]?.asPoint, let pb = geometry[b]?.asPoint {
+            let R = (kind == .incenter ? LineGeom(p: pa, q: pb, kind: .line).distance(to: r.point) : pa.distance(to: r.point)) * vp.scale
+            ctx.setLineWidth(1.2)
+            ctx.setLineDash(phase: 0, lengths: [5, 4])
+            ctx.strokeEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R))
+        }
+        ctx.restoreGState()
+        let text = NSAttributedString(string: r.hint, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
+        let size = text.size()
+        var box = CGRect(x: c.x + 12, y: c.y + 12, width: size.width + 10, height: size.height + 4)
+        if box.maxX > vp.size.width { box.origin.x = c.x - 12 - box.width }
+        if box.maxY > vp.size.height { box.origin.y = c.y - 12 - box.height }
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil))
+        ctx.setFillColor(color.withAlpha(0.95))
+        ctx.fillPath()
+        text.draw(at: CGPoint(x: box.minX + 5, y: box.minY + 2))
+    }
+
     // MARK: - 编辑操作
 
     // MARK: - 多边形的边
@@ -1821,6 +1978,7 @@ final class EditorModel: ObservableObject {
     var highlighted: Set<UUID> {
         var h = selection.union(pending).union(transformSources)
         if let a = attach { h.formUnion(a.target.curves) }
+        if let m = smart { h.formUnion(m.sources) }
         for o in selectedObjects where o.kind == .polygon { h.formUnion(edges(ofPolygon: o.id)) }
         return h
     }
@@ -2104,6 +2262,46 @@ final class EditorModel: ObservableObject {
             if choice.contains("incircle") { created.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
         }
         selection = Set(created)
+    }
+
+    /// 所选的三角形：恰好选中三个不共线的点，或一个三角形
+    var selectedTriangle: [UUID]? {
+        var ids: [UUID]
+        let objs = selectedObjects
+        if objs.count == 3, objs.allSatisfy({ $0.kind == .point }) {
+            ids = objs.map(\.id)
+        } else if objs.count == 1, case .polygon(let p)? = objs.first?.definition, p.count == 3 {
+            ids = p
+        } else {
+            return nil
+        }
+        let p = ids.compactMap { geometry[$0]?.asPoint }
+        guard p.count == 3 else { return nil }
+        let size = max(p[0].distance(to: p[1]), p[1].distance(to: p[2]), p[2].distance(to: p[0]))
+        guard abs((p[1] - p[0]).cross(p[2] - p[0])) > 1e-6 * size * size else { return nil }
+        ids.sort { (sketch[$0]?.name ?? "") < (sketch[$1]?.name ?? "") }
+        return ids
+    }
+
+    /// 给所选的三角形标出各个心；不补边、不画辅助线。已有的不重复作
+    func markCenters(_ kinds: [TriangleCenterKind], circumcircle: Bool = false, incircle: Bool = false) {
+        guard let t = selectedTriangle else { status.message = "先选中三个不共线的点，或一个三角形"; return }
+        let (a, b, c) = (t[0], t[1], t[2]), same = Set(t)
+        var made: [UUID] = []
+        perform(kinds.count == 1 ? kinds[0].title : "三角形的心") { s in
+            for k in kinds {
+                let exists = s.objects.first {
+                    if case .triangleCenter(let x, let y, let z, let kk) = $0.definition { return kk == k && Set([x, y, z]) == same && !$0.hidden }
+                    return false
+                }
+                if let exists { made.append(exists.id); continue }
+                let taken = s.objects.contains { $0.name == k.letter }
+                made.append(s.add(.triangleCenter(a: a, b: b, c: c, kind: k), name: taken ? s.nextName(for: .point) : k.letter))
+            }
+            if circumcircle { made.append(s.add(.circle3(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
+            if incircle { made.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
+        }
+        selection = Set(made)
     }
 
     // MARK: - 区域

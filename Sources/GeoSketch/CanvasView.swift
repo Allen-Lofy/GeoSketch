@@ -81,8 +81,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
 
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
-        // ⌃ 单击等于右键；作图途中不弹菜单
-        if e.modifierFlags.contains(.control), editor.pending.isEmpty {
+        editor.modifiers = e.modifierFlags
+        // ⌃ 单击等于右键；作图工具里 ⌃ 用来智能吸附，不弹菜单
+        if e.modifierFlags.contains(.control), editor.tool == .select {
             showMenu(e)
             return
         }
@@ -90,7 +91,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
                          command: e.modifierFlags.contains(.command), panning: spaceDown)
         updateCursor()
     }
-    override func mouseDragged(with e: NSEvent) { editor.mouseDragged(to: point(e)) }
+    override func mouseDragged(with e: NSEvent) { editor.modifiers = e.modifierFlags; editor.mouseDragged(to: point(e)) }
     override func mouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)); updateCursor() }
 
     /// 右键按下的位置；拖动了就是平移，没动就是单击
@@ -126,6 +127,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func otherMouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)); updateCursor() }
 
     override func mouseMoved(with e: NSEvent) {
+        editor.modifiers = e.modifierFlags
         editor.mouseMoved(to: point(e))
         updateCursor()
     }
@@ -188,6 +190,11 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         }
         // 工具等快捷键由 ShortcutMonitor 在这之前处理
         super.keyDown(with: e)
+    }
+
+    override func flagsChanged(with e: NSEvent) {
+        editor.modifiers = e.modifierFlags
+        super.flagsChanged(with: e)
     }
 
     override func keyUp(with e: NSEvent) {
