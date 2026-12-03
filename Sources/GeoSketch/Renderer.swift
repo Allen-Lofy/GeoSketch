@@ -741,6 +741,7 @@ struct SketchRenderer {
                 let size = LatexRenderer.shared.item(raw, size: o.label.fontSize, color: o.label.color ?? labelDefault).size
                 var r = LabelLayout.Request(id: o.id, anchor: anchor.vec, size: Vec2(size.width, size.height),
                                             gap: o.kind == .point ? (o.style.showDot ? o.style.pointSize + 1 : 2) : 4)
+                if o.kind == .point, o.style.showDot { r.clearance = 3 }
                 if isVertex(o), case .point(let p) = geo {
                     r.prefer = vertexLabelDirection(p, geometry: geometry)
                     r.gap = o.style.pointSize + 1

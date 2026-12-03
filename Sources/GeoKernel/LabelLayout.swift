@@ -51,6 +51,8 @@ public struct LabelLayout {
         public var direction: Vec2?
         /// 先试的方向（立体图形的顶点按连着它的棱来定）；压到东西时可以换到任何方向
         public var prefer: Vec2?
+        /// 在锚点的正上下左右时多让出这么多（斜着放时离点的是标签的角，本来就显得远）
+        public var clearance = 0.0
         /// 尽量离别的线这么远
         public var margin = 0.0
         public init(id: UUID, anchor: Vec2, size: Vec2, gap: Double, direction: Vec2? = nil) {
@@ -121,7 +123,7 @@ public struct LabelLayout {
                 for k in 0...(2 * steps) {
                     let turn = Double((k + 1) / 2) * (k % 2 == 0 ? -1 : 1) * .pi / 12
                     let dir = turn == 0 ? base : Vec2(cos(baseAngle + turn), sin(baseAngle + turn))
-                    let o = LabelPlacement.boxOrigin(at: r.anchor, dir: dir, size: (r.size.x, r.size.y), gap: r.gap + extra)
+                    let o = LabelPlacement.boxOrigin(at: r.anchor, dir: dir, size: (r.size.x, r.size.y), gap: r.gap + extra + r.clearance * Self.straightness(dir))
                     var cost = abs(turn) / .pi * 6 + extra * 0.4
                     if let b = best, cost >= b.cost { continue }
                     cost += Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor, r.margin)
@@ -134,6 +136,12 @@ public struct LabelLayout {
             boxes.append(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y))
         }
         return placed
+    }
+
+    /// 正上下左右为 1，斜 45° 为 0
+    static func straightness(_ d: Vec2) -> Double {
+        let k = 0.5.squareRoot()
+        return max(0, (max(abs(d.x), abs(d.y)) - k) / (1 - k))
     }
 
     private static func cost(_ box: Box, _ segs: [Segment], _ dots: [(center: Vec2, radius: Double)], _ boxes: [Box],

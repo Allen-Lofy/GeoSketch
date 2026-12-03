@@ -84,6 +84,27 @@ private let functions = [
     #expect(hits.isEmpty, "\(hits)")
 }
 
+/// 角度：小数不硬认成分数；特殊的仍认得出
+@Test func anglesAreNotForcedIntoFractions() throws {
+    var seed: UInt64 = 777, hits: [String] = []
+    for _ in 0..<4000 {
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        let v = Double(seed >> 11) / Double(1 << 53) * 180
+        if let l = ExactValue.latex(v, rationalOnly: true) { hits.append("\(v) → \(l)") }
+    }
+    #expect(hits.isEmpty, "\(hits)")
+    #expect(ExactValue.latex(124.96377749, rationalOnly: true) == nil)
+    #expect(ExactValue.latex(22.5, rationalOnly: true) == #"\frac{45}{2}"#)
+    #expect(ExactValue.latex(360.0 / 7, rationalOnly: true) == #"\frac{360}{7}"#)
+    #expect(ExactValue.latex(617.0 / 500) == #"\frac{617}{500}"#)
+    func angle(_ s: String) throws -> Bool { ExactValue.isAngle(try ExprParser.parse(s)) }
+    #expect(try angle("angle(A,B,C)") && angle("180-angle(A,B,C)") && angle("angle(A,B,C)/2") && angle("angle3d(A,B,C)"))
+    #expect(try !angle("len(A,B)") && !angle("sin(angle(A,B,C))") && !angle("angle(A,B,C)/angle(C,B,A)"))
+    // 切点弦模板里 ∠APB 的实际值
+    let s = Sketch(objects: try ConstructionScript.parse("A = (0.3, 1.7)\nB = (0, 0)\nC = (2.9, -0.4)"))
+    #expect(SketchEdit.measure(s, expressions: ["angle(A,B,C)"]).contains("frac") == false)
+}
+
 /// 高精度定积分 + 精确值
 @Test func definiteIntegralsAreExact() {
     func I(_ f: @escaping (Double) -> Double, _ a: Double, _ b: Double) -> String? {

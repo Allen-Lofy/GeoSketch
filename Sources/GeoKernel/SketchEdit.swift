@@ -63,9 +63,9 @@ public enum SketchEdit {
 
     // MARK: 测量
 
-    static func number(_ v: Double) -> String {
+    static func number(_ v: Double, angle: Bool = false) -> String {
         let d = AxesLayoutFormat.format(v, decimals: 6)
-        guard let e = ExactValue.latex(v), e != d else { return d }
+        guard let e = ExactValue.latex(v, rationalOnly: angle), e != d else { return d }
         return "\(e)（≈ \(d)）"
     }
 
@@ -74,8 +74,8 @@ public enum SketchEdit {
         let ctx = EvalContext.of(s, result: r)
         return expressions.map { src in
             do {
-                let v = try ExprParser.parse(src).evaluate(ctx)
-                return "\(src) = \(v.isFinite ? number(v) : "没有意义")"
+                let e = try ExprParser.parse(src), v = try e.evaluate(ctx)
+                return "\(src) = \(v.isFinite ? number(v, angle: ExactValue.isAngle(e)) : "没有意义")"
             } catch { return "\(src)：算不出来（\(error)）" }
         }.joined(separator: "\n")
     }
@@ -100,8 +100,8 @@ public enum SketchEdit {
             case .circle(_, let rad)?: others.append("圆 \(o.name)：半径 \(number(rad))，面积 \(number(.pi * rad * rad))")
             case .polygon(let p)?: others.append("\(o.name)：面积 \(number(abs(ExprShoelace.area(p))))")
             case .fill(let f)?: others.append("\(o.name)（\(s.describe(o))）：面积 \(number(f.area))")
-            case .arc(let a)?: others.append("圆弧 \(o.name)：半径 \(number(a.radius))，圆心角 \(number(abs(a.sweep) * 180 / .pi))°，弧长 \(number(a.length))")
-            case .angle(let a)?: others.append("角 \(o.name)（\(s.describe(o))）：\(number(abs(a.sweep) * 180 / .pi))°")
+            case .arc(let a)?: others.append("圆弧 \(o.name)：半径 \(number(a.radius))，圆心角 \(number(abs(a.sweep) * 180 / .pi, angle: true))°，弧长 \(number(a.length))")
+            case .angle(let a)?: others.append("角 \(o.name)（\(s.describe(o))）：\(number(abs(a.sweep) * 180 / .pi, angle: true))°")
             case .undefined?, nil: missing.append(o.name)
             default: break
             }

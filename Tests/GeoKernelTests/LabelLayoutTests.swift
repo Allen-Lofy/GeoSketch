@@ -44,6 +44,19 @@ private func circle(_ c: Vec2, _ r: Double) -> [LabelLayout.Segment] {
     for i in rs.indices { for j in rs.indices where j > i { #expect(box(rs[i], out[rs[i].id]!).overlap(box(rs[j], out[rs[j].id]!)) < 1) } }
 }
 
+/// 正下方的标签和斜着放的一样，离点留出空隙
+@Test func labelBelowPointKeepsClearance() {
+    var ob = LabelLayout.Obstacles(view: .init(x: 0, y: 0, w: 400, h: 400))
+    let p = Vec2(200, 200)
+    // 上方三条线，空隙在正下方
+    for q in [Vec2(100, 200), Vec2(300, 200), Vec2(200, 300)] { ob.segments.append(.init(p, q)) }
+    var r = req(p)
+    r.clearance = 3
+    let b = box(r, LabelLayout.place([r], around: ob)[r.id]!)
+    #expect(p.y - (b.y + b.h) >= r.gap + 2.9, "\(b)")
+    #expect(LabelLayout.straightness(LabelLayout.defaultDirection) < 1e-9)
+}
+
 @Test func pointOnLineKeepsItsSide() {
     var ob = LabelLayout.Obstacles(view: view)
     let p = Vec2(400, 300)

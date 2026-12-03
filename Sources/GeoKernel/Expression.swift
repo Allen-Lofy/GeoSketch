@@ -780,7 +780,7 @@ public enum DynamicText {
                 }
             }
             if let e = try? cachedParse(body), let v = try? e.evaluate(context), v.isFinite {
-                out += (exact ? ExactValue.latex(v) : nil) ?? AxesLayoutFormat.format(v, decimals: decimals)
+                out += (exact ? ExactValue.latex(v, of: e) : nil) ?? AxesLayoutFormat.format(v, decimals: decimals)
             } else {
                 out += "?"
             }

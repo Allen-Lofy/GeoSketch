@@ -3,7 +3,7 @@ import Foundation
 // MARK: - 精确值识别
 //
 // 数值结果（定积分、长度、面积……）常常是“漂亮的数”：1/3、e² − 1、π/4、2√3/3、ln 2。
-// 先试分数（连分数，分母 ≤ 1000），再试 a + b·c：c 取 π、e、√2、ln 2 等常数，a、b 是分母较小的分数。
+// 先试分数（连分数，分母 ≤ 1000；分母越大，分数越密，要求的误差也越小），再试 a + b·c：c 取 π、e、√2、ln 2 等常数，a、b 是分母较小的分数。
 // 要求误差 < 1e-10（相对），候选范围也有限制，所以随便一个小数被“认错”的概率很低；认不出来返回 nil。
 
 public enum ExactValue {
@@ -34,6 +34,23 @@ public enum ExactValue {
         Const(value: 2.0.squareRoot() * .pi, latex: "\\sqrt{2}\\pi", cost: 3),
         Const(value: 3.0.squareRoot() * .pi, latex: "\\sqrt{3}\\pi", cost: 3),
     ]
+
+    /// 角度只认分母不大的分数（360/7、22.5…），再复杂的不如看小数
+    private static let angleMaxDen = 60
+
+    /// 结果是角度（度）的式子：只认分数
+    public static func latex(_ v: Double, of e: Expr) -> String? { latex(v, rationalOnly: isAngle(e)) }
+
+    static func isAngle(_ e: Expr) -> Bool {
+        switch e {
+        case .call(let f, _): return f == "angle" || f == "angle3d"
+        case .negate(let a): return isAngle(a)
+        case .binary("+", let a, let b), .binary("-", let a, let b): return isAngle(a) || isAngle(b)
+        case .binary("*", let a, let b): return isAngle(a) != isAngle(b)
+        case .binary("/", let a, let b): return isAngle(a) && !isAngle(b)
+        default: return false
+        }
+    }
 
     /// 最佳有理逼近（连分数），分母不超过 maxDen；误差在 tol 内才返回
     static func rational(_ v: Double, maxDen: Int, tol: Double) -> (p: Int, q: Int)? {
@@ -92,7 +109,8 @@ public enum ExactValue {
         let tol = 1e-10 * scale
         if abs(v) < 1e-12 { return "0" }
         // 1. 分数
-        if let (p, q) = rational(v, maxDen: 1000, tol: tol) { return fraction(p, q) }
+        if let (p, q) = rational(v, maxDen: rationalOnly ? angleMaxDen : 1000, tol: tol),
+           abs(v - Double(p) / Double(q)) <= tol * min(1, pow(60 / Double(q), 2)) { return fraction(p, q) }
         if rationalOnly { return nil }
         // 2. a + b·c
         var best: (score: Int, latex: String)?
