@@ -1,0 +1,5 @@
+S = solid(pyramid, base="-2,-1.5 2,-1.5 1.2,1.8 -1.6,1.2", shift="-2,-1.5", height=3.5, x=-4, y=-2)
+d = segment(A, C) [dash=dashed]
+H = foot(B, A, C)
+e = segment(B, H) [dash=dashed]
+T = solid(prism, sides=3, shift="1,0", height=3, x=3, y=-2)

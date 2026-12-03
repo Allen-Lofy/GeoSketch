@@ -1,0 +1,4 @@
+S = solid(cylinder, shift="1.2,0", x=-7, y=-2)
+T = solid(frustum, shift="-1,0", x=-1, y=-2)
+K = solid(cone, shift="1.5,0", angle=45, ratio=0.5, x=4, y=-2)
+C = solid(cuboid, shift="1,0", width=3, depth=3, height=3, x=-4, y=3)

@@ -16,7 +16,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
     /// 默认工作区：平面、函数、立体各取最常用的，其余在“全部工具”里
     static let common = ToolWorkspace(id: "builtin.common", name: "常用", tools: [
         "point", "segment", "fixedSegment", "line", "circle", "circleRadius", "polygon", "regularPolygon", "vector",
-        "midpoint", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
+        "midpoint", "divide", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
         "function", "tangent", "functionPoints", "region",
         "rotate", "reflect",
         "angleMark", "slider", "text",
@@ -32,7 +32,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         ]),
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
             "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
-            "polygon", "regularPolygon", "midpoint", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector",
+            "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector",
             "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "angleMark", "text",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
@@ -146,19 +146,31 @@ final class WorkspaceStore: ObservableObject {
     }
     private let defaults: UserDefaults
 
+    /// 别的进程改过之后重新读取
+    func reload() {
+        let (st, id) = Self.stored(defaults)
+        // 先切走再更新列表（见 change）
+        if st[currentID] == nil { currentID = id }
+        if st != state { state = st }
+        if id != currentID { currentID = id }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        (state, currentID) = Self.stored(defaults)
+    }
+
+    private static func stored(_ defaults: UserDefaults) -> (WorkspaceState, String) {
         var st = WorkspaceState()
-        if let data = defaults.data(forKey: Self.key), let s = try? JSONDecoder().decode(WorkspaceState.self, from: data) {
+        if let data = defaults.data(forKey: key), let s = try? JSONDecoder().decode(WorkspaceState.self, from: data) {
             st = s
         } else if let data = defaults.data(forKey: "customToolWorkspaces"),   // 旧版只存自定义的
                   let list = try? JSONDecoder().decode([ToolWorkspace].self, from: data) {
             st.custom = list
         }
         st.sanitize()
-        state = st
         let id = defaults.string(forKey: "toolWorkspace") ?? ToolWorkspace.common.id
-        currentID = st[id] != nil ? id : st.list[0].id
+        return (st, st[id] != nil ? id : st.list[0].id)
     }
 
     var all: [ToolWorkspace] { state.list }

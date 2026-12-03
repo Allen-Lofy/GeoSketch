@@ -120,6 +120,14 @@ public enum Definition: Codable, Equatable, Sendable {
     case circleRadius(center: UUID, radius: String)
     /// 以 AB 为一边、逆时针方向的正 n 边形的第 index 个顶点（A 为 0、B 为 1）
     case regularVertex(a: UUID, b: UUID, n: Int, index: Int)
+    /// 线段 ab 的 n 等分点中的第 index 个（从 a 数起）
+    /// 点 p 到直线 ab 的垂足；三点在同一个立体上时按空间里的垂直算
+    case footPoint(p: UUID, a: UUID, b: UUID)
+    case divisionPoint(a: UUID, b: UUID, n: Int, index: Int)
+    /// 圆弧、圆的 n 等分点中的第 index 个；圆从 from 所在的方向（没有则为 x 轴正方向）开始
+    case curveDivision(curve: UUID, n: Int, index: Int, from: UUID?)
+    /// 几个封闭图形围出的填充区域
+    case fillArea(op: FillOp, shapes: [UUID])
     /// 三角形的心（外心、内心、重心、垂心）
     case triangleCenter(a: UUID, b: UUID, c: UUID, kind: TriangleCenterKind)
     /// 三角形的内切圆
@@ -171,11 +179,11 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var kind: ObjectKind {
         switch self {
-        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint, .triangleCenter: return .point
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint, .triangleCenter, .divisionPoint, .curveDivision, .footPoint: return .point
         case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent: return .line
         case .tangentPoint: return .point
         case .circle, .circle3, .circleRadius, .incircle, .compassCircle: return .circle
-        case .polygon, .region: return .polygon
+        case .polygon, .region, .fillArea: return .polygon
         case .axes: return .axes
         case .text: return .text
         case .function, .parametric: return .function
@@ -216,8 +224,11 @@ public enum Definition: Codable, Equatable, Sendable {
         case .tangentPoint(let t): return [t]
         case .circle3(let a, let b, let c): return [a, b, c]
         case .circleRadius(let c, _): return [c]
-        case .regularVertex(let a, let b, _, _): return [a, b]
+        case .regularVertex(let a, let b, _, _), .divisionPoint(let a, let b, _, _): return [a, b]
+        case .curveDivision(let c, _, _, let f): return [c] + (f.map { [$0] } ?? [])
+        case .fillArea(_, let s): return s
         case .functionPoint(let c, _, _): return [c]
+        case .footPoint(let p, let a, let b): return [p, a, b]
         case .triangleCenter(let a, let b, let c, _), .incircle(let a, let b, let c): return [a, b, c]
         case .compassCircle(let o, let a, let b): return [o, a, b]
         case .region(let u, let l, _, _): return [u] + (l.map { [$0] } ?? [])
@@ -264,6 +275,10 @@ public enum Definition: Codable, Equatable, Sendable {
         case .tangentPoint(let t): return .tangentPoint(tangent: r(t))
         case .circleRadius(let c, let rad): return .circleRadius(center: r(c), radius: rad)
         case .regularVertex(let a, let b, let n, let i): return .regularVertex(a: r(a), b: r(b), n: n, index: i)
+        case .footPoint(let p, let a, let b): return .footPoint(p: r(p), a: r(a), b: r(b))
+        case .divisionPoint(let a, let b, let n, let i): return .divisionPoint(a: r(a), b: r(b), n: n, index: i)
+        case .curveDivision(let c, let n, let i, let f): return .curveDivision(curve: r(c), n: n, index: i, from: f.map(r))
+        case .fillArea(let op, let s): return .fillArea(op: op, shapes: s.map(r))
         case .functionPoint(let c, let k, let i): return .functionPoint(curve: r(c), kind: k, index: i)
         case .triangleCenter(let a, let b, let c, let k): return .triangleCenter(a: r(a), b: r(b), c: r(c), kind: k)
         case .incircle(let a, let b, let c): return .incircle(a: r(a), b: r(b), c: r(c))
@@ -382,13 +397,13 @@ public struct Style: Codable, Equatable, Sendable {
         switch def {
         case .freePoint, .pointOnLine, .pointOnCircle:
             return Style(color: .blue, pointSize: 4)
-        case .midpoint, .intersection, .tangentPoint, .regularVertex:
+        case .midpoint, .intersection, .tangentPoint, .regularVertex, .divisionPoint, .curveDivision, .footPoint:
             return Style(color: .gray, pointSize: 3.5)
         case .functionPoint:
             return Style(color: .red, pointSize: 3.5)
         case .triangleCenter:
             return Style(color: .red, pointSize: 4)
-        case .region:
+        case .region, .fillArea:
             return Style(color: .blue, lineWidth: 0, fillOpacity: 0.25)
         case .polygon:
             return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)

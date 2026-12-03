@@ -12,7 +12,19 @@ func makeEditor(_ text: String) throws -> EditorModel {
     e.document.sketch.view = ViewState(center: .zero, scale: 50)
     return e
 }
-func scratchDefaults() -> UserDefaults { UserDefaults(suiteName: "geosketch.test.\(UUID().uuidString)")! }
+/// 只放在内存里的偏好，测完不留下文件
+final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+    private var store: [String: Any] = [:]
+    override func object(forKey k: String) -> Any? { store[k] }
+    override func set(_ v: Any?, forKey k: String) { store[k] = v }
+    override func removeObject(forKey k: String) { store[k] = nil }
+    override func data(forKey k: String) -> Data? { store[k] as? Data }
+    override func string(forKey k: String) -> String? { store[k] as? String }
+    override func dictionary(forKey k: String) -> [String: Any]? { store[k] as? [String: Any] }
+    override func bool(forKey k: String) -> Bool { store[k] as? Bool ?? false }
+    override func synchronize() -> Bool { true }
+}
+func scratchDefaults() -> UserDefaults { MemoryDefaults(suiteName: "geosketch.test.memory")! }
 
 @MainActor extension EditorModel {
     func id(_ name: String) -> UUID { sketch.objects.first { $0.name == name }!.id }

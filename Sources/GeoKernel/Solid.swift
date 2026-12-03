@@ -34,6 +34,12 @@ public struct SolidSpec: Codable, Equatable, Sendable {
     public var topRadius: Double = 1
     /// 棱柱 / 棱锥底面边数
     public var sides: Int = 4
+    /// 长方体 / 棱柱 / 棱锥底面的顶点（相对 origin 的底面坐标，俯视逆时针）；nil 为矩形 / 正多边形。顶点数须等于 sides
+    public var base: [Vec2]?
+    /// 上底 / 顶点相对正上方的水平偏移（斜棱柱、斜圆柱、斜棱锥……）
+    public var shift = Vec2.zero
+    /// 保形：拖动只改大小，不改成斜的或不规则的
+    public var keepShape = false
     /// 纵深方向与水平方向的夹角（度）。斜二测为 45°
     public var angle: Double = 45
     /// 纵深方向的缩短比例。斜二测为 0.5
@@ -58,7 +64,7 @@ public struct SolidSpec: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case kind, origin, width, depth, height, radius, topRadius, sides, angle, ratio, dashHidden
+        case kind, origin, width, depth, height, radius, topRadius, sides, base, shift, keepShape, angle, ratio, dashHidden
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +77,9 @@ public struct SolidSpec: Codable, Equatable, Sendable {
         radius = try c.decodeIfPresent(Double.self, forKey: .radius) ?? radius
         topRadius = try c.decodeIfPresent(Double.self, forKey: .topRadius) ?? topRadius
         sides = try c.decodeIfPresent(Int.self, forKey: .sides) ?? sides
+        base = try c.decodeIfPresent([Vec2].self, forKey: .base)
+        shift = try c.decodeIfPresent(Vec2.self, forKey: .shift) ?? .zero
+        keepShape = try c.decodeIfPresent(Bool.self, forKey: .keepShape) ?? false
         angle = try c.decodeIfPresent(Double.self, forKey: .angle) ?? angle
         ratio = try c.decodeIfPresent(Double.self, forKey: .ratio) ?? ratio
         dashHidden = try c.decodeIfPresent(Bool.self, forKey: .dashHidden) ?? dashHidden
@@ -158,19 +167,15 @@ public enum SolidBuilder {
     /// 命名顶点的三维坐标（与 vertexNames / points 一一对应）
     public static func vertices3D(_ spec: SolidSpec) -> [Vec3] {
         switch spec.kind {
-        case .cuboid:
-            let w = spec.width / 2, d = spec.depth / 2, h = spec.height
-            let base = [V3(-w, -d, 0), V3(w, -d, 0), V3(w, d, 0), V3(-w, d, 0)]
-            return base + base.map { V3($0.x, $0.y, h) }
-        case .prism:
+        case .cuboid, .prism:
             let base = polygonBase(spec)
-            return base + base.map { V3($0.x, $0.y, spec.height) }
+            return base + base.map { V3($0.x + spec.shift.x, $0.y + spec.shift.y, spec.height) }
         case .pyramid:
-            return polygonBase(spec) + [V3(0, 0, spec.height)]
+            return polygonBase(spec) + [V3(spec.shift.x, spec.shift.y, spec.height)]
         case .cylinder, .frustum:
-            return [V3(0, 0, 0), V3(0, 0, spec.height)]
+            return [V3(0, 0, 0), V3(spec.shift.x, spec.shift.y, spec.height)]
         case .cone:
-            return [V3(0, 0, spec.height), V3(0, 0, 0)]
+            return [V3(spec.shift.x, spec.shift.y, spec.height), V3(0, 0, 0)]
         case .sphere:
             return [V3(0, 0, 0)]
         }
@@ -288,7 +293,7 @@ public enum SolidBuilder {
         let (r1, r2) = radii(spec)
         let tt = min(1, max(0, t))
         let r = r1 + (r2 - r1) * tt
-        return V3(r * cos(angle), r * sin(angle), tt * spec.height)
+        return V3(spec.shift.x * tt + r * cos(angle), spec.shift.y * tt + r * sin(angle), tt * spec.height)
     }
 
     /// 投影方向（从观察者看向画面深处）
@@ -300,14 +305,20 @@ public enum SolidBuilder {
     /// 两条轮廓母线的方位角（画出来的那两条母线）
     public static func silhouetteAngles(_ spec: SolidSpec) -> [Double] {
         guard isRevolution(spec), spec.height > 0 else { return [] }
+        let (alpha, q) = silhouette(spec)
+        guard q > -1 && q < 1 else { return [] }
+        return [alpha + asin(q), alpha + .pi - asin(q)]
+    }
+
+    /// 侧面在方位角 a 处朝向观察者，当且仅当 sin(a − alpha) < q。
+    /// 外法向 ∝ (h cos a, h sin a, r1 − r2 − shift·(cos a, sin a))
+    static func silhouette(_ spec: SolidSpec) -> (alpha: Double, q: Double) {
         let (r1, r2) = radii(spec)
         let th = spec.angle * .pi / 180, k = spec.ratio
-        let cc = k * cos(th)
-        let A = (1 + cc * cc).squareRoot()
-        let q = (r1 - r2) * k * sin(th) / (spec.height * A)
-        guard q > -1 && q < 1 else { return [] }
-        let alpha = atan(cc)
-        return [alpha + asin(q), alpha + .pi - asin(q)]
+        let up = k * sin(th)
+        let P = spec.height + up * spec.shift.y, Q = spec.height * k * cos(th) - up * spec.shift.x
+        let A = (P * P + Q * Q).squareRoot()
+        return (atan2(Q, P), A > 1e-12 ? (r1 - r2) * up / A : (r1 >= r2 ? 1 : -1))
     }
 
     /// 旋转体表面某点处（按所在的面）是否朝向观察者
@@ -321,8 +332,9 @@ public enum SolidBuilder {
         } else if abs(m.z - h) < tol && r2 > 0 {
             n = V3(0, 0, 1)
         } else {
-            let a = atan2(m.y, m.x)
-            n = V3(h * cos(a), h * sin(a), r1 - r2)
+            let t = m.z / h
+            let a = atan2(m.y - spec.shift.y * t, m.x - spec.shift.x * t)
+            n = V3(h * cos(a), h * sin(a), r1 - r2 - spec.shift.x * cos(a) - spec.shift.y * sin(a))
         }
         return n.dot(viewDirection(spec)) < 1e-9
     }
@@ -345,7 +357,7 @@ public enum SolidBuilder {
         let N = 720
         for i in 0..<N {
             let a = 2 * Double.pi * Double(i) / Double(N)
-            let g0 = V3(r1 * cos(a), r1 * sin(a), 0), g1 = V3(r2 * cos(a), r2 * sin(a), h)
+            let g0 = V3(r1 * cos(a), r1 * sin(a), 0), g1 = V3(spec.shift.x + r2 * cos(a), spec.shift.y + r2 * sin(a), h)
             let f0 = f(g0), f1 = f(g1)
             if abs(f0) < eps && abs(f1) < eps {
                 cands += [g0, g1]           // 母线整条在平面内
@@ -356,14 +368,15 @@ public enum SolidBuilder {
         }
         // 2. 上下底面圆周与平面的交点（弦的端点，截口曲线在这里与弦相接，必须精确）
         for (z0, rho) in [(0.0, r1), (h, r2)] where rho > 0 {
-            let A = n.x * rho, B = n.y * rho, C = n.dot(p) - n.z * z0
+            let c = z0 == 0 ? V3(0, 0, 0) : V3(spec.shift.x, spec.shift.y, h)
+            let A = n.x * rho, B = n.y * rho, C = n.dot(p) - n.dot(c)
             let R = (A * A + B * B).squareRoot()
             guard R > 1e-9, abs(C) <= R * (1 + 1e-12) else { continue }
             let base = atan2(B, A), d = acos(min(1, max(-1, C / R)))
-            for a in [base + d, base - d] { cands.append(V3(rho * cos(a), rho * sin(a), z0)) }
+            for a in [base + d, base - d] { cands.append(V3(c.x + rho * cos(a), c.y + rho * sin(a), z0)) }
         }
         // 3. 圆锥顶点
-        if r2 == 0, abs(f(V3(0, 0, h))) < eps { cands.append(V3(0, 0, h)) }
+        if r2 == 0, abs(f(V3(spec.shift.x, spec.shift.y, h))) < eps { cands.append(V3(spec.shift.x, spec.shift.y, h)) }
         guard cands.count >= 3 else { return nil }
 
         // 按平面内绕重心的角度排序（凸区域边界上的点，角度顺序即边界顺序）
@@ -409,6 +422,11 @@ public enum SolidBuilder {
         let onTop = sec.points.contains { abs($0.z - h) < 1e-7 * scale }
         let horizontal = abs(abs(n.z) - 1) < tol
         if horizontal { return "圆" }
+        if spec.shift != .zero {
+            // 斜的旋转体：只说得准过顶点的三角形，其余不判断类型
+            if spec.kind == .cone, abs(n.dot(V3(spec.shift.x, spec.shift.y, h) - p)) < 1e-7 * scale { return "三角形（过顶点）" }
+            return nil
+        }
         let containsAxis = abs(n.z) < tol && abs(n.dot(p)) < 1e-7 * scale
         if spec.kind == .cylinder {
             if abs(n.z) < tol { return "矩形" }
@@ -441,29 +459,14 @@ public enum SolidBuilder {
         let view = V3(-k * cos(th), 1, -k * sin(th))
 
         switch spec.kind {
-        case .cuboid:
-            let w = spec.width / 2, d = spec.depth / 2, h = spec.height
-            let base = [V3(-w, -d, 0), V3(w, -d, 0), V3(w, d, 0), V3(-w, d, 0)]
-            return prismLike(base: base, top: base.map { V3($0.x, $0.y, h) }, view: view, project: project)
-        case .prism:
-            let base = polygonBase(spec)
-            return prismLike(base: base, top: base.map { V3($0.x, $0.y, spec.height) }, view: view, project: project)
-        case .pyramid:
-            let base = polygonBase(spec)
-            let n = base.count
-            let verts = base + [V3(0, 0, spec.height)]
-            var faces: [[Int]] = [Array((0..<n).reversed())]
-            for i in 0..<n { faces.append([i, (i + 1) % n, n]) }
-            return polyhedron(verts, faces: faces, view: view, project: project)
+        case .cuboid, .prism, .pyramid:
+            return polyhedron(vertices3D(spec), faces: polyhedronFaces(spec)?.faces ?? [], view: view, project: project)
         case .cylinder:
-            return frustum(r1: spec.radius, r2: spec.radius, h: spec.height, names: .twoCenters,
-                           th: th, k: k, view: view, project: project)
+            return frustum(spec, r1: spec.radius, r2: spec.radius, names: .twoCenters, th: th, k: k, project: project)
         case .cone:
-            return frustum(r1: spec.radius, r2: 0, h: spec.height, names: .apexFirst,
-                           th: th, k: k, view: view, project: project)
+            return frustum(spec, r1: spec.radius, r2: 0, names: .apexFirst, th: th, k: k, project: project)
         case .frustum:
-            return frustum(r1: spec.radius, r2: spec.topRadius, h: spec.height, names: .twoCenters,
-                           th: th, k: k, view: view, project: project)
+            return frustum(spec, r1: spec.radius, r2: spec.topRadius, names: .twoCenters, th: th, k: k, project: project)
         case .sphere:
             let r = spec.radius
             var g = SolidGeometry()
@@ -479,21 +482,22 @@ public enum SolidBuilder {
 
     // MARK: 多面体
 
-    private static func polygonBase(_ spec: SolidSpec) -> [V3] {
+    /// 底面顶点在底面里的坐标
+    public static func basePoints(_ spec: SolidSpec) -> [Vec2] {
         let n = spec.clampedSides
+        if let b = spec.base, b.count == n { return b }
+        if spec.kind == .cuboid {
+            let w = spec.width / 2, d = spec.depth / 2
+            return [Vec2(-w, -d), Vec2(w, -d), Vec2(w, d), Vec2(-w, d)]
+        }
         // 前面一条边保持水平：顶点依次为 左前、右前、……（俯视逆时针）
         return (0..<n).map { i in
             let a = -Double.pi / 2 - .pi / Double(n) + 2 * .pi * Double(i) / Double(n)
-            return V3(spec.radius * cos(a), spec.radius * sin(a), 0)
+            return Vec2(spec.radius * cos(a), spec.radius * sin(a))
         }
     }
 
-    private static func prismLike(base: [V3], top: [V3], view: V3, project: (V3) -> Vec2) -> SolidGeometry {
-        let n = base.count
-        var faces: [[Int]] = [Array((0..<n).reversed()), Array(n..<(2 * n))]
-        for i in 0..<n { faces.append([i, (i + 1) % n, (i + 1) % n + n, i + n]) }
-        return polyhedron(base + top, faces: faces, view: view, project: project)
-    }
+    private static func polygonBase(_ spec: SolidSpec) -> [V3] { basePoints(spec).map { V3($0.x, $0.y, 0) } }
 
     private static func polyhedron(_ verts: [V3], faces: [[Int]], view: V3, project: (V3) -> Vec2) -> SolidGeometry {
         let center = verts.reduce(V3(0, 0, 0), +)
@@ -535,9 +539,10 @@ public enum SolidBuilder {
 
     private enum CenterNames { case twoCenters, apexFirst }
 
-    private static func frustum(r1: Double, r2: Double, h: Double, names: CenterNames,
-                                th: Double, k: Double, view: V3, project: (V3) -> Vec2) -> SolidGeometry {
-        let bottomC = project(V3(0, 0, 0)), topC = project(V3(0, 0, h))
+    private static func frustum(_ spec: SolidSpec, r1: Double, r2: Double, names: CenterNames,
+                                th: Double, k: Double, project: (V3) -> Vec2) -> SolidGeometry {
+        let h = spec.height
+        let bottomC = project(V3(0, 0, 0)), topC = project(V3(spec.shift.x, spec.shift.y, h))
         func ellipse(_ c: Vec2, _ r: Double) -> (Vec2, Vec2) { (Vec2(r, 0), Vec2(k * r * cos(th), k * r * sin(th))) }
         let (u1, v1) = ellipse(bottomC, r1)
         let (u2, v2) = ellipse(topC, r2)
@@ -547,12 +552,7 @@ public enum SolidBuilder {
         var g = SolidGeometry()
         g.points = names == .apexFirst ? [topC, bottomC] : [bottomC, topC]
 
-        // 侧面在角度 t 处的法向 ∝ (h cos t, h sin t, r1 - r2)，可见当且仅当与投影方向夹角为钝角：
-        // h(sin t − c cos t) − (r1 − r2)·k·sinθ < 0，其中 c = k cosθ
-        let cc = k * cos(th)
-        let A = (1 + cc * cc).squareRoot()
-        let alpha = atan(cc)
-        let q = (r1 - r2) * k * sin(th) / (h * A)
+        let (alpha, q) = silhouette(spec)
 
         if q > -1 && q < 1 && h > 0 {
             let t1 = alpha + asin(q)
@@ -575,5 +575,5 @@ public enum SolidBuilder {
 }
 
 extension SolidSpec {
-    var clampedSides: Int { min(12, max(3, sides)) }
+    public var clampedSides: Int { kind == .cuboid ? 4 : min(12, max(3, sides)) }
 }

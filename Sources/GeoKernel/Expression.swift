@@ -546,6 +546,7 @@ extension Expr {
         case "area":
             switch try geo(0) {
             case .polygon(let pts): return abs(Self.shoelace(pts))
+            case .fill(let f): return f.area
             case .circle(_, let r): return .pi * r * r
             default: throw ExprError("area 需要多边形或圆")
             }

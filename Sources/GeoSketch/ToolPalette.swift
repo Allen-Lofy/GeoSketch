@@ -187,6 +187,9 @@ struct ToolIcon: View {
             ctx.stroke(p, with: shading, lineWidth: 1.5)
         case .midpoint:
             line(P(0.1, 0.8), P(0.9, 0.2)); dot(P(0.1, 0.8), 2); dot(P(0.9, 0.2), 2); dot(P(0.5, 0.5), 3.5)
+        case .divide:
+            line(P(0.05, 0.8), P(0.95, 0.2))
+            for k in 0...4 { dot(P(0.05 + 0.225 * Double(k), 0.8 - 0.15 * Double(k)), k == 0 || k == 4 ? 1.8 : 2.8) }
         case .intersection:
             line(P(0.05, 0.85), P(0.95, 0.15)); line(P(0.05, 0.15), P(0.95, 0.85)); dot(P(0.5, 0.5), 3.2)
         case .perpendicular:

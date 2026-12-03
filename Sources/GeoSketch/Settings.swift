@@ -29,6 +29,11 @@ struct AppSettings: Codable, Equatable {
     var labelAngles = false
     /// 自动避让图形和其他标签
     var labelAuto = true
+    // 变换
+    var rotateKeepsOriginal = true
+    var rotateMarksAngle = false
+    /// 新插入的立体图形（含模板里的）保形：拖动只改大小
+    var solidKeepsShape = false
     // 坐标系：新插入的坐标系有限延伸
     var axesFinite = false
     // 画布与导出
@@ -51,6 +56,38 @@ struct AppSettings: Codable, Equatable {
     var pauseKey = SmartKey.option
 
     static let strengthRange = 0.25...3.0
+
+    /// 每一项的说明（给 MCP 用）
+    static let catalog: [(key: String, about: String)] = [
+        ("returnToSelect", "作完图自动回到选择工具（true / false）"),
+        ("deleteKeepsChildren", "删除父对象时，子对象尽量留在原处（true / false）"),
+        ("showInspector", "显示右侧属性栏（true / false）"),
+        ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
+        ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
+        ("labelPoints", "新建的点显示标签（true / false）"),
+        ("labelLines", "新建的线显示标签（true / false）"),
+        ("labelCircles", "新建的圆显示标签（true / false）"),
+        ("labelFunctions", "新建的函数显示标签（true / false）"),
+        ("labelAngles", "新建的角标记显示度数（true / false）"),
+        ("labelAuto", "新建对象的标签自动避让（true / false）"),
+        ("rotateKeepsOriginal", "旋转时保留原图形（true / false）"),
+        ("rotateMarksAngle", "旋转后标出旋转角（true / false）"),
+        ("solidKeepsShape", "新插入的立体图形保形，拖动只改大小（true / false）"),
+        ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
+        ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
+        ("exportBackground", "导出时带上底色（true / false）"),
+        ("snapGrid", "拖动、作图时吸附到网格（true / false）"),
+        ("snapAxes", "吸附到坐标轴（true / false）"),
+        ("snapAlign", "吸附到与其他点对齐的位置（true / false）"),
+        ("snapAttach", "拖动点靠近线、圆时附着上去（true / false）"),
+        ("snapStrength", "吸附范围的倍数（0.25…3）"),
+        ("haptics", "触控板震动反馈（true / false）"),
+        ("smartSnap", "智能吸附（true / false）"),
+        ("smartRelations", "智能吸附建立真实的几何关系，否则只对齐位置（true / false）"),
+        ("relationKey", "智能吸附：中点、平行、垂足的按键（control / option / command / shift）"),
+        ("directionKey", "智能吸附：水平竖直、垂线、三角形的心的按键（control / option / command / shift）"),
+        ("pauseKey", "暂停吸附的按键（control / option / command / shift）"),
+    ]
 
     /// 在默认值上套用读到的内容：缺的、类型不对的、不认识的项都忽略（旧版本的设置、别人导出的文件都能读）
     init(merging raw: [String: Any]) {
@@ -98,6 +135,12 @@ final class SettingsStore: ObservableObject {
         value = Self.stored(defaults)
     }
 
+    /// 别的进程改过之后重新读取
+    func reload() {
+        let v = Self.stored(defaults)
+        if v != value { value = v }
+    }
+
     /// 直接读保存的设置（新建文档时可能不在主线程）
     nonisolated static func stored(_ defaults: UserDefaults = .standard) -> AppSettings {
         let raw = defaults.data(forKey: key).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -139,13 +182,14 @@ enum PreferencesFile {
 // MARK: - 设置窗口
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general = "常规", labels = "标签", axes = "坐标系", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区"
+    case general = "常规", labels = "标签", axes = "坐标系", transform = "变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .general: return "gearshape"
         case .labels: return "character.textbox"
         case .axes: return "grid"
+        case .transform: return "arrow.triangle.2.circlepath"
         case .canvas: return "photo"
         case .snapping: return "scope"
         case .shortcuts: return "keyboard"
@@ -198,6 +242,7 @@ struct SettingsView: View {
                     case .general: general
                     case .labels: labels
                     case .axes: axes
+                    case .transform: transform
                     case .canvas: canvas
                     case .snapping: snapping
                     case .shortcuts: ShortcutsPane()
@@ -277,6 +322,23 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    private var transform: some View {
+        Form {
+            Section("旋转") {
+                Toggle("保留原图形", isOn: $settings.value.rotateKeepsOriginal)
+                Toggle("标出旋转角", isOn: $settings.value.rotateMarksAngle).disabled(!settings.value.rotateKeepsOriginal)
+            }
+            Section("立体图形") {
+                Toggle("新插入的立体图形保形（拖动只改大小）", isOn: $settings.value.solidKeepsShape)
+            }
+            Section {} footer: {
+                Text("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
     private var canvas: some View {
         Form {
             Section("新建画板") {
@@ -345,6 +407,7 @@ struct SettingsView: View {
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
         case .axes: reset(\.axesFinite)
+        case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape)
         case .canvas: reset(\.newBackground); reset(\.exportBackground)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)

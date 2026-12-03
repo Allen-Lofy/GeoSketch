@@ -9,7 +9,7 @@ enum EditorCommand: String, CaseIterable {
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
     case toggleLock
-    case markCenters
+    case markCenters, divide, fillHoles, fillCommon, rotate
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
     case zoomIn, zoomOut, zoomFit, toggleShowHidden, help
@@ -42,6 +42,10 @@ enum EditorCommand: String, CaseIterable {
         case .resetLabels: return "自动重排标签"
         case .toggleLock: return "锁定 / 解锁位置"
         case .markCenters: return "标出三角形的四心"
+        case .divide: return "n 等分点…"
+        case .fillHoles: return "挖空填充"
+        case .fillCommon: return "填充公共部分"
+        case .rotate: return "旋转所选…"
         case .selectParents: return "选择父对象"
         case .selectChildren: return "选择子对象"
         case .selectSameKind: return "选择同类对象"
@@ -100,6 +104,13 @@ extension EditorModel {
         case .resetLabels: resetLabels()
         case .toggleLock: toggleLock()
         case .markCenters: markCenters(TriangleCenterKind.allCases)
+        case .divide:
+            if let t = divideTarget { activeSheet = .divide(t) } else { status.message = "先选中一条线段、圆弧、圆，或两个点" }
+        case .fillHoles: fill(.difference)
+        case .fillCommon: fill(.intersection)
+        case .rotate:
+            guard !selection.isEmpty else { return needSelection() }
+            tool = .rotate
         case .selectParents: selectRelatives(parents: true)
         case .selectChildren: selectRelatives(parents: false)
         case .selectSameKind:

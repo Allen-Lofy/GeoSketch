@@ -5,7 +5,14 @@ import GeoKernel
 struct SolidPickerSheet: View {
     @ObservedObject var editor: EditorModel
     let at: Vec2
+    @ObservedObject private var settings: SettingsStore
     @Environment(\.dismiss) private var dismiss
+
+    init(editor: EditorModel, at: Vec2) {
+        self.editor = editor
+        self.at = at
+        settings = editor.settings
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -31,6 +38,7 @@ struct SolidPickerSheet: View {
             Text("插入后可在右侧调整尺寸、边数和投影方式；被挡住的棱会自动画成虚线。")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
+                Toggle("保形（拖动只改大小，不变斜、不变形）", isOn: $settings.value.solidKeepsShape)
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -100,6 +108,7 @@ struct TransformParamSheet: View {
     let rotate: Bool
     let sources: [UUID]
     let center: UUID
+    @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
 
@@ -124,9 +133,23 @@ struct TransformParamSheet: View {
                     Button(v) { text = v }.controlSize(.small)
                 }
             }
-            Text("可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
+            if rotate {
+                Toggle("保留原图形", isOn: $settings.value.rotateKeepsOriginal)
+                Toggle("标出旋转角", isOn: $settings.value.rotateMarksAngle).disabled(!settings.value.rotateKeepsOriginal)
+            }
+            Text(rotate && !settings.value.rotateKeepsOriginal
+                 ? "直接转动原来的图形。角度按现在的数值算，之后不再跟着滑块变。"
+                 : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
                 .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
+                if rotate {
+                    Button("拖动旋转") {
+                        editor.beginDragRotation(sources: sources, center: center)
+                        dismiss()
+                    }
+                    .help("关掉这个面板，在画布上按住拖动来决定角度")
+                }
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("确定") {
@@ -140,6 +163,57 @@ struct TransformParamSheet: View {
         .padding(18)
         .frame(width: 360)
         .onAppear { text = rotate ? "90" : "2" }
+    }
+}
+
+/// n 等分点：份数，全部或只作第几个
+struct DivideSheet: View {
+    @ObservedObject var editor: EditorModel
+    let target: DivideTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var n = 3
+    @State private var onlyOne = false
+    @State private var index = 1
+
+    private var valid: Bool { (2...200).contains(n) && (!onlyOne || (1..<n).contains(index)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("n 等分点").font(.headline)
+            HStack {
+                Text("份数")
+                TextField("", value: $n, format: .number).frame(width: 60)
+                Stepper("", value: $n, in: 2...200).labelsHidden()
+                ForEach([2, 3, 4, 5, 6], id: \.self) { k in Button("\(k)") { n = k }.controlSize(.small) }
+            }
+            Picker("", selection: $onlyOne) {
+                Text("全部").tag(false)
+                Text("只作第几个").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            if onlyOne {
+                HStack {
+                    Text("第")
+                    TextField("", value: $index, format: .number).frame(width: 60)
+                    Stepper("", value: $index, in: 1...max(1, n - 1)).labelsHidden()
+                    Text("个（1～\(max(1, n - 1))）").foregroundStyle(.secondary)
+                }
+            }
+            Text(editor.isCircle(target) ? "从圆上已有的点（没有则从最右边）开始，逆时针数。" : "从起点数起；拖动端点，等分点跟着变。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("确定") {
+                    editor.divide(target, into: n, only: onlyOne ? index : nil)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!valid)
+            }
+        }
+        .padding(18)
+        .frame(width: 360)
     }
 }
 

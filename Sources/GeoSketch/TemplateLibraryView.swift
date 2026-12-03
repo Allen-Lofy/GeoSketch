@@ -201,6 +201,9 @@ struct TemplateLibraryView: View {
         .buttonStyle(.plain)
         .help(isCollapsed ? "展开" : "折叠")
         if !isCollapsed {
+            if items.contains(where: { $0.objects.contains { $0.kind == .solid } }) {
+                SolidKeepShapeToggle(settings: editor.settings)
+            }
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(items) { t in
                     TemplateCell(template: t, image: store.thumbnail(for: t),
@@ -215,6 +218,16 @@ struct TemplateLibraryView: View {
                 }
             }
         }
+    }
+}
+
+/// 插入的立体图形是否保形
+private struct SolidKeepShapeToggle: View {
+    @ObservedObject var settings: SettingsStore
+    var body: some View {
+        Toggle("插入的立体图形保形", isOn: $settings.value.solidKeepsShape)
+            .toggleStyle(.checkbox).controlSize(.small)
+            .help("勾上后拖动只改大小，不变斜、不变形；插入之后也能在右键或属性里改")
     }
 }
 

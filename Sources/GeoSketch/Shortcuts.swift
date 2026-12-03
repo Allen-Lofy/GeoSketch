@@ -208,6 +208,12 @@ final class ShortcutStore: ObservableObject {
         load(defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:], save: false)
     }
 
+    /// 别的进程改过之后重新读取
+    func reload() {
+        let raw = defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:]
+        if raw != overrides { load(raw, save: false) }
+    }
+
     func combo(_ a: ShortcutAction) -> KeyCombo? { effective[a.id] }
     func combo(_ c: EditorCommand) -> KeyCombo? { effective[ShortcutAction.command(c).id] }
     func combo(_ t: Tool) -> KeyCombo? { effective[ShortcutAction.tool(t).id] }

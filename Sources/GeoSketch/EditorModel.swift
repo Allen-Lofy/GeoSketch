@@ -17,6 +17,12 @@ struct CurveInput: Identifiable, Equatable {
     var editing: UUID?
 }
 
+/// n 等分的对象
+enum DivideTarget: Hashable {
+    case points(UUID, UUID)
+    case curve(UUID)
+}
+
 enum ActiveSheet: Identifiable {
     case solid(at: Vec2)
     case slider(at: Vec2)
@@ -26,6 +32,7 @@ enum ActiveSheet: Identifiable {
     case valuePrompt(ValuePrompt)
     case region(upper: UUID, lower: UUID?)
     case triangleCenters(a: UUID, b: UUID, c: UUID)
+    case divide(DivideTarget)
     var id: String {
         switch self {
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
@@ -33,6 +40,7 @@ enum ActiveSheet: Identifiable {
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
         case .tikz: return "tikz"
         case .valuePrompt(let v): return "prompt-\(v)"
+        case .divide(let t): return "divide-\(t)"
         case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
         case .triangleCenters(let a, let b, let c): return "tc-\(a)-\(b)-\(c)"
         }
@@ -72,6 +80,7 @@ final class EditorModel: ObservableObject {
         didSet {
             guard oldValue != tool else { return }
             cancelSession()
+            rotating = nil
             status.message = nil
             smart = nil
             status.smartHint = nil
@@ -135,6 +144,8 @@ final class EditorModel: ObservableObject {
         case slider(id: UUID, base: Sketch)
         /// 拖动图片的角：对角 anchor 不动，保持比例
         case imageCorner(id: UUID, anchor: Vec2, base: Sketch)
+        /// 拖动立体图形的顶点、圆周来改形状（offset：它相对鼠标的偏移）
+        case solidHandle(id: UUID, handle: SolidHandle, offset: Vec2, base: Sketch)
         /// 拖动有限坐标轴的端点
         case axisEnd(id: UUID, axis: Int, upper: Bool, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
@@ -195,7 +206,16 @@ final class EditorModel: ObservableObject {
 
     var selectedObjects: [GeoObject] { sketch.objects.filter { selection.contains($0.id) } }
 
-    var hint: String { tool.hint(step: pending.count, hasSources: !transformSources.isEmpty) }
+    var hint: String {
+        if rotating != nil { return "在画布上按住拖动来旋转，松手确定；Esc 取消" }
+        if tool == .select, let s = deformableSolid {
+            if sketch[s]?.locked == true { return "这个立体图形已锁定" }
+            if case .solid(let spec)? = sketch[s]?.definition {
+                return spec.keepShape ? "拖顶点或小方块改大小（已保形，按住 ⇧ 可自由变形），拖棱平移" : "拖顶点或小方块改形状（按住 ⇧ 保形），拖棱平移"
+            }
+        }
+        return tool.hint(step: pending.count, hasSources: !transformSources.isEmpty)
+    }
 
     // MARK: - 撤销
 
@@ -423,6 +443,8 @@ final class EditorModel: ObservableObject {
                     }
                 }
                 if dmin <= 6 { cand = (1, dmin) }
+            case .fill(let f):
+                if f.contains(vp.toWorld(p)) { cand = (2, 1) }   // 和多边形内部同级，略让给多边形
             case .image(let a, let b):
                 let w = vp.toWorld(p)
                 if includeLockedImages || !obj.locked, w.x >= a.x, w.x <= b.x, w.y >= a.y, w.y <= b.y { cand = (4, 0) }
@@ -465,9 +487,10 @@ final class EditorModel: ObservableObject {
             }
             return best
         }
-        guard let a = f.tMin, let b = f.tMax,
-              var best = f.closestParameter(to: w, near: a...b, samples: 400) else { return nil }
-        let step = (b - a) / 400
+        guard let v = f.visibleRange(vp.worldMin, vp.worldMax),
+              case let (a, b) = (v.lowerBound, v.upperBound),
+              var best = f.closestParameter(to: w, near: a...b, samples: f.isBaseGraph ? 800 : 400) else { return nil }
+        let step = (b - a) / (f.isBaseGraph ? 800 : 400)
         if let fine = f.closestParameter(to: w, near: (best.t - step)...(best.t + step), samples: 20), fine.distance < best.distance {
             best = fine
         }
@@ -755,13 +778,13 @@ final class EditorModel: ObservableObject {
         let g = geometry, w = viewport.toWorld(p), r = 14 * prefs.snapStrength / viewport.scale
         let start = pending.last { g[$0]?.asPoint != nil }
         if modifiers.contains(prefs.relationKey.flag) {
-            return SmartSnap.relation(sketch, g, start: Self.directionTools.contains(tool) ? start : nil, mouse: w, radius: r)
+            return SmartSnap.relation(sketch, g, space: space, start: Self.directionTools.contains(tool) ? start : nil, mouse: w, radius: r)
         }
         if modifiers.contains(prefs.directionKey.flag) {
             if let start, Self.directionTools.contains(tool) {
-                return SmartSnap.axisOrPerpendicular(sketch, g, start: start, mouse: w, radius: r)
+                return SmartSnap.axisOrPerpendicular(sketch, g, space: space, start: start, mouse: w, radius: r)
             }
-            return pending.isEmpty ? SmartSnap.center(sketch, g, mouse: w, radius: r) : nil
+            return pending.isEmpty ? SmartSnap.center(sketch, g, space: space, mouse: w, radius: r) : nil
         }
         return nil
     }
@@ -777,7 +800,7 @@ final class EditorModel: ObservableObject {
 
     /// 圆工具上吸到外心、内心：单击直接作外接圆、内切圆
     private func makesCircle(_ r: SmartSnap.Result) -> Bool {
-        guard tool == .circle, pending.isEmpty, case .center(let k, _, _, _) = r.recipe else { return false }
+        guard tool == .circle, pending.isEmpty, case .center(let k, let a, _, _) = r.recipe, space[a] == nil else { return false }   // 立体上的圆画出来是椭圆
         return k == .circumcenter || k == .incenter   // 重心、垂心只当圆心用
     }
     private func circleTitle(_ r: SmartSnap.Result) -> String {
@@ -840,6 +863,40 @@ final class EditorModel: ObservableObject {
         }
         let s = snap(w).point
         return document.sketch.add(.freePoint(x: s.x, y: s.y))
+    }
+
+    /// 鼠标所指的立体图形的棱的两个端点
+    private func solidEdgeEnds(at p: CGPoint) -> (UUID, UUID)? {
+        guard let (sid, i, j, _) = solidEdgeNear(p) else { return nil }
+        func vertex(_ k: Int) -> UUID? {
+            sketch.objects.first { if case .solidVertex(let s, let n) = $0.definition { return s == sid && n == k }; return false }?.id
+        }
+        guard let a = vertex(i), let b = vertex(j) else { return nil }
+        return (a, b)
+    }
+
+    /// 鼠标所指的线段（含立体图形的棱）的两个端点
+    private func segmentEnds(at p: CGPoint) -> (UUID, UUID)? {
+        if let seg = hitTest(p, kinds: [.line]) {
+            if case .lineThrough(let a, let b, let k)? = sketch[seg]?.definition, k.isFinite { return (a, b) }
+            return nil
+        }
+        return solidEdgeEnds(at: p)
+    }
+
+    /// 鼠标所指的线；指着立体图形的棱时，用一条隐藏的辅助线代表它
+    private func lineOrSolidEdge(at p: CGPoint) -> UUID? {
+        if let l = hitTest(p, kinds: [.line]) { return l }
+        guard let (a, b) = solidEdgeEnds(at: p) else { return nil }
+        let old = sketch.objects.first {
+            if case .lineThrough(let x, let y, _) = $0.definition { return Set([x, y]) == Set([a, b]) }
+            return false
+        }
+        if let old { return old.id }
+        let used = Set(sketch.objects.map(\.name))
+        var i = 1
+        while used.contains("\(SmartSnap.helperPrefix)\(i)") { i += 1 }
+        return document.sketch.add(.lineThrough(a: a, b: b, kind: .line), name: "\(SmartSnap.helperPrefix)\(i)", label: LabelSpec(visible: false), hidden: true)
     }
 
     /// 鼠标附近的立体图形棱：(立体, 端点下标 i, j, 比例 t)
@@ -981,8 +1038,7 @@ final class EditorModel: ObservableObject {
         case .segment, .line, .ray, .vector, .circle, .midpoint, .perpBisector:
             if pending.isEmpty, tool == .midpoint || tool == .perpBisector,
                hitTest(p, kinds: [.point]) == nil,
-               let seg = hitTest(p, kinds: [.line]),
-               case .lineThrough(let a, let b, let k)? = sketch[seg]?.definition, k.isFinite {
+               let (a, b) = segmentEnds(at: p) {
                 create(tool == .midpoint ? .midpoint(a: a, b: b) : .perpendicularBisector(a: a, b: b), action: tool.title)
                 return
             }
@@ -1063,7 +1119,27 @@ final class EditorModel: ObservableObject {
                 if pending.count == 2 { applyTransform(.translate(from: pending[0], to: pending[1])) }
             default:
                 let c = resolvePoint(at: p)
+                steps = []
                 activeSheet = .transformParam(rotate: tool == .rotate, sources: Array(transformSources), center: c)
+            }
+
+        case .divide:
+            if pending.isEmpty, hitTest(p, kinds: [.point]) == nil, let id = hitTest(p, kinds: [.line, .arc, .circle]),
+               let o = sketch[id], let t = divideTarget(of: o) {
+                activeSheet = .divide(t)
+                return
+            }
+            if pending.isEmpty, hitTest(p, kinds: [.point]) == nil, let (a, b) = solidEdgeEnds(at: p) {
+                activeSheet = .divide(.points(a, b))
+                return
+            }
+            let id = resolvePoint(at: p)
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 2 {
+                let (a, b) = (pending[0], pending[1])
+                pending = []
+                activeSheet = .divide(.points(a, b))
             }
 
         case .slider:
@@ -1096,8 +1172,7 @@ final class EditorModel: ObservableObject {
             }
 
         case .compass:
-            if pending.isEmpty, hitTest(p, kinds: [.point]) == nil, let seg = hitTest(p, kinds: [.line]),
-               case .lineThrough(let a, let b, let k)? = sketch[seg]?.definition, k.isFinite {
+            if pending.isEmpty, hitTest(p, kinds: [.point]) == nil, let (a, b) = segmentEnds(at: p) {
                 pending = [a, b]
                 status.message = "半径取 \(sketch[a]?.name ?? "")\(sketch[b]?.name ?? "")，再选择圆心"
                 return
@@ -1349,13 +1424,29 @@ final class EditorModel: ObservableObject {
         case .perpendicular, .parallel:
             let hasLine = pending.contains { sketch[$0]?.kind == .line }
             let hasPoint = pending.contains { sketch[$0]?.kind == .point }
-            if !hasLine, hitTest(p, kinds: [.point]) == nil, let l = hitTest(p, kinds: [.line]) {
+            if !hasLine, hitTest(p, kinds: [.point]) == nil, let l = lineOrSolidEdge(at: p) {
                 pending.append(l)
             } else if !hasPoint {
                 pending.append(resolvePoint(at: p))
             }
             if let l = pending.first(where: { sketch[$0]?.kind == .line }),
                let pt = pending.first(where: { sketch[$0]?.kind == .point }) {
+                // 立体上：作空间里的垂线段（图上的直角不是真的直角）
+                if tool == .perpendicular, case .lineThrough(let a, let b, _)? = sketch[l]?.definition,
+                   let sid = space[pt]?.solid, space[a]?.solid == sid, space[b]?.solid == sid {
+                    let foot = document.sketch.objects.first { $0.definition == .footPoint(p: pt, a: a, b: b) }?.id
+                        ?? document.sketch.add(.footPoint(p: pt, a: a, b: b))
+                    if let f = geometry[foot]?.asPoint, let q = geometry[pt]?.asPoint, f.distance(to: q) > 1e-9 {
+                        create(.lineThrough(a: pt, b: foot, kind: .segment), action: tool.title)
+                    } else {
+                        // 点就在线上：没有垂线段
+                        if let start = sessionStart { document.sketch = start }
+                        sessionStart = nil
+                        pending = []
+                        status.message = "这个点在这条棱上，空间里过它的垂线不止一条"
+                    }
+                    return
+                }
                 create(tool == .perpendicular ? .perpendicular(line: l, point: pt) : .parallel(line: l, point: pt),
                        action: tool.title)
             }
@@ -1384,6 +1475,11 @@ final class EditorModel: ObservableObject {
         selectOnlyOnUp = nil
         status.message = nil
         if panning { drag = .pan(last: p); return }
+        if rotating != nil {
+            drag = .none
+            updateDragRotation(to: p)
+            return
+        }
         // 作图工具的单击不会拖动对象；清掉可能残留的拖动状态（例如上一次按下后弹出了窗口，没收到松开），
         // 否则随后的微小移动会把画板还原成那次拖动开始时的样子
         drag = .none
@@ -1407,6 +1503,10 @@ final class EditorModel: ObservableObject {
 
         if !shift, !command, let c = imageCorners().filter({ $0.point.distance(to: p) <= 9 }).min(by: { $0.point.distance(to: p) < $1.point.distance(to: p) }) {
             drag = .imageCorner(id: c.id, anchor: c.opposite, base: sketch)
+            return
+        }
+        if !shift, !command, hitTest(p, kinds: [.point, .text]) == nil, let (id, h, at) = solidHandle(at: p) {
+            drag = .solidHandle(id: id, handle: h, offset: at - viewport.toWorld(p), base: sketch)
             return
         }
         if !shift, !command, let (id, h) = axisHandle(at: p) {
@@ -1439,7 +1539,7 @@ final class EditorModel: ObservableObject {
             } else {
                 selectOnlyOnUp = id   // 没有接着拖动的话，松手时只选它一个
             }
-            beginObjectDrag(at: p)
+            beginObjectDrag(at: p, pressed: id)
         } else if let id = labelHit, let obj = sketch[id] {
             if multi {
                 if selection.contains(id) { deselectOnUp = id } else { selection.insert(id) }
@@ -1458,7 +1558,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    private func beginObjectDrag(at p: CGPoint) {
+    private func beginObjectDrag(at p: CGPoint, pressed: UUID) {
         let base = sketch
         let movable = selection.filter { base[$0].map { !$0.locked && $0.kind != .axes } ?? false }
         let onObject = movable.filter {
@@ -1466,6 +1566,13 @@ final class EditorModel: ObservableObject {
             case .pointOnLine?, .pointOnCircle?, .pointOnCurve?, .solidEdgePoint?, .solidSurfacePoint?: return true
             default: return false
             }
+        }
+        // 拖立体图形的顶点：改形状。只有和别的图形一起选中时才是平移（插入模板后图形和顶点都选中着，也算改形状）
+        if case .solidVertex(let sid, let i)? = base[pressed]?.definition, movable.contains(pressed), deformableSolid == sid,
+           case .solid(let spec)? = base[sid]?.definition, base[sid]?.locked == false, SolidBuilder.isDraggable(spec, vertex: i),
+           let at = geometry[pressed]?.asPoint {
+            drag = .solidHandle(id: sid, handle: .vertex(i), offset: at - viewport.toWorld(p), base: base)
+            return
         }
         // 只拖一个依赖点（交点、中点……），且它上游有曲线上的点：固定曲线，反过来移动那些点
         if movable.count == 1, onObject.isEmpty, let id = movable.first, let obj = base[id],
@@ -1490,6 +1597,7 @@ final class EditorModel: ObservableObject {
 
     func mouseDragged(to p: CGPoint) {
         mouseScreen = p
+        if rotating != nil, case .none = drag { updateDragRotation(to: p); return }
         if let pr = press, !pr.moved {
             if pr.multi, pr.point.distance(to: p) < 4 { return }
             press?.moved = true
@@ -1593,6 +1701,17 @@ final class EditorModel: ObservableObject {
             spec.center = anchor + Vec2(d.x < 0 ? -spec.width : spec.width, d.y < 0 ? -spec.height : spec.height) / 2
             document.sketch[id]?.definition = .image(spec)
 
+        case .solidHandle(let id, let h, let offset, let base):
+            // 抖动几个像素不算，免得单击选顶点时改了形状
+            guard let pr = press, pr.point.distance(to: p) >= 3 || document.sketch != base else { break }
+            guard case .solid(let spec)? = base[id]?.definition, sketch.contains(id) else { break }
+            let r = SolidBuilder.drag(spec, h, to: viewport.toWorld(p) + offset, snap: snapPaused ? 0 : 8 * prefs.snapStrength / viewport.scale,
+                                      keep: spec.keepShape != modifiers.contains(.shift))
+            status.smartHint = r.hint
+            guard let new = r.spec else { break }        // 不合理的位置：停在最后一个合理的样子
+            document.sketch[id]?.definition = .solid(new)
+            recordTraces()
+
         case .axisEnd(let id, let axis, let upper, _):
             dragAxisEnd(id, axis: axis, upper: upper, to: p)
 
@@ -1615,6 +1734,74 @@ final class EditorModel: ObservableObject {
             marquee = rect
             selection = toggle ? base.symmetricDifference(objects(in: rect)) : base.union(objects(in: rect))
         }
+    }
+
+    /// 选中的全是同一个立体图形和它上面的东西（顶点、棱上的点……）时，这个立体图形
+    var deformableSolid: UUID? {
+        let objs = selectedObjects
+        let ids = Set(objs.compactMap { o -> UUID? in
+            if case .solid = o.definition { return o.id }
+            if case .solidVertex(let s, _) = o.definition { return s }
+            return nil
+        })
+        guard ids.count == 1, let id = ids.first else { return nil }
+        if objs.count == 1 { return id }
+        let family = sketch.descendants(of: ids).union(ids)
+        return objs.allSatisfy { family.contains($0.id) } ? id : nil
+    }
+
+    /// 所选的立体图形的参数
+    var deformableSpec: SolidSpec? {
+        if let id = deformableSolid, case .solid(let s)? = sketch[id]?.definition { return s }
+        return nil
+    }
+
+    func coalesceKeyReset() { coalesceKey = nil }
+
+    func reshapeSolid(_ id: UUID, _ r: SolidBuilder.Reshape, action: String) {
+        guard case .solid(let spec)? = sketch[id]?.definition else { return }
+        guard let new = SolidBuilder.reshaped(spec, r) else { status.message = "这样变底面会变凹，先把顶点拖开一点"; return }
+        coalesceKey = nil
+        editSolid(id, action: action) { $0 = new }
+        coalesceKey = nil
+    }
+
+    /// 快速变形的选项（右键和属性里用）
+    func reshapeOptions(_ id: UUID) -> [(title: String, shape: SolidBuilder.Reshape)] {
+        guard case .solid(let spec)? = sketch[id]?.definition, spec.kind != .sphere else { return [] }
+        var out: [(String, SolidBuilder.Reshape)] = []
+        let names = solidBaseNames(id), n = SolidBuilder.basePoints(spec).count
+        let poly = [.cuboid, .prism, .pyramid].contains(spec.kind)
+        if poly, n == 4 {
+            // 选中了底面（或上底对应）的一个顶点：就移动它；否则移动 C
+            var i = 2
+            if selection.count == 1, case .solidVertex(_, let k)? = selectedObjects.first?.definition, k < 4 || spec.kind != .pyramid { i = k % 4 }
+            out.append(("底面变成平行四边形（移动 \(i < names.count ? names[i] : "")）", .parallelogram(i)))
+            let ab = names.count > 1 ? names[0] + names[1] : ""
+            out += [("底面变成矩形（保留 \(ab)）", .rectangle), ("底面变成正方形（保留 \(ab)）", .square)]
+        }
+        if poly, spec.base != nil {
+            out.append((spec.kind == .cuboid ? "恢复成长方体的底面" : "恢复成正多边形底面", .original))
+        }
+        let upright = spec.kind == .pyramid ? SolidBuilder.feet(spec)[0].at : .zero
+        if spec.shift.distance(to: upright) > 1e-9 { out.append((spec.kind == .pyramid ? "顶点移到底面中心正上方" : "变直", .upright)) }
+        return out
+    }
+
+    func solidHandles(of id: UUID) -> [(handle: SolidHandle, at: Vec2)] {
+        guard case .solid(let spec)? = sketch[id]?.definition else { return [] }
+        return SolidBuilder.handles(spec)
+    }
+
+    /// 看得见的拖动把手：只选中立体图形（或它的一个顶点）时才有
+    func visibleSolidHandles() -> [(id: UUID, handle: SolidHandle, at: Vec2)] {
+        guard tool == .select, let id = deformableSolid, let o = sketch[id], !o.locked, !o.hidden || showHidden else { return [] }
+        return solidHandles(of: id).map { (id, $0.handle, $0.at) }
+    }
+
+    private func solidHandle(at p: CGPoint) -> (UUID, SolidHandle, Vec2)? {
+        visibleSolidHandles().filter { viewport.toScreen($0.at).distance(to: p) <= 8 }
+            .min { viewport.toScreen($0.at).distance(to: p) < viewport.toScreen($1.at).distance(to: p) }.map { ($0.id, $0.handle, $0.at) }
     }
 
     /// 选中的图片的四个角（锁定的不能改）
@@ -1717,6 +1904,7 @@ final class EditorModel: ObservableObject {
     }
 
     func mouseUp(at p: CGPoint) {
+        if rotating != nil, case .none = drag { finishDragRotation(); press = nil; return }
         if let id = deselectOnUp, press?.moved == false { selection.remove(id) }
         if let id = selectOnlyOnUp, press?.moved == false { selection = [id] }
         deselectOnUp = nil
@@ -1742,6 +1930,9 @@ final class EditorModel: ObservableObject {
         case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
         case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
         case .imageCorner(_, _, let base): registerUndo(from: base, action: "缩放图片")
+        case .solidHandle(_, _, _, let base):
+            status.smartHint = nil
+            if document.sketch != base { registerUndo(from: base, action: "改变立体图形") }
         case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
         default: break
@@ -1863,6 +2054,36 @@ final class EditorModel: ObservableObject {
             ctx.setStrokeColor(SketchRenderer.accent.cgColor)
             ctx.setLineWidth(2)
             ctx.strokeEllipse(in: r)
+        }
+        for h in visibleSolidHandles() {
+            let p = vp.toScreen(h.at)
+            let r = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
+            ctx.setFillColor(.white)
+            ctx.fill(r)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.stroke(r)
+        }
+        if let (s, ids) = rotationPreview {
+            var only = s
+            for i in only.objects.indices where !ids.contains(only.objects[i].id) { only.objects[i].hidden = true }
+            ctx.saveGState()
+            ctx.setAlpha(0.6)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            SketchRenderer(sketch: only, geometry: Solver.solve(only).geometry, viewport: vp, selection: ids).draw(in: ctx)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
+        if let r = rotating, let c = geometry[r.center]?.asPoint {
+            let q = vp.toScreen(c)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.strokeEllipse(in: CGRect(x: q.x - 9, y: q.y - 9, width: 18, height: 18))
+            if r.start != nil, let m = mouseScreen {
+                ctx.setLineDash(phase: 0, lengths: [4, 3])
+                ctx.move(to: q); ctx.addLine(to: m); ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
+            }
         }
         if let r = smart { drawSmart(r, in: ctx) }
         guard !pending.isEmpty, let m = mouseScreen else { return }
@@ -2079,6 +2300,9 @@ final class EditorModel: ObservableObject {
                     if case .axes(var spec)? = s[id]?.definition { (spec.xFinite, spec.yFinite) = (true, true); s[id]?.definition = .axes(spec) }
                 }
             }
+            if prefs.solidKeepsShape {
+                for id in newIds { if case .solid(var spec)? = s[id]?.definition { spec.keepShape = true; s[id]?.definition = .solid(spec) } }
+            }
             if wasEmpty, let v = t.view { s.view = v }
             if let delta {
                 for id in s.freeHandles(for: Set(newIds)) {
@@ -2099,13 +2323,246 @@ final class EditorModel: ObservableObject {
         status.message = created.isEmpty ? "没有可以变换的对象" : "已生成\(tool.title)后的图形（\(created.count) 个对象）"
     }
 
-    /// 旋转 / 位似：输入角度或位似比后生成像
+    /// 旋转 / 位似：输入角度或位似比后生成像。旋转可以不保留原图形、自动标出旋转角
     func commitTransformParam(rotate: Bool, sources: [UUID], center: UUID, value: String) {
-        let spec: TransformSpec = rotate ? .rotate(center: center, angle: value) : .dilate(center: center, factor: value)
-        var created: [UUID] = []
-        perform(rotate ? "旋转" : "位似") { s in created = s.applyTransform(Set(sources), spec) }
-        selection = Set(created)
+        if rotate, !prefs.rotateKeepsOriginal {
+            rotateInPlace(Set(sources), center: center, value: value)
+        } else {
+            let spec: TransformSpec = rotate ? .rotate(center: center, angle: value) : .dilate(center: center, factor: value)
+            var created: [UUID] = []
+            perform(rotate ? "旋转" : "位似") { s in
+                created = s.applyTransform(Set(sources), spec)
+                if rotate, prefs.rotateMarksAngle, !created.isEmpty { markRotation(Set(sources), spec, center: center, value: value, in: &s) }
+            }
+            selection = Set(created)
+        }
         transformSources = []
+        if rotate, tool == .rotate { tool = .select }
+    }
+
+    private func rotateInPlace(_ ids: Set<UUID>, center: UUID, value: String) {
+        guard let c = geometry[center]?.asPoint, let e = try? ExprParser.parse(value),
+              let deg = try? e.evaluate(EvalContext(variables: solved.variables)), deg.isFinite else { return }
+        var left = Set<UUID>(), now = ids
+        perform("旋转") { s in
+            left = s.rotateInPlace(ids, about: c, radians: deg * .pi / 180)
+            // 函数图像这类没有可动的点：作出转过之后的像，把原来的藏起来
+            let images = left.filter { s[$0]?.kind == .function || s[$0]?.kind == .conic }
+            let made = images.isEmpty ? [] : s.applyTransform(images, .rotate(center: center, angle: value))
+            if !made.isEmpty {
+                for id in images { s[id]?.hidden = true }
+                now = ids.subtracting(images).union(made)
+            }
+        }
+        selection = now
+        status.message = "已旋转 \(AxesLayoutFormat.format(deg, decimals: 1))°"
+    }
+
+    /// 在中心处标出旋转角：取所选图形上的一个点和它的像
+    private func markRotation(_ sources: Set<UUID>, _ spec: TransformSpec, center: UUID, value: String, in s: inout Sketch) {
+        let g = geometry
+        guard let c = g[center]?.asPoint else { return }
+        let vars = solved.variables
+        let number = (try? ExprParser.parse(value)).flatMap { try? $0.evaluate(EvalContext(variables: vars)) }
+        if let n = number, abs(n) >= 180 || n == 0 { return }   // 角标记画不出平角以上的角
+        let points = s.objects.filter { sources.contains($0.id) || s.ancestors(of: sources).contains($0.id) }
+            .filter { $0.kind == .point && $0.id != center && (g[$0.id]?.asPoint?.distance(to: c) ?? 0) > 1e-9 }
+        guard let a = points.first(where: { sources.contains($0.id) }) ?? points.first else { return }
+        let def = Definition.transformed(source: a.id, transform: spec, kind: .point)
+        let image = s.objects.first { $0.definition == def }?.id ?? {
+            let used = Set(s.objects.map(\.name))
+            var i = 1
+            while used.contains("\(SmartSnap.helperPrefix)\(i)") { i += 1 }
+            return s.add(def, name: "\(SmartSnap.helperPrefix)\(i)", label: LabelSpec(visible: false), hidden: true)
+        }()
+        let plain = Double(value.trimmingCharacters(in: .whitespaces)) != nil
+        let text = plain ? "\(AxesLayoutFormat.format(abs(number ?? 0), decimals: 1))^\\circ" : "{{abs(\(value)):0}}^\\circ"
+        s.add(.angleMark(a: a.id, vertex: center, c: image, radius: 24),
+              label: LabelSpec(text: text, visible: true, offset: .zero, fontSize: 14, auto: prefs.labelAuto))
+    }
+
+    // MARK: 拖动旋转
+
+    struct DragRotation: Equatable {
+        var sources: Set<UUID>
+        var center: UUID
+        /// 按下时鼠标的方向；还没按下时为 nil
+        var start: Double?
+        var degrees = 0.0
+    }
+    @Published private(set) var rotating: DragRotation?
+
+    func beginDragRotation(sources: [UUID], center: UUID) {
+        tool = .select
+        shownDegrees = 0
+        rotating = DragRotation(sources: Set(sources), center: center)
+        selection = Set(sources)
+    }
+
+    func cancelDragRotation() {
+        rotating = nil
+        status.smartHint = nil
+    }
+
+    private func direction(from center: UUID, to p: CGPoint) -> Double? {
+        guard let c = geometry[center]?.asPoint else { return nil }
+        let d = viewport.toWorld(p) - c
+        return d.length * viewport.scale > 4 ? atan2(d.y, d.x) : nil
+    }
+
+    private func updateDragRotation(to p: CGPoint) {
+        guard var r = rotating, let t = direction(from: r.center, to: p) else { return }
+        guard let start = r.start else { r.start = t; rotating = r; return }
+        var d = (t - start) * 180 / .pi - r.degrees
+        d -= (d / 360).rounded() * 360                       // 连续转，可以超过一圈
+        var deg = r.degrees + d
+        r.degrees = deg
+        rotating = r
+        if !snapPaused {
+            let near = (deg / 15).rounded() * 15
+            if abs(near - deg) < 3 { deg = near }
+        }
+        shownDegrees = (deg * 10).rounded() / 10
+        status.smartHint = "旋转 \(AxesLayoutFormat.format(shownDegrees, decimals: 1))°，松手确定（按住 \(prefs.pauseKey.symbol) 不吸附到 15° 的倍数，Esc 取消）"
+    }
+    private(set) var shownDegrees = 0.0
+
+    private func finishDragRotation() {
+        guard let r = rotating else { return }
+        rotating = nil
+        status.smartHint = nil
+        guard r.start != nil, shownDegrees != 0 else { return }
+        commitTransformParam(rotate: true, sources: Array(r.sources), center: r.center, value: AxesLayoutFormat.format(shownDegrees, decimals: 1))
+    }
+
+    /// 拖动旋转的预览：转过之后的图形
+    var rotationPreview: (sketch: Sketch, ids: Set<UUID>)? {
+        guard let r = rotating, r.start != nil, shownDegrees != 0 else { return nil }
+        var s = sketch
+        let ids = s.applyTransform(r.sources, .rotate(center: r.center, angle: "\(shownDegrees)"))
+        return ids.isEmpty ? nil : (s, Set(ids))
+    }
+
+    // MARK: - n 等分点
+
+    /// 所选的可以等分的对象：一条线段、圆弧、圆，或两个点
+    var divideTarget: DivideTarget? {
+        let objs = selectedObjects
+        if objs.count == 2, objs.allSatisfy({ $0.kind == .point }) { return .points(objs[0].id, objs[1].id) }
+        return objs.count == 1 ? divideTarget(of: objs[0]) : nil
+    }
+
+    func divideTarget(of o: GeoObject) -> DivideTarget? {
+        switch geometry[o.id] {
+        case .line(let l)? where l.kind.isFinite:
+            if case .lineThrough(let a, let b, _) = o.definition { return .points(a, b) }
+            return .curve(o.id)
+        case .arc?, .circle?: return .curve(o.id)
+        default: return nil
+        }
+    }
+
+    func isCircle(_ t: DivideTarget) -> Bool {
+        if case .curve(let id) = t, case .circle? = geometry[id] { return true }
+        return false
+    }
+
+    /// only：只作第几个；nil 为全部
+    func divide(_ t: DivideTarget, into n: Int, only: Int? = nil) {
+        guard n >= 2, n <= 200 else { return }
+        var defs: [Definition] = []
+        switch t {
+        case .points(let a, let b):
+            defs = (1..<n).map { n == 2 ? .midpoint(a: a, b: b) : .divisionPoint(a: a, b: b, n: n, index: $0) }
+        case .curve(let id):
+            var from: UUID?
+            switch sketch[id]?.definition {
+            case .circle(_, let p)?: from = p
+            case .circle3(let a, _, _)?: from = a
+            default: break
+            }
+            // 圆：起点已经有点了就不重复作
+            let first = isCircle(t) ? (from == nil ? 0 : 1) : 1
+            defs = (first..<n).map { .curveDivision(curve: id, n: n, index: $0, from: from) }
+        }
+        if let k = only {
+            defs = defs.filter {
+                switch $0 {
+                case .divisionPoint(_, _, _, let i), .curveDivision(_, _, let i, _): return i == k
+                default: return k == 1
+                }
+            }
+        }
+        var ids: [UUID] = []
+        perform("\(n) 等分点") { s in
+            for d in defs { ids.append(s.objects.first { $0.definition == d && !$0.hidden }?.id ?? s.add(d)) }
+        }
+        selection = Set(ids)
+        status.message = ids.isEmpty ? "没有第 \(only ?? 0) 个等分点" : "已作 \(ids.count) 个 \(n) 等分点"
+    }
+
+    // MARK: - 挖空填充
+
+    /// 所选里能参与填充的封闭图形
+    var closedSelection: [GeoObject] { Sketch.closedShapes(selectedObjects, geometry) }
+
+    /// 所选线段围成的图形（已经选中的多边形不重复算）
+    var loopSelection: [[UUID]] {
+        let drawn = selectedObjects.compactMap { o -> Set<UUID>? in if case .polygon(let p) = o.definition { return Set(p) }; return nil }
+        return Sketch.segmentLoops(selectedObjects, geometry).filter { !drawn.contains(Set($0)) }
+    }
+    var fillableCount: Int { closedSelection.count + loopSelection.count }
+
+    /// 参加填充的图形；线段围成的先补成隐藏的多边形
+    private func fillShapes(in s: inout Sketch) -> [GeoObject] {
+        let ids = closedSelection.map(\.id) + loopSelection.map { loop in
+            let edge = selectedObjects.first { if case .lineThrough(let a, let b, .segment) = $0.definition { return loop.contains(a) && loop.contains(b) }; return false }
+            return s.polygonHelper(loop, style: Style(color: edge?.style.color ?? .ink, lineWidth: 1.5, fillOpacity: 0))
+        }
+        return Sketch.outerFirst(ids.compactMap { s[$0] }, Solver.evaluate(s))
+    }
+
+    /// 两个图形互相没有包含时，两个方向都可以挖：返回“大的 挖去 小的”“小的 挖去 大的”
+    var fillHolesTitles: (String, String)? {
+        guard fillableCount == 2 else { return nil }
+        var s = sketch
+        let shapes = fillShapes(in: &s), g = Solver.evaluate(s)
+        guard shapes.count == 2, let a = g[shapes[0].id].flatMap(FillGeom.loop), let b = g[shapes[1].id].flatMap(FillGeom.loop) else { return nil }
+        let rest = FillGeom(op: .difference, loops: [b, a]).area
+        guard rest > 1e-3 * FillGeom(op: .intersection, loops: [b]).area else { return nil }
+        let x = s.shapeName(shapes[0].id), y = s.shapeName(shapes[1].id)
+        return ("挖空填充：\(x) 挖去 \(y)", "挖空填充：\(y) 挖去 \(x)")
+    }
+
+    /// 挖空：最大的图形里挖掉其余的（reversed：两个图形时反过来）；公共部分：全部图形重叠的地方。
+    /// 挖空时去掉这些图形自己的填充，否则挖掉的地方还有颜色
+    func fill(_ op: FillOp, reversed: Bool = false) {
+        guard fillableCount >= 2 else {
+            status.message = "先选中至少两个封闭图形（多边形、圆、椭圆、扇形、封闭的参数曲线，或首尾相接的线段）"
+            return
+        }
+        var trial = sketch
+        var order = fillShapes(in: &trial)
+        if reversed { order.reverse() }
+        let g = Solver.evaluate(trial)
+        guard FillGeom(op: op, loops: order.compactMap { g[$0.id].flatMap(FillGeom.loop) }).area > 1e-9 else {
+            status.message = op == .difference ? "挖完什么都不剩：\(trial.shapeName(order[0].id)) 整个被盖住了" : "这些图形没有公共部分"
+            return
+        }
+        var id: UUID?
+        var name = ""
+        perform(op.title) { s in
+            var shapes = fillShapes(in: &s)
+            if reversed { shapes.reverse() }
+            if op == .difference {
+                for o in shapes { s[o.id]?.style.fillOpacity = 0 }
+            }
+            name = s.shapeName(shapes[0].id)
+            id = s.add(.fillArea(op: op, shapes: shapes.map(\.id)), style: Style(color: shapes[0].style.color, lineWidth: 0, fillOpacity: 0.3),
+                       label: LabelSpec(visible: false))
+        }
+        if let id { selection = [id] }
+        status.message = op == .difference ? "已填充 \(name) 挖去其余图形后的部分；颜色和透明度在右侧或右键里改" : "已填充公共部分；颜色和透明度在右侧或右键里改"
     }
 
     // MARK: - 定长线段 / 圆心半径 / 正多边形
@@ -2597,7 +3054,7 @@ final class EditorModel: ObservableObject {
                     if f.isGraph {
                         let vp = viewport
                         range = (f.tMin ?? vp.worldMin.x, f.tMax ?? vp.worldMax.x)
-                    } else if let a = f.tMin, let b = f.tMax { range = (a, b) }
+                    } else if let v = f.visibleRange(viewport.worldMin, viewport.worldMax) { range = (v.lowerBound, v.upperBound) }
                 case .conic(let k)?:
                     switch k.kind {
                     case .ellipse: wrap = true
@@ -2696,6 +3153,7 @@ final class EditorModel: ObservableObject {
     func insertSolid(_ kind: SolidKind, at w: Vec2) {
         var spec = SolidSpec(kind: kind, origin: w)
         if kind == .cuboid { spec.width = 3; spec.depth = 3; spec.height = 3 }
+        spec.keepShape = prefs.solidKeepsShape
         var newId: UUID?
         perform("插入\(kind.title)") { s in newId = s.addSolid(spec) }
         if let newId { selection = [newId] }
@@ -2707,7 +3165,10 @@ final class EditorModel: ObservableObject {
         let old = document.sketch
         var s = old
         guard case .solid(var spec)? = s[id]?.definition else { return }
+        let before = spec
         body(&spec)
+        if let b = spec.base, b.count != spec.clampedSides { spec.base = nil }   // 改了边数：回到正多边形
+        if spec.shift == before.shift, SolidBuilder.basePoints(spec) != SolidBuilder.basePoints(before) { spec.shift = SolidBuilder.refoot(before, spec) }
         s[id]?.definition = .solid(spec)
         s.syncSolidVertices(id)
         guard s != old else { return }
@@ -2721,6 +3182,13 @@ final class EditorModel: ObservableObject {
         registerUndo(from: old, action: action)
         coalesceKey = key
         coalesceTime = Date()
+    }
+
+    /// 底面各顶点现在的名字
+    func solidBaseNames(_ id: UUID) -> [String] {
+        var out: [Int: String] = [:]
+        for o in sketch.objects { if case .solidVertex(let s, let i) = o.definition, s == id { out[i] = o.name } }
+        return out.keys.sorted().compactMap { out[$0] }
     }
 
     func solidBinding<T: Equatable>(_ id: UUID, _ kp: WritableKeyPath<SolidSpec, T>, fallback: T, action: String = "修改立体图形") -> Binding<T> {
@@ -2882,6 +3350,8 @@ final class EditorModel: ObservableObject {
                 m("周长", "perimeter(\(c))", text: "C={{perimeter(\(c))}}"),
                 m("面积", "area(\(c))", text: "S={{area(\(c))}}"),
             ].compactMap { $0 }
+        case .fillArea:
+            return [m("面积", "area(\(obj.name))", text: "S={{area(\(obj.name))}}")].compactMap { $0 }
         case .polygon(let pts):
             let label = pts.map(n).joined()
             return [

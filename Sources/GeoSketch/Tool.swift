@@ -3,7 +3,7 @@ import GeoKernel
 enum Tool: String, CaseIterable, Identifiable {
     case select, point, segment, fixedSegment, line, ray, vector, circle, circleRadius, circle3, arc, polygon, regularPolygon
     case vectorAt
-    case midpoint, intersection, perpendicular, parallel, perpBisector, angleBisector
+    case midpoint, divide, intersection, perpendicular, parallel, perpBisector, angleBisector
     case triangleCenters, angleWithSize, compass
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
     case translate, rotate, reflect, centralSymmetry, dilate
@@ -14,7 +14,7 @@ enum Tool: String, CaseIterable, Identifiable {
 
     static let groups: [[Tool]] = [
         [.select, .point, .segment, .fixedSegment, .line, .ray, .vector, .vectorAt, .circle, .circleRadius, .circle3, .arc, .polygon, .regularPolygon],
-        [.midpoint, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
+        [.midpoint, .divide, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
          .triangleCenters, .angleWithSize, .compass],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
         [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
@@ -39,6 +39,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .polygon: return "多边形"
         case .arc: return "圆弧 / 扇形"
         case .midpoint: return "中点"
+        case .divide: return "n 等分点"
         case .intersection: return "交点"
         case .perpendicular: return "垂线"
         case .parallel: return "平行线"
@@ -107,6 +108,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .regularPolygon: return step == 0 ? "选择或创建一条边的第一个顶点" : "选择第二个顶点，然后输入边数（逆时针方向作图）"
         case .polygon: return step < 3 ? "依次选择顶点（已选 \(step) 个）" : "继续选择顶点，或单击第一个顶点闭合"
         case .arc: return ["选择圆心", "选择圆弧起点（决定半径）", "选择终点方向（逆时针）"][min(step, 2)]
+        case .divide: return step == 0 ? "选择一条线段、圆弧或圆，或依次选两个点，然后输入份数" : "选择第二个点"
         case .midpoint: return step == 0 ? "选择一条线段，或选择第一个点" : "选择第二个点"
         case .perpBisector: return step == 0 ? "选择一条线段，或选择第一个点" : "选择第二个点"
         case .intersection: return step == 0 ? "单击两条线的交叉处，或选择第一个对象" : "选择第二个对象"
@@ -149,6 +151,7 @@ enum Tool: String, CaseIterable, Identifiable {
              .arc, .ellipse, .hyperbola:
             return curves
         case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola, .vectorAt, .compass: return [.point, .line]
+        case .divide: return [.point, .line, .arc, .circle]
         case .triangleCenters: return [.point, .polygon]
         case .angleWithSize: return [.point]
         case .intersection: return [.line, .circle, .function, .conic, .arc]
@@ -156,7 +159,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .functionPoints: return [.function]
         case .region: return [.function, .line]
         case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
-            return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus]
+            return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function]
         case .locus: return [.point, .slider]
         case .section: return [.point]
         case .text, .function, .solid, .slider: return []

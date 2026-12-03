@@ -83,7 +83,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         window?.makeFirstResponder(self)
         editor.modifiers = e.modifierFlags
         // ⌃ 单击等于右键；作图工具里 ⌃ 用来智能吸附，不弹菜单
-        if e.modifierFlags.contains(.control), editor.tool == .select {
+        if e.modifierFlags.contains(.control), editor.tool == .select, editor.rotating == nil {
             showMenu(e)
             return
         }
@@ -115,7 +115,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         editor.mouseUp(at: point(e))
         let clicked = rightPress != nil
         rightPress = nil
-        if clicked, !editor.stepBack() { showMenu(e) }
+        guard clicked else { updateCursor(); return }
+        if editor.rotating != nil { editor.cancelDragRotation() } else if !editor.stepBack() { showMenu(e) }
         updateCursor()
     }
     private func showMenu(_ e: NSEvent) {
@@ -171,7 +172,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         case 51, 117: // delete / forward delete
             editor.deleteSelection(); return
         case 53: // esc
-            if !editor.pending.isEmpty { editor.cancelSession() }
+            if editor.rotating != nil { editor.cancelDragRotation() }
+            else if !editor.pending.isEmpty { editor.cancelSession() }
             else if editor.tool != .select { editor.tool = .select }
             else { editor.selection = [] }
             return

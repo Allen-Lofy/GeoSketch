@@ -519,13 +519,25 @@ private struct SolidSection: View {
             Section(spec.kind.title) {
                 switch spec.kind {
                 case .cuboid:
-                    slider("长", \.width, 0.5...10)
-                    slider("宽", \.depth, 0.5...10)
+                    if spec.base == nil {
+                        slider("长", \.width, 0.5...10)
+                        slider("宽", \.depth, 0.5...10)
+                    }
                     slider("高", \.height, 0.5...10)
                 case .prism, .pyramid:
                     Stepper("底面边数：\(spec.sides)", value: editor.solidBinding(id, \.sides, fallback: 4), in: 3...12)
-                    slider("底面半径", \.radius, 0.5...6)
+                    if spec.base == nil { slider("底面半径", \.radius, 0.5...6) }
                     slider("高", \.height, 0.5...10)
+                    if spec.kind == .pyramid {
+                        let n = spec.clampedSides, names = editor.solidBaseNames(id)
+                        let feet = SolidBuilder.feet(spec).prefix(n + 1).enumerated().map { i, f in (i > 0 && i <= names.count ? names[i - 1] : f.name, f.at) }
+                        Picker("顶点在正上方", selection: Binding(
+                            get: { feet.firstIndex { $0.1.distance(to: spec.shift) < 1e-6 } ?? -1 },
+                            set: { i in if feet.indices.contains(i) { editor.editSolid(id, action: "棱锥的顶点") { $0.shift = feet[i].1 } } })) {
+                            ForEach(feet.indices, id: \.self) { Text(feet[$0].0).tag($0) }
+                            if !feet.contains(where: { $0.1.distance(to: spec.shift) < 1e-6 }) { Text("其他").tag(-1) }
+                        }
+                    }
                 case .cylinder, .cone:
                     slider("半径", \.radius, 0.3...6)
                     slider("高", \.height, 0.5...10)
@@ -535,6 +547,13 @@ private struct SolidSection: View {
                     slider("高", \.height, 0.5...10)
                 case .sphere:
                     slider("半径", \.radius, 0.3...6)
+                }
+                Toggle("保形（拖动只改大小）", isOn: editor.solidBinding(id, \.keepShape, fallback: false, action: "保形"))
+                let options = editor.reshapeOptions(id)
+                if !options.isEmpty {
+                    Menu("快速变形") {
+                        ForEach(options, id: \.title) { o in Button(o.title) { editor.reshapeSolid(id, o.shape, action: "变形") } }
+                    }
                 }
             }
             Section("投影") {
@@ -550,7 +569,7 @@ private struct SolidSection: View {
                 }
                 .controlSize(.small)
                 Toggle("被挡住的线画成虚线", isOn: editor.solidBinding(id, \.dashHidden, fallback: true))
-                Text("顶点是独立的点，可以直接连线、取中点、作垂线。")
+                Text("拖顶点或小方块改形状，拖棱平移。顶点是独立的点，可以直接连线、取中点、作垂线。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

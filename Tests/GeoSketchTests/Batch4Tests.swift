@@ -276,6 +276,9 @@ private func png(_ w: Int, _ h: Int) -> Data {
         e.selection = [e.id("A"), e.id("B")]
         _ = e.contextMenu(at: e.point(2, 0))                           // 点在已选的上面：保持多选
         #expect(e.selection.count == 2)
+        let kept = e.contextMenu(at: e.point(-8, -6))                  // 点在空白处：选择还在，仍是所选对象的菜单
+        #expect(e.selection.count == 2 && find(kept, "删除") != nil && find(kept, "颜色") != nil)
+        fire(find(kept, "取消选择"))
         let m = e.contextMenu(at: e.point(-8, -6))
         #expect(e.selection.isEmpty && find(m, "全选") != nil && find(m, "插入图片") != nil && find(m, "删除") == nil)
     }

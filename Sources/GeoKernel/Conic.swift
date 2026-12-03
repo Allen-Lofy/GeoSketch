@@ -263,7 +263,7 @@ extension GeoMath {
             let n = k.kind == .ellipse ? 720 : 3000
             return Param(point: { k.point(at: $0) }, domains: k.domains(), samples: n, bounded: k.kind == .ellipse)
         case .function(let f):
-            if f.isGraph {
+            if f.isBaseGraph {
                 let lo = max(f.tMin ?? -60, -60), hi = min(f.tMax ?? 60, 60)
                 guard hi > lo else { return nil }
                 return Param(point: { f.point(at: $0) }, domains: [lo...hi], samples: 4000, bounded: false)
@@ -286,11 +286,18 @@ extension GeoMath {
             return Implicit(value: { ($0 - a.center).lengthSquared - a.radius * a.radius }, valid: { a.contains(point: $0) })
         case .conic(let k):
             return Implicit(value: { k.implicit($0) }, valid: { _ in true })
-        case .function(let f) where f.isGraph:
-            return Implicit(value: { p in
-                guard let q = f.point(at: p.x) else { return .nan }
+        case .function(let f) where f.isBaseGraph:
+            // 变换过的图像：先变回去
+            let inv = f.map?.inverse ?? .identity
+            var base = f
+            base.map = nil
+            let g = base
+            return Implicit(value: { w in
+                let p = inv.apply(w)
+                guard let q = g.point(at: p.x) else { return .nan }
                 return p.y - q.y
-            }, valid: { p in
+            }, valid: { w in
+                let p = inv.apply(w)
                 if let a = f.tMin, p.x < a - 1e-9 { return false }
                 if let b = f.tMax, p.x > b + 1e-9 { return false }
                 return true

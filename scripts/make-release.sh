@@ -18,6 +18,10 @@ done
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
 
+# 确认包里只有程序自己的文件：自己的模板、设置都在本机的 ~/Library 里，不应该出现在发布包中
+EXTRA=$(find "$APP" -type f | grep -vE '/Contents/(Info\.plist|PkgInfo|_CodeSignature/.*|MacOS/(GeoSketch|geosketch-mcp)|Resources/(AppIcon\.icns|SwiftMath_SwiftMath\.bundle/.*))$' || true)
+if [[ -n "$EXTRA" ]]; then echo "发布包里有不该有的文件："; echo "$EXTRA"; exit 1; fi
+
 # 3. 重新签名（ad-hoc：没有开发者证书）
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1
 codesign --verify --deep --strict "$APP"

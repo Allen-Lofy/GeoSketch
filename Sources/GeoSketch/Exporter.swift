@@ -44,14 +44,14 @@ enum Exporter {
         return editor.settings.value.exportBackground && bg != .white ? bg : nil
     }
 
-    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, only: Set<UUID>? = nil) -> Data? {
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
         guard let (r, rect) = prepare(editor, only: only) else { return nil }
         let w = Int(rect.width * scale), h = Int(rect.height * scale)
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.scaleBy(x: scale, y: scale)
-        if let bg = background(editor) {
+        if let bg = background(editor) ?? (opaque ? .white : nil) {
             ctx.setFillColor(bg.cgColor)
             ctx.fill(CGRect(origin: .zero, size: rect.size))
         }

@@ -51,6 +51,7 @@ struct ContentView: View {
                     TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
                 case .tikz: TikZSheet(editor: editor)
                 case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
+                case .divide(let t): DivideSheet(editor: editor, target: t)
                 case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
                 case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
                 }
@@ -237,6 +238,9 @@ struct EditorCommands: Commands {
             Divider()
             item(.toggleLock)
             item(.markCenters)
+            item(.divide)
+            item(.fillHoles)
+            item(.fillCommon)
             Menu("变换") {
                 ForEach(Tool.allCases.filter(\.isTransform)) { t in
                     Button(t.title + (shortcuts.combo(t).map { "（\($0.display)）" } ?? "")) { editor?.tool = t }

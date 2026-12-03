@@ -64,7 +64,7 @@ public enum Solver {
         case .pointOnCurve(let c, let t):
             switch ctx.g(c) {
             case .function(let f):
-                if f.isGraph { return (f.tMin ?? -10)...(f.tMax ?? 10) }
+                if f.isBaseGraph { return (f.tMin ?? -10)...(f.tMax ?? 10) }
                 guard let a = f.tMin, let b = f.tMax else { return nil }
                 return a...b
             case .conic(let k):
@@ -194,8 +194,24 @@ struct SolverContext {
         case .midpoint(let a, let b):
             guard let (s, ps) = sameSolid([a, b]) else { return nil }
             return SpacePoint(solid: s, p: Vec3.lerp(ps[0], ps[1], 0.5))
+        case .divisionPoint(let a, let b, let n, let i):
+            guard n > 0, let (s, ps) = sameSolid([a, b]) else { return nil }
+            return SpacePoint(solid: s, p: Vec3.lerp(ps[0], ps[1], Double(i) / Double(n)))
+        case .footPoint(let p, let a, let b):
+            guard let (s, ps) = sameSolid([p, a, b]), let t = GeoMath.footParameter(ps[0], ps[1], ps[2]) else { return nil }
+            return SpacePoint(solid: s, p: Vec3.lerp(ps[1], ps[2], t))
+        case .triangleCenter(let a, let b, let c, let kind):
+            guard let (s, ps) = sameSolid([a, b, c]), let w = GeoMath.centerWeights(ps[0], ps[1], ps[2], kind) else { return nil }
+            return SpacePoint(solid: s, p: ps[0] * w.0 + ps[1] * w.1 + ps[2] * w.2)
+        case .transformed(let src, .translate(let a, let b), .point):
+            guard let (s, ps) = sameSolid([src, a, b]) else { return nil }
+            return SpacePoint(solid: s, p: ps[0] + ps[2] - ps[1])
         case .pointOnLine(let l, let t):
             // 投影是线性的：直线上按比例取点，对应空间中同比例的点
+            if case .parallel(let base, let q)? = objects[l]?.definition, case .lineThrough(let a, let b, _)? = objects[base]?.definition,
+               let (s, ps) = sameSolid([a, b, q]), let pa = pt(a), let pb = pt(b), pa.distance(to: pb) > geoEpsilon {
+                return SpacePoint(solid: s, p: ps[2] + (ps[1] - ps[0]) * (t / pa.distance(to: pb)))   // 平行线的方向向量取了单位长
+            }
             guard case .lineThrough(let a, let b, _)? = objects[l]?.definition,
                   let (s, ps) = sameSolid([a, b]), let lg = g(l).asLine else { return nil }
             return SpacePoint(solid: s, p: Vec3.lerp(ps[0], ps[1], lg.clamp(t)))
@@ -291,7 +307,11 @@ struct SolverContext {
             return .circle(center: pc, radius: r)
 
         case .triangleCenter(let a, let b, let c, let kind):
-            guard let pa = pt(a), let pb = pt(b), let pc = pt(c), let p = GeoMath.triangleCenter(pa, pb, pc, kind) else { return .undefined }
+            guard let pa = pt(a), let pb = pt(b), let pc = pt(c) else { return .undefined }
+            if let (_, ps) = sameSolid([a, b, c]), let w = GeoMath.centerWeights(ps[0], ps[1], ps[2], kind) {
+                return .point(pa * w.0 + pb * w.1 + pc * w.2)        // 立体上的三角形：按空间里的真实形状算
+            }
+            guard let p = GeoMath.triangleCenter(pa, pb, pc, kind) else { return .undefined }
             return .point(p)
 
         case .incircle(let a, let b, let c):
@@ -316,6 +336,37 @@ struct SolverContext {
             }
             let pts = FunctionFeatures.regionPolygon(upper: up, lower: low, a: a, b: b)
             return pts.count >= 3 ? .polygon(pts) : .undefined
+
+        case .footPoint(let p, let a, let b):
+            guard let pp = pt(p), let pa = pt(a), let pb = pt(b) else { return .undefined }
+            if let (_, ps) = sameSolid([p, a, b]) {
+                guard let t = GeoMath.footParameter(ps[0], ps[1], ps[2]) else { return .undefined }
+                return .point(Vec2.lerp(pa, pb, t))
+            }
+            guard pa.distance(to: pb) > geoEpsilon else { return .undefined }
+            return .point(Vec2.lerp(pa, pb, (pp - pa).dot(pb - pa) / (pb - pa).lengthSquared))
+
+        case .divisionPoint(let a, let b, let n, let i):
+            guard let p = pt(a), let q = pt(b), n > 0 else { return .undefined }
+            return .point(Vec2.lerp(p, q, Double(i) / Double(n)))
+
+        case .curveDivision(let c, let n, let i, let from):
+            guard n > 0 else { return .undefined }
+            let k = Double(i) / Double(n)
+            switch g(c) {
+            case .line(let l) where l.kind.isFinite: return .point(l.point(at: k))
+            case .arc(let a): return .point(a.point(at: a.start + a.sweep * k))
+            case .circle(let o, let r):
+                let d = from.flatMap(pt).map { $0 - o } ?? Vec2(1, 0)
+                let t = atan2(d.y, d.x) + 2 * .pi * k
+                return .point(o + Vec2(cos(t), sin(t)) * r)
+            default: return .undefined
+            }
+
+        case .fillArea(let op, let shapes):
+            let loops = shapes.compactMap { FillGeom.loop(g($0)) }
+            guard loops.count == shapes.count, loops.count >= 2 else { return .undefined }
+            return .fill(FillGeom(op: op, loops: loops))
 
         case .regularVertex(let a, let b, let n, let k):
             guard let pa = pt(a), let pb = pt(b), n >= 3, k >= 0, k < n, pa.distance(to: pb) > geoEpsilon else { return .undefined }

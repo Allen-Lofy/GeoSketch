@@ -235,6 +235,27 @@ struct TikZExporter {
         case .axes:
             if case .axes(let spec) = obj.definition { drawAxes(spec, style: st, out: out) }
 
+        case .fill(let f):
+            guard st.fillOpacity > 0 else { break }
+            // 依次裁剪再填充，任意个图形、相交的也对
+            var ids: [UUID?] = f.loops.map { _ in nil }
+            if case .fillArea(_, let shapes) = obj.definition, shapes.count == f.loops.count { ids = shapes }
+            let frame = "\(pt(wMin)) rectangle \(pt(wMax))"
+            func path(_ i: Int) -> String {
+                switch ids[i].flatMap({ geometry[$0] }) {
+                case .circle(let c, let r)?: return "\(pt(c)) circle[radius=\(num(r))]"
+                case .polygon(let p)? where p.count <= 24: return p.map(pt).joined(separator: " -- ") + " -- cycle"
+                default: return worldPolyline(f.loops[i]) + " -- cycle"
+                }
+            }
+            out.add("% \(obj.name)：\(f.op.title)")
+            out.add("\\begin{scope}[even odd rule]")
+            for i in f.loops.indices {
+                out.add("  \\clip \(i > 0 && f.op == .difference ? frame + " " : "")\(path(i));")
+            }
+            out.add("  \\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(frame);")
+            out.add("\\end{scope}")
+
         case .polygon(let pts):
             var refs = pts.map(pt)
             if case .polygon(let ids) = obj.definition, ids.count == pts.count {

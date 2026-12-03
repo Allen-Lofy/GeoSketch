@@ -22,16 +22,20 @@ struct MenuEntry {
 
 @MainActor
 extension EditorModel {
-    /// 右键单击处的菜单；点在没选中的对象上时先选中它，点在空白处取消选择
+    /// 右键单击处的菜单；点在没选中的对象上时先选中它，点在空白处仍对所选对象操作
     func contextMenu(at p: CGPoint) -> [MenuEntry] {
         FieldCommit.flush()
         let hit = hitTest(p, kinds: [.point, .text]) ?? hitLabel(p) ?? hitTest(p, includeLockedImages: true)
         if let id = hit {
             if !selection.contains(id) { selection = [id] }
-        } else {
-            selection = []
         }
-        return selection.isEmpty ? blankMenu(at: p) : objectMenu()
+        // 选中的对象已经删掉、看不见时不算
+        if selectedObjects.isEmpty { return blankMenu(at: p) }
+        guard hit == nil else { return objectMenu() }
+        let w = viewport.toWorld(p)
+        var m = objectMenu() + [.separator]
+        if Clipboard.canPaste() { m.append(.item("粘贴到这里") { [weak self] in if let self { Clipboard.paste(self, at: w) } }) }
+        return m + [.item("取消选择") { [weak self] in self?.selection = [] }]
     }
 
     private func command(_ c: EditorCommand, _ title: String? = nil) -> MenuEntry {
@@ -93,15 +97,55 @@ extension EditorModel {
             let names = t.map { sketch[$0]?.name ?? "" }.joined()
             m.append(.submenu("△\(names) 的心", [
                 command(.markCenters, "四心都标"), .separator,
-            ] + TriangleCenterKind.allCases.map { k in .item(k.title) { [weak self] in self?.markCenters([k]) } } + [
+            ] + TriangleCenterKind.allCases.map { k in .item(k.title) { [weak self] in self?.markCenters([k]) } } + (space[t[0]] != nil ? [] : [
                 .separator,
                 .item("外接圆（带外心）") { [weak self] in self?.markCenters([.circumcenter], circumcircle: true) },
                 .item("内切圆（带内心）") { [weak self] in self?.markCenters([.incenter], incircle: true) },
                 .separator,
                 .item("带辅助线…") { [weak self] in self?.activeSheet = .triangleCenters(a: t[0], b: t[1], c: t[2]) },
-            ]))
+            ])))
             m.append(.separator)
         }
+
+        // 立体图形
+        if let id = deformableSolid, let spec = deformableSpec, sketch[id]?.locked == false {
+            let options = reshapeOptions(id)
+            m.append(.item("保形（拖动只改大小）", checked: spec.keepShape) { [weak self] in
+                self?.coalesceKeyReset()
+                self?.editSolid(id, action: "保形") { $0.keepShape.toggle() }
+            })
+            if !options.isEmpty {
+                m.append(.submenu("快速变形", options.map { o in .item(o.title) { [weak self] in self?.reshapeSolid(id, o.shape, action: "变形") } }))
+            }
+            if spec.kind == .pyramid {
+                let names = solidBaseNames(id)
+                m.append(.submenu("顶点在正上方", SolidBuilder.feet(spec).prefix(spec.clampedSides + 1).enumerated().map { i, f in
+                    .item(i > 0 && i <= names.count ? names[i - 1] : f.name, checked: f.at.distance(to: spec.shift) < 1e-6) { [weak self] in
+                        self?.coalesceKeyReset()
+                        self?.editSolid(id, action: "棱锥的顶点") { $0.shift = f.at }
+                    }
+                }))
+            }
+            m.append(.separator)
+        }
+
+        // 等分、填充、变换
+        let extra = m.count
+        if let t = divideTarget {
+            m.append(.submenu("等分", [2, 3, 4, 5, 6, 8].map { n in .item("\(n) 等分") { [weak self] in self?.divide(t, into: n) } }
+                + [.separator, command(.divide, "其他…")]))
+        }
+        if fillableCount >= 2 {
+            if let t = fillHolesTitles {
+                m += [command(.fillHoles, t.0), .item(t.1) { [weak self] in self?.fill(.difference, reversed: true) }]
+            } else { m.append(command(.fillHoles)) }
+            m.append(command(.fillCommon))
+        }
+        if objs.contains(where: Sketch.isTransformable) {
+            m += [command(.rotate, "旋转…"),
+                  .submenu("其他变换", Tool.allCases.filter { $0.isTransform && $0 != .rotate }.map { t in .item(t.title + "…") { [weak self] in self?.tool = t } })]
+        }
+        if m.count > extra { m.append(.separator) }
 
         // 父子对象
         let parents = relatives(parents: true), children = relatives(parents: false)

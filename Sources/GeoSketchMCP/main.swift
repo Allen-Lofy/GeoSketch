@@ -22,14 +22,18 @@ func log(_ s: String) {
 struct ToolError: Error { let message: String }
 
 let serverInstructions = """
-GeoSketch 是一个 macOS 几何画板。这些工具读写它的模板库（App 打开时会自动刷新）。
-模板内容用“构造脚本”表示：每行一个对象，按名字引用，例如
+GeoSketch 是一个 macOS 几何画板。这些工具可以画图、看图、导出，读写模板库和 .geosketch 文件，测量，调整 App 的设置和工作区。
+图形用“构造脚本”表示：每行一个对象，按名字引用，例如
   A = point(0, 0)
   B = point(4, 0)
   c = circle(A, B)
 写脚本前先调用 script_reference 查看全部构造和属性；保存前可以用 validate_script 检查。
+画图的一般步骤：写脚本 → validate_script → preview 看一眼（比例、标签、虚实线）→ 修改 → 保存（create_template / create_sketch）或导出（export_figure）。
+图形里的数据用 measure 核对，不要凭图估计。
+只改几个对象时用 edit_objects，不用整份重写。
 修改已有模板时，先 get_template 取得当前脚本，在它的基础上改，再用 update_template 写回（未写出的对象会被删除）。
 删除自己的模板会移到废纸篓，可用 restore_template 恢复；删除内置模板等于恢复默认。
+设置、快捷键、工作区只在用户要求时修改。不要覆盖用户的文件，除非用户要求。
 """
 
 func schema(_ props: [String: [String: Any]], required: [String] = []) -> [String: Any] {
@@ -85,7 +89,7 @@ let tools: [[String: Any]] = [
      "description": "构造脚本的完整语法：所有构造（点、线、圆、圆锥曲线、函数、变换、滑块、立体几何…）和属性，附例子。",
      "inputSchema": schema([:]),
      "annotations": ["readOnlyHint": true]],
-]
+] + figureTools
 
 // MARK: - 模板查找与描述
 
@@ -286,7 +290,7 @@ func handle(_ msg: [String: Any]) {
         reply([
             "protocolVersion": requested,
             "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "geosketch", "title": "GeoSketch 模板", "version": "0.1.0"],
+            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.3.0"],
             "instructions": serverInstructions,
         ])
     case "ping":
@@ -301,8 +305,10 @@ func handle(_ msg: [String: Any]) {
             return
         }
         do {
-            let text = try callTool(name, args)
-            reply(["content": [["type": "text", "text": text]], "isError": false])
+            let r = try callFigureTool(name, args) ?? ToolResult(text: callTool(name, args))
+            var content: [[String: Any]] = [["type": "text", "text": r.text]]
+            if let png = r.png { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }
+            reply(["content": content, "isError": false])
         } catch let e as ToolError {
             reply(["content": [["type": "text", "text": e.message]], "isError": true])
         } catch {
@@ -315,7 +321,7 @@ func handle(_ msg: [String: Any]) {
 }
 
 if CommandLine.arguments.contains("--version") {
-    print("geosketch-mcp 0.1.0")
+    print("geosketch-mcp 0.3.0")
     exit(0)
 }
 log("started, library at \(library.base.path)")

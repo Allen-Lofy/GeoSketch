@@ -8,13 +8,29 @@ public enum SmartSnap {
         /// 从 from 出发，作与 a→b 相等的向量（平行四边形的第四个顶点）
         case translate(from: UUID, a: UUID, b: UUID)
         /// 过 through 平行（垂直）于 line 的直线上的点
-        case parallel(line: UUID, through: UUID)
-        case perpendicular(line: UUID, through: UUID)
+        case parallel(line: LineRef, through: UUID)
+        case perpendicular(line: LineRef, through: UUID)
         /// 从 from 到 line 的垂足
-        case foot(line: UUID, from: UUID)
+        case foot(line: LineRef, from: UUID)
+        /// 立体图形里（空间意义上）from 到 ab 的垂足
+        case spaceFoot(a: UUID, b: UUID, from: UUID)
         case horizontal(through: UUID)
         case vertical(through: UUID)
         case center(TriangleCenterKind, UUID, UUID, UUID)
+    }
+
+    /// 一条线：画出来的线，或多边形、立体图形的一条边（没有单独的线对象）
+    public enum LineRef: Equatable, Sendable {
+        case object(UUID)
+        case edge(UUID, UUID)
+    }
+
+    /// 画面上的一条线，和它的两个端点（由两点确定时）
+    private struct Line {
+        var ref: LineRef, l: LineGeom, name: String, source: UUID
+        var ends: (UUID, UUID)?
+        var ofSolid = false
+        var ids: Set<UUID>
     }
 
     public struct Result: Equatable, Sendable {
@@ -35,22 +51,45 @@ public enum SmartSnap {
         public var label: String
     }
 
-    /// 看得见的线（不含坐标轴的轴线）
-    private static func lines(_ s: Sketch, _ g: [UUID: Geometry]) -> [(obj: GeoObject, line: LineGeom)] {
-        s.objects.compactMap { o in
-            guard !o.hidden, o.kind == .line, case .line(let l)? = g[o.id], l.direction.length > 1e-12 else { return nil }
-            if case .axisLine = o.definition { return nil }
-            return (o, l)
+    /// 看得见的线（不含坐标轴的轴线）；多边形、立体图形的边没有单独画线的也算
+    private static func lines(_ s: Sketch, _ g: [UUID: Geometry]) -> [Line] {
+        var out: [Line] = [], drawn = Set<Set<UUID>>()
+        for o in s.objects where !o.hidden && o.kind == .line {
+            guard case .line(let l)? = g[o.id], l.direction.length > 1e-12 else { continue }
+            if case .axisLine = o.definition { continue }
+            var x = Line(ref: .object(o.id), l: l, name: lineName(s, o), source: o.id, ids: Set(o.parents))
+            if case .lineThrough(let a, let b, _) = o.definition { x.ends = (a, b); drawn.insert([a, b]) }
+            out.append(x)
+        }
+        for e in edges(s, g) where e.source != nil && !drawn.contains([e.a, e.b]) {
+            out.append(Line(ref: .edge(e.a, e.b), l: LineGeom(p: e.p, q: e.q, kind: .segment), name: name(s, e.a) + name(s, e.b),
+                            source: e.source!, ends: (e.a, e.b), ofSolid: s[e.source!]?.kind == .solid, ids: [e.a, e.b]))
+        }
+        return out
+    }
+
+    private struct Edge { var a: UUID, b: UUID, p: Vec2, q: Vec2, source: UUID? }
+
+    /// 立体图形的棱：两端的顶点
+    public static func solidEdges(_ s: Sketch, _ g: [UUID: Geometry]) -> [(a: UUID, b: UUID, solid: UUID)] {
+        var verts: [UUID: [Int: UUID]] = [:]
+        for o in s.objects { if case .solidVertex(let sid, let i) = o.definition { verts[sid, default: [:]][i] = o.id } }
+        return s.objects.flatMap { o -> [(a: UUID, b: UUID, solid: UUID)] in
+            guard !o.hidden, o.kind == .solid, let v = verts[o.id], case .solid(let sg)? = g[o.id] else { return [] }
+            return sg.segments.compactMap { e in
+                guard let i = e.ia, let j = e.ib, let a = v[i], let b = v[j] else { return nil }
+                return (a, b, o.id)
+            }
         }
     }
 
-    /// 两端都是点的线：线段、向量、直线，和没有单独画边的多边形的边
-    private static func edges(_ s: Sketch, _ g: [UUID: Geometry]) -> [(a: UUID, b: UUID, p: Vec2, q: Vec2, source: UUID)] {
+    /// 两端都是点的线：线段、向量、直线，没有单独画边的多边形的边，立体图形的棱
+    private static func edges(_ s: Sketch, _ g: [UUID: Geometry]) -> [Edge] {
         var seen = Set<Set<UUID>>()
-        var out: [(UUID, UUID, Vec2, Vec2, UUID)] = []
+        var out: [Edge] = []
         func add(_ a: UUID, _ b: UUID, _ src: UUID) {
             guard let p = g[a]?.asPoint, let q = g[b]?.asPoint, p.distance(to: q) > 1e-12, seen.insert([a, b]).inserted else { return }
-            out.append((a, b, p, q, src))
+            out.append(Edge(a: a, b: b, p: p, q: q, source: src))
         }
         for o in s.objects where !o.hidden {
             switch o.definition {
@@ -59,7 +98,14 @@ public enum SmartSnap {
             default: break
             }
         }
+        for e in solidEdges(s, g) { add(e.a, e.b, e.solid) }
         return out
+    }
+
+    /// 同一个立体里的三维坐标
+    private static func same(_ space: [UUID: SpacePoint], _ ids: [UUID]) -> [Vec3]? {
+        let sp = ids.compactMap { space[$0] }
+        return sp.count == ids.count && sp.allSatisfy({ $0.solid == sp[0].solid }) ? sp.map(\.p) : nil
     }
 
     private static func name(_ s: Sketch, _ id: UUID) -> String { s[id]?.name ?? "" }
@@ -71,7 +117,7 @@ public enum SmartSnap {
     // MARK: 中点、垂足、平行、平行四边形
 
     /// start：正在画的线的起点；r：吸附半径（世界单位）
-    public static func relation(_ s: Sketch, _ g: [UUID: Geometry], start: UUID?, mouse: Vec2, radius r: Double) -> Result? {
+    public static func relation(_ s: Sketch, _ g: [UUID: Geometry], space: [UUID: SpacePoint] = [:], start: UUID?, mouse: Vec2, radius r: Double) -> Result? {
         let es = edges(s, g)
         var best: (d: Double, result: Result)?
         func offer(_ d: Double, _ make: () -> Result) { if d <= r, best == nil || d < best!.d - 1e-12 { best = (d, make()) } }
@@ -80,12 +126,12 @@ public enum SmartSnap {
             let m = (e.p + e.q) / 2
             offer(m.distance(to: mouse)) {
                 Result(point: m, recipe: .midpoint(e.a, e.b), hint: "\(name(s, e.a))\(name(s, e.b)) 的中点",
-                       guides: [LineGeom(p: e.p, q: e.q, kind: .segment)], sources: [e.source])
+                       guides: [LineGeom(p: e.p, q: e.q, kind: .segment)], sources: e.source.map { [$0] } ?? [])
             }
         }
         // 垂足和中点一起比，谁近取谁；重合时算中点
         if let start, let p0 = g[start]?.asPoint {
-            for f in feet(s, g, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse) + 1e-9) { f } }
+            for f in feet(s, g, space, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse) + 1e-9) { f } }
         }
         if let b = best { return b.result }
         guard let start, let p0 = g[start]?.asPoint else { return nil }
@@ -97,24 +143,22 @@ public enum SmartSnap {
                     Result(point: t, recipe: .translate(from: start, a: a, b: b),
                            hint: "与 \(name(s, a))\(name(s, b)) 平行且相等",
                            guides: [LineGeom(p: p, q: q, kind: .segment), LineGeom(p: p0, q: t, kind: .segment), LineGeom(p: q, q: t, kind: .segment)],
-                           sources: [e.source])
+                           sources: e.source.map { [$0] } ?? [])
                 }
             }
         }
         if let b = best { return b.result }
 
-        for (o, l) in lines(s, g) where l.kind == .line ? l.distance(to: p0) > r * 0.05 : !passes(o, start) {
-            direction(p0, mouse, l.direction, r) { d, t in
+        for o in lines(s, g) where o.l.kind == .line ? o.l.distance(to: p0) > r * 0.05 : !o.ids.contains(start) {
+            direction(p0, mouse, o.l.direction, r) { d, t in
                 offer(d) {
-                    Result(point: t, recipe: .parallel(line: o.id, through: start), hint: "平行于 \(lineName(s, o))",
-                           guides: [LineGeom(p: p0, q: p0 + l.direction, kind: .line)], sources: [o.id])
+                    Result(point: t, recipe: .parallel(line: o.ref, through: start), hint: "平行于 \(o.name)",
+                           guides: [LineGeom(p: p0, q: p0 + o.l.direction, kind: .line)], sources: [o.source])
                 }
             }
         }
         return best?.result
     }
-
-    private static func passes(_ o: GeoObject, _ id: UUID) -> Bool { o.parents.contains(id) }
 
     /// 鼠标离“从 p0 出发、方向 d 的直线”够近、角度也差不多时，给出投影点
     private static func direction(_ p0: Vec2, _ mouse: Vec2, _ d: Vec2, _ r: Double, _ body: (Double, Vec2) -> Void) {
@@ -126,33 +170,47 @@ public enum SmartSnap {
         body(off, p0 + u * along)
     }
 
-    /// 从 start 到各条线的垂足，离鼠标够近的
-    private static func feet(_ s: Sketch, _ g: [UUID: Geometry], start: UUID, _ p0: Vec2, _ mouse: Vec2, _ r: Double) -> [Result] {
-        lines(s, g).compactMap { o, l in
-            guard !passes(o, start), l.distance(to: p0) > r * 0.3 else { return nil }
+    /// 从 start 到各条线的垂足，离鼠标够近的。start 和线在同一个立体上时，按空间里的垂直算
+    private static func feet(_ s: Sketch, _ g: [UUID: Geometry], _ space: [UUID: SpacePoint], start: UUID, _ p0: Vec2, _ mouse: Vec2, _ r: Double) -> [Result] {
+        lines(s, g).compactMap { o in
+            guard !o.ids.contains(start) else { return nil }
+            let l = o.l
+            if let (a, b) = o.ends, let v = same(space, [start, a, b]) {
+                guard let pa = g[a]?.asPoint, let pb = g[b]?.asPoint, let t = GeoMath.footParameter(v[0], v[1], v[2]),
+                      (Vec3.lerp(v[1], v[2], t) - v[0]).length > 1e-9 else { return nil }
+                let f = Vec2.lerp(pa, pb, t)
+                guard f.distance(to: mouse) <= r else { return nil }
+                let inside = t > -1e-9 && t < 1 + 1e-9
+                var guides = [LineGeom(p: p0, q: f, kind: .segment)]
+                if !inside { guides.append(LineGeom(p: t < 0 ? pa : pb, q: f, kind: .segment)) }
+                return Result(point: f, recipe: .spaceFoot(a: a, b: b, from: start), hint: "到 \(o.name) \(inside ? "" : "延长线")的垂足（空间）",
+                              guides: guides, sources: [o.source])
+            }
+            // 棱的方向在图上是斜投影，平面外的点没法谈垂直
+            guard !o.ofSolid, l.distance(to: p0) > r * 0.3 else { return nil }
             let t = l.parameter(of: p0), f = l.point(at: t)
             let inside = l.contains(parameter: t)
             var guides = [LineGeom(p: p0, q: f, kind: .segment)]
             if !inside {
                 // 垂足在延长线上（钝角三角形的高）：只有两点确定的线能延长
-                guard case .lineThrough = o.definition else { return nil }
+                guard o.ends != nil else { return nil }
                 guides.append(LineGeom(p: t < 0 ? l.p : l.q, q: f, kind: .segment))
             }
             guard f.distance(to: mouse) <= r else { return nil }
-            return Result(point: f, recipe: .foot(line: o.id, from: start), hint: "到 \(lineName(s, o)) \(inside ? "" : "延长线")的垂足",
-                          guides: guides, sources: [o.id])
+            return Result(point: f, recipe: .foot(line: o.ref, from: start), hint: "到 \(o.name) \(inside ? "" : "延长线")的垂足",
+                          guides: guides, sources: [o.source])
         }
     }
 
     // MARK: 水平、竖直、垂直
 
-    public static func axisOrPerpendicular(_ s: Sketch, _ g: [UUID: Geometry], start: UUID, mouse: Vec2, radius r: Double) -> Result? {
+    public static func axisOrPerpendicular(_ s: Sketch, _ g: [UUID: Geometry], space: [UUID: SpacePoint] = [:], start: UUID, mouse: Vec2, radius r: Double) -> Result? {
         guard let p0 = g[start]?.asPoint else { return nil }
         var best: (d: Double, result: Result)?
         func offer(_ d: Double, _ make: () -> Result) { if d <= r, best == nil || d < best!.d - 1e-12 { best = (d, make()) } }
         let ls = lines(s, g)
         // 垂足最优先：鼠标已经在那条线上了
-        for f in feet(s, g, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse)) { f } }
+        for f in feet(s, g, space, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse)) { f } }
         if let b = best { return b.result }
         for (d, recipe, hint) in [(Vec2(1, 0), Recipe.horizontal(through: start), "水平"), (Vec2(0, 1), .vertical(through: start), "竖直")] {
             direction(p0, mouse, d, r) { off, t in
@@ -160,13 +218,16 @@ public enum SmartSnap {
             }
         }
         let axial = best
-        for (o, l) in ls {
+        for o in ls where !o.ofSolid {
+            // 立体上的线：图上的直角不是真的直角
+            if let (a, b) = o.ends, same(space, [start, a, b]) != nil { continue }
+            let l = o.l
             direction(p0, mouse, l.direction.perp, r) { off, t in
                 // 和水平、竖直差不多时，取水平、竖直
                 if let a = axial, off > a.d - r * 0.25 { return }
                 offer(off) {
-                    Result(point: t, recipe: .perpendicular(line: o.id, through: start), hint: "垂直于 \(lineName(s, o))",
-                           guides: [LineGeom(p: p0, q: p0 + l.direction.perp, kind: .line)], sources: [o.id])
+                    Result(point: t, recipe: .perpendicular(line: o.ref, through: start), hint: "垂直于 \(o.name)",
+                           guides: [LineGeom(p: p0, q: p0 + l.direction.perp, kind: .line)], sources: [o.source])
                 }
             }
         }
@@ -177,7 +238,7 @@ public enum SmartSnap {
 
     /// 画面上围成的三角形。两个点之间有线相连就算一条边：线段的端点之间、线上的点把线段分成的小段之间都算，
     /// 所以中线、高、分割线分出来的小三角形也能认出来
-    public static func triangles(_ s: Sketch, _ g: [UUID: Geometry]) -> [[UUID]] {
+    public static func triangles(_ s: Sketch, _ g: [UUID: Geometry], space: [UUID: SpacePoint] = [:]) -> [[UUID]] {
         var lineList: [LineGeom] = []
         var ids = Set<UUID>(), order: [UUID] = []
         func point(_ id: UUID) { if g[id]?.asPoint != nil, ids.insert(id).inserted { order.append(id) } }
@@ -204,6 +265,17 @@ public enum SmartSnap {
             let on = pos.indices.filter { l.distance(to: pos[$0]) < eps }
             for i in on { for j in on where i != j && pos[i].distance(to: pos[j]) > eps { near[i].insert(j) } }
         }
+        // 立体图形的棱：只连真正在这条棱上的点（投影碰巧重合的不算）
+        let es = solidEdges(s, g)
+        let index = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        for e in es {
+            guard let a = space[e.a], let b = space[e.b] else { continue }
+            let on = order.filter { id in
+                guard let p = space[id], p.solid == e.solid, let t = GeoMath.footParameter(p.p, a.p, b.p), t > -1e-9, t < 1 + 1e-9 else { return false }
+                return Vec3.lerp(a.p, b.p, t).distance(to: p.p) < 1e-7 * max(1, a.p.distance(to: b.p))
+            }.compactMap { index[$0] }
+            for i in on { for j in on where i != j && pos[i].distance(to: pos[j]) > 1e-7 { near[i].insert(j) } }
+        }
         var out: [[UUID]] = []
         for i in order.indices {
             for j in near[i].sorted() where j > i {
@@ -228,14 +300,17 @@ public enum SmartSnap {
     }
 
     /// 鼠标靠近某个三角形的某个心就取它；否则取鼠标所在的最小的三角形里最近的心
-    public static func center(_ s: Sketch, _ g: [UUID: Geometry], mouse: Vec2, radius r: Double) -> Result? {
+    public static func center(_ s: Sketch, _ g: [UUID: Geometry], space: [UUID: SpacePoint] = [:], mouse: Vec2, radius r: Double) -> Result? {
         struct Tri { var ids: [UUID], p: [Vec2], area: Double, inside: Bool, centers: [(kind: TriangleCenterKind, at: Vec2)] }
-        let tris = triangles(s, g).map { t -> Tri in
+        let tris = triangles(s, g, space: space).map { t -> Tri in
             let ids = t.sorted { name(s, $0) < name(s, $1) }   // 按名字排，提示和类型里写成 △ABC
             let p = ids.map { g[$0]!.asPoint! }
             return Tri(ids: ids, p: p, area: abs((p[1] - p[0]).cross(p[2] - p[0])), inside: GeoMath.polygonContains(p, mouse),
                        centers: [TriangleCenterKind.circumcenter, .incenter, .centroid, .orthocenter].compactMap { k in
-                           GeoMath.triangleCenter(p[0], p[1], p[2], k).map { (k, $0) }
+                           if let v = same(space, ids), let w = GeoMath.centerWeights(v[0], v[1], v[2], k) {
+                               return (k, p[0] * w.0 + p[1] * w.1 + p[2] * w.2)
+                           }
+                           return GeoMath.triangleCenter(p[0], p[1], p[2], k).map { (k, $0) }
                        })
         }.sorted { $0.area < $1.area }
         let containing = tris.filter(\.inside)
@@ -297,15 +372,25 @@ public enum SmartSnap {
             let b = helper(axis == 0 ? .freePoint(x: 1, y: 0) : .freePoint(x: 0, y: 1), locked: true)
             return helper(.lineThrough(a: a, b: b, kind: .line))
         }
+        func line(_ r: LineRef) -> UUID {
+            switch r {
+            case .object(let id): return id
+            case .edge(let a, let b):
+                return find(.lineThrough(a: a, b: b, kind: .line)) ?? find(.lineThrough(a: b, b: a, kind: .line)) ?? helper(.lineThrough(a: a, b: b, kind: .line))
+            }
+        }
         switch r {
         case .midpoint(let a, let b):
             return find(.midpoint(a: a, b: b)) ?? find(.midpoint(a: b, b: a)) ?? s.add(.midpoint(a: a, b: b))
         case .translate(let from, let a, let b):
             return s.add(.transformed(source: from, transform: .translate(from: a, to: b), kind: .point))
-        case .parallel(let l, let q): return onLine(helper(.parallel(line: l, point: q)))
-        case .perpendicular(let l, let q): return onLine(helper(.perpendicular(line: l, point: q)))
-        case .foot(let l, let q):
+        case .parallel(let l, let q): return onLine(helper(.parallel(line: line(l), point: q)))
+        case .perpendicular(let l, let q): return onLine(helper(.perpendicular(line: line(l), point: q)))
+        case .spaceFoot(let a, let b, let q):
+            return find(.footPoint(p: q, a: a, b: b)) ?? find(.footPoint(p: q, a: b, b: a)) ?? s.add(.footPoint(p: q, a: a, b: b))
+        case .foot(let ref, let q):
             // 和整条直线求交：拖动后垂足跑到延长线上也不会消失
+            let l = line(ref)
             var base = l
             if case .lineThrough(let a, let b, let k)? = s[l]?.definition, k != .line {
                 base = find(.lineThrough(a: a, b: b, kind: .line)) ?? find(.lineThrough(a: b, b: a, kind: .line))

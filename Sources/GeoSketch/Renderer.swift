@@ -104,6 +104,31 @@ struct SketchRenderer {
             }
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
 
+        case .fill(let f):
+            let paths = f.loops.map { l -> CGPath in
+                let p = CGMutablePath()
+                p.addLines(between: l.map { viewport.toScreen($0) })
+                p.closeSubpath()
+                return p
+            }
+            if st.fillOpacity > 0, let first = paths.first {
+                let all = paths.reduce(viewport.bounds) { $0.union($1.boundingBoxOfPath) }.insetBy(dx: -10, dy: -10)
+                ctx.saveGState()
+                ctx.addPath(first)
+                ctx.clip()
+                for p in paths.dropFirst() {
+                    if f.op == .difference { ctx.addRect(all) }
+                    ctx.addPath(p)
+                    ctx.clip(using: .evenOdd)
+                }
+                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                ctx.fill(all)
+                ctx.restoreGState()
+            }
+            if selected || hovered || st.lineWidth > 0 {
+                for p in paths { stroke(p, style: st, selected: selected, extra: extra, in: ctx) }
+            }
+
         case .circle(let c, let r):
             let sc = viewport.toScreen(c)
             let sr = r * viewport.scale
@@ -337,6 +362,19 @@ struct SketchRenderer {
                 push(p)
                 prev = p.map { (x, $0) }
             }
+        } else if f.isBaseGraph {
+            // 变换过的函数图像：按画面里看得见的那段取点
+            guard let range = f.visibleRange(vp.worldMin, vp.worldMax) else { return [] }
+            let a = range.lowerBound, b = range.upperBound
+            let n = min(6000, max(2, Int((b - a) * vp.scale * (f.map?.scale ?? 1) / 1.5)))
+            var last: Vec2?
+            for i in 0...n {
+                let p = f.point(at: a + (b - a) * Double(i) / Double(n))
+                // 渐近线：任何方向上的大跳都断开
+                if let l = last, let p, l.distance(to: p) * vp.scale > Double(h) * 1.5 { flush() }
+                push(p)
+                last = p
+            }
         } else if let a = f.tMin, let b = f.tMax {
             let n = 800
             for i in 0...n { push(f.point(at: a + (b - a) * Double(i) / Double(n))) }
@@ -544,6 +582,9 @@ struct SketchRenderer {
             }
         case .circle(let c, let r):
             return vp.toScreen(c + Vec2(cos(.pi / 4), sin(.pi / 4)) * r)
+        case .fill(let f):
+            guard let l = f.loops.first, !l.isEmpty else { return nil }
+            return vp.toScreen(l.reduce(.zero, +) / Double(l.count))
         case .polygon(let pts):
             guard !pts.isEmpty else { return nil }
             return vp.toScreen(pts.reduce(.zero, +) / Double(pts.count))
@@ -555,7 +596,8 @@ struct SketchRenderer {
                 if let a = f.tMin { x = max(x, a) }
                 return f.point(at: x).map { vp.toScreen($0) }
             }
-            guard let a = f.tMin, let b = f.tMax else { return nil }
+            guard let v = f.visibleRange(vp.worldMin, vp.worldMax) else { return nil }
+            let a = v.lowerBound, b = v.upperBound
             return f.point(at: a + (b - a) * 0.8).map { vp.toScreen($0) }
         case .angle(let a):
             let mid = a.start + a.sweep / 2
@@ -592,16 +634,11 @@ struct SketchRenderer {
         let color = isText ? obj.style.color : (obj.label.color ?? labelDefault)
         let item = LatexRenderer.shared.item(latex, size: obj.label.fontSize, color: color, display: isText)
         if obj.label.auto, let origin = layout[obj.id] { return (item, origin) }
-        if obj.label.auto, case .solidVertex = obj.definition, let origin = autoLabelOrigin(obj, anchor: anchor, size: item.size, geometry: geometry, viewport: vp) {
-            return (item, origin)
-        }
         return (item, CGPoint(x: anchor.x + obj.label.offset.x, y: anchor.y + obj.label.offset.y))
     }
 
-    /// 自动避让：在连到这个点的所有线段 / 棱之间找最大的空隙放标注
-    static func autoLabelOrigin(_ obj: GeoObject, anchor: CGPoint, size: CGSize,
-                                geometry: [UUID: Geometry], viewport vp: Viewport) -> CGPoint? {
-        guard let p = geometry[obj.id]?.asPoint else { return nil }
+    /// 立体图形顶点的标签先试的方向：连到它的所有线段 / 棱之间最大的空隙
+    static func vertexLabelDirection(_ p: Vec2, geometry: [UUID: Geometry]) -> Vec2 {
         let tol = 1e-7 * max(1, p.length)
         var dirs: [Vec2] = []
         func consider(_ a: Vec2, _ b: Vec2) {
@@ -622,18 +659,15 @@ struct SketchRenderer {
         }
         // 圆心类的点（O、O₁）：放在右下方
         let fallback = hasArcAround ? Vec2(0.6, -1).normalized : Vec2(1, -1).normalized
-        let dir = LabelPlacement.freeDirection(dirs, fallback: fallback)
-        let o = LabelPlacement.boxOrigin(at: anchor.vec, dir: dir, size: (Double(size.width), Double(size.height)),
-                                         gap: obj.style.pointSize + 1)
-        return CGPoint(x: o.x, y: o.y)
+        return LabelPlacement.freeDirection(dirs, fallback: fallback)
     }
 
-    /// 自动避让：安排所有“自动”标签的位置（立体图形的顶点仍用 autoLabelOrigin）。没有这样的标签时不做任何计算
+    /// 自动避让：安排所有“自动”标签的位置。没有这样的标签时不做任何计算
     static func autoLayout(sketch: Sketch, geometry: [UUID: Geometry], viewport vp: Viewport, context: EvalContext,
                            showHidden: Bool = false) -> [UUID: CGPoint] {
         func isVertex(_ o: GeoObject) -> Bool { if case .solidVertex = o.definition { return true }; return false }
         let objs = sketch.objects.filter { !$0.hidden || showHidden }
-        guard objs.contains(where: { $0.label.auto && $0.label.visible && !isVertex($0) && $0.kind != .text }) else { return [:] }
+        guard objs.contains(where: { $0.label.auto && $0.label.visible && $0.kind != .text }) else { return [:] }
 
         var ob = LabelLayout.Obstacles(view: .init(x: 0, y: 0, w: vp.size.width, h: vp.size.height))
         var requests: [LabelLayout.Request] = []
@@ -644,10 +678,9 @@ struct SketchRenderer {
         }
         // 避让用的粗略采样：每 4 个屏幕点取一个
         func coarse(_ f: FunctionGeom) -> [[CGPoint]] {
-            let lo = f.tMin ?? vp.worldMin.x, hi = f.tMax ?? vp.worldMax.x
-            let a = f.isGraph ? max(lo, vp.worldMin.x) : lo, b = f.isGraph ? min(hi, vp.worldMax.x) : hi
-            guard b > a else { return [] }
-            let n = f.isGraph ? max(8, Int((b - a) * vp.scale / 4)) : 240
+            guard let v = f.visibleRange(vp.worldMin, vp.worldMax) else { return [] }
+            let a = v.lowerBound, b = v.upperBound
+            let n = f.isBaseGraph ? min(2000, max(8, Int((b - a) * vp.scale * (f.map?.scale ?? 1) / 4))) : 240
             var runs: [[CGPoint]] = [[]]
             for i in 0...n {
                 let p = f.point(at: a + (b - a) * Double(i) / Double(n)).map { vp.toScreen($0) }
@@ -698,16 +731,21 @@ struct SketchRenderer {
                 guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: vp) else { break }
                 for l in plan.axes { path([l.a, l.b], weight: 0.5) }
                 for t in plan.texts { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.box.width, h: t.box.height)) }
-            case .text, .image, .undefined:
+            case .text, .image, .fill, .undefined:
                 break
             }
             guard o.kind != .axes, o.kind != .image, o.label.visible || o.kind == .text else { continue }
-            if o.label.auto, !isVertex(o), o.kind != .text {
+            if o.label.auto, o.kind != .text {
                 let raw = DynamicText.substitute(o.labelLatex, context: context)
                 guard geo.isDefined, !raw.isEmpty, let anchor = labelAnchor(geo, vp) else { continue }
                 let size = LatexRenderer.shared.item(raw, size: o.label.fontSize, color: o.label.color ?? labelDefault).size
                 var r = LabelLayout.Request(id: o.id, anchor: anchor.vec, size: Vec2(size.width, size.height),
                                             gap: o.kind == .point ? (o.style.showDot ? o.style.pointSize + 1 : 2) : 4)
+                if isVertex(o), case .point(let p) = geo {
+                    r.prefer = vertexLabelDirection(p, geometry: geometry)
+                    r.gap = o.style.pointSize + 1
+                    r.margin = 2
+                }
                 if case .angle(let a) = geo {
                     r.direction = Vec2(cos(a.start + a.sweep / 2), sin(a.start + a.sweep / 2))
                     r.gap = 0
@@ -753,6 +791,8 @@ struct SketchRenderer {
             case .circle(let c, let r):
                 let s = viewport.toScreen(c), sr = r * viewport.scale
                 add(CGRect(x: s.x - sr, y: s.y - sr, width: 2 * sr, height: 2 * sr))
+            case .fill(let f):
+                for p in f.loops.first ?? [] { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
             case .polygon(let pts):
                 for p in pts { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
             case .function(let f):
@@ -789,7 +829,7 @@ struct SketchRenderer {
     }
 
     /// 让所有有限对象适配到给定尺寸的视口
-    static func fittingView(for sketch: Sketch, geometry: [UUID: Geometry], size: CGSize, padding: CGFloat = 24) -> ViewState? {
+    static func fittingView(for sketch: Sketch, geometry: [UUID: Geometry], size: CGSize, padding: CGFloat = 24, including extra: [Vec2] = []) -> ViewState? {
         var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)
         func add(_ p: Vec2) {
             lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y))
@@ -799,6 +839,7 @@ struct SketchRenderer {
             case .point(let p)?, .text(let p)?: add(p)
             case .circle(let c, let r)?: add(c - Vec2(r, r)); add(c + Vec2(r, r))
             case .polygon(let pts)?: pts.forEach(add)
+            case .fill(let f)?: f.loops.first?.forEach(add)
             case .line(let l)? where l.kind.isFinite: add(l.p); add(l.q)
             case .solid(let g)?: (g.outlinePoints + g.fill).forEach(add)
             case .angle(let a)?: add(a.vertex)
@@ -818,6 +859,7 @@ struct SketchRenderer {
             default: break
             }
         }
+        extra.forEach(add)
         guard lo.x.isFinite, hi.x.isFinite else { return nil }
         let w = max(hi.x - lo.x, 1e-6), h = max(hi.y - lo.y, 1e-6)
         let scale = min((size.width - 2 * padding) / w, (size.height - 2 * padding) / h)

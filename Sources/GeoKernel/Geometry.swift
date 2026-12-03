@@ -76,12 +76,27 @@ public struct FunctionGeom: Equatable, Sendable {
     public var tMax: Double?
     /// 表达式中用到的滑块变量
     public var variables: [String: Double]
+    /// 变换（旋转、平移……）得到的像：先按 form 算，再作这个变换
+    public var map: Similarity?
 
     public init(form: Form, tMin: Double?, tMax: Double?, variables: [String: Double] = [:]) {
         self.form = form; self.tMin = tMin; self.tMax = tMax; self.variables = variables
     }
 
-    public var isGraph: Bool { if case .graph = form { return true }; return false }
+    /// 原来是 y = f(x) 的图像（可能经过变换）
+    public var isBaseGraph: Bool { if case .graph = form { return true }; return false }
+    public var isGraph: Bool { isBaseGraph && map == nil }
+
+    /// 在矩形 [lo, hi] 里可能看得见的参数范围
+    public func visibleRange(_ lo: Vec2, _ hi: Vec2) -> ClosedRange<Double>? {
+        var a = tMin ?? -.infinity, b = tMax ?? .infinity
+        if isBaseGraph {
+            let inv = map?.inverse ?? .identity
+            let xs = [lo, hi, Vec2(lo.x, hi.y), Vec2(hi.x, lo.y)].map { inv.apply($0).x }
+            a = max(a, xs.min()!); b = min(b, xs.max()!)
+        }
+        return a.isFinite && b.isFinite && b > a ? a...b : nil
+    }
 
     public func clamp(_ t: Double) -> Double {
         var v = t
@@ -91,6 +106,11 @@ public struct FunctionGeom: Equatable, Sendable {
     }
 
     public func point(at t: Double) -> Vec2? {
+        guard let p = basePoint(at: t) else { return nil }
+        return map?.apply(p) ?? p
+    }
+
+    private func basePoint(at t: Double) -> Vec2? {
         switch form {
         case .graph(let e):
             var v = variables; v["x"] = t
@@ -145,6 +165,8 @@ public enum Geometry: Equatable, Sendable {
     case slider(SliderGeom)
     /// 轨迹等折线（在未定义处断开）
     case polyline([[Vec2]])
+    /// 挖空填充 / 公共部分
+    case fill(FillGeom)
     /// 图片占的矩形
     case image(lo: Vec2, hi: Vec2)
     case undefined
@@ -166,7 +188,7 @@ public enum Geometry: Equatable, Sendable {
     public var isCurve: Bool {
         switch self {
         case .line, .circle, .conic, .arc: return true
-        case .function(let f): return f.isGraph
+        case .function(let f): return f.isBaseGraph
         default: return false
         }
     }
@@ -256,6 +278,30 @@ public enum GeoMath {
             let p = la + lb + lc
             return (a * la + b * lb + c * lc) / p
         }
+    }
+
+    /// 空间三角形的心用三个顶点的加权平均表示（平行投影下不变）
+    public static func centerWeights(_ a: Vec3, _ b: Vec3, _ c: Vec3, _ kind: TriangleCenterKind) -> (Double, Double, Double)? {
+        let x = (b - c).length, y = (c - a).length, z = (a - b).length
+        guard (b - a).cross(c - a).length > 1e-9 * max(x, y, z) * max(x, y, z) else { return nil }
+        let x2 = x * x, y2 = y * y, z2 = z * z
+        let w: (Double, Double, Double)
+        switch kind {
+        case .centroid: w = (1, 1, 1)
+        case .incenter: w = (x, y, z)
+        case .circumcenter: w = (x2 * (y2 + z2 - x2), y2 * (z2 + x2 - y2), z2 * (x2 + y2 - z2))
+        case .orthocenter:
+            let p = y2 + z2 - x2, q = z2 + x2 - y2, r = x2 + y2 - z2
+            w = (q * r, r * p, p * q)
+        }
+        let s = w.0 + w.1 + w.2
+        return s == 0 ? nil : (w.0 / s, w.1 / s, w.2 / s)
+    }
+
+    /// p 在直线 ab 上的垂足：a + t(b − a)
+    public static func footParameter(_ p: Vec3, _ a: Vec3, _ b: Vec3) -> Double? {
+        let d = b - a, l = d.dot(d)
+        return l > 1e-18 ? (p - a).dot(d) / l : nil
     }
 
     /// 内切圆：内心与半径 r = 2S / 周长

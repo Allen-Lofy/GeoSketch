@@ -100,6 +100,10 @@ public enum ConstructionScript {
         case .compassCircle(let o, let a, let b): return ("compass", [r(o), r(a), r(b)])
         case .region(let u, let l, let a, let b): return ("region", [r(u)] + (l.map { [r($0)] } ?? []) + [quote(a), quote(b)])
         case .regularVertex(let a, let b, let n, let i): return ("regularVertex", [r(a), r(b), "\(n)", "\(i)"])
+        case .footPoint(let p, let a, let b): return ("foot", [r(p), r(a), r(b)])
+        case .divisionPoint(let a, let b, let n, let i): return ("division", [r(a), r(b), "\(n)", "\(i)"])
+        case .curveDivision(let c, let n, let i, let f): return ("curveDivision", [r(c), "\(n)", "\(i)"] + (f.map { [r($0)] } ?? []))
+        case .fillArea(let op, let s): return (op == .difference ? "fillDifference" : "fillIntersection", s.map(r))
         case .polygon(let pts): return ("polygon", pts.map(r))
         case .axes(let s):
             let d = AxesSpec()
@@ -140,6 +144,9 @@ public enum ConstructionScript {
             if s.radius != d.radius { a.append("radius=\(num(s.radius))") }
             if s.topRadius != d.topRadius { a.append("topRadius=\(num(s.topRadius))") }
             if s.sides != d.sides { a.append("sides=\(s.sides)") }
+            if let b = s.base, b.count == s.clampedSides { a.append("base=" + quote(b.map { "\(num($0.x)),\(num($0.y))" }.joined(separator: " "))) }
+            if s.shift != .zero { a.append("shift=" + quote("\(num(s.shift.x)),\(num(s.shift.y))")) }
+            if s.keepShape { a.append("keepShape=true") }
             if s.angle != d.angle { a.append("angle=\(num(s.angle))") }
             if s.ratio != d.ratio { a.append("ratio=\(num(s.ratio))") }
             if s.dashHidden != d.dashHidden { a.append("dashHidden=\(s.dashHidden)") }
@@ -606,6 +613,21 @@ public enum ConstructionScript {
                 }
                 return .region(upper: upper, lower: nil, a: try a.expression(1), b: try a.expression(2))
             case "circleRadius": return .circleRadius(center: try a.ref(0, kinds: [.point]), radius: try a.expression(1))
+            case "foot":
+                return .footPoint(p: try a.ref(0, kinds: [.point]), a: try a.ref(1, kinds: [.point]), b: try a.ref(2, kinds: [.point]))
+            case "division":
+                let n = try a.int(2), i = try a.int(3)
+                guard n >= 2, n <= 200, i >= 0, i <= n else { throw fail("division 的份数应为 2…200，序号 0…n") }
+                return .divisionPoint(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), n: n, index: i)
+            case "curveDivision":
+                let n = try a.int(1), i = try a.int(2)
+                guard n >= 2, n <= 200, i >= 0, i <= n else { throw fail("curveDivision 的份数应为 2…200，序号 0…n") }
+                return .curveDivision(curve: try a.ref(0, kinds: [.circle, .arc, .line]), n: n, index: i,
+                                      from: a.positionalCount > 3 ? try a.ref(3, kinds: [.point]) : nil)
+            case "fillDifference", "fillIntersection":
+                guard a.positionalCount >= 2 else { throw fail("\(ctor) 至少需要 2 个封闭图形") }
+                return .fillArea(op: ctor == "fillDifference" ? .difference : .intersection,
+                                 shapes: try (0..<a.positionalCount).map { try a.ref($0, kinds: [.polygon, .circle, .conic, .arc, .function]) })
             case "regularVertex":
                 let n = try a.int(2), i = try a.int(3)
                 guard n >= 3, n <= 60, i >= 0, i < n else { throw fail("regularVertex 的边数应为 3…60，顶点下标 0…n−1") }
@@ -658,6 +680,27 @@ public enum ConstructionScript {
                 s.radius = try a.number("radius", default: s.radius)
                 s.topRadius = try a.number("topRadius", default: s.topRadius)
                 s.sides = try a.int("sides", default: s.sides)
+                func pairs(_ t: String, _ what: String) throws -> [Vec2] {
+                    try t.split(separator: " ").map { p in
+                        let xy = p.split(separator: ",").compactMap { Double($0) }
+                        guard xy.count == 2, xy.allSatisfy(\.isFinite) else { throw fail("\(what) 写成 \"x,y x,y …\"，例如 \"-2,-1 2,-1 0,2\"") }
+                        return Vec2(xy[0], xy[1])
+                    }
+                }
+                let baseText = try a.string("base", default: ""), shiftText = try a.string("shift", default: "")
+                if !baseText.isEmpty {
+                    let b = try pairs(baseText, "base")
+                    guard [.cuboid, .prism, .pyramid].contains(kind) else { throw fail("base 只用于 cuboid、prism、pyramid") }
+                    guard kind != .cuboid || b.count == 4 else { throw fail("cuboid 的 base 应有 4 个顶点") }
+                    guard b.count <= 12, SolidBuilder.isConvex(b) else { throw fail("base 应是 3…12 个顶点的凸多边形，俯视逆时针") }
+                    s.base = b
+                    s.sides = b.count
+                }
+                if !shiftText.isEmpty {
+                    guard kind != .sphere, let v = try pairs(shiftText, "shift").first else { throw fail("shift 不能用于 sphere") }
+                    s.shift = v
+                }
+                s.keepShape = try a.bool("keepShape", default: false)
                 s.angle = try a.number("angle", default: s.angle)
                 s.ratio = try a.number("ratio", default: s.ratio)
                 s.dashHidden = try a.bool("dashHidden", default: s.dashHidden)

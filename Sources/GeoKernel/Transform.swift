@@ -55,6 +55,18 @@ public struct Similarity: Equatable, Sendable {
     public var det: Double { m00 * m11 - m01 * m10 }
     public var scale: Double { abs(det).squareRoot() }
 
+    /// 先作 self 再作 o
+    public func then(_ o: Similarity) -> Similarity {
+        Similarity(m00: o.m00 * m00 + o.m01 * m10, m01: o.m00 * m01 + o.m01 * m11,
+                   m10: o.m10 * m00 + o.m11 * m10, m11: o.m10 * m01 + o.m11 * m11, t: o.apply(t))
+    }
+    public var inverse: Similarity {
+        let d = det
+        guard abs(d) > 1e-300 else { return .identity }
+        let m = Similarity(m00: m11 / d, m01: -m01 / d, m10: -m10 / d, m11: m00 / d, t: .zero)
+        return Similarity(m00: m.m00, m01: m.m01, m10: m.m10, m11: m.m11, t: -m.linear(t))
+    }
+
     public static func translation(_ d: Vec2) -> Similarity { Similarity(m00: 1, m01: 0, m10: 0, m11: 1, t: d) }
 
     public static func rotation(about c: Vec2, radians a: Double) -> Similarity {
@@ -75,7 +87,7 @@ public struct Similarity: Equatable, Sendable {
 }
 
 extension Geometry {
-    /// 变换后的几何。函数图像不支持（结果不再是函数）
+    /// 变换后的几何
     public func transformed(by s: Similarity) -> Geometry {
         func angle(_ v: Vec2) -> Double { atan2(v.y, v.x) }
         switch self {
@@ -110,7 +122,13 @@ extension Geometry {
             n.arcs = g.arcs.map { var x = $0; x.center = s.apply($0.center); x.u = s.linear($0.u); x.v = s.linear($0.v); return x }
             n.fill = g.fill.map(s.apply)
             return .solid(n)
-        case .function, .axes, .slider, .image, .undefined:
+        case .function(let f):
+            var n = f
+            n.map = f.map?.then(s) ?? s
+            return .function(n)
+        case .fill(let f):
+            return .fill(FillGeom(op: f.op, loops: f.loops.map { $0.map(s.apply) }))
+        case .axes, .slider, .image, .undefined:
             return .undefined
         }
     }

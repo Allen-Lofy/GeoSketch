@@ -49,6 +49,10 @@ public struct LabelLayout {
         public var gap: Double
         /// 指定方向（角标记沿角平分线）；nil 表示自己找空隙
         public var direction: Vec2?
+        /// 先试的方向（立体图形的顶点按连着它的棱来定）；压到东西时可以换到任何方向
+        public var prefer: Vec2?
+        /// 尽量离别的线这么远
+        public var margin = 0.0
         public init(id: UUID, anchor: Vec2, size: Vec2, gap: Double, direction: Vec2? = nil) {
             self.id = id; self.anchor = anchor; self.size = size; self.gap = gap; self.direction = direction
         }
@@ -108,7 +112,7 @@ public struct LabelLayout {
             let near = obstacles.segments.filter { segmentDistance(r.anchor, $0) < reach }
             let dots = obstacles.dots.filter { $0.center.distance(to: r.anchor) < reach + $0.radius && $0.center.distance(to: r.anchor) > 0.5 }
             let others = boxes.filter { $0.distance(to: r.anchor) < reach }
-            let base = r.direction ?? freeDirection(outgoing(from: r.anchor, near))
+            let base = r.direction ?? r.prefer ?? freeDirection(outgoing(from: r.anchor, near))
             let baseAngle = atan2(base.y, base.x)
             let steps = r.direction == nil ? 12 : 3
             let extras: [Double] = r.direction == nil ? [0, 4, 9, 15] : [0, 5, 10, 16, 24, 34]
@@ -120,7 +124,7 @@ public struct LabelLayout {
                     let o = LabelPlacement.boxOrigin(at: r.anchor, dir: dir, size: (r.size.x, r.size.y), gap: r.gap + extra)
                     var cost = abs(turn) / .pi * 6 + extra * 0.4
                     if let b = best, cost >= b.cost { continue }
-                    cost += Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor)
+                    cost += Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor, r.margin)
                     if best == nil || cost < best!.cost - 1e-9 { best = (cost, o) }
                 }
                 if let b = best, b.cost < extra * 0.4 + 0.4 { break }   // 已经没有碰撞，不用再放远
@@ -133,12 +137,12 @@ public struct LabelLayout {
     }
 
     private static func cost(_ box: Box, _ segs: [Segment], _ dots: [(center: Vec2, radius: Double)], _ boxes: [Box],
-                             _ view: Box, _ anchor: Vec2) -> Double {
+                             _ view: Box, _ anchor: Vec2, _ margin: Double) -> Double {
         var c = 0.0
         let body = box.inset(0.5)
         for s in segs {
             let l = body.length(of: s.a, s.b)
-            if l > 0.3 { c += (8 + l) * s.weight }
+            if l > 0.3 { c += (8 + l) * s.weight } else if margin > 0, box.inset(-margin).length(of: s.a, s.b) > 0.3 { c += 1.5 * s.weight }
         }
         for d in dots where box.distance(to: d.center) < d.radius + 1 { c += 25 }
         for b in boxes {

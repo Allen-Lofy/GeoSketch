@@ -45,6 +45,9 @@ extension ConstructionScript {
                                          B = pointOnCircle(k, 0)
                                          s = segment(A, B)
     正多边形：以 AB 为一边逆时针作正 n 边形，其余顶点为
+    P = division(A, B, 5, 2)             线段 AB 的 5 等分点中的第 2 个（从 A 数）；圆弧、圆用 curveDivision(k, 5, 2, 起点)
+    H = foot(P, A, B)                    P 到直线 AB 的垂足；P、A、B 在同一个立体上时是空间里的垂足
+    S = fillDifference(k, poly)          k 里挖掉 poly 剩下的部分（可以挖多个）；fillIntersection(k1, k2) 公共部分
     C = regularVertex(A, B, 4, 2)        第 2 个顶点（A 为 0、B 为 1）；正方形还需要 D = regularVertex(A, B, 4, 3)
                                          然后 polygon(A, B, C, D) 和各条边的 segment
     a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形
@@ -85,6 +88,9 @@ extension ConstructionScript {
     S = solid(cuboid, width=4, depth=3, height=3)
         类型：cuboid prism pyramid cylinder cone frustum sphere
         参数：x y（底面中心位置）width depth height radius topRadius sides angle ratio dashHidden
+        cuboid、prism、pyramid 还可以写 base="x,y x,y …"（底面顶点，凸多边形，俯视逆时针，替代 radius、sides）
+        除球以外都可以写 shift="x,y"（上底 / 顶点的水平偏移：斜棱柱、斜圆柱；棱锥 PA⊥底面时写 A 的底面坐标）
+        keepShape=true：保形，在 App 里拖动时只改大小
         默认斜二测（angle=45, ratio=0.5；旋转体为 angle=90, ratio=0.35）。
         顶点会自动生成并命名：长方体 / 棱柱 A B C D A_1 B_1 …；棱锥 A B C … P；
         圆柱 / 圆台 O O_1；圆锥 P O；球 O。之后可以直接引用这些名字。

@@ -124,6 +124,22 @@ public enum ExactValue {
                 }
             }
         }
-        return best?.latex
+        return best?.latex ?? root(v)
+    }
+
+    /// 一般的平方根 a√b/c：长度、距离里常见（√10、√13/2……）
+    private static func root(_ v: Double) -> String? {
+        for c in 1...60 {
+            let n = v * v * Double(c * c)
+            guard n <= 20000 else { return nil }
+            let k = n.rounded()
+            guard k >= 2, abs(n - k) <= 1e-11 * k else { continue }
+            var a = 1, b = Int(k), d = 2
+            while d * d <= b { if b % (d * d) == 0 { a *= d; b /= d * d } else { d += 1 } }
+            guard b > 1 else { return nil }
+            let g = gcd(a, c)
+            return scaled((v < 0 ? -1 : 1) * a / g, c / g, "\\sqrt{\(b)}")
+        }
+        return nil
     }
 }

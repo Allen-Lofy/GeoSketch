@@ -1,0 +1,130 @@
+import AppKit
+import Testing
+import GeoKernel
+@testable import GeoSketch
+
+@MainActor
+@Suite struct Helper {
+    let p = HelperTool.Preferences(defaults: scratchDefaults(), domain: "local.geosketch.unit-test")
+    func call(_ r: [String: Any]) throws -> [String: Any] { try HelperTool.handle(r, preferences: p) }
+    func message(_ r: [String: Any]) -> String {
+        do { _ = try call(r); return "" } catch let e as HelperTool.Failure { return e.message } catch { return "\(error)" }
+    }
+    func json(_ t: String) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(Sketch(objects: try ConstructionScript.parse(t)))) }
+
+    @Test func catalogCoversEverySetting() {
+        #expect(Set(AppSettings.catalog.map(\.key)) == Set(AppSettings.dictionary(AppSettings())!.keys))
+        #expect(AppSettings.catalog.count == Set(AppSettings.catalog.map(\.key)).count)
+    }
+
+    @Test func settings() throws {
+        let out = try call(["op": "settings.set", "changes": ["labelLines": true, "newBackground": "#FFF0E0", "snapStrength": 2, "relationKey": "shift"]])
+        #expect((out["changed"] as! [[String: Any]]).count == 4)
+        let v = p.settings.value
+        #expect(v.labelLines && v.snapStrength == 2 && v.relationKey == .shift && abs(v.newBackground.g - 240.0 / 255) < 1e-9)
+        #expect(SettingsStore.stored(p.defaults) == v)                          // 存下来了
+        #expect(message(["op": "settings.set", "changes": ["nope": 1]]).contains("没有 nope"))
+        #expect(message(["op": "settings.set", "changes": ["labelLines": "yes"]]).contains("labelLines"))
+        #expect(message(["op": "settings.set", "changes": ["relationKey": "command"]]).contains("不能相同"))
+        #expect(message(["op": "settings.set", "changes": ["snapStrength": 99]]).contains("0.25"))
+        #expect(message(["op": "settings.set", "changes": ["newBackground": "red"]]).contains("#RRGGBB"))
+        #expect(p.settings.value == v)                                          // 出错时什么都不改
+        _ = try call(["op": "settings.set", "reset": ["labelLines"]])
+        #expect(!p.settings.value.labelLines && p.settings.value.snapStrength == 2)
+        _ = try call(["op": "settings.set", "reset": ["all"]])
+        #expect(p.settings.value == AppSettings())
+    }
+
+    @Test func runningAppReloads() throws {
+        // 另一个进程（同一份偏好）改了之后，App 里的 store 重新读
+        let s = SettingsStore(defaults: p.defaults), w = WorkspaceStore(defaults: p.defaults), k = ShortcutStore(defaults: p.defaults)
+        _ = try call(["op": "settings.set", "changes": ["showCommandInput": true]])
+        _ = try call(["op": "workspace.change", "action": "create", "name": "我的", "tools": ["point", "线段"], "use": true])
+        _ = try call(["op": "shortcut.set", "action": "tool:divide", "combo": "Shift+Cmd+K"])
+        s.reload(); w.reload(); k.reload()
+        #expect(s.value.showCommandInput && w.current.name == "我的" && w.current.tools == ["point", "segment"])
+        #expect(k.combo(Tool.divide)?.stored == KeyCombo(stored: "shift+cmd+k")?.stored)
+        _ = try call(["op": "workspace.change", "action": "delete", "workspace": "我的"])
+        w.reload()
+        #expect(w.current.name != "我的" && w.all.contains { $0.id == w.currentID })
+    }
+
+    @Test func workspaces() throws {
+        _ = try call(["op": "workspace.change", "action": "update", "workspace": "常用", "add": ["locus"], "remove": ["点"], "name": "日常"])
+        let w = p.workspaces.state["builtin.common"]!
+        #expect(w.name == "日常" && w.tools.contains("locus") && !w.tools.contains("point"))
+        #expect(message(["op": "workspace.change", "action": "update", "workspace": "日常", "add": ["飞行"]]).contains("没有“飞行”"))
+        #expect(message(["op": "workspace.change", "action": "update", "workspace": "没有的"]).contains("没有“没有的”"))
+        #expect(message(["op": "workspace.change", "action": "create", "name": "空", "tools": [String]()]).contains("至少"))
+        #expect(message(["op": "workspace.change", "action": "x"]).contains("action"))
+        _ = try call(["op": "workspace.change", "action": "restore"])
+        #expect(p.workspaces.state["builtin.common"] == .common)
+        for x in p.workspaces.all.dropLast() { _ = try call(["op": "workspace.change", "action": "delete", "workspace": x.id]) }
+        #expect(message(["op": "workspace.change", "action": "delete", "workspace": p.workspaces.all[0].id]).contains("至少要留"))
+    }
+
+    @Test func shortcuts() throws {
+        #expect(message(["op": "shortcut.set", "action": "tool:nope", "combo": "x"]).contains("没有"))
+        #expect(message(["op": "shortcut.set", "action": "tool:divide", "combo": "cmd+q"]) != "")
+        let taken = p.shortcuts.combo(Tool.segment)!.stored
+        #expect(message(["op": "shortcut.set", "action": "tool:divide", "combo": taken]).contains("已经用于"))
+        _ = try call(["op": "shortcut.set", "action": "tool:divide", "combo": taken, "replace": true])
+        #expect(p.shortcuts.combo(Tool.divide)?.stored == taken && p.shortcuts.combo(Tool.segment) == nil)
+        _ = try call(["op": "shortcut.set", "action": "tool:divide", "combo": ""])
+        #expect(p.shortcuts.combo(Tool.divide) == nil)
+        #expect(message(["op": "shortcut.set", "action": "tool:divide", "combo": "hyper+k"]).contains("写得不对"))
+        _ = try call(["op": "shortcut.set", "restoreAll": true])
+        #expect(p.shortcuts.combo(Tool.segment)?.stored == taken)
+    }
+
+    @Test func rendering() throws {
+        let sketch = try json("A = (0, 0)\nB = (4, 0)\nC = (1, 3)\np = polygon(A, B, C)")
+        let png = try call(["op": "render", "sketch": sketch, "format": "png", "opaque": true])
+        let rep = NSBitmapImageRep(data: Data(base64Encoded: png["data"] as! String)!)!
+        #expect(rep.pixelsWide > 500 && rep.colorAt(x: 2, y: 2)!.alphaComponent == 1)
+        let clear = try call(["op": "render", "sketch": sketch, "format": "png", "embed": true])
+        let data = Data(base64Encoded: clear["data"] as! String)!
+        #expect(NSBitmapImageRep(data: data)!.colorAt(x: 2, y: 2)!.alphaComponent == 0)
+        let pb = NSPasteboard(name: .init("geosketch.test.\(UUID().uuidString)"))
+        pb.clearContents(); pb.setData(data, forType: .png)
+        let e = try makeEditor("")
+        #expect(Clipboard.paste(e, from: pb) && e.sketch.objects.contains { $0.kind == .polygon })   // 导出的 PNG 能拖回来编辑
+        #expect((Data(base64Encoded: try call(["op": "render", "sketch": sketch, "format": "pdf"])["data"] as! String)!.prefix(4)) == Data("%PDF".utf8))
+        #expect((try call(["op": "render", "sketch": sketch, "format": "tikz"])["text"] as! String).contains("tikzpicture"))
+        #expect(message(["op": "render", "sketch": try json(""), "format": "png"]).contains("空"))
+        #expect(message(["op": "render", "sketch": "x", "format": "png"]).contains("读不出来"))
+        #expect(message(["op": "zzz"]).contains("不认识"))
+    }
+
+    @Test func framing() throws {
+        func view(_ t: String) throws -> Viewport {
+            let s = Sketch(objects: try ConstructionScript.parse(t)), g = Solver.evaluate(s), size = CGSize(width: 800, height: 560)
+            return Viewport(SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 60, including: HelperTool.framing(s, g))!, size: size)
+        }
+        func sees(_ v: Viewport, _ p: Vec2) -> Bool { v.bounds.insetBy(dx: 20, dy: 20).contains(v.toScreen(p)) }
+        // 坐标系 + 抛物线 + 一个点：不能只对着那个点
+        let a = try view("ax = axes()\nf = function(\"x^2-2x\")\nA = pointOnCurve(f, 2.5)")
+        #expect(sees(a, .zero) && sees(a, Vec2(1, -1)) && sees(a, Vec2(-4, 3)))
+        // 有限定义域：整条都看见
+        let b = try view("f = function(\"x^2\", xMin=-3, xMax=3)")
+        #expect(sees(b, Vec2(3, 9)) && sees(b, Vec2(-3, 9)) && sees(b, .zero) && b.scale > 25)
+        // 有渐近线：不会被拉得很远
+        let c = try view("f = function(\"1/x\", xMin=-4, xMax=4)")
+        #expect(c.scale > 10)
+        // 纯图形：和以前一样贴着内容
+        let d = try view("A = (100, 100)\nB = (104, 103)\ns = segment(A, B)")
+        #expect(sees(d, Vec2(104, 103)) && d.scale > 80)
+    }
+
+    @Test func rendersAtFileScaleAndReportsClashes() throws {
+        // 文件自己的缩放：超出屏幕的部分也画全
+        var s = Sketch(objects: try ConstructionScript.parse("A = (-20, 0)\nB = (20, 0)\ns = segment(A, B)"))
+        s.view = ViewState(center: Vec2(100, 100), scale: 50)
+        let raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(s))
+        let out = try call(["op": "render", "sketch": raw, "format": "png", "keepScale": true, "scale": 1])
+        let rep = NSBitmapImageRep(data: Data(base64Encoded: out["data"] as! String)!)!
+        #expect(rep.pixelsWide > 2000 && rep.pixelsWide < 2100)
+        let c = try call(["op": "render", "sketch": try json("A = (0, 0)\nB = (0.01, 0)\nC = (5, 5)"), "format": "png"])
+        #expect((c["clashes"] as? [String])?.count == 1)
+    }
+}

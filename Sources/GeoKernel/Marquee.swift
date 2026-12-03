@@ -37,6 +37,8 @@ public enum Marquee {
             return l.kind.isFinite && inside(l.p) && inside(l.q)
         case .circle(let c, let r):
             return inside(c - Vec2(r, r)) && inside(c + Vec2(r, r))
+        case .fill(let f):
+            return !f.loops.isEmpty && f.loops[0].allSatisfy(inside)
         case .polygon(let pts):
             return !pts.isEmpty && pts.allSatisfy(inside)
         case .arc(let a):
@@ -48,7 +50,7 @@ public enum Marquee {
         case .polyline(let runs):
             return curve(runs, bounded: true)
         case .function(let f):
-            return curve(samples(f, viewLo: viewLo, viewHi: viewHi), bounded: !f.isGraph || (f.tMin != nil && f.tMax != nil))
+            return curve(samples(f, viewLo: viewLo, viewHi: viewHi), bounded: !f.isBaseGraph || (f.tMin != nil && f.tMax != nil))
         case .solid(let g):
             var pts = g.outlinePoints + g.fill
             for s in g.segments { pts += [s.a, s.b] }
@@ -62,15 +64,9 @@ public enum Marquee {
     }
 
     private static func samples(_ f: FunctionGeom, viewLo: Vec2, viewHi: Vec2) -> [[Vec2]] {
-        let a: Double, b: Double
-        if f.isGraph {
-            a = f.tMin ?? viewLo.x
-            b = f.tMax ?? viewHi.x
-        } else {
-            guard let lo = f.tMin, let hi = f.tMax else { return [] }
-            a = lo; b = hi
-        }
-        guard b > a else { return [] }
+        guard let range = f.isBaseGraph ? f.visibleRange(viewLo, viewHi).map({ (f.tMin ?? $0.lowerBound)...(f.tMax ?? $0.upperBound) })
+                                        : f.visibleRange(viewLo, viewHi) else { return [] }
+        let a = range.lowerBound, b = range.upperBound
         var runs: [[Vec2]] = [[]]
         for i in 0...400 {
             if let p = f.point(at: a + (b - a) * Double(i) / 400) {

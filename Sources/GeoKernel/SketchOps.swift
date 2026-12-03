@@ -160,8 +160,8 @@ extension Sketch {
     /// 可以作变换的对象类型
     public static func isTransformable(_ o: GeoObject) -> Bool {
         switch o.kind {
-        case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus: return true
-        case .axes, .text, .function, .slider, .image: return false
+        case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function: return true
+        case .axes, .text, .slider, .image: return false
         }
     }
 
@@ -208,9 +208,11 @@ extension Sketch {
                 def = .transformed(source: o.id, transform: t, kind: o.kind)
             }
             let want = o.name + "'"
-            let name = objects.contains { $0.name == want } ? nextName(for: o.kind) : want
+            // 函数的像不叫 f'（那是导函数），也不沿用方程标注
+            let name = o.kind == .function || objects.contains { $0.name == want } ? nextName(for: o.kind) : want
             var label = o.label
-            if let text = o.label.text, !text.isEmpty { label.text = text + "'" }
+            if o.kind == .function { label.text = nil; label.visible = false }
+            if let text = label.text, !text.isEmpty { label.text = text + "'" }
             let id = add(def, name: name, style: o.style, label: label, hidden: o.hidden)
             img[o.id] = id
             created.append(id)
@@ -350,6 +352,10 @@ extension Sketch {
         case .region(let u, let l, let a, let b):
             return "\(n(u)) 与 \(l.map(n) ?? "x 轴") 之间（x 从 \(MathText.plain(a)) 到 \(MathText.plain(b))）的区域"
         case .circleRadius(let c, let r): return "以 \(n(c)) 为圆心、半径为 \(MathText.plain(r)) 的圆"
+        case .footPoint(let p, let a, let b): return "\(n(p)) 到 \(n(a))\(n(b)) 的垂足"
+        case .divisionPoint(let a, let b, let k, let i): return "\(n(a))\(n(b)) 的 \(k) 等分点（第 \(i) 个）"
+        case .curveDivision(let c, let k, let i, _): return "\(n(c)) 的 \(k) 等分点（第 \(i) 个）"
+        case .fillArea(let op, let s): return op == .difference ? "\(s.first.map(shapeName) ?? "") 挖去 \(s.dropFirst().map(shapeName).joined(separator: "、"))" : s.map(shapeName).joined(separator: "、") + " 的公共部分"
         case .regularVertex(let a, let b, let k, _): return "以 \(n(a))\(n(b)) 为边的正\(k)边形的顶点"
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
