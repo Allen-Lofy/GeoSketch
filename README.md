@@ -130,6 +130,16 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
 | 取消 / 删除 | Esc / Delete；方向键微调（按住 Shift 移动 10 倍） |
 | 使用说明 | 右上角 ? 按钮（⇧⌘/），按工具分组，可搜索 |
 
+## 许可证
+
+源码公开，非商用免费，采用 [PolyForm Noncommercial 1.0.0](LICENSE)，另有[补充许可](LICENSE-ADDITIONAL.md)：
+
+- **可以**：个人学习、研究和爱好使用；学校和公益、政府机构使用；老师和培训机构用来备课、授课，包括收费教学。
+- **可以**：在上述范围内画出的图随意使用，包括收费的讲义、试卷和出版物。
+- **不可以**：出售、收费分发 GeoSketch 或它的修改版，捆绑进收费产品，或拿来做收费的软件和服务。
+
+官方下载只有本仓库的 [Releases](https://github.com/Allen-Lofy/GeoSketch/releases/latest)。用到的第三方软件和字体见[第三方声明](THIRD-PARTY-NOTICES.md)。
+
 ---
 
 ## 开发

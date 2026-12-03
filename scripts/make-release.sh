@@ -19,7 +19,7 @@ done
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
 
 # 确认包里只有程序自己的文件：自己的模板、设置都在本机的 ~/Library 里，不应该出现在发布包中
-EXTRA=$(find "$APP" -type f | grep -vE '/Contents/(Info\.plist|PkgInfo|_CodeSignature/.*|MacOS/(GeoSketch|geosketch-mcp)|Resources/(AppIcon\.icns|SwiftMath_SwiftMath\.bundle/.*))$' || true)
+EXTRA=$(find "$APP" -type f | grep -vE '/Contents/(Info\.plist|PkgInfo|_CodeSignature/.*|MacOS/(GeoSketch|geosketch-mcp)|Resources/(AppIcon\.icns|LICENSE|LICENSE-ADDITIONAL\.md|THIRD-PARTY-NOTICES\.md|SwiftMath_SwiftMath\.bundle/.*))$' || true)
 if [[ -n "$EXTRA" ]]; then echo "发布包里有不该有的文件："; echo "$EXTRA"; exit 1; fi
 
 # 3. 重新签名（ad-hoc：没有开发者证书）
@@ -44,6 +44,8 @@ GeoSketch 没有经过苹果公证（没有付费开发者证书），第一次�
 
 如果提示“已损坏，无法打开”，在“终端”里运行下面这行再打开：
   xattr -dr com.apple.quarantine /Applications/GeoSketch.app
+
+GeoSketch 可以免费使用，禁止出售或收费分发。官方下载只有 https://github.com/Allen-Lofy/GeoSketch
 TXT
 DMG="$OUT/GeoSketch-$VERSION.dmg"
 rm -f "$DMG"

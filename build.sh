@@ -17,6 +17,9 @@ cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
 # 启动时由 SwiftMathResources.preload() 引导 SwiftMath 去那里找
 cp -R "$BIN/SwiftMath_SwiftMath.bundle" "$APP/Contents/Resources/"
 
+# 许可证和第三方声明（分发时要带上）
+cp LICENSE LICENSE-ADDITIONAL.md THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
+
 # 图标
 if [[ ! -f Icon/AppIcon.icns ]]; then
   swift Icon/render-icon.swift Icon/icon_1024.png
