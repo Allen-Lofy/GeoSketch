@@ -7,17 +7,21 @@ struct ContentView: View {
     @Environment(\.undoManager) private var undoManager
     @State private var showInspector = SettingsStore.shared.value.showInspector
     @State private var inspectorTab = 0
-    @State private var showingHelp = false
+    @State private var page: SidePage?
+    @StateObject private var assistant = Assistant()
+    @ObservedObject private var settings = SettingsStore.shared
 
-    /// ? 按钮：打开 / 关闭说明（关闭后回到原来的 属性 / 模板 页）
-    private func showHelp() {
-        if showInspector && showingHelp {
-            showingHelp = false
+    /// 顶栏的 ✦、? 按钮：打开 / 关闭这一页（关闭后回到原来的 属性 / 模板 页）
+    private func toggle(_ p: SidePage) {
+        if showInspector && page == p {
+            page = nil
         } else {
             showInspector = true
-            showingHelp = true
+            page = p
         }
     }
+
+    private func hint(_ c: EditorCommand) -> String { ShortcutStore.shared.combo(c).map { "（\($0.display)）" } ?? "" }
 
     init(document: SketchDocument) {
         self.document = document
@@ -58,35 +62,42 @@ struct ContentView: View {
             }
         }
         .inspector(isPresented: $showInspector) {
-            InspectorView(editor: editor, tab: $inspectorTab, showingHelp: $showingHelp)
+            InspectorView(editor: editor, assistant: assistant, tab: $inspectorTab, page: $page)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
         }
         .toolbar {
+            // 显示哪些在 设置 → 常规 里选；藏起来的功能菜单里都有
             ToolbarItemGroup {
-                Menu {
-                    Button("导出 PDF…") { Exporter.exportPDF(editor) }
-                    Button("导出 PNG…") { Exporter.exportPNG(editor) }
-                    Divider()
-                    Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
-                    Divider()
-                    Button("导出 TikZ…") { editor.activeSheet = .tikz }
-                } label: {
-                    Label("导出", systemImage: "square.and.arrow.up")
+                if settings.value.toolbarAssistant {
+                    Button { toggle(.assistant) } label: { Label("AI 助手", systemImage: "sparkles") }
+                        .help("AI 助手：用一句话作图、改图" + hint(.assistant))
                 }
-                Button {
-                    showHelp()
-                } label: {
-                    Label("说明", systemImage: "questionmark.circle")
+                if settings.value.toolbarExport {
+                    Menu {
+                        Button("导出 PDF…") { Exporter.exportPDF(editor) }
+                        Button("导出 PNG…") { Exporter.exportPNG(editor) }
+                        Divider()
+                        Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
+                        Divider()
+                        Button("导出 TikZ…") { editor.activeSheet = .tikz }
+                    } label: {
+                        Label("导出", systemImage: "square.and.arrow.up")
+                    }
+                    .menuIndicator(.hidden)
                 }
-                .help("工具和功能的使用说明（⌘?）")
-                Button {
-                    showInspector.toggle()
-                } label: {
-                    Label("检查器", systemImage: "sidebar.right")
+                if settings.value.toolbarHelp {
+                    Button { toggle(.help) } label: { Label("说明", systemImage: "questionmark.circle") }
+                        .help("工具和功能的使用说明" + hint(.help))
+                }
+                if settings.value.toolbarInspector {
+                    Button { showInspector.toggle() } label: { Label("检查器", systemImage: "sidebar.right") }
+                        .help("显示 / 隐藏检查器" + hint(.toggleInspector))
                 }
             }
         }
-        .onChange(of: editor.helpRequest) { _, _ in showHelp() }
+        .onChange(of: editor.helpRequest) { _, _ in toggle(.help) }
+        .onChange(of: editor.assistantRequest) { _, _ in toggle(.assistant) }
+        .onChange(of: editor.inspectorRequest) { _, _ in showInspector.toggle() }
         .sheet(item: $editor.editRequest) { req in
             LabelEditorSheet(editor: editor, request: req)
         }
@@ -264,6 +275,9 @@ struct EditorCommands: Commands {
             item(.zoomIn)
             item(.zoomOut)
             item(.zoomFit)
+            item(.assistant)
+            item(.toggleInspector)
+            Divider()
             item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
             Divider()
         }

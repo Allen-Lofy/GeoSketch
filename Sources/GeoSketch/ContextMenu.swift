@@ -77,7 +77,7 @@ extension EditorModel {
         }
         if !kinds.isSubset(of: [.image]) {
             let b = styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false, coalesce: false)
-            m.append(.submenu("颜色", ColorEditor.named.map { name, c in .item(name, checked: b.wrappedValue == c, swatch: c) { b.wrappedValue = c } }))
+            m.append(.submenu("颜色", NamedColors.all.map { name, c in .item(name, checked: b.wrappedValue == c, swatch: c) { b.wrappedValue = c } }))
         }
         if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .conic, .arc, .locus, .solid, .angle]) {
             m.append(style("粗细", \.lineWidth, 1.5, stroke: true, [0.5, 1, 1.5, 2, 2.5, 3, 4].map { (AxesLayoutFormat.format($0), $0) }))
@@ -176,51 +176,6 @@ extension EditorModel {
         let wanted = Set(sketch.objects.filter { ids.contains($0.id) }.flatMap(\.parents))
         return sketch.objects.filter { o in
             (parents ? wanted.contains(o.id) : o.parents.contains(where: ids.contains)) && isListed(o) && o.kind != .axes && !ids.contains(o.id)
-        }
-    }
-}
-
-/// 带闭包的菜单项
-@MainActor
-private final class ClosureItem: NSMenuItem {
-    private let handler: () -> Void
-    init(_ title: String, _ f: @escaping () -> Void) {
-        handler = f
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
-        target = self
-    }
-    required init(coder: NSCoder) { fatalError() }
-    @objc private func fire() { handler() }
-}
-
-extension NSMenu {
-    @MainActor
-    convenience init(entries: [MenuEntry]) {
-        self.init()
-        autoenablesItems = false
-        for e in entries {
-            switch e.kind {
-            case .separator:
-                addItem(.separator())
-            case .action(let f):
-                let i = ClosureItem(e.title, f)
-                i.state = e.checked ? .on : .off
-                if let c = e.swatch {
-                    i.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { r in
-                        c.nsColor.setFill()
-                        let p = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
-                        p.fill()
-                        NSColor.gray.withAlphaComponent(0.5).setStroke()
-                        p.stroke()
-                        return true
-                    }
-                }
-                addItem(i)
-            case .submenu(let items):
-                let i = NSMenuItem(title: e.title, action: nil, keyEquivalent: "")
-                i.submenu = NSMenu(entries: items)
-                addItem(i)
-            }
         }
     }
 }

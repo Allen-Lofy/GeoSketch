@@ -62,12 +62,12 @@ public enum ExactValue {
             let h2 = a * h1 + h0, k2 = a * k1 + k0
             if k2 > Double(maxDen) { break }
             h0 = h1; h1 = h2; k0 = k1; k1 = k2
-            if abs(v - h1 / k1) <= tol { return (Int(h1), Int(k1)) }
+            if abs(v - h1 / k1) <= tol, abs(h1) < 2e9 { return (Int(h1), Int(k1)) }
             let frac = x - a
             if frac < 1e-15 { break }
             x = 1 / frac
         }
-        return abs(v - h1 / k1) <= tol && k1 > 0 ? (Int(h1), Int(k1)) : nil
+        return abs(v - h1 / k1) <= tol && k1 > 0 && abs(h1) < 2e9 ? (Int(h1), Int(k1)) : nil
     }
 
     private static func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }

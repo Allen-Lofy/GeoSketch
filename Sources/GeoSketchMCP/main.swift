@@ -290,7 +290,7 @@ func handle(_ msg: [String: Any]) {
         reply([
             "protocolVersion": requested,
             "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.3.1"],
+            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.3.2"],
             "instructions": serverInstructions,
         ])
     case "ping":
@@ -321,7 +321,7 @@ func handle(_ msg: [String: Any]) {
 }
 
 if CommandLine.arguments.contains("--version") {
-    print("geosketch-mcp 0.3.0")
+    print("geosketch-mcp 0.3.2")
     exit(0)
 }
 log("started, library at \(library.base.path)")

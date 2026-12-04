@@ -131,3 +131,31 @@ private func ev(_ s: String, x: Double = 0) throws -> Double {
     #expect(throws: ExprError.self) { try ExprParser.parse(#"\lfloor x"#) }
     #expect(throws: ExprError.self) { try ExprParser.parse(#"\frac{1}"#) }
 }
+
+/// 编译后的求值和逐层求值完全一样（包括没有意义的地方）
+@Test func compiledMatchesEvaluate() throws {
+    let vars = ["a": 1.7, "k": -0.6, "b_1": 2.5]
+    let list = ["x^2-2x", "sin x + cos(2x)", "x^3/6-x", "\\frac{3}{x^{2}+1}", "\\sqrt[3]{x}", "\\log_{2}(x)", "\\lfloor x\\rfloor", "\\{x\\}", "x \\bmod 3", "a x^2 + k x",
+                "e^x", "2pi x", "x(x+1)", "|x|-1", "tan x", "1/x", "x^(1/3)", "x^(2/3)", "x^x", "ln x", "log(x)", "sqrt(4-x^2)", "sgn(x)", "arctan(x)/a", "a^x", "-x^2", "ax", "cot x", "root(3, x)", "cbrt(x)", "round(x)"]
+    var n = 0
+    for s in list {
+        guard let e = try? ExprParser.parse(s) else { Issue.record("解析不了 \(s)"); continue }
+        guard let c = CompiledExpr(e, variable: "x", vars: vars) else { Issue.record("编译不了 \(s)"); continue }
+        for i in -60...60 {
+            let x = Double(i) * 0.173
+            var v = vars; v["x"] = x
+            let p = try e.evaluate(EvalContext(variables: v)), q = c(x)
+            #expect(p == q || p.isNaN && q.isNaN, "\(s) 在 \(x)：\(p)、\(q)")
+            n += 1
+        }
+    }
+    #expect(n > 3000)
+    // 用到对象、未知变量的编译不了，按原来的方式算
+    #expect(CompiledExpr(try ExprParser.parse("len(A,B)+x"), variable: "x", vars: [:]) == nil)
+    #expect(CompiledExpr(try ExprParser.parse("q+x"), variable: "x", vars: [:]) == nil)
+    // 改了参数重新编译
+    var f = FunctionGeom(form: .graph(try ExprParser.parse("a x")), tMin: nil, tMax: nil, variables: ["a": 2])
+    #expect(f.point(at: 3) == Vec2(3, 6))
+    f.variables = ["a": 5]
+    #expect(f.point(at: 3) == Vec2(3, 15))
+}

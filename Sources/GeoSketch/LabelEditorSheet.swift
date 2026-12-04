@@ -10,15 +10,7 @@ struct LabelEditorSheet: View {
     @State private var fontSize = 16.0
     @FocusState private var focused: Bool
 
-    private static let snippets: [(String, String)] = [
-        ("∠", "\\angle "), ("△", "\\triangle "), ("°", "^\\circ"), ("⊥", "\\perp "),
-        ("∥", "\\parallel "), ("≅", "\\cong "), ("∽", "\\sim "), ("AB̄", "\\overline{AB}"),
-        ("AB⃗", "\\vec{AB}"), ("a/b", "\\frac{a}{b}"), ("√", "\\sqrt{x}"), ("x²", "^{2}"),
-        ("xᵢ", "_{1}"), ("α", "\\alpha"), ("β", "\\beta"), ("θ", "\\theta"),
-        ("π", "\\pi"), ("±", "\\pm "), ("≤", "\\le "), ("文字", "\\text{文字}"),
-        ("长度值", "{{len(A,B)}}"), ("角度值", "{{angle(A,B,C)}}^\\circ"), ("面积值", "{{area(poly1)}}"),
-        ("坐标", "({{x(A)}},{{y(A)}})"), ("空间长度", "{{len3d(A,C_1)}}"), ("滑块值", "{{a}}"),
-    ]
+    private static let snippets = LabelSnippets.all
 
     private var object: GeoObject? {
         if case .object(let id) = request.target { return editor.sketch[id] }

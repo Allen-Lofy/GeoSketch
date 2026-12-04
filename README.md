@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Allen-Lofy/GeoSketch/releases/latest"><b>⬇︎ 下载 macOS 版</b></a>
-  &nbsp;·&nbsp; Apple 芯片 / Intel 通用 &nbsp;·&nbsp; macOS 14 及以上 &nbsp;·&nbsp; 免费
+  <a href="https://github.com/Allen-Lofy/GeoSketch/releases/latest"><b>⬇︎ 下载</b></a>
+  &nbsp;·&nbsp; macOS 14 及以上（Apple 芯片 / Intel 通用）&nbsp;·&nbsp; Windows 10/11 测试版 &nbsp;·&nbsp; 免费
 </p>
 
 ![GeoSketch 主界面：三角形的外接圆，标注里的正弦定理随图形实时计算](docs/images/main.jpg)
@@ -92,7 +92,8 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
 - **输入栏**：在设置里打开后，在状态栏写一行脚本就能作图，比如 `A = (1, 2)`、`incircle(A, B, C)`。
 - **工作区与快捷键**：只显示你常用的工具，自带的工作区也能改；所有工具和命令都能自定义快捷键。
 - **标签**：新建时自动标注，自动避让图形和其他标签。
-- **AI 助手**：App 内置 MCP 服务，接入 Claude 等 AI 后，可以让它画图、看图检查、导出、改 .geosketch 文件、测量、整理模板，也能按你的要求调整设置和工作区。
+- **AI 助手**：点右上角的 ✦，用一句话作图、改图、测量，也可以粘贴题目截图让它照着画。用你自己的密钥，支持 DeepSeek、通义千问、Kimi、智谱、豆包、OpenAI、Claude、Gemini 等，以及兼容 OpenAI 格式的接口和本机的 Ollama。题目配图画成黑白讲义样式，讲定理时画带标题和图例的彩色讲解图。
+- **MCP**：App 内置 MCP 服务，接入 Claude 等 AI 后，可以让它画图、看图检查、导出、改 .geosketch 文件、测量、整理模板，也能按你的要求调整设置和工作区。
 
 ![右侧模板库：内置的立体图形，以及自己保存的“极点与极线”](docs/images/templates.jpg)
 
@@ -108,6 +109,8 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
 
 ## 安装
 
+### macOS
+
 1. 从 [Releases](https://github.com/Allen-Lofy/GeoSketch/releases/latest) 下载 `GeoSketch-x.y.z.dmg`，打开后把 GeoSketch 拖进“应用程序”。
 2. GeoSketch 没有经过苹果公证，第一次打开会被拦截：
    - 打开“系统设置 → 隐私与安全性”，在页面下方点“仍要打开”；
@@ -115,6 +118,12 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
      ```bash
      xattr -dr com.apple.quarantine /Applications/GeoSketch.app
      ```
+
+### Windows（测试版）
+
+1. 从 [Releases](https://github.com/Allen-Lofy/GeoSketch/releases/latest) 下载 `GeoSketch-Windows-x.y.z.zip`，整个解压，运行里面的 `GeoSketch.exe`，不用安装。
+2. 提示“已保护你的电脑”时，点“更多信息 → 仍要运行”。
+3. 需要 64 位的 Windows 10 或 11。和 Word、WPS 之间可以拷贝粘贴，拷回来仍能编辑。
 
 ## 常用操作
 

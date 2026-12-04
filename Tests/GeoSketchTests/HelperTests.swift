@@ -99,7 +99,7 @@ import GeoKernel
     @Test func framing() throws {
         func view(_ t: String) throws -> Viewport {
             let s = Sketch(objects: try ConstructionScript.parse(t)), g = Solver.evaluate(s), size = CGSize(width: 800, height: 560)
-            return Viewport(SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 60, including: HelperTool.framing(s, g))!, size: size)
+            return Viewport(SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 60, including: FigureChecks.framing(s, g))!, size: size)
         }
         func sees(_ v: Viewport, _ p: Vec2) -> Bool { v.bounds.insetBy(dx: 20, dy: 20).contains(v.toScreen(p)) }
         // 坐标系 + 抛物线 + 一个点：不能只对着那个点

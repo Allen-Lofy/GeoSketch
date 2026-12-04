@@ -217,14 +217,6 @@ struct DivideSheet: View {
     }
 }
 
-/// 新建时需要输入的数值
-enum ValuePrompt: Hashable {
-    case angle(side: UUID, vertex: UUID)
-    case length(start: UUID)
-    case radius(center: UUID)
-    case sides(a: UUID, b: UUID)
-}
-
 /// 定长线段的长度 / 圆的半径 / 正多边形的边数
 struct ValuePromptSheet: View {
     @ObservedObject var editor: EditorModel

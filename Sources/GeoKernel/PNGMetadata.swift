@@ -19,6 +19,7 @@ public enum PNGMetadata {
         var out: [(String, Data, Range<Int>)] = []
         var i = 8
         while i + 12 <= b.count {
+            guard b[i] < 64 else { return nil }   // 不会有 1 GB 的块；32 位平台上再大就溢出了
             let len = Int(b[i]) << 24 | Int(b[i + 1]) << 16 | Int(b[i + 2]) << 8 | Int(b[i + 3])
             guard len <= b.count - i - 12, let type = String(data: b[(i + 4)..<(i + 8)], encoding: .isoLatin1) else { return nil }
             out.append((type, b.subdata(in: (i + 8)..<(i + 8 + len)), i..<(i + 12 + len)))

@@ -84,15 +84,17 @@ enum HelperTool {
             // 按文件里的缩放画全部内容
             size = CGSize(width: 4000, height: 4000)
             s.view = ViewState(center: fit.center, scale: s.view.scale)
-        } else if !keepScale, let fit = SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 60, including: framing(s, g)) {
+        } else if !keepScale, let fit = SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 60, including: FigureChecks.framing(s, g)) {
             s.view = fit
         }
         let e = EditorModel(document: SketchDocument(sketch: s))
         e.settings = p.settings
         e.viewSize = size
+        if !keepScale, e.sketch.objects.contains(where: { $0.kind == .text }),
+           let v = FigureChecks.fitting(e, padding: 60, maxScale: .infinity, including: FigureChecks.framing(e.sketch, g)) { e.document.sketch.view = v }
         let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
         var out: [String: Any] = [:]
-        let clash = labelClashes(e)
+        let clash = FigureChecks.labelClashes(e)
         if !clash.isEmpty { out["clashes"] = clash }
         switch format {
         case "png":
@@ -115,40 +117,6 @@ enum HelperTool {
             out["text"] = t.code
             out["preamble"] = t.preamble
         default: throw Failure(message: "格式只能是 png、pdf、tikz")
-        }
-        return out
-    }
-
-    /// 取景时还要看到的位置：函数、参数曲线有限的定义域里的样子；有无限长的坐标轴或函数时，原点周围
-    static func framing(_ s: Sketch, _ g: [UUID: Geometry]) -> [Vec2] {
-        var out: [Vec2] = [], wide = false
-        for o in s.objects where !o.hidden {
-            switch g[o.id] {
-            case .axes?:
-                if case .axes(let a) = o.definition, a.showXAxis && !a.xFinite || a.showYAxis && !a.yFinite { wide = true }
-            case .function(let f)?:
-                guard let a = f.tMin, let b = f.tMax, b > a else { wide = true; continue }
-                let pts = (0...120).compactMap { f.point(at: a + (b - a) * Double($0) / 120) }
-                // 有渐近线的不全收进来
-                let ys = pts.map(\.y).sorted()
-                guard ys.count > 8 else { continue }
-                let lo = ys[ys.count / 20], hi = ys[ys.count - 1 - ys.count / 20], m = max(1, hi - lo)
-                out += pts.filter { $0.y > lo - m && $0.y < hi + m }
-            default: break
-            }
-        }
-        if wide { out += [Vec2(-4, -3), Vec2(4, 3)] }
-        return out
-    }
-
-    /// 互相压住的标签
-    static func labelClashes(_ e: EditorModel) -> [String] {
-        var boxes: [(String, CGRect)] = [], out: [String] = []
-        for o in e.sketch.objects where !o.hidden && (o.label.visible || o.kind == .text) && o.kind != .axes {
-            guard let r = SketchRenderer.labelRect(o, geometry: e.geometry, viewport: e.viewport, context: e.evalContext, layout: e.labelLayout) else { continue }
-            let q = r.insetBy(dx: 1, dy: 1)
-            for (n, b) in boxes where b.intersects(q) { out.append("\(o.name) 与 \(n)") }
-            boxes.append((o.name, q))
         }
         return out
     }

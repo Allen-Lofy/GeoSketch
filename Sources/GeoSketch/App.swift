@@ -23,6 +23,9 @@ struct GeoSketchApp: App {
         HelperTool.runIfRequested()
         CompareTool.runIfRequested()
         VideoTool.runIfRequested()
+        #if FILM
+        FilmTool.runIfRequested()
+        #endif
     }
 
     var body: some Scene {

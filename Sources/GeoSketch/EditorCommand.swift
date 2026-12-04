@@ -12,7 +12,7 @@ enum EditorCommand: String, CaseIterable {
     case markCenters, divide, fillHoles, fillCommon, rotate
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
-    case zoomIn, zoomOut, zoomFit, toggleShowHidden, help
+    case zoomIn, zoomOut, zoomFit, toggleShowHidden, assistant, toggleInspector, help
 
     enum Group: String, CaseIterable {
         case file = "文件", operate = "操作", view = "显示与帮助"
@@ -21,7 +21,7 @@ enum EditorCommand: String, CaseIterable {
     var group: Group {
         switch self {
         case .insertImage, .exportPDF, .exportPNG, .copyPDF, .exportTikZ: return .file
-        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .help: return .view
+        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help: return .view
         default: return .operate
         }
     }
@@ -55,6 +55,8 @@ enum EditorCommand: String, CaseIterable {
         case .zoomOut: return "缩小"
         case .zoomFit: return "显示全部"
         case .toggleShowHidden: return "显示 / 不显示隐藏对象"
+        case .assistant: return "AI 助手"
+        case .toggleInspector: return "显示 / 隐藏检查器"
         case .help: return "GeoSketch 使用说明"
         }
     }
@@ -71,6 +73,8 @@ enum EditorCommand: String, CaseIterable {
         case .zoomOut: return KeyCombo("-", .command)
         case .zoomFit: return KeyCombo("0", .command)
         case .toggleShowHidden: return KeyCombo("h", [.command, .shift])
+        case .assistant: return KeyCombo("k", .command)
+        case .toggleInspector: return KeyCombo("i", [.command, .option])
         case .help: return KeyCombo("/", [.command, .shift])
         default: return nil
         }
@@ -125,6 +129,8 @@ extension EditorModel {
         case .zoomOut: zoom(by: 1 / 1.25)
         case .zoomFit: zoomToFit()
         case .toggleShowHidden: showHidden.toggle()
+        case .assistant: assistantRequest += 1
+        case .toggleInspector: inspectorRequest += 1
         case .help: helpRequest += 1
         }
     }

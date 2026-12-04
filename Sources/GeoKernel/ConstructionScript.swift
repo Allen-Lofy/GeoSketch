@@ -203,7 +203,7 @@ public enum ConstructionScript {
     // MARK: 词法辅助
 
     static func num(_ v: Double) -> String {
-        if v == v.rounded(), abs(v) < 1e15 { return String(Int(v)) }
+        if v == v.rounded(), abs(v) < 1e15 { return String(Int64(v)) }
         return "\(v)"
     }
 
@@ -786,7 +786,7 @@ public enum ConstructionScript {
                     style.dash = d
                 case "size": style.pointSize = try number(v, key)
                 case "fill": style.fillOpacity = try number(v, key)
-                case "marks": style.marks = Int(try number(v, key))
+                case "marks": style.marks = Int(max(0, min(20, try number(v, key).rounded(.towardZero))))
                 case "dot": style.showDot = try bool(v, key)
                 case "arrow": style.arrowSize = try number(v, key)
                 case "label": label.text = try str(v, key)
@@ -915,13 +915,13 @@ public enum ConstructionScript {
 
         mutating func int(_ i: Int, default d: Int? = nil) throws -> Int {
             let v = try number(i, default: d.map(Double.init))
-            guard v == v.rounded() else { throw fail("第 \(i + 1) 个参数应是整数") }
+            guard v == v.rounded(), abs(v) < 1e9 else { throw fail("第 \(i + 1) 个参数应是整数") }
             return Int(v)
         }
 
         mutating func int(_ k: String, default d: Int) throws -> Int {
             let v = try number(k, default: Double(d))
-            guard v == v.rounded() else { throw fail("\(k) 应是整数") }
+            guard v == v.rounded(), abs(v) < 1e9 else { throw fail("\(k) 应是整数") }
             return Int(v)
         }
 

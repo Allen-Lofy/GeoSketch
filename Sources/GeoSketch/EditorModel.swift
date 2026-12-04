@@ -23,6 +23,14 @@ enum DivideTarget: Hashable {
     case curve(UUID)
 }
 
+/// 新建时需要输入的数值
+enum ValuePrompt: Hashable {
+    case angle(side: UUID, vertex: UUID)
+    case length(start: UUID)
+    case radius(center: UUID)
+    case sides(a: UUID, b: UUID)
+}
+
 enum ActiveSheet: Identifiable {
     case solid(at: Vec2)
     case slider(at: Vec2)
@@ -75,6 +83,9 @@ final class EditorModel: ObservableObject {
     var undoManager: UndoManager?
     /// 菜单“使用说明”：ContentView 收到后打开右侧说明页
     @Published var helpRequest = 0
+    /// 菜单“AI 助手”“检查器”
+    @Published var assistantRequest = 0
+    @Published var inspectorRequest = 0
 
     @Published var tool: Tool = .select {
         didSet {
@@ -236,6 +247,7 @@ final class EditorModel: ObservableObject {
         // 撤销作图中途新建的点时，保留仍然存在的已选输入，可以接着作图
         pending = pending.filter { s.contains($0) }
         sessionStart = nil
+        coalesceKey = nil
         undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(current, action: action) } }
         undoManager?.setActionName(action)
     }
@@ -296,6 +308,18 @@ final class EditorModel: ObservableObject {
         guard s != old else { return }
         document.sketch = s
         registerUndo(from: old, action: action)
+    }
+
+    /// 同一组的几次修改合成一步撤销（中间用户自己改过或撤销过就另起一步）
+    func perform(_ action: String, group: String, _ body: (inout Sketch) -> Void) {
+        let old = document.sketch
+        var s = old
+        body(&s)
+        guard s != old else { return }
+        document.sketch = s
+        pending = pending.filter { s.contains($0) }
+        if coalesceKey == group { applyCreationDefaults(since: old) } else { registerUndo(from: old, action: action) }
+        coalesceKey = group
     }
 
     /// 修改若干对象的属性；coalesce 为 true 时，连续拖动滑块只记一步撤销

@@ -214,6 +214,18 @@ public enum SolidBuilder {
         return (faces, vis)
     }
 
+    /// 多面体上（或里面）两点的连线看不看得见：在某个看得见的面上才看得见。旋转体返回 nil
+    public static func isVisible(_ spec: SolidSpec, from p: Vec3, to q: Vec3) -> Bool? {
+        guard let (faces, vis) = polyhedronFaces(spec) else { return nil }
+        let v = vertices3D(spec)
+        let scale = max(1, v.map(\.length).max() ?? 1)
+        return zip(faces, vis).contains { f, seen in
+            guard seen else { return false }
+            let n = (v[f[1]] - v[f[0]]).cross(v[f[2]] - v[f[0]])
+            return n.length > 1e-12 && [p, q].allSatisfy { abs(n.dot($0 - v[f[0]])) < 1e-9 * scale * n.length }
+        }
+    }
+
     /// 平面截立体：平面过三点（立体内部坐标）。返回截面边界的三维点（按顺序）及每条边是否可见。
     /// 多面体得到多边形；圆柱 / 圆锥 / 圆台得到曲线截口（密集采样）。
     public static func section(_ spec: SolidSpec, plane p: Vec3, _ q: Vec3, _ r: Vec3) -> (points: [Vec3], visible: [Bool])? {

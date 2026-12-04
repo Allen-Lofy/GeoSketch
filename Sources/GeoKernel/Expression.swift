@@ -367,7 +367,7 @@ public enum ExprParser {
 public enum AxesLayoutFormat {
     public static func format(_ v: Double, decimals: Int = 4) -> String {
         if !v.isFinite { return v.isNaN ? "?" : (v > 0 ? "\\infty" : "-\\infty") }
-        if abs(v - v.rounded()) < pow(10, -Double(decimals)) / 2 { return String(Int(v.rounded())) }
+        if abs(v - v.rounded()) < pow(10, -Double(decimals)) / 2 { return abs(v) < 9e18 ? String(Int64(v.rounded())) : "\(v)" }
         var s = String(format: "%.\(decimals)f", v)
         while s.hasSuffix("0") { s.removeLast() }
         if s.hasSuffix(".") { s.removeLast() }
@@ -421,18 +421,27 @@ extension Expr {
             case "*": return a * b
             case "/": return a / b
             case "%": return Self.mod(a, b)
-            case "^":
-                // 负数开奇数次方：(-8)^(1/3) = -2
-                if a < 0, b != b.rounded() {
-                    let inv = 1 / b
-                    if abs(inv - inv.rounded()) < 1e-9, Int(inv.rounded()) % 2 != 0 { return -pow(-a, b) }
-                }
-                return pow(a, b)
+            case "^": return Self.power(a, b)
             default: throw ExprError("未知运算")
             }
         case .call(let name, let args):
             return try Self.call(name, args, ctx)
         }
+    }
+
+    /// 乘方；负数开奇数次方：(-8)^(1/3) = -2
+    static func power(_ a: Double, _ b: Double) -> Double {
+        if b == 2 { return a * a }
+        if a < 0, b != b.rounded() {
+            let inv = 1 / b
+            if abs(inv - inv.rounded()) < 1e-9, inv.rounded().truncatingRemainder(dividingBy: 2) != 0 { return -pow(-a, b) }
+        }
+        return pow(a, b)
+    }
+    /// v 的 n 次方根；负数开奇数次方取负根
+    static func nthRoot(_ n: Double, _ v: Double) -> Double {
+        if v < 0, n == n.rounded(), n.truncatingRemainder(dividingBy: 2) != 0 { return -pow(-v, 1 / n) }
+        return pow(v, 1 / n)
     }
 
     /// 取模：结果与除数同号（-1 mod 3 = 2）
@@ -503,10 +512,7 @@ extension Expr {
         case "frac": let v = try num(0); return v - floor(v)
         case "mod": return mod(try num(0), try num(1))
         case "root":
-            // n 次方根；负数开奇数次方取负根
-            let n = try num(0), v = try num(1)
-            if v < 0, n == n.rounded(), Int(n) % 2 != 0 { return -pow(-v, 1 / n) }
-            return pow(v, 1 / n)
+            return nthRoot(try num(0), try num(1))
         case "min": return try args.indices.map(num).min() ?? .nan
         case "max": return try args.indices.map(num).max() ?? .nan
 

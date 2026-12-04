@@ -68,7 +68,7 @@ struct TikZExporter {
         for o in sketch.objects where !o.hidden {
             guard case .point(let p)? = geometry[o.id] else { continue }
             var base = o.name.unicodeScalars.map { s -> String in
-                if CharacterSet.alphanumerics.contains(s) && s.isASCII { return String(s) }
+                if s.isASCII, s.properties.isAlphabetic || s.properties.numericType != nil { return String(s) }
                 if s == "′" || s == "'" { return "p" }
                 return ""
             }.joined()

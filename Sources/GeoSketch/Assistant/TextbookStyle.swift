@@ -1,0 +1,108 @@
+import Foundation
+import GeoKernel
+
+/// AI 画的图的默认样子：黑线、不画网格、坐标轴只画需要的一段、立体里看不见的线用虚线。
+/// 只管还是默认样子的新对象；AI 写了颜色、线型的不动
+enum TextbookStyle {
+    /// 刚新建的对象。rich：讲解图，点大一些
+    static func apply(to s: inout Sketch, created: Set<UUID>, rich: Bool = false) {
+        for i in s.objects.indices where created.contains(s.objects[i].id) {
+            let base = Style.default(for: s.objects[i].definition)
+            if rich && s.objects[i].style.color != base.color {       // 讲解图颜色多，太艳的收一收
+                s.objects[i].style.color = muted(s.objects[i].style.color)
+                s.objects[i].label.color = s.objects[i].label.color.map(muted)
+            }
+            let o = s.objects[i]
+            if o.kind == .point {
+                if o.style.color == base.color { s.objects[i].style.color = .ink }
+                if o.style.pointSize == base.pointSize { s.objects[i].style.pointSize = rich ? 3.2 : 2.8 }
+                continue
+            }
+            switch o.definition {
+            case .function, .parametric, .ellipse, .hyperbola, .parabola, .conicEquation, .locus:
+                if o.style.color == base.color { s.objects[i].style.color = .ink }
+                if o.style.lineWidth == base.lineWidth { s.objects[i].style.lineWidth = 1.6 }
+            case .angleMark:
+                if o.style.color == base.color { s.objects[i].style.color = .ink; s.objects[i].style.fillOpacity = 0 }
+            case .polygon:
+                if o.style.color == base.color { s.objects[i].style.color = .blue; s.objects[i].style.lineWidth = 0 }
+            case .axes(var a):
+                // 具体函数要看得出数值，圆锥曲线的示意图不要刻度
+                if a.showNumbers, !s.objects.contains(where: { if case .function = $0.definition { return true }; return false }) { a.showNumbers = false; a.showTicks = false }
+                s.objects[i].definition = .axes(a)
+            default: break
+            }
+        }
+    }
+
+    /// 饱和度、明度压到印刷品的程度
+    static func muted(_ c: RGBA) -> RGBA {
+        let hi = max(c.r, c.g, c.b), lo = min(c.r, c.g, c.b)
+        guard hi > 0.25, (hi - lo) / hi > 0.6 else { return c }
+        let v = min(hi, 0.74), k = 0.58 / ((hi - lo) / hi)
+        func f(_ x: Double) -> Double { v * (1 - (hi - x) / hi * k) }
+        return RGBA(f(c.r), f(c.g), f(c.b), c.a)
+    }
+
+    /// 每改一次之后：重定坐标轴的范围、立体里的虚线。
+    /// axes：这次提问里新建的、没写范围的坐标轴
+    static func finish(_ s: inout Sketch, created: Set<UUID>, axes: Set<UUID>, grid: Bool = false) {
+        dashHidden(&s, created: created)
+        for i in s.objects.indices where created.contains(s.objects[i].id) {
+            guard case .axes(var a) = s.objects[i].definition else { continue }
+            a.showGrid = grid
+            if axes.contains(s.objects[i].id) {
+                a.xFinite = false
+                a.yFinite = false
+            }
+            s.objects[i].definition = .axes(a)
+        }
+        fitAxes(&s, axes: axes)
+    }
+
+    /// 没写范围的坐标轴
+    static func openAxes(_ s: Sketch, _ created: Set<UUID>) -> Set<UUID> {
+        Set(s.objects.filter { o in
+            if case .axes(let a) = o.definition { return created.contains(o.id) && !a.xFinite && !a.yFinite }
+            return false
+        }.map(\.id))
+    }
+
+    private static func dashHidden(_ s: inout Sketch, created: Set<UUID>) {
+        let space = Solver.solve(s).space
+        for i in s.objects.indices where created.contains(s.objects[i].id) && s.objects[i].style.dash == .solid {
+            guard case .lineThrough(let a, let b, .segment) = s.objects[i].definition, let p = space[a], let q = space[b], p.solid == q.solid,
+                  case .solid(let spec)? = s[p.solid]?.definition else { continue }
+            if SolidBuilder.isVisible(spec, from: p.p, to: q.p) == false { s.objects[i].style.dash = .dashed }
+        }
+    }
+
+    /// 没写范围的坐标轴缩到刚好够用
+    private static func fitAxes(_ s: inout Sketch, axes: Set<UUID>) {
+        guard let i = s.objects.firstIndex(where: { axes.contains($0.id) }), case .axes(var a) = s.objects[i].definition else { return }
+        let geo = Solver.solve(s).geometry
+        var lo = Vec2(-0.5, -0.5), hi = Vec2(0.5, 0.5)
+        func add(_ p: Vec2) { lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y)) }
+        for o in s.objects where !o.hidden {
+            switch geo[o.id] {
+            case .point(let p)?: add(p)
+            case .circle(let c, let r)?: add(c - Vec2(r, r)); add(c + Vec2(r, r))
+            case .polygon(let pts)?: pts.forEach(add)
+            case .fill(let f)?: f.loops.first?.forEach(add)
+            case .line(let l)? where l.kind.isFinite: add(l.p); add(l.q)
+            case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
+            case .conic(let k)? where k.kind == .ellipse: k.samples(in: .zero, .zero, count: 72).flatMap { $0 }.forEach(add)
+            case .conic?: return        // 抛物线、双曲线一直画到画面边缘，坐标轴也一样
+            case .function(let f)?:
+                guard let x0 = f.tMin, let x1 = f.tMax, x1 > x0 else { return }
+                for j in 0...160 { if let p = f.point(at: x0 + (x1 - x0) * Double(j) / 160), abs(p.y) < 8 { add(p) } }
+            default: break
+            }
+        }
+        let m = max(0.6, 0.12 * max(hi.x - lo.x, hi.y - lo.y))
+        func out(_ v: Double, _ up: Bool) -> Double { up ? (v * 2).rounded(.up) / 2 : (v * 2).rounded(.down) / 2 }
+        if !a.xFinite { a.xFinite = true; a.xMin = out(lo.x - m, false); a.xMax = out(hi.x + m, true) }
+        if !a.yFinite { a.yFinite = true; a.yMin = out(lo.y - m, false); a.yMax = out(hi.y + m, true) }
+        s.objects[i].definition = .axes(a)
+    }
+}

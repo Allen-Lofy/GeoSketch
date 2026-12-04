@@ -201,3 +201,11 @@ INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 % http://www.latex-project.org/lppl.txt and version 1.3c or later
 % is part of all distributions of LaTeX version 2006/05/20 or later.
 ```
+
+## MathJax（只用于 Windows 桌面版）
+
+https://www.mathjax.org/ ，版本 3.2.2，Copyright (c) The MathJax Consortium，Apache License 2.0（全文见 Windows 版安装包里的 `site/vendor/LICENSE-MathJax-Apache-2.0.txt`）。
+
+## Microsoft WebView2 SDK（只用于 Windows 桌面版）
+
+https://www.nuget.org/packages/Microsoft.Web.WebView2 ，版本 1.0.4370.26，Copyright (C) Microsoft Corporation，BSD 风格许可证（全文和第三方声明见安装包里的 `WebView2-LICENSE.txt`、`WebView2-NOTICE.txt`）。

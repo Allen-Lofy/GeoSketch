@@ -3,186 +3,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 import GeoKernel
 
-/// 智能吸附用的修饰键
-enum SmartKey: String, Codable, CaseIterable, Identifiable {
-    case control, option, command, shift
-    var id: String { rawValue }
-    var symbol: String { [.control: "⌃", .option: "⌥", .command: "⌘", .shift: "⇧"][self]! }
-    var flag: NSEvent.ModifierFlags { [.control: .control, .option: .option, .command: .command, .shift: .shift][self]! }
-}
-
-/// 偏好设置（工作区和快捷键另外存）
-struct AppSettings: Codable, Equatable {
-    // 常规
-    var returnToSelect = false
-    /// 删除父对象时，子对象尽量留在原处
-    var deleteKeepsChildren = false
-    var showInspector = true
-    var showCoordinates = true
-    /// 状态栏里输入构造脚本的输入栏
-    var showCommandInput = false
-    // 标签：新建对象时
-    var labelPoints = true
-    var labelLines = false
-    var labelCircles = false
-    var labelFunctions = true
-    var labelAngles = false
-    /// 自动避让图形和其他标签
-    var labelAuto = true
-    // 变换
-    var rotateKeepsOriginal = true
-    var rotateMarksAngle = false
-    /// 新插入的立体图形（含模板里的）保形：拖动只改大小
-    var solidKeepsShape = false
-    // 坐标系：新插入的坐标系有限延伸
-    var axesFinite = false
-    // 画布与导出
-    var newBackground = RGBA.white
-    var exportBackground = true
-    // 吸附
-    var snapGrid = true
-    var snapAxes = true
-    var snapAlign = true
-    var snapAttach = true
-    /// 吸附范围的倍数
-    var snapStrength = 1.0
-    var haptics = true
-    // 智能吸附
-    var smartSnap = true
-    /// 建立真实的几何关系；否则只对齐位置
-    var smartRelations = true
-    var relationKey = SmartKey.control
-    var directionKey = SmartKey.command
-    var pauseKey = SmartKey.option
-
-    static let strengthRange = 0.25...3.0
-
-    /// 每一项的说明（给 MCP 用）
-    static let catalog: [(key: String, about: String)] = [
-        ("returnToSelect", "作完图自动回到选择工具（true / false）"),
-        ("deleteKeepsChildren", "删除父对象时，子对象尽量留在原处（true / false）"),
-        ("showInspector", "显示右侧属性栏（true / false）"),
-        ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
-        ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
-        ("labelPoints", "新建的点显示标签（true / false）"),
-        ("labelLines", "新建的线显示标签（true / false）"),
-        ("labelCircles", "新建的圆显示标签（true / false）"),
-        ("labelFunctions", "新建的函数显示标签（true / false）"),
-        ("labelAngles", "新建的角标记显示度数（true / false）"),
-        ("labelAuto", "新建对象的标签自动避让（true / false）"),
-        ("rotateKeepsOriginal", "旋转时保留原图形（true / false）"),
-        ("rotateMarksAngle", "旋转后标出旋转角（true / false）"),
-        ("solidKeepsShape", "新插入的立体图形保形，拖动只改大小（true / false）"),
-        ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
-        ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
-        ("exportBackground", "导出时带上底色（true / false）"),
-        ("snapGrid", "拖动、作图时吸附到网格（true / false）"),
-        ("snapAxes", "吸附到坐标轴（true / false）"),
-        ("snapAlign", "吸附到与其他点对齐的位置（true / false）"),
-        ("snapAttach", "拖动点靠近线、圆时附着上去（true / false）"),
-        ("snapStrength", "吸附范围的倍数（0.25…3）"),
-        ("haptics", "触控板震动反馈（true / false）"),
-        ("smartSnap", "智能吸附（true / false）"),
-        ("smartRelations", "智能吸附建立真实的几何关系，否则只对齐位置（true / false）"),
-        ("relationKey", "智能吸附：中点、平行、垂足的按键（control / option / command / shift）"),
-        ("directionKey", "智能吸附：水平竖直、垂线、三角形的心的按键（control / option / command / shift）"),
-        ("pauseKey", "暂停吸附的按键（control / option / command / shift）"),
-    ]
-
-    /// 在默认值上套用读到的内容：缺的、类型不对的、不认识的项都忽略（旧版本的设置、别人导出的文件都能读）
-    init(merging raw: [String: Any]) {
-        self.init()
-        for (k, v) in raw {
-            guard var d = Self.dictionary(self), d[k] != nil else { continue }
-            d[k] = v
-            if JSONSerialization.isValidJSONObject(d), let data = try? JSONSerialization.data(withJSONObject: d),
-               let s = try? JSONDecoder().decode(AppSettings.self, from: data) { self = s }
-        }
-        newBackground.a = 1
-        if Set([relationKey, directionKey, pauseKey]).count < 3 { (relationKey, directionKey, pauseKey) = (.control, .command, .option) }
-        snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))
-    }
-
-    init() {}
-
-    /// 换一个修饰键；别项正在用的话两项互换
-    mutating func setSmartKey(_ kp: WritableKeyPath<AppSettings, SmartKey>, _ k: SmartKey) {
-        let old = self[keyPath: kp]
-        for other in [\AppSettings.relationKey, \.directionKey, \.pauseKey] where other != kp && self[keyPath: other] == k { self[keyPath: other] = old }
-        self[keyPath: kp] = k
-    }
-
-    static func dictionary(_ s: AppSettings) -> [String: Any]? {
-        (try? JSONEncoder().encode(s)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-    }
-}
-
-@MainActor
-final class SettingsStore: ObservableObject {
-    static let shared = SettingsStore()
-    nonisolated static let key = "appSettings"
-    private let defaults: UserDefaults
-
-    @Published var value: AppSettings {
-        didSet {
-            guard value != oldValue else { return }
-            defaults.set(try? JSONEncoder().encode(value), forKey: Self.key)
-        }
-    }
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        value = Self.stored(defaults)
-    }
-
-    /// 别的进程改过之后重新读取
-    func reload() {
-        let v = Self.stored(defaults)
-        if v != value { value = v }
-    }
-
-    /// 直接读保存的设置（新建文档时可能不在主线程）
-    nonisolated static func stored(_ defaults: UserDefaults = .standard) -> AppSettings {
-        let raw = defaults.data(forKey: key).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return AppSettings(merging: raw ?? [:])
-    }
-}
-
-/// 导入 / 导出的文件：设置、快捷键、工作区
-@MainActor
-enum PreferencesFile {
-    static let magic = "GeoSketch 设置"
-
-    static func encode(settings: SettingsStore, shortcuts: ShortcutStore, workspaces: WorkspaceStore) throws -> Data {
-        let ws = try JSONSerialization.jsonObject(with: JSONEncoder().encode(workspaces.state))
-        let dict: [String: Any] = [
-            "type": magic, "version": 1,
-            "settings": AppSettings.dictionary(settings.value) ?? [:],
-            "shortcuts": shortcuts.overrides,
-            "workspaces": ws,
-        ]
-        return try JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
-    }
-
-    struct Invalid: LocalizedError {
-        var errorDescription: String? { "这不是 GeoSketch 导出的设置文件" }
-    }
-
-    static func apply(_ data: Data, settings: SettingsStore, shortcuts: ShortcutStore, workspaces: WorkspaceStore) throws {
-        guard let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any], d["type"] as? String == magic else { throw Invalid() }
-        if let s = d["settings"] as? [String: Any] { settings.value = AppSettings(merging: s) }
-        if let k = d["shortcuts"] as? [String: Any] { shortcuts.load(k.compactMapValues { $0 as? String }, save: true) }
-        if let w = d["workspaces"], JSONSerialization.isValidJSONObject(w),
-           let st = try? JSONDecoder().decode(WorkspaceState.self, from: JSONSerialization.data(withJSONObject: w)) {
-            workspaces.change { $0 = st }
-        }
-    }
-}
-
 // MARK: - 设置窗口
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general = "常规", labels = "标签", axes = "坐标系", transform = "变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区"
+    case general = "常规", labels = "标签", axes = "坐标系", transform = "变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区", assistant = "AI 助手"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -194,6 +18,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .snapping: return "scope"
         case .shortcuts: return "keyboard"
         case .workspaces: return "square.grid.2x2"
+        case .assistant: return "sparkles"
         }
     }
 }
@@ -247,6 +72,7 @@ struct SettingsView: View {
                     case .snapping: snapping
                     case .shortcuts: ShortcutsPane()
                     case .workspaces: WorkspacePane()
+                    case .assistant: AssistantPane()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -257,7 +83,7 @@ struct SettingsView: View {
                 Button("导出设置…", action: exportFile)
                 Spacer()
                 Text("改动立即生效").font(.caption).foregroundStyle(.secondary)
-                if nav.pane != .shortcuts && nav.pane != .workspaces {
+                if ![.shortcuts, .workspaces, .assistant].contains(nav.pane) {
                     Button("恢复本页默认") { resetPane() }
                 }
             }
@@ -280,6 +106,17 @@ struct SettingsView: View {
                 Text("父子对象")
             } footer: {
                 Text("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("AI 助手", isOn: $settings.value.toolbarAssistant)
+                Toggle("导出", isOn: $settings.value.toolbarExport)
+                Toggle("说明", isOn: $settings.value.toolbarHelp)
+                Toggle("检查器", isOn: $settings.value.toolbarInspector)
+            } header: {
+                Text("顶栏按钮")
+            } footer: {
+                Text("关掉的功能在菜单栏里都有：导出在“文件”，AI 助手和检查器在“显示”，说明在“帮助”。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("窗口") {
@@ -404,6 +241,7 @@ struct SettingsView: View {
         switch nav.pane {
         case .general:
             reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
+            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
         case .axes: reset(\.axesFinite)
@@ -412,7 +250,7 @@ struct SettingsView: View {
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)
-        case .shortcuts, .workspaces: break
+        case .shortcuts, .workspaces, .assistant: break
         }
     }
 

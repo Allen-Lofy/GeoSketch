@@ -1,28 +1,44 @@
 import SwiftUI
 import GeoKernel
 
+/// 盖在 属性 / 模板 上面的页，从顶栏的按钮打开
+enum SidePage {
+    case help, assistant
+
+    var title: String { self == .help ? "说明" : "AI 助手" }
+    var icon: String { self == .help ? "questionmark.circle" : "sparkles" }
+}
+
 struct InspectorView: View {
     @ObservedObject var editor: EditorModel
+    @ObservedObject var assistant: Assistant
     @Binding var tab: Int
-    /// 说明页只在点了右上角的 ? 时显示，盖在 属性 / 模板 上面
-    @Binding var showingHelp: Bool
+    @Binding var page: SidePage?
 
     var body: some View {
         VStack(spacing: 0) {
-            if showingHelp {
+            if let page {
                 HStack {
-                    Label("说明", systemImage: "questionmark.circle").font(.headline)
+                    Label(page.title, systemImage: page.icon).font(.headline)
                     Spacer()
-                    Button { showingHelp = false } label: {
+                    if page == .assistant, !assistant.items.isEmpty {
+                        Button { assistant.clear() } label: { Image(systemName: "square.and.pencil") }
+                            .buttonStyle(.borderless)
+                            .help("新对话")
+                    }
+                    Button { self.page = nil } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("关闭说明")
+                    .help("关闭\(page.title)")
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 44)
                 Divider()
-                HelpView(editor: editor)
+                switch page {
+                case .help: HelpView(editor: editor)
+                case .assistant: AssistantView(editor: editor, assistant: assistant)
+                }
             } else {
                 Picker("", selection: $tab) {
                     Text("属性").tag(0)

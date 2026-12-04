@@ -71,16 +71,21 @@ public struct FunctionGeom: Equatable, Sendable {
         case graph(Expr)
         case parametric(Expr, Expr)
     }
-    public var form: Form
+    public var form: Form { didSet { compiled = CompiledForm() } }
     public var tMin: Double?
     public var tMax: Double?
     /// 表达式中用到的滑块变量
-    public var variables: [String: Double]
+    public var variables: [String: Double] { didSet { compiled = CompiledForm() } }
+    private var compiled = CompiledForm()
     /// 变换（旋转、平移……）得到的像：先按 form 算，再作这个变换
     public var map: Similarity?
 
     public init(form: Form, tMin: Double?, tMax: Double?, variables: [String: Double] = [:]) {
         self.form = form; self.tMin = tMin; self.tMax = tMax; self.variables = variables
+    }
+
+    public static func == (a: FunctionGeom, b: FunctionGeom) -> Bool {
+        a.form == b.form && a.tMin == b.tMin && a.tMax == b.tMax && a.variables == b.variables && a.map == b.map
     }
 
     /// 原来是 y = f(x) 的图像（可能经过变换）
@@ -111,6 +116,13 @@ public struct FunctionGeom: Equatable, Sendable {
     }
 
     private func basePoint(at t: Double) -> Vec2? {
+        if let (f, g) = compiled.get(form, variables) {
+            let u = f(t)
+            guard u.isFinite else { return nil }
+            guard let g else { return Vec2(t, u) }
+            let v = g(t)
+            return v.isFinite ? Vec2(u, v) : nil
+        }
         switch form {
         case .graph(let e):
             var v = variables; v["x"] = t

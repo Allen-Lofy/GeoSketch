@@ -58,7 +58,7 @@ public enum Symbolic {
             // 整数，或位数不多的有限小数（0.5、1.25）
             for d in [1, 10, 100, 1000, 10000, 100000, 1000000] {
                 let n = v * Double(d)
-                if abs(n - n.rounded()) < 1e-9, abs(n) < 1e15 { return Q(Int(n.rounded()), d) }
+                if abs(n - n.rounded()) < 1e-9, abs(n) < min(1e15, Double(Int.max / 2)) { return Q(Int(n.rounded()), d) }
             }
             return nil
         case .negate(let a):
@@ -257,7 +257,7 @@ public enum Symbolic {
             let neg = x < 0
             let r = Int((Foundation.pow(Double(abs(x)), 1 / Double(k))).rounded())
             var p = 1
-            for _ in 0..<k { p *= r }
+            for _ in 0..<k { let (m, o) = p.multipliedReportingOverflow(by: r); if o { return nil }; p = m }
             return p == abs(x) ? (neg ? -r : r) : nil
         }
         guard let a = root(q.p), let b = root(q.q) else { return nil }
