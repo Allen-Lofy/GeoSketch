@@ -21,6 +21,13 @@ struct ContentView: View {
         }
     }
 
+    /// 打开说明页，入门展开在最上面
+    private func showIntro() {
+        UserDefaults.standard.set(true, forKey: HelpTopic.introOpenKey)
+        showInspector = true
+        page = .help
+    }
+
     private func hint(_ c: EditorCommand) -> String { ShortcutStore.shared.combo(c).map { "（\($0.display)）" } ?? "" }
 
     init(document: SketchDocument) {
@@ -98,11 +105,20 @@ struct ContentView: View {
         .onChange(of: editor.helpRequest) { _, _ in toggle(.help) }
         .onChange(of: editor.assistantRequest) { _, _ in toggle(.assistant) }
         .onChange(of: editor.inspectorRequest) { _, _ in showInspector.toggle() }
+        .onChange(of: editor.introRequest) { _, _ in showIntro() }
         .sheet(item: $editor.editRequest) { req in
             LabelEditorSheet(editor: editor, request: req)
         }
         .focusedSceneObject(editor)
-        .onAppear { editor.undoManager = undoManager }
+        .onAppear {
+            editor.undoManager = undoManager
+            // 第一次打开 GeoSketch：右侧显示入门，只这一次
+            let d = UserDefaults.standard
+            if !d.bool(forKey: HelpTopic.introShownKey) {
+                d.set(true, forKey: HelpTopic.introShownKey)
+                showIntro()
+            }
+        }
         .onChange(of: undoManager) { _, new in editor.undoManager = new }
     }
 }
@@ -266,6 +282,8 @@ struct EditorCommands: Commands {
             WorkspaceMenu()
         }
         CommandGroup(replacing: .help) {
+            Button("入门") { editor?.introRequest += 1 }
+                .disabled(editor == nil)
             item(.help)
             if DebugCapture.dir != nil {
                 Button("截取窗口（调试）") { DebugCapture.capture() }

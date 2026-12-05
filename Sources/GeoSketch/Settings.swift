@@ -208,7 +208,7 @@ struct SettingsView: View {
                 }
                 Toggle("吸附时触控板震动", isOn: $settings.value.haptics)
             } footer: {
-                Text("按住 \(settings.value.pauseKey.symbol) 拖动可以临时关闭吸附。").font(.caption).foregroundStyle(.secondary)
+                Text("按住 \(settings.value.pauseKey.name) 拖动可以临时关闭吸附。").font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Toggle("作图时按住快捷键智能吸附", isOn: $settings.value.smartSnap)
@@ -231,7 +231,7 @@ struct SettingsView: View {
 
     private func keyPicker(_ title: String, _ kp: WritableKeyPath<AppSettings, SmartKey>) -> some View {
         Picker(title, selection: Binding(get: { settings.value[keyPath: kp] }, set: { settings.value.setSmartKey(kp, $0) })) {
-            ForEach(SmartKey.allCases) { Text($0.symbol).tag($0) }
+            ForEach(SmartKey.choices) { Text($0.name).tag($0) }
         }
     }
 

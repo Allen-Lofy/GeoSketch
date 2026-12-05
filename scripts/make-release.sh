@@ -42,6 +42,10 @@ GeoSketch 没有经过苹果公证（没有付费开发者证书），第一次�
 
 之后就能正常双击打开了。
 
+入门指南（界面、设置在哪、快捷键、AI 密钥怎么填）：
+  https://github.com/Allen-Lofy/GeoSketch/blob/main/docs/入门指南.md
+设置在屏幕最上方的菜单栏：GeoSketch → 设置…（或按 ⌘,）
+
 如果提示“已损坏，无法打开”，在“终端”里运行下面这行再打开：
   xattr -dr com.apple.quarantine /Applications/GeoSketch.app
 

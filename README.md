@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Allen-Lofy/GeoSketch/releases/latest"><b>⬇︎ 下载</b></a>
-  &nbsp;·&nbsp; macOS 14 及以上（Apple 芯片 / Intel 通用）&nbsp;·&nbsp; Windows 10/11 测试版 &nbsp;·&nbsp; 免费
+  &nbsp;·&nbsp; macOS 14 及以上（Apple 芯片 / Intel 通用）&nbsp;·&nbsp; Windows 10/11 测试版 &nbsp;·&nbsp; 免费 &nbsp;·&nbsp; <a href="docs/入门指南.md">入门指南</a>
 </p>
 
 ![GeoSketch 主界面：三角形的外接圆，标注里的正弦定理随图形实时计算](docs/images/main.jpg)
@@ -26,7 +26,7 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
 
 - 拖点时自动吸附网格、坐标轴，并与其他点对齐；靠近线或圆会“粘”上去，变成线上的点。
 - 交点、中点这类由别的点决定的点也能拖：它所依赖的、在线上或曲线上的点会沿着线跟着动。比如拖两条切线的交点，切点沿着椭圆移动，正好用来研究极点与极线。
-- **智能吸附**：作图时按住 ⌃，吸附到中点、垂足、平行、平行且相等的位置；按住 ⌘，吸附水平、竖直、垂直和三角形的四心。吸附出来的是真实的几何关系，拖动后仍然成立。
+- **智能吸附**：作图时按住 ⌃（Windows 上是 Ctrl），吸附到中点、垂足、平行、平行且相等的位置；按住 ⌘（Windows 上是 Alt），吸附水平、竖直、垂直和三角形的四心。吸附出来的是真实的几何关系，拖动后仍然成立。
 - 线上、圆上、曲线上的点可以自动运动，打开“追踪”能留下轨迹，也能作出完整的轨迹曲线。
 
 <br clear="right">
@@ -109,6 +109,8 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
 
 ## 安装
 
+第一次用，可以先看 [入门指南](docs/入门指南.md)：安装、界面、设置在哪、Word 往返、快捷键对照、AI 密钥怎么填。
+
 ### macOS
 
 1. 从 [Releases](https://github.com/Allen-Lofy/GeoSketch/releases/latest) 下载 `GeoSketch-x.y.z.dmg`，打开后把 GeoSketch 拖进“应用程序”。
@@ -138,6 +140,8 @@ GeoSketch 是一个原生 macOS 几何画板，专门为写数学讲义、出题
 | 吸附 | 拖点时自动吸附；按住 ⌥ 暂时关闭（可在设置里改） |
 | 取消 / 删除 | Esc / Delete；方向键微调（按住 Shift 移动 10 倍） |
 | 使用说明 | 右上角 ? 按钮（⇧⌘/），按工具分组，可搜索 |
+
+Windows 上 ⌘ 换成 Ctrl、⌥ 换成 Alt；智能吸附和完整的快捷键对照见 [入门指南](docs/入门指南.md#7-常用快捷键)。
 
 ## 许可证
 

@@ -8,6 +8,17 @@ enum SmartKey: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var symbol: String { [.control: "⌃", .option: "⌥", .command: "⌘", .shift: "⇧"][self]! }
     var flag: NSEvent.ModifierFlags { [.control: .control, .option: .option, .command: .command, .shift: .shift][self]! }
+
+    /// 没有 ⌘ 键的电脑（Windows）：Win 键会被系统拿走，只用 Ctrl、Alt、Shift，并按 Windows 的叫法显示
+    nonisolated(unsafe) static var pcKeyboard = false
+    /// 设置里能选的键
+    static var choices: [SmartKey] { pcKeyboard ? [.control, .option, .shift] : allCases }
+    /// 默认：中点、垂足、平行；水平、竖直、四心；暂停吸附
+    static var defaults: (relation: SmartKey, direction: SmartKey, pause: SmartKey) {
+        pcKeyboard ? (.control, .option, .shift) : (.control, .command, .option)
+    }
+    /// 给人看的名字：Mac 上是 ⌃⌥⌘⇧，Windows 上是 Ctrl、Alt、Shift
+    var name: String { Self.pcKeyboard ? [.control: "Ctrl", .option: "Alt", .command: "Win", .shift: "Shift"][self]! : symbol }
 }
 
 /// 偏好设置（工作区和快捷键另外存）
@@ -55,9 +66,9 @@ struct AppSettings: Codable, Equatable {
     var smartSnap = true
     /// 建立真实的几何关系；否则只对齐位置
     var smartRelations = true
-    var relationKey = SmartKey.control
-    var directionKey = SmartKey.command
-    var pauseKey = SmartKey.option
+    var relationKey = SmartKey.defaults.relation
+    var directionKey = SmartKey.defaults.direction
+    var pauseKey = SmartKey.defaults.pause
 
     static let strengthRange = 0.25...3.0
 
@@ -107,7 +118,8 @@ struct AppSettings: Codable, Equatable {
                let s = try? JSONDecoder().decode(AppSettings.self, from: data) { self = s }
         }
         newBackground.a = 1
-        if Set([relationKey, directionKey, pauseKey]).count < 3 { (relationKey, directionKey, pauseKey) = (.control, .command, .option) }
+        let keys = Set([relationKey, directionKey, pauseKey])
+        if keys.count < 3 || !keys.isSubset(of: SmartKey.choices) { (relationKey, directionKey, pauseKey) = SmartKey.defaults }
         snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))
     }
 

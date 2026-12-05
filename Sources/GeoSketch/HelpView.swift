@@ -8,12 +8,16 @@ struct HelpView: View {
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @State private var query = ""
     @State private var expanded: Set<Tool> = []
+    /// 入门那一块展开着；第一次打开、或者从“帮助 → 入门”进来时是展开的
+    @AppStorage(HelpTopic.introOpenKey) private var introOpen = true
 
     /// 快捷键可以自定义，所以这一条按当前设置生成
     private var topics: [HelpTopic] {
         let tools = Tool.allCases.compactMap { t in shortcuts.combo(t).map { "\($0.display) \(t.title)" } }
         let commands = EditorCommand.allCases.compactMap { c in shortcuts.combo(c).map { "\($0.display) \(c.title)" } }
-        return HelpTopic.all + [HelpTopic(id: "keys", title: "快捷键", icon: "keyboard",
+        // 入门平时在最上面单独一块，搜索时才混在这里
+        let intro = query.trimmingCharacters(in: .whitespaces).isEmpty ? [] : HelpTopic.intro
+        return intro + HelpTopic.all + [HelpTopic(id: "keys", title: "快捷键", icon: "keyboard",
                                           lines: ["在 设置（⌘,）→ 快捷键 里可以全部自定义"] + tools + commands + ["⌘Z 撤销　⇧⌘Z 重做"])]
     }
 
@@ -48,6 +52,9 @@ struct HelpView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if query.isEmpty {
+                        introCard
+                    }
                     if query.isEmpty, editor.tool != .select {
                         currentToolCard
                     }
@@ -67,6 +74,45 @@ struct HelpView: View {
 
     private var anyMatch: Bool {
         Tool.allCases.contains(where: matches) || topics.contains(where: matches)
+    }
+
+    /// 入门：界面、设置在哪、第一张图……可以收起
+    private var introCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { introOpen.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(introOpen ? 90 : 0))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Image(systemName: "graduationcap").foregroundStyle(Color.accentColor)
+                    Text("入门").font(.headline)
+                    Spacer()
+                    if !introOpen { Text("展开").font(.caption).foregroundStyle(.secondary) }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if introOpen {
+                ForEach(HelpTopic.intro) { t in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label(t.title, systemImage: t.icon).font(.callout.weight(.medium))
+                        ForEach(t.lines, id: \.self) { bullet($0) }
+                    }
+                }
+                HStack {
+                    if let url = URL(string: HelpTopic.guideURL) {
+                        Link("带截图的完整指南", destination: url).font(.callout)
+                    }
+                    Spacer()
+                    Button("收起") { introOpen = false }.controlSize(.small)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.1)))
     }
 
     /// 正在使用的工具

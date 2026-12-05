@@ -83,6 +83,8 @@ final class EditorModel: ObservableObject {
     var undoManager: UndoManager?
     /// 菜单“使用说明”：ContentView 收到后打开右侧说明页
     @Published var helpRequest = 0
+    /// 菜单“帮助 → 入门”：打开说明页，展开入门
+    @Published var introRequest = 0
     /// 菜单“AI 助手”“检查器”
     @Published var assistantRequest = 0
     @Published var inspectorRequest = 0
@@ -1664,8 +1666,8 @@ final class EditorModel: ObservableObject {
                         feedback(key: "attach-" + t.curves.map(\.uuidString).joined())
                         let names = t.curves.compactMap { base[$0]?.name }.joined(separator: " 与 ")
                         status.message = t.curves.count == 2
-                            ? "松手后成为 \(names) 的交点（按住 \(prefs.pauseKey.symbol) 拖动可不吸附）"
-                            : "松手后附着到 \(names) 上（按住 \(prefs.pauseKey.symbol) 拖动可不吸附）"
+                            ? "松手后成为 \(names) 的交点（按住 \(prefs.pauseKey.name) 拖动可不吸附）"
+                            : "松手后附着到 \(names) 上（按住 \(prefs.pauseKey.name) 拖动可不吸附）"
                     } else {
                         if attach != nil { status.message = nil }
                         attach = nil
@@ -2447,7 +2449,7 @@ final class EditorModel: ObservableObject {
             if abs(near - deg) < 3 { deg = near }
         }
         shownDegrees = (deg * 10).rounded() / 10
-        status.smartHint = "旋转 \(AxesLayoutFormat.format(shownDegrees, decimals: 1))°，松手确定（按住 \(prefs.pauseKey.symbol) 不吸附到 15° 的倍数，Esc 取消）"
+        status.smartHint = "旋转 \(AxesLayoutFormat.format(shownDegrees, decimals: 1))°，松手确定（按住 \(prefs.pauseKey.name) 不吸附到 15° 的倍数，Esc 取消）"
     }
     private(set) var shownDegrees = 0.0
 

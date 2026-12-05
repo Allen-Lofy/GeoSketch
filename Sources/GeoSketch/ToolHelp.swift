@@ -10,6 +10,12 @@ struct ToolHelp {
     var tips: [String] = []
 }
 
+/// 智能吸附当前用的键（可在设置里改，Windows 上叫 Ctrl、Alt、Shift）
+private var smartKeys: (relation: String, direction: String, pause: String) {
+    let s = SettingsStore.stored()
+    return (s.relationKey.name, s.directionKey.name, s.pauseKey.name)
+}
+
 extension Tool {
     static let groupTitles = ["基本作图", "尺规构造", "曲线", "变换", "标注与参数", "立体几何"]
 
@@ -24,7 +30,7 @@ extension Tool {
                 "双击对象编辑它的 LaTeX 标注；直接拖动标注可以调整位置",
             ], tips: [
                 "方向键微移所选对象，⇧ + 方向键一次移动 10 倍",
-                "拖动点时会吸附到网格、坐标轴和其他点的对齐线上；拖到线或圆上会“粘”上去。按住 ⌥ 暂时关闭吸附",
+                "拖动点时会吸附到网格、坐标轴和其他点的对齐线上；拖到线或圆上会“粘”上去。按住 \(smartKeys.pause) 暂时关闭吸附",
                 "作图时点错了：单击右键退回一步，那一步新建的点也会去掉；Esc 结束当前作图",
                 "双指滑动、按住空格拖动或右键拖动可以平移画布；捏合或 ⌘ + 滚轮缩放",
             ])
@@ -182,7 +188,7 @@ extension Tool {
                                    "改形状：选择工具下拖顶点（底面顶点自由移动；上面的顶点、上底圆心上下改高、左右变斜，保形时左右改大小）；圆柱、圆锥、圆台、球的半径拖小方块。平移：拖棱。按住 ⇧ 临时保形，也可以在右键、属性或插入时打开“保形”",
                                    "底面拖乱了：右键或属性里“快速变形”，变成平行四边形、矩形、正方形、正多边形，或者变直；拖四边形底面时也会吸附到平行四边形",
                                    "棱锥的顶点会吸附到底面中心、底面顶点、边的中点的正上方（例如 PA⊥底面），也可以在属性里直接选",
-                                   "智能吸附对棱有效：⌃ 中点、平行、垂足（按空间里的垂直算），⌘ 三角形的心",
+                                   "智能吸附对棱有效：\(smartKeys.relation) 中点、平行、垂足（按空间里的垂直算），\(smartKeys.direction) 三角形的心",
                                    "被挡住的棱自动画成虚线",
                                    "点工具可以在棱上、底面圆周上、母线上取点；连接顶点的线段可以测空间长度"])
         case .section:
@@ -206,7 +212,53 @@ struct HelpTopic: Identifiable {
     let icon: String
     let lines: [String]
 
-    static let all: [HelpTopic] = [
+    /// 说明面板里“入门”是否展开（UserDefaults）
+    static let introOpenKey = "helpIntroOpen"
+    /// 第一次打开时自动显示过入门（UserDefaults）
+    static let introShownKey = "helpIntroShown"
+
+    /// 设置在菜单栏（Mac 版）；Windows 版的设置在右上角的按钮
+    nonisolated(unsafe) static var settingsInMenuBar = true
+    /// 带截图的完整指南
+    static let guideURL = "https://github.com/Allen-Lofy/GeoSketch/blob/main/docs/入门指南.md"
+
+    /// 入门：说明面板最上面，第一次打开时自动显示。id 以 -ai 结尾的只在有 AI 助手时显示
+    static var intro: [HelpTopic] {
+        let k = smartKeys, menuBar = settingsInMenuBar
+        return [
+            HelpTopic(id: "intro-ui", title: "界面", icon: "rectangle.3.group", lines: [
+                "左边是工具栏：选一个工具，在画布上单击作图；底部状态栏会提示下一步点哪里",
+                menuBar ? "右上角：✦ AI 助手、导出、? 说明（就是这里）、显示或隐藏右侧栏"
+                        : "右上角从左到右：撤销、重做、✦ AI 助手、导出、设置、? 说明（就是这里）、右侧栏",
+                "右侧栏的“属性”改所选对象的颜色、线型、标注；“模板”单击插入现成的图形",
+            ]),
+            HelpTopic(id: "intro-settings", title: "设置在哪", icon: "gearshape", lines: [
+                menuBar ? "在屏幕最上方的菜单栏：GeoSketch → 设置…，或者按 ⌘,"
+                        : "右上角像两个滑块的按钮，或者按 ⌘,",
+                "常规：顶栏显示哪些按钮；吸附：智能吸附用哪个键；快捷键：全部可以改；AI 助手：填密钥",
+            ]),
+            HelpTopic(id: "intro-first", title: "画第一张图", icon: "pencil.and.outline", lines: [
+                "选“多边形”（G），依次单击三个点，再单击第一个点闭合",
+                "选“三角形的心”，单击这个三角形，勾选外心和外接圆",
+                "按 V 回到选择工具，拖动顶点，外接圆跟着变；双击一个点可以改标注，直接写 LaTeX",
+                "点错了：作图途中单击右键退回一步；⌘Z 撤销",
+            ]),
+            HelpTopic(id: "intro-word", title: "放进 Word / WPS", icon: "doc.on.clipboard", lines: [
+                "⌘C 拷贝（什么都不选就是整个画板），粘进 Word、WPS、PPT 是透明底的图片",
+                "在 Word 里拷贝这张图，回来 ⌘V，又是能拖动、能修改的图形；存好的 .docx 拖进画布也能取回",
+            ]),
+            HelpTopic(id: "intro-snap", title: "吸附", icon: "scope", lines: [
+                "拖点时自动吸附网格、坐标轴和对齐线；按住 \(k.pause) 暂时不吸",
+                "作图时按住 \(k.relation)：吸到中点、垂足、平行；按住 \(k.direction)：水平竖直、垂直、三角形的四心",
+            ]),
+            HelpTopic(id: "intro-ai", title: "AI 助手", icon: "sparkles", lines: [
+                "点右上角的 ✦，用一句话作图，或者粘贴题目截图让它照着画",
+                "先在 设置 → AI 助手 里选服务商、填自己的密钥（例如 DeepSeek，画一张图约几分钱）",
+            ]),
+        ]
+    }
+
+    static var all: [HelpTopic] { [
         HelpTopic(id: "basic", title: "基本操作", icon: "hand.point.up.left", lines: [
             "左侧选工具，在画布上单击作图；底部状态栏提示下一步该点什么",
             "Esc 取消正在进行的构造，再按一次回到选择工具；Delete 删除所选",
@@ -263,8 +315,8 @@ struct HelpTopic: Identifiable {
             "⌘, 打开设置：常规、吸附、快捷键、工作区；改动立即生效，可以导出成文件、在另一台电脑上导入",
             "工作区决定工具栏显示哪些工具。自带的工作区也可以改名、增减工具、删除；“恢复自带工作区”可以还原",
             "菜单栏“操作”：批量隐藏、显示 / 取消标签、选择父对象或子对象、反选、锁定",
-            "智能吸附（作图时按住，按键可在 设置 → 吸附 里改）：⌃ 吸到线段中点、垂足、与已有线段平行的方向、平行四边形的第四个顶点；⌘ 让线水平、竖直或与别的线垂直",
-            "按住 ⌘ 指向三角形：吸到外心、内心、重心或垂心，被线分出来的小三角形也认；圆工具里单击外心、内心直接作外接圆、内切圆",
+            "智能吸附（作图时按住，按键可在 设置 → 吸附 里改）：\(smartKeys.relation) 吸到线段中点、垂足、与已有线段平行的方向、平行四边形的第四个顶点；\(smartKeys.direction) 让线水平、竖直或与别的线垂直",
+            "按住 \(smartKeys.direction) 指向三角形：吸到外心、内心、重心或垂心，被线分出来的小三角形也认；圆工具里单击外心、内心直接作外接圆、内切圆",
             "选中三个不共线的点（或一个三角形）后右键：标出四心、作外接圆、内切圆",
             "挖空填充：选中两个以上封闭图形（用线段首尾相接围成的也行），右键选“挖空填充”；“填充公共部分”填重叠的地方。可以改颜色、透明度，能量面积，能导出 TikZ",
             "旋转：选中图形后右键“旋转…”，单击中心再输角度或拖动旋转；要不要保留原图形、标旋转角在 设置 → 变换",
@@ -274,5 +326,5 @@ struct HelpTopic: Identifiable {
             "底色：不选任何对象时，在属性栏改画布底色。白色在导出时是透明底，其他颜色会一起导出（可在 设置 → 画布与导出 里关掉）",
             "框选：整个落在框里的图形会选中；函数图像、坐标轴这种伸出画面的，看得见的部分有一半以上在框里就会选中",
         ]),
-    ]
+    ] }
 }
