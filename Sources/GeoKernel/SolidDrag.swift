@@ -58,7 +58,7 @@ extension SolidBuilder {
         let project = projector(spec)
         func floor(_ q: Vec2) -> Vec2 { project(Vec3(q.x, q.y, 0)) }
 
-        /// 上面的点：上下改高，左右移动它的垂足（保形时只改高）
+        /// 上面的点：上下改高，左右移动它的垂足（保形时圆柱、圆锥、棱锥的顶只改高）
         func top(ref: Vec2, feet: [(at: Vec2, name: String)]) -> (SolidSpec?, String) {
             let cur = ref + spec.shift
             if keep {
@@ -103,6 +103,28 @@ extension SolidBuilder {
         case (.cuboid, .vertex(let i)), (.prism, .vertex(let i)), (.pyramid, .vertex(let i)):
             let base = basePoints(spec), n = base.count
             guard i >= 0, i < verts.count else { return (nil, "") }
+            if i >= n, keep, spec.kind != .pyramid {
+                // 保形：上面的点在它所在的竖直面里动，上下改高，左右改大小（纵深不变）
+                let y3 = verts[i].y
+                let x = p.x - spec.origin.x - k * y3 * cos(th) - spec.shift.x
+                s.height = size(p.y - spec.origin.y - k * y3 * sin(th))
+                if spec.kind == .cuboid, spec.base == nil {
+                    // 同一侧的另一条竖棱不动
+                    let c = verts[i - n].x, o = -c
+                    let sx = c > o ? 1.0 : -1.0
+                    s.width = size(sx * (x - o))
+                    s.origin = project(Vec3(o + sx * s.width / 2, 0, 0))
+                    return (s, "长 \(f(s.width))，高 \(f(s.height))（保形）")
+                }
+                // 其余的绕底面中心等比放缩；正前方、正后方的点左右拖不动，只改高
+                let c = base.reduce(.zero, +) / Double(n), old = base[i - n].x - c.x
+                guard abs(old) > 0.05 * (base.map { $0.distance(to: c) }.max() ?? 1) else {
+                    return (s, "高 \(f(s.height))（保形）")
+                }
+                let scale = max(0.1, (x - c.x) / old)
+                if let b = spec.base { s.base = b.map { c + ($0 - c) * scale } } else { s.radius = size(spec.radius * scale) }
+                return (s, "放缩 \(f(scale)) 倍，高 \(f(s.height))（保形）")
+            }
             if i >= n {
                 let isApex = spec.kind == .pyramid
                 let list = isApex ? feet(spec).map { ($0.at, "顶点在\($0.name)正上方") } : [(base[i - n], "直的")]

@@ -25,7 +25,16 @@ private func close(_ a: Vec3, _ b: Vec3) -> Bool { a.distance(to: b) < 1e-9 }
     let flipped = SolidBuilder.drag(s, .vertex(0), to: Vec2(50, 50), snap: 0, keep: true).spec!
     #expect(flipped.width >= 0.2 && flipped.depth >= 0.2)
     let tall = SolidBuilder.drag(s, .vertex(5), to: SolidBuilder.build(s).points[5] + Vec2(3, 1.04), snap: 0.1, keep: true)
-    #expect(tall.spec!.height == 4 && tall.spec!.width == s.width && tall.spec!.shift == .zero && tall.hint.hasPrefix("高 4"))
+    #expect(tall.spec!.height == 4 && tall.spec!.width == 7 && tall.spec!.depth == s.depth && tall.spec!.shift == .zero && tall.hint.hasPrefix("长 7，高 4"))
+    // 上面的点左右拖改长：同一侧的竖棱不动，拖到的点跟着鼠标
+    for i in 4..<8 {
+        let b = SolidBuilder.build(s).points, other = i ^ 1     // 4↔5、6↔7 是同一条前（后）棱的两端
+        let t = b[i] + Vec2(b[i].x > b[other].x ? 1.5 : -1.5, -0.5)
+        let r = SolidBuilder.drag(s, .vertex(i), to: t, snap: 0, keep: true).spec!
+        let q = SolidBuilder.build(r).points
+        #expect(q[other].distance(to: b[other] + Vec2(0, -0.5)) < 1e-9 && q[i].distance(to: t) < 1e-9)
+        #expect(abs(r.width - 5.5) < 1e-9 && abs(r.height - 2.5) < 1e-9 && r.depth == s.depth)
+    }
     #expect(SolidBuilder.drag(s, .vertex(5), to: Vec2(0, -99), snap: 0).spec!.height == 0.2)
 }
 
@@ -49,6 +58,16 @@ private func close(_ a: Vec3, _ b: Vec3) -> Bool { a.distance(to: b) < 1e-9 }
     let c = r.base!.reduce(.zero, +) / 5
     let big = SolidBuilder.drag(r, .vertex(2), to: SolidBuilder.projector(r)(Vec3(c.x + (r.base![2].x - c.x) * 1.5, c.y + (r.base![2].y - c.y) * 1.5, 0)), snap: 0, keep: true).spec!
     for i in 0..<5 { #expect((big.base![i] - c).distance(to: (r.base![i] - c) * 1.5) < 1e-9) }
+    // 保形时上底的点左右拖也放缩，上下改高；正前方、正后方的点只改高
+    let b1 = SolidBuilder.basePoints(s)[1]
+    let wide = SolidBuilder.drag(s, .vertex(6), to: SolidBuilder.projector(s)(Vec3(2 * b1.x, b1.y, s.height + 1)), snap: 0, keep: true)
+    #expect(wide.spec!.base == nil && abs(wide.spec!.radius - 2 * s.radius) < 1e-6 && abs(wide.spec!.height - s.height - 1) < 1e-9)
+    var tri = SolidSpec(kind: .prism)
+    tri.sides = 4
+    tri.base = [Vec2(0, -2), Vec2(2, 0), Vec2(0, 2), Vec2(-2, 0)]
+    let front = SolidBuilder.build(tri).points[4]
+    let only = SolidBuilder.drag(tri, .vertex(4), to: front + Vec2(2, 1), snap: 0, keep: true).spec!
+    #expect(only.base == tri.base && abs(only.height - tri.height - 1) < 1e-9)
 }
 
 @Test func topVertexChangesHeightOrTilts() {
