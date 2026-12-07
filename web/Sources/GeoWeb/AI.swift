@@ -1,0 +1,132 @@
+// AI 助手（只在 Windows 桌面版里打开）：画板工具在共用的 AssistantCanvas 里，这里是给网页的调用和设置页。
+// 联网、对话、面板在 site/assistant.js
+import AppKit
+import SwiftUI
+import GeoKernel
+
+extension WebApp {
+    /// 设置（密钥也在里面，和其他偏好一样存在本机，不随“导出设置”带走）
+    var aiConfig: AIConfig {
+        get { UserDefaults.standard.data(forKey: "aiConfig").flatMap { try? JSONDecoder().decode(AIConfig.self, from: $0) } ?? AIConfig() }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "aiConfig"); uiDirty = true }
+    }
+
+    var assistant: AssistantCanvas {
+        if let a = aiCanvas { return a }
+        let a = AssistantCanvas(editor)
+        a.templates = .init(list: { [unowned self] in
+            self.templates.categories.map { c in c + "：" + self.templates.list(c).map(\.name).joined(separator: "、") }.joined(separator: "\n")
+        }, get: { [unowned self] name in
+            let n = name.trimmingCharacters(in: .whitespaces)
+            guard let t = self.templates.categories.flatMap(self.templates.list).first(where: { $0.name == n }) else { return nil }
+            return "模板“\(t.name)”（\(t.category)）的构造脚本：\n```\n\(ConstructionScript.export(t.objects))\n```"
+        })
+        a.onStep = { [unowned self] in self.aiSteps.append($0) }
+        aiCanvas = a
+        return a
+    }
+
+    struct AIEndpointState: Codable {
+        var baseURL, key, model, effort, provider, missing: String, vision: Bool
+        /// 还没配好时 AI 面板里的引导
+        var steps: [String], keyPage, note: String, needsKey: Bool
+    }
+    struct AIResult: Codable { var text: String, png: String?, failed: Bool, steps: [String] }
+
+    func handleAI(_ r: Request) -> Encodable? {
+        let a = assistant
+        switch r.m {
+        case "aiConfig":
+            let c = aiConfig, e = c.endpoint   // baseURL 以 / 结尾
+            return AIEndpointState(baseURL: e.url("x").map { String($0.absoluteString.dropLast(1)) } ?? "", key: e.key, model: e.model, effort: e.effort ?? "",
+                                   provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
+                                   steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey)
+        case "aiTools": return AssistantCanvas.tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
+        case "aiInstructions": return AssistantCanvas.instructions(others: "list_templates、get_template 可以看模板库。")
+        case "aiBegin":
+            a.style = aiConfig.style
+            aiAfter = nil
+            return a.begin(r.v ?? "")
+        case "aiExec":
+            let args = (try? JSONSerialization.jsonObject(with: Data((r.k ?? "{}").utf8))) as? [String: Any] ?? [:]
+            let x = a.execute(r.v ?? "", args) ?? .init(text: "没有工具 \(r.v ?? "")", failed: true)
+            defer { aiSteps = [] }
+            canvasDirty = true; uiDirty = true
+            return AIResult(text: x.text, png: x.png?.base64EncodedString(), failed: x.failed, steps: aiSteps)
+        case "aiReview": return Maybe(a.review(vision: aiConfig.entry.vision).map { AIResult(text: $0.text, png: $0.png.base64EncodedString(), failed: false, steps: []) })
+        case "aiEnd":
+            let changed = a.end()
+            if changed { aiAfter = editor.sketch.objects }
+            canvasDirty = true; uiDirty = true
+            return changed
+        case "aiForget": a.forget(); return true
+        case "aiCanUndo": return aiAfter != nil && aiAfter == editor.sketch.objects && undo.canUndo
+        case "aiUndo":
+            if aiAfter == editor.sketch.objects { undo.undo(); aiAfter = nil }
+            canvasDirty = true; uiDirty = true
+            return true
+        case "aiModels":   // 取模型列表的结果：v 是 JSON 数组，或者出错的说明
+            if let d = r.v, let list = try? JSONDecoder().decode([String].self, from: Data(d.utf8)) {
+                aiModels = list
+                aiNote = ("可以用，有 \(list.count) 个模型", false)
+            } else { aiNote = (r.v ?? "出错了", true) }
+            uiDirty = true
+            return true
+        case "native": native = true; uiDirty = true; return true
+        default: return nil
+        }
+    }
+
+    /// 设置 → AI 助手
+    func buildAISettings(_ p: Panel) {
+        let c = aiConfig
+        if c.missing != nil {   // 还没配好：顶上先放第一次用的步骤
+            p.section("第一次用：按下面几步配好 \(c.current.name)")
+            for (i, s) in c.current.setupSteps.enumerated() { p.caption("\(i + 1). \(s)") }
+            if let page = c.current.keyPage { p.link(c.current.keyPageTitle, url: page, primary: true) }
+            p.caption(c.current.setupNote)
+        }
+        p.section("")
+        p.picker("服务商", AIProvider.all.map { $0.name + (c.entries[$0.id]?.key.isEmpty == false ? "（已填）" : "") },
+                 AIProvider.all.firstIndex { $0.id == c.provider } ?? 0) { i in
+            var n = self.aiConfig
+            n.provider = AIProvider.all[i].id
+            self.aiConfig = n
+            self.aiModels = []; self.aiNote = nil
+        }
+        if c.provider == "custom" { p.field("接口地址", c.entry.baseURL, placeholder: "https://…/v1") { v in var n = self.aiConfig; n.entry.baseURL = v; self.aiConfig = n } }
+        p.secret("密钥", c.entry.key, placeholder: c.current.needsKey ? "API key" : "不需要就空着") { v in var n = self.aiConfig; n.entry.key = v; self.aiConfig = n }
+        if c.missing == nil, let page = c.current.keyPage { p.link(c.current.keyPageTitle, url: page) }
+        p.field("模型", c.entry.model, placeholder: "模型的名字") { v in var n = self.aiConfig; n.entry.model = v; self.aiConfig = n }
+        if !aiModels.isEmpty {
+            p.picker("选择模型", ["—"] + aiModels, (aiModels.firstIndex(of: c.entry.model) ?? -1) + 1) { i in
+                guard i > 0 else { return }
+                var n = self.aiConfig; n.entry.model = self.aiModels[i - 1]; self.aiConfig = n
+            }
+        }
+        let efforts = [("服务商默认", ""), ("少（快）", "low"), ("多（难题更准）", "high")]
+        p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiConfig; n.entry.effort = efforts[i].1; self.aiConfig = n }
+        p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) }
+        if let n = aiNote { if n.1 { p.warn(n.0) } else { p.caption(n.0) } }
+        p.toggle("这个模型能看图", c.entry.vision) { v in var n = self.aiConfig; n.entry.vision = v; self.aiConfig = n }
+        p.caption("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。")
+        p.section("")
+        p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiConfig; n.style = FigureStyle.allCases[i]; self.aiConfig = n }
+        p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
+    }
+}
+
+extension Panel {
+    /// 密码框
+    func secret(_ s: String, _ v: String, placeholder: String = "", _ f: @escaping (String) -> Void) {
+        field(s, v, placeholder: placeholder, f)
+        markLastSecret()
+    }
+}
+
+/// 可能没有：没有时给网页 null（返回 nil 会被当成不认识的调用）
+struct Maybe<T: Encodable>: Encodable {
+    let v: T?
+    init(_ v: T?) { self.v = v }
+    func encode(to e: Encoder) throws { var c = e.singleValueContainer(); try c.encode(v) }
+}

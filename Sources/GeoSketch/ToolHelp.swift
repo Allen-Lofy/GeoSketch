@@ -249,11 +249,11 @@ struct HelpTopic: Identifiable {
             ]),
             HelpTopic(id: "intro-snap", title: "吸附", icon: "scope", lines: [
                 "拖点时自动吸附网格、坐标轴和对齐线；按住 \(k.pause) 暂时不吸",
-                "作图时按住 \(k.relation)：吸到中点、垂足、平行；按住 \(k.direction)：水平竖直、垂直、三角形的四心",
+                "作图时按住 \(k.relation)：吸到中点、垂足、平行；按住 \(k.direction)：水平竖直、垂直、三角形的四心（从顶点连到重心、垂心就是中线、高）",
             ]),
             HelpTopic(id: "intro-ai", title: "AI 助手", icon: "sparkles", lines: [
                 "点右上角的 ✦，用一句话作图，或者粘贴题目截图让它照着画",
-                "先在 设置 → AI 助手 里选服务商、填自己的密钥（例如 DeepSeek，画一张图约几分钱）",
+                "先在 设置 → AI 助手 里选服务商、填自己的密钥（例如 DeepSeek，画一张图约几分钱）；没填好时，设置页和 AI 面板里都有分步引导和“获取密钥”按钮",
             ]),
         ]
     }
@@ -279,6 +279,7 @@ struct HelpTopic: Identifiable {
         HelpTopic(id: "latex", title: "LaTeX 标注", icon: "textformat", lines: [
             "双击任何对象编辑标注，窗口里有常用符号按钮（∠、△、°、分数、根号…）",
             "中文可以直接写在 LaTeX 里，会自动用中文字体显示",
+            #"公式由 MathJax 排版，常用宏包都能用：amsmath、mathtools、physics（\abs、\norm、\dv）、cancel，还有 \vv{AB}（esvect）、\xLongrightarrow{…}（extarrows）"#,
             "标注默认自动避开连线；手动拖动后就固定在拖到的位置",
             "属性里的“标注”可以改字号、颜色，或隐藏标注",
         ]),
@@ -300,6 +301,8 @@ struct HelpTopic: Identifiable {
             "⌘C 拷贝所选（没选就是整个画板）：粘到 Word 是透明底的 PNG，粘回 GeoSketch 仍是可编辑的图形；⌘X 剪切，⌘V 粘贴",
             "导出或拷贝的 PNG 里带着图形数据，把它（或含有它的 .docx）拖进画布就能继续编辑；普通图片拖进来是图片对象",
             "⌥⌘C 拷贝为 PDF，可以直接粘贴到 Word、Pages、Keynote",
+            "导出 SVG / 拷贝为 SVG：粘到 Illustrator、Affinity、Figma、Inkscape 是可以编辑的路径和文字，每个对象一组；拖回 GeoSketch 还能接着改",
+            "⌘C 默认拷贝成 PNG（Word 用）；要粘到 Affinity、Illustrator 里接着改，在 设置 → 画布与导出 里改成 SVG 或 PDF（无论哪种，粘回 GeoSketch 都能编辑）",
             "导出时自动裁到图形的范围",
             "⇧⌘T 导出 TikZ：可粘贴进 LaTeX 讲义的 tikzpicture 代码，和画布效果一致；可调整大小，标注字号可跟随正文",
         ]),

@@ -1,0 +1,317 @@
+// 模板库、设置、说明（对应 Mac 版 TemplateStore、TemplateLibraryView、SaveTemplateSheet、Settings、Workspace、HelpView）
+import AppKit
+import SwiftUI
+import GeoKernel
+
+/// 模板存在浏览器里
+@MainActor
+final class WebTemplates {
+    private struct State: Codable {
+        var users: [SketchTemplate] = [], favorites: [UUID] = []
+        /// 改过的内置模板
+        var overrides: [SketchTemplate]?
+    }
+    private var state = State()
+    private let builtinIDs = Set(BuiltinTemplates.all.map(\.id))
+    /// 每次改动加一，缩略图据此重画
+    private(set) var version = 0
+    init() { if let d = UserDefaults.standard.data(forKey: "templates"), let s = try? JSONDecoder().decode(State.self, from: d) { state = s } }
+    private func store() { version += 1; UserDefaults.standard.set(try? JSONEncoder().encode(state), forKey: "templates") }
+
+    var builtins: [SketchTemplate] {
+        BuiltinTemplates.all.map { b in
+            guard var o = state.overrides?.first(where: { $0.id == b.id }) else { return b }
+            o.category = b.category
+            return o
+        }
+    }
+    var categories: [String] { var c = BuiltinTemplates.categories; for t in state.users where !c.contains(t.category) { c.append(t.category) }; return c }
+    func list(_ c: String) -> [SketchTemplate] { builtins.filter { $0.category == c } + state.users.filter { $0.category == c } }
+    func find(_ id: UUID) -> SketchTemplate? { state.users.first { $0.id == id } ?? builtins.first { $0.id == id } }
+    func isBuiltin(_ t: SketchTemplate) -> Bool { builtinIDs.contains(t.id) }
+    func isModified(_ t: SketchTemplate) -> Bool { state.overrides?.contains { $0.id == t.id } ?? false }
+    var favorites: [SketchTemplate] { state.favorites.compactMap(find) }
+    func isFavorite(_ t: SketchTemplate) -> Bool { state.favorites.contains(t.id) }
+    func toggleFavorite(_ t: SketchTemplate) { if let i = state.favorites.firstIndex(of: t.id) { state.favorites.remove(at: i) } else { state.favorites.append(t.id) }; store() }
+
+    func save(_ t: SketchTemplate) {
+        if isBuiltin(t) {
+            state.overrides = (state.overrides ?? []).filter { $0.id != t.id } + [t]
+        } else if let i = state.users.firstIndex(where: { $0.id == t.id }) { state.users[i] = t } else { state.users.append(t) }
+        store()
+    }
+    func replaceContent(of t: SketchTemplate, objects: [GeoObject], view: ViewState?) { var n = t; n.objects = objects; n.view = view; save(n) }
+    func duplicate(_ t: SketchTemplate) { save(SketchTemplate(name: t.name + "（副本）", category: t.category, objects: t.objects, view: t.view)) }
+    func move(_ t: SketchTemplate, to c: String) { guard !isBuiltin(t) else { return }; var n = t; n.category = c; save(n) }
+    func rename(_ t: SketchTemplate, to s: String) { var n = t; n.name = s; save(n) }
+    func resetBuiltin(_ t: SketchTemplate) { state.overrides?.removeAll { $0.id == t.id }; store() }
+    func delete(_ t: SketchTemplate) { state.users.removeAll { $0.id == t.id }; state.favorites.removeAll { $0 == t.id }; store() }
+}
+
+extension WebApp {
+    private var collapsed: Set<String> {
+        get { Set((UserDefaults.standard.string(forKey: "collapsedTemplateCategories") ?? "").split(separator: "|").map(String.init)) }
+        set { UserDefaults.standard.set(newValue.sorted().joined(separator: "|"), forKey: "collapsedTemplateCategories") }
+    }
+
+    func buildTemplates() -> Panel {
+        let p = Panel("t"), e = editor
+        p.section("")
+        p.buttons([("存所选为模板", { if !e.selection.isEmpty { self.saveTemplate(whole: false) } else { e.status.message = "先选中要存的对象" } }),
+                   ("存整个画板", { if !e.sketch.objects.isEmpty { self.saveTemplate(whole: true) } })])
+        p.caption("单击缩略图插入；右上角 ⋯ 可收藏、编辑、移动分类、重命名、删除。自己的模板存在这个浏览器里。")
+        func cards(_ title: String, _ list: [SketchTemplate]) {
+            guard !list.isEmpty else { return }
+            let closed = collapsed.contains(title)
+            p.section(title, count: list.count, collapsed: closed) { if closed { self.collapsed.remove(title) } else { self.collapsed.insert(title) } }
+            guard !closed else { return }
+            if list.contains(where: { $0.objects.contains { $0.kind == .solid } }) {
+                p.toggle("插入的立体图形保形", e.settings.value.solidKeepsShape, tip: "勾上后拖动只改大小，不变斜、不变形；插入之后也能在右键或属性里改") { e.settings.value.solidKeepsShape = $0 }
+            }
+            for t in list {
+                let builtin = templates.isBuiltin(t)
+                p.card(t.name, id: t.id.uuidString, version: templates.version, badge: builtin ? (templates.isModified(t) ? "已修改" : "") : "自定义",
+                       star: templates.isFavorite(t), toggleStar: { self.templates.toggleFavorite(t) }, menu: menu(t)) { e.insertTemplate(t) }
+            }
+        }
+        cards("★ 收藏", templates.favorites)
+        for c in templates.categories { cards(c, templates.list(c)) }
+        return p
+    }
+
+    private func menu(_ t: SketchTemplate) -> [Panel.Item] {
+        let e = editor, builtin = templates.isBuiltin(t)
+        var m: [Panel.Item] = [
+            .init(title: "插入到画板") { e.insertTemplate(t) },
+            .init(title: templates.isFavorite(t) ? "取消收藏" : "收藏") { self.templates.toggleFavorite(t) }, .separator,
+            .init(title: "编辑模板…") { self.editTemplate(t) },
+            .init(title: "用所选内容替换…", off: e.selection.isEmpty) {
+                self.confirm("用所选内容替换模板“\(t.name)”？", "模板的内容会被替换为当前画板中所选的对象（自动包含它们依赖的点和线），无法撤销。", "替换") {
+                    let f = e.makeTemplate(name: t.name, wholeSketch: false)
+                    self.templates.replaceContent(of: t, objects: f.objects, view: f.view)
+                    e.status.message = "已用所选内容更新模板“\(t.name)”"
+                }
+            },
+            .init(title: "重命名…") { self.ask("重命名模板", "模板名称", t.name) { self.templates.rename(t, to: $0.isEmpty ? "未命名模板" : $0) } },
+        ]
+        if !builtin {
+            m.append(.init(title: "移动到分类", sub: templates.categories.filter { $0 != t.category }.map { c in .init(title: c) { self.templates.move(t, to: c) } }
+                + [.separator, .init(title: "新建分类…") { self.ask("移动到新分类", "分类名称", "") { if !$0.isEmpty { self.templates.move(t, to: $0) } } }]))
+        }
+        m.append(.init(title: "复制") { self.templates.duplicate(t) })
+        if !builtin {
+            m += [.separator, .init(title: "删除模板…") { self.confirm("删除模板“\(t.name)”？", "无法撤销。已经插入到画板里的内容不受影响。", "删除模板") { self.templates.delete(t) } }]
+        } else if templates.isModified(t) {
+            m += [.separator, .init(title: "恢复默认…") { self.confirm("把“\(t.name)”恢复为默认？", "你对这个内置模板做的修改（内容和名字）会被丢弃。", "恢复默认") { self.templates.resetBuiltin(t) } }]
+        }
+        return m
+    }
+
+    /// Mac 版在新窗口里编辑；网页只有一个画板：先收起现在的，编辑完再放回来
+    private func editTemplate(_ t: SketchTemplate) {
+        if editor.sketch.templateID == nil || !UserDefaults.standard.hasStash { UserDefaults.standard.set(json, forKey: "stash") }
+        var s = t.asSketch
+        s.templateID = t.id
+        load(s)
+    }
+    func saveEditedTemplate() {
+        guard let id = editor.sketch.templateID else { return }
+        var objs = editor.sketch.objects
+        objs.removeAll { if case .axisLine = $0.definition { return true }; return false }
+        if let t = templates.find(id) {
+            templates.replaceContent(of: t, objects: objs, view: editor.sketch.view)
+            editor.status.message = "已保存到模板“\(t.name)”"
+        } else { templates.save(editor.makeTemplate(name: "未命名模板", wholeSketch: true)) }
+    }
+    func endTemplateEditing() {
+        let d = UserDefaults.standard
+        if let j = d.data(forKey: "stash"), let s = try? JSONDecoder().decode(Sketch.self, from: j) { load(s) } else { editor.document.sketch.templateID = nil }
+        d.set(nil as Data?, forKey: "stash")
+    }
+
+    func saveTemplate(whole: Bool) {
+        let e = editor, d = UserDefaults.standard
+        let last = d.string(forKey: "lastTemplateCategory") ?? "平面几何"
+        var name = "", cat = templates.categories.contains(last) ? last : "平面几何", fresh = "", star = false
+        draft = e.makeTemplate(name: "", wholeSketch: whole)
+        draftVersion += 1
+        sheet = SheetModel("save\(whole)", whole ? "将整个画板存为模板" : "将所选对象存为模板", close: { self.sheet = nil }, build: { p in
+            p.card("", id: "draft", version: self.draftVersion) {}
+            p.field("名称", name, live: true, placeholder: "例如：三角形内切圆") { name = $0 }
+            let cs = self.templates.categories + ["新建分类…"]
+            p.picker("分类", cs, cs.firstIndex(of: cat) ?? cs.count - 1) { cat = cs[$0] }
+            if cat == "新建分类…" { p.field("新分类名称", fresh, live: true, placeholder: "例如：圆锥曲线") { fresh = $0 } }
+            p.toggle("加入收藏", star) { star = $0 }
+            if !whole { p.caption("会自动包含所选对象依赖的点和线。") }
+        }, enabled: { cat != "新建分类…" || !fresh.trimmingCharacters(in: .whitespaces).isEmpty }, ok: {
+            let n = name.trimmingCharacters(in: .whitespaces), c = cat == "新建分类…" ? fresh.trimmingCharacters(in: .whitespaces) : cat
+            let t = e.makeTemplate(name: n.isEmpty ? "未命名模板" : n, wholeSketch: whole, category: c)
+            self.templates.save(t)
+            if star { self.templates.toggleFavorite(t) }
+            d.set(c, forKey: "lastTemplateCategory")
+            e.status.message = "已保存模板“\(t.name)”到“\(c)”"
+        })
+        sheet?.okTitle = "保存"
+    }
+    private func ask(_ title: String, _ label: String, _ value: String, _ f: @escaping (String) -> Void) {
+        var n = value
+        sheet = SheetModel("ask" + title, title, close: { self.sheet = nil }, build: { p in p.field(label, n, live: true) { n = $0 } }, ok: { f(n.trimmingCharacters(in: .whitespaces)) })
+    }
+    func confirm(_ title: String, _ text: String, _ ok: String, _ f: @escaping () -> Void) {
+        sheet = SheetModel("confirm", title, close: { self.sheet = nil }, build: { p in if !text.isEmpty { p.caption(text) } }, ok: f)
+        sheet?.okTitle = ok
+    }
+
+    // MARK: 设置
+
+    /// 网页里做不了的命令
+    static let unsupported: Set<EditorCommand> = [.exportPDF, .copyPDF, .copySVG]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
+    /// 浏览器里还没有 AI 助手（只在 Windows 桌面版里有）
+    var unsupported: Set<EditorCommand> { native ? Self.unsupported : Self.unsupported.union([.assistant]) }
+
+    func buildSettings() -> Panel {
+        let p = Panel("g\(settingsPage)"), st = SettingsStore.shared
+        func t(_ s: String, _ kp: WritableKeyPath<AppSettings, Bool>, disabled: Bool = false) { p.toggle(s, st.value[keyPath: kp], disabled: disabled) { st.value[keyPath: kp] = $0 } }
+        switch settingsPage {
+        case 0:
+            p.section("作图")
+            t("作完一个图形后回到“选择”工具", \.returnToSelect)
+            p.section("父子对象")
+            p.picker("删除对象时，依赖它的子对象", ["一起删除", "尽量保留"], st.value.deleteKeepsChildren ? 1 : 0) { st.value.deleteKeepsChildren = $0 == 1 }
+            p.caption("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
+            p.section("顶栏按钮")
+            if native { t("AI 助手", \.toolbarAssistant) }
+            t("导出", \.toolbarExport); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
+            p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
+            p.section("窗口")
+            t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
+        case 1:
+            p.section("新建时显示标签")
+            t("点", \.labelPoints); t("线（线段、直线、射线……）", \.labelLines); t("圆", \.labelCircles); t("函数（用方程作标注）", \.labelFunctions); t("角标记（显示度数）", \.labelAngles)
+            p.section("")
+            t("自动避让图形和其他标签", \.labelAuto)
+            p.caption("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。")
+        case 2:
+            p.section("")
+            t("新插入的坐标系有限延伸", \.axesFinite)
+            p.caption("x 轴默认 −5 到 5，y 轴默认 −4 到 4。已有的坐标系在属性栏里改，选中后可以拖动四个端点。")
+        case 3:
+            p.section("旋转")
+            t("保留原图形", \.rotateKeepsOriginal); t("标出旋转角", \.rotateMarksAngle, disabled: !st.value.rotateKeepsOriginal)
+            p.section("立体图形")
+            t("新插入的立体图形保形（拖动只改大小）", \.solidKeepsShape)
+            p.caption("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
+        case 4:
+            p.section("新建画板")
+            p.color("底色", st.value.newBackground, alpha: false) { st.value.newBackground = $0 }
+            p.section("")
+            t("导出和拷贝时带上底色", \.exportBackground)
+            p.section("")
+            let formats: [CopyFormat] = [.png, .svg]
+            p.picker("⌘C 拷贝为", formats.map(\.title), formats.firstIndex(of: st.value.copyFormat) ?? 0) { st.value.copyFormat = formats[$0] }
+            p.caption("PNG：粘到 Word、WPS、PPT，拷回来还能编辑。SVG：矢量，适合 Illustrator、Affinity、Inkscape，每个对象一组，线条和文字都能接着改；Office 仍会粘成图片。无论选哪种，粘回 GeoSketch 都能编辑。")
+            p.caption("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
+        case 5:
+            p.section("拖动和放置点时")
+            t("吸附到网格", \.snapGrid); t("吸附到坐标轴", \.snapAxes); t("与其他点水平、竖直对齐", \.snapAlign); t("拖到线、圆、交点上时附着", \.snapAttach)
+            p.section("")
+            p.number("吸附范围", st.value.snapStrength, AppSettings.strengthRange, step: 0.25, unit: "倍") { st.value.snapStrength = $0 }
+            p.caption("按住 \(st.value.pauseKey.name) 拖动可以临时关闭吸附。")
+            p.section("智能吸附")
+            t("作图时按住快捷键智能吸附", \.smartSnap)
+            for (s, kp) in [("中点、垂足、平行、平行四边形", \AppSettings.relationKey), ("水平、竖直、垂直；三角形四心", \.directionKey), ("暂停吸附", \.pauseKey)] {
+                let keys = SmartKey.choices
+                p.picker(s, keys.map(\.name), keys.firstIndex(of: st.value[keyPath: kp]) ?? 0) { st.value.setSmartKey(kp, keys[$0]) }
+            }
+            p.picker("吸附之后", ["建立几何关系", "只对齐位置"], st.value.smartRelations ? 0 : 1) { st.value.smartRelations = $0 == 0 }
+            p.caption("建立几何关系：拖动之后中点仍是中点、平行的仍平行。选了别项正在用的键，两项会互换。")
+        case 6:
+            let store = ShortcutStore.shared
+            p.section("")
+            p.field("搜索", shortcutQuery, live: true, placeholder: "搜索工具、命令或按键") { self.shortcutQuery = $0 }
+            p.button("全部恢复默认…", disabled: !store.hasChanges) { self.confirm("全部恢复默认快捷键？", "", "恢复默认") { store.restoreAll(); self.shortcutNotice = nil } }
+            if !native { p.caption("浏览器自己占用的组合（如 ⌘T、⌘W、⌘N）网页收不到。") }
+            let q = shortcutQuery.trimmingCharacters(in: .whitespaces)
+            for g in ShortcutAction.groups {
+                let items = g.actions.filter { a in if case .command(let c) = a { return !self.unsupported.contains(c) }; return true }.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) || (store.combo($0)?.display.localizedCaseInsensitiveContains(q) ?? false) }
+                guard !items.isEmpty else { continue }
+                p.section(g.title)
+                for a in items {
+                    var icon = ""
+                    if case .tool(let tool) = a { icon = tool.rawValue }
+                    p.shortcut(a.title, store.combo(a)?.display ?? "—", id: a.id, icon: icon, modified: store.isModified(a), reset: "恢复默认：\(a.defaultCombo?.display ?? "无")", clear: store.combo(a) != nil)
+                    if let n = shortcutNotice, n.id == a.id { if n.bad { p.warn(n.text) } else { p.caption(n.text) } }
+                }
+            }
+        case 8: buildAISettings(p)
+        default:
+            let ws = WorkspaceStore.shared, w = ws.state[workspaceID] ?? ws.current, all = ws.all, i = all.firstIndex { $0.id == w.id } ?? 0
+            func order(_ d: Int) { var ids = all.map(\.id); let j = i + d; guard ids.indices.contains(j) else { return }; ids.swapAt(i, j); ws.change { $0.order = ids } }
+            p.section("工作区")
+            for x in all { p.item((x.id == ws.currentID ? "✓ " : "　") + x.name, ws.state.isModified(x.id) ? "已改" : "", on: x.id == w.id) { self.workspaceID = x.id } }
+            p.buttons([("＋ 新建", { var id = ""; ws.change { id = $0.create(name: w.name + " 副本", tools: w.tools) }; self.workspaceID = id }),
+                       ("－ 删除", { if all.count > 1 { ws.change { $0.delete(w.id) } } }), ("上移", { order(-1) }), ("下移", { order(1) })])
+            p.button("恢复自带…", disabled: !ws.state.builtinsChanged) { self.confirm("恢复自带工作区？", "自带工作区的改名、增减工具和删除都会还原；自己新建的工作区不受影响。", "恢复") { ws.change { $0.restoreBuiltins() } } }
+            p.section("“\(w.name)”")
+            p.field("名字", w.name) { n in if !n.trimmingCharacters(in: .whitespaces).isEmpty { ws.change { $0.update(w.id) { $0.name = n } } } }
+            if w.id == ws.currentID { p.text("✓ 正在使用", "") } else { p.button("使用这个工作区") { ws.currentID = w.id } }
+            func set(_ ids: [String], _ on: Bool) {
+                ws.change { $0.update(w.id) { w in var t = Set(w.tools); if on { t.formUnion(ids) } else { t.subtract(ids) }; w.tools = Tool.allCases.map(\.rawValue).filter(t.contains) } }
+            }
+            for (n, g) in Tool.groups.enumerated() {
+                let ids = g.filter { $0 != .select }.map(\.rawValue), allOn = ids.allSatisfy(w.tools.contains)
+                p.section(Tool.groupTitles[n], link: allOn ? "全不选" : "全选") { set(ids, !allOn) }
+                for tool in g { p.check(tool.title, icon: tool.rawValue, w.contains(tool), disabled: tool == .select) { set([tool.rawValue], $0) } }
+            }
+            p.section("")
+            p.caption("改动立即生效。“选择 / 移动”始终显示；隐藏的工具快捷键仍然可用。")
+        }
+        return p
+    }
+
+    func resetSettingsPage() {
+        let d = AppSettings(), st = SettingsStore.shared
+        func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
+        switch settingsPage {
+        case 0: r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
+            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector)
+        case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto)
+        case 2: r(\.axesFinite)
+        case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape)
+        case 4: r(\.newBackground); r(\.exportBackground); r(\.copyFormat)
+        case 5:
+            r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
+        default: break
+        }
+    }
+    /// 改快捷键；stored 为空是清除，nil 是恢复默认
+    func assign(_ id: String, _ stored: String?) {
+        guard let a = ShortcutAction.byID[id] else { return }
+        let c = stored.map { KeyCombo(stored: $0) } ?? a.defaultCombo
+        shortcutNotice = nil
+        switch ShortcutStore.shared.assign(c, to: a) {
+        case .done: if let c, case .overrides(let why) = c.verdict { shortcutNotice = (a.id, why, false) }
+        case .forbidden(let why): shortcutNotice = (a.id, why, true)
+        case .conflict(let o):
+            confirm("\(c?.display ?? "") 已经用于“\(o.title)”", "改过来之后，原来的动作就没有快捷键了。", "改给“\(a.title)”") { _ = ShortcutStore.shared.assign(c, to: a, replacing: true) }
+        }
+        uiDirty = true
+    }
+
+    // MARK: 说明
+
+    struct HelpItem: Codable { var title: String, icon: String, key: String, steps: [String], tips: [String], tool: String }
+    struct HelpGroup: Codable { var title: String, items: [HelpItem], intro = false }
+    var help: [HelpGroup] {
+        let s = ShortcutStore.shared
+        let keys = Tool.allCases.compactMap { t in s.combo(t).map { "\($0.display) \(t.title)" } } + EditorCommand.allCases.filter { !self.unsupported.contains($0) }.compactMap { c in s.combo(c).map { "\($0.display) \(c.title)" } }
+        let topics = HelpTopic.all.filter { native || $0.id != "assistant" }.map { ($0.title, $0.lines) } + [("快捷键", ["在 设置（⌘,）→ 快捷键 里可以全部自定义"] + keys + ["⌘Z 撤销　⇧⌘Z 重做"])]
+        let intro = HelpTopic.intro.filter { native || !$0.id.hasSuffix("-ai") }
+            .map { HelpItem(title: $0.title, icon: "", key: "", steps: [], tips: $0.lines, tool: "") }
+        return [HelpGroup(title: "入门", items: intro, intro: true)] + Tool.groups.enumerated().map { i, g in
+            HelpGroup(title: Tool.groupTitles[i], items: g.map { t in HelpItem(title: t.title, icon: t.rawValue, key: s.combo(t)?.display ?? "", steps: t.help.steps, tips: t.help.tips, tool: t.rawValue) })
+        } + [HelpGroup(title: "通用功能", items: topics.map { HelpItem(title: $0.0, icon: "", key: "", steps: [], tips: $0.1, tool: "") })]
+    }
+}
+
+extension UserDefaults { var hasStash: Bool { data(forKey: "stash") != nil } }

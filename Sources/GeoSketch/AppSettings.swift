@@ -21,6 +21,19 @@ enum SmartKey: String, Codable, CaseIterable, Identifiable {
     var name: String { Self.pcKeyboard ? [.control: "Ctrl", .option: "Alt", .command: "Win", .shift: "Shift"][self]! : symbol }
 }
 
+/// ⌘C 拷贝出去的格式
+enum CopyFormat: String, Codable, CaseIterable, Identifiable {
+    case png, pdf, svg
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .png: return "PNG 图片"
+        case .pdf: return "PDF（矢量）"
+        case .svg: return "SVG（矢量）"
+        }
+    }
+}
+
 /// 偏好设置（工作区和快捷键另外存）
 struct AppSettings: Codable, Equatable {
     // 常规
@@ -54,6 +67,8 @@ struct AppSettings: Codable, Equatable {
     // 画布与导出
     var newBackground = RGBA.white
     var exportBackground = true
+    /// ⌘C 拷贝出去的格式（总会附带 PNG，粘回 GeoSketch 仍能编辑）
+    var copyFormat = CopyFormat.png
     // 吸附
     var snapGrid = true
     var snapAxes = true
@@ -95,6 +110,7 @@ struct AppSettings: Codable, Equatable {
         ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
         ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
         ("exportBackground", "导出时带上底色（true / false）"),
+        ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）"),
         ("snapGrid", "拖动、作图时吸附到网格（true / false）"),
         ("snapAxes", "吸附到坐标轴（true / false）"),
         ("snapAlign", "吸附到与其他点对齐的位置（true / false）"),

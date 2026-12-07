@@ -1,0 +1,29 @@
+# 把程序、界面打成一个 zip：解压就能用
+import os, sys, zipfile
+B = sys.argv[1]
+here = os.path.dirname(os.path.abspath(__file__))
+bin_, site = os.path.join(B, 'windows-bin'), os.path.join(B, 'web-dist')
+files = {}
+for n in ('GeoSketch.exe', 'GeoSketch.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'):
+    files[n] = os.path.join(bin_, n)
+loader = [os.path.join(d, 'WebView2Loader.dll') for d, _, f in os.walk(bin_) if 'WebView2Loader.dll' in f and 'x64' in d]
+files['WebView2Loader.dll'] = loader[0]
+for n in ('app.js', 'assistant.js', 'host.js', 'pixels.js', 'ui.js', 'index.html', 'style.css', 'icon.png', 'geo.wasm'):
+    files['site/' + n] = os.path.join(site, n)
+for n in os.listdir(os.path.join(site, 'vendor')):
+    files['site/vendor/' + n] = os.path.join(site, 'vendor', n)
+for n in ('LICENSE', 'LICENSE-ADDITIONAL.md', 'THIRD-PARTY-NOTICES.md'):
+    files[n + ('' if '.' in n else '.txt')] = os.path.join(here, '..', n)
+pkg = os.path.join(B, 'nuget', 'microsoft.web.webview2')
+pkg = os.path.join(pkg, sorted(os.listdir(pkg))[-1])
+for n in ('LICENSE.txt', 'NOTICE.txt'):
+    files['WebView2-' + n] = os.path.join(pkg, n)
+files['使用说明.txt'] = os.path.join(here, '使用说明.txt')
+version = sys.argv[2] if len(sys.argv) > 2 else ''
+out = os.path.join(B, 'GeoSketch-Windows' + ('-' + version if version else '') + '.zip')
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    for n, p in sorted(files.items()):
+        z.write(p, 'GeoSketch/' + n)
+for n, p in sorted(files.items()):
+    print(f'{os.path.getsize(p):>10}  {n}')
+print(out, os.path.getsize(out))

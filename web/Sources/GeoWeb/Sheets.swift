@@ -1,0 +1,283 @@
+// 对话框、曲线输入面板（对应 Mac 版 ExtraSheets、LabelEditorSheet、TikZSheet、CurveInputPanel）
+import AppKit
+import SwiftUI
+import GeoKernel
+
+/// 打开着的对话框：自己的状态 + 每次变化重新生成内容
+@MainActor
+final class SheetModel {
+    let id: String, title: String, wide: Bool
+    var okTitle = "确定"
+    var build: (Panel) -> Void
+    var enabled: () -> Bool
+    var ok: (() -> Void)?
+    var close: () -> Void
+    init(_ id: String, _ title: String, wide: Bool = false, close: @escaping () -> Void, build: @escaping (Panel) -> Void, enabled: @escaping () -> Bool = { true }, ok: (() -> Void)? = nil) {
+        self.id = id; self.title = title; self.wide = wide; self.close = close; self.build = build; self.enabled = enabled; self.ok = ok
+    }
+}
+
+@MainActor
+func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel {
+    let close = { e.activeSheet = nil }
+    func value(_ t: String) -> Double? {
+        guard let x = try? ExprParser.parse(t), let v = try? x.evaluate(EvalContext(variables: e.solved.variables)), v.isFinite else { return nil }
+        return v
+    }
+    func problem(_ t: String) -> String? { (try? ExprParser.parse(t)) == nil ? "表达式不正确" : value(t) == nil ? "无法计算（滑块名字写对了吗？）" : nil }
+    func name(_ id: UUID) -> String { e.sketch[id]?.name ?? "?" }
+    switch s {
+    case .solid(let at):
+        return SheetModel(s.id, "插入立体图形", wide: true, close: close, build: { p in
+            p.rows_cards()
+            for k in SolidKind.allCases { p.card(k.title, id: "solid:" + k.rawValue) { e.insertSolid(k, at: at); close() } }
+            p.caption("插入后可在右侧调整尺寸、边数和投影方式；被挡住的棱会自动画成虚线。")
+            p.toggle("保形（拖动只改大小，不变斜、不变形）", e.settings.value.solidKeepsShape) { e.settings.value.solidKeepsShape = $0 }
+        })
+    case .slider(let at):
+        var n = e.defaultSliderName(), lo = -5.0, hi = 5.0, step = 0.1, v = 1.0
+        return SheetModel(s.id, "新建参数滑块", close: close, build: { p in
+            p.field("名字（变量名）", n, live: true) { n = $0 }
+            if let x = e.sliderNameProblem(n) { p.warn(x) }
+            for (t, get, set) in [("最小值", { lo }, { lo = $0 }), ("最大值", { hi }, { hi = $0 }), ("步长", { step }, { step = $0 }), ("初始值", { v }, { v = $0 })] as [(String, () -> Double, (Double) -> Void)] {
+                p.field(t, AxesLayoutFormat.format(get()), live: true) { if let d = Double($0), d.isFinite { set(d) } }
+            }
+            p.caption("名字可以直接用在函数（如 y = a x²）、圆锥曲线方程、旋转角、位似比和动态文本 {{a}} 中。拖动滑块或点“播放”，相关图形会实时变化。")
+        }, enabled: { e.sliderNameProblem(n) == nil && hi != lo }, ok: {
+            e.insertSlider(at: at, name: n, min: min(lo, hi), max: max(lo, hi), step: max(0, step), value: min(max(v, min(lo, hi)), max(lo, hi)))
+        })
+    case .transformParam(let rotate, let src, let c):
+        var t = rotate ? "90" : "2"
+        func error() -> String? { problem(t) ?? (!rotate && value(t) == 0 ? "位似比不能为 0" : nil) }
+        return SheetModel(s.id, rotate ? "旋转角度" : "位似比", close: close, build: { p in
+            p.field(rotate ? "角度（°，逆时针为正）" : "位似比", t, live: true) { t = $0 }
+            if let x = error() { p.warn(x) }
+            p.buttons((rotate ? ["90", "-90", "180", "60", "45"] : ["2", "1/2", "-1", "3"]).map { v in (v, { t = v }) })
+            if rotate {
+                p.toggle("保留原图形", e.settings.value.rotateKeepsOriginal) { e.settings.value.rotateKeepsOriginal = $0 }
+                p.toggle("标出旋转角", e.settings.value.rotateMarksAngle, disabled: !e.settings.value.rotateKeepsOriginal) { e.settings.value.rotateMarksAngle = $0 }
+                p.button("拖动旋转", tip: "关掉这个面板，在画布上按住拖动来决定角度") { e.beginDragRotation(sources: src, center: c); close() }
+            }
+            p.caption(rotate && !e.settings.value.rotateKeepsOriginal ? "直接转动原来的图形。角度按现在的数值算，之后不再跟着滑块变。" : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
+        }, enabled: { error() == nil }, ok: { e.commitTransformParam(rotate: rotate, sources: src, center: c, value: t) })
+    case .divide(let target):
+        var n = 3, one = false, k = 1
+        return SheetModel(s.id, "n 等分点", close: close, build: { p in
+            p.number("份数", Double(n), 2...20, step: 1, limits: 2...200, decimals: 0) { n = Int($0); k = min(k, n - 1) }
+            p.buttons([2, 3, 4, 5, 6].map { m in ("\(m)", { n = m; k = min(k, n - 1) }) })
+            p.picker("作哪些", ["全部", "只作第几个"], one ? 1 : 0, segmented: true) { one = $0 == 1 }
+            if one { p.number("第几个（1～\(max(1, n - 1))）", Double(k), 1...Double(max(1, n - 1)), step: 1, decimals: 0) { k = Int($0) } }
+            p.caption(e.isCircle(target) ? "从圆上已有的点（没有则从最右边）开始，逆时针数。" : "从起点数起；拖动端点，等分点跟着变。")
+        }, ok: { e.divide(target, into: n, only: one ? k : nil) })
+    case .valuePrompt(let vp):
+        var sides = false, isAngle = false, title = "半径"
+        switch vp { case .sides: sides = true; title = "正多边形的边数"; case .angle: isAngle = true; title = "角度（°）"; case .length: title = "线段长度"; case .radius: break }
+        var t = sides ? "4" : isAngle ? "60" : "3"
+        func error() -> String? {
+            if sides { if let n = Int(t.trimmingCharacters(in: .whitespaces)), n >= 3, n <= 60 { return nil }; return "边数应为 3～60 的整数" }
+            if let x = problem(t) { return x }
+            let v = value(t) ?? 0
+            return isAngle ? (v != 0 ? nil : "角度不能为 0") : (v > 0 ? nil : "需要大于 0")
+        }
+        return SheetModel(s.id, title, close: close, build: { p in
+            p.field(sides ? "边数" : isAngle ? "角度" : "数值", t, live: true) { t = $0 }
+            if let x = error() { p.warn(x) }
+            p.buttons(sides ? [("正三角形", { t = "3" }), ("正方形", { t = "4" }), ("五边形", { t = "5" }), ("六边形", { t = "6" }), ("八边形", { t = "8" })]
+                            : (isAngle ? ["30", "45", "60", "90", "120", "-60"] : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]).map { v in (isAngle ? v + "°" : v, { t = v }) })
+            p.caption(sides ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。" : isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。" : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。")
+        }, enabled: { error() == nil }, ok: { e.commitValuePrompt(vp, value: t.trimmingCharacters(in: .whitespaces)) })
+    case .region(let u, let l):
+        var (a, b) = e.suggestedBounds(upper: u, lower: l)
+        return SheetModel(s.id, "\(name(u)) 与 \(l.map(name) ?? "x 轴") 之间的区域", close: close, build: { p in
+            p.fields([("x 从", a, { a = $0 }), ("到", b, { b = $0 })])
+            if let x = value(a), let y = value(b), x != y {
+                if let r = e.regionIntegrals(upper: u, lower: l, a: x, b: y) {
+                    p.text("定积分 ≈ " + AxesLayoutFormat.format(r.signed, decimals: 4), "面积 ≈ " + AxesLayoutFormat.format(r.area, decimals: 4))
+                } else { p.warn("这个范围内曲线没有定义") }
+            } else { p.warn(value(a) != nil && value(a) == value(b) ? "上下限不能相同" : "上下限要写成数字或表达式，例如 0、pi、-sqrt(2)") }
+            p.caption("默认取画面中间相邻的两个交点。上下限可以写表达式或滑块名字，之后在右侧属性里也能改。")
+        }, enabled: { value(a) != nil && value(b) != nil && value(a) != value(b) }, ok: { e.commitRegion(upper: u, lower: l, a: a, b: b) })
+    case .triangleCenters(let a, let b, let c):
+        let d = UserDefaults.standard
+        var chosen = Set((d.string(forKey: "triangleCenterChoice") ?? "centroid").split(separator: ",").map(String.init)), aux = d.string(forKey: "triangleCenterAux") != "0"
+        return SheetModel(s.id, "△\(name(a))\(name(b))\(name(c)) 的心", close: close, build: { p in
+            for (k, t) in [("circumcenter", "外心 O（垂直平分线的交点）"), ("circumcircle", "外接圆"), ("incenter", "内心 I（角平分线的交点）"), ("incircle", "内切圆"), ("centroid", "重心 G（中线的交点）"), ("orthocenter", "垂心 H（高的交点）")] {
+                p.toggle(t, chosen.contains(k)) { if $0 { chosen.insert(k) } else { chosen.remove(k) } }
+            }
+            p.toggle("同时画出辅助线（虚线）", aux) { aux = $0 }
+            p.caption("拖动三个顶点，这些点和圆会跟着变。辅助线：外心画垂直平分线，内心画角平分线，重心画中线，垂心画高。")
+        }, enabled: { !chosen.isEmpty }, ok: {
+            d.set(chosen.sorted().joined(separator: ","), forKey: "triangleCenterChoice"); d.set(aux ? "1" : "0", forKey: "triangleCenterAux")
+            e.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
+        })
+    case .tikz:
+        let d = UserDefaults.standard
+        var percent = d.string(forKey: "tikzFactor").flatMap(Double.init) ?? 60, doc = d.string(forKey: "tikzDocumentFont") == "1"
+        func result() -> TikZExporter.Result? {
+            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
+            guard let rect = TikZExporter.exportRect(r) else { return nil }
+            var o = TikZExporter.Options()
+            o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
+            return TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
+        }
+        let m = SheetModel(s.id, "导出 TikZ", wide: true, close: close, build: { p in
+            guard let r = result() else { p.warn("画板是空的，没有可导出的内容"); return }
+            p.number("大小", percent, 20...150, step: 5, unit: "%", decimals: 0) { percent = $0; d.set("\($0)", forKey: "tikzFactor") }
+            p.caption("约 " + AxesLayoutFormat.format(r.size.width, decimals: 1) + " × " + AxesLayoutFormat.format(r.size.height, decimals: 1) + " cm。线宽、点的大小、标注字号和图形一起等比缩放；60% 时标注约为五号字。")
+            p.toggle("标注字号跟随文档正文（不随大小缩放）", doc) { doc = $0; d.set($0 ? "1" : "0", forKey: "tikzDocumentFont") }
+            p.section("导言区（只需添加一次）")
+            p.code(r.preamble.joined(separator: "\n"))
+            p.section("代码")
+            p.code(r.code)
+            p.buttons([("存储为独立文档", {   // 带 documentclass，可以直接编译成图片
+                var pre = r.preamble.filter { !$0.hasPrefix("%") }
+                if r.needsCJK { pre.insert("\\usepackage{ctex}", at: 0) }
+                if !doc { pre.append("\\usepackage{lmodern}") }
+                let t = "% 用 \(r.needsCJK ? "xelatex" : "pdflatex") 编译\n\\documentclass[border=2pt]{standalone}\n" + pre.joined(separator: "\n") + "\n\\begin{document}\n" + r.code + "\n\\end{document}\n"
+                app.download("图形-standalone.tex", "text/plain", Data(t.utf8))
+            }), ("存储 .tex", { app.download("图形.tex", "text/plain", Data((r.preamble.map { $0.hasPrefix("%") ? $0 : "% 导言区：" + $0 }.joined(separator: "\n") + "\n" + r.code + "\n").utf8)) })])
+        }, enabled: { result() != nil }, ok: { if let r = result() { app.copyText = r.code; e.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（导言区需要 \\usepackage{tikz}）" } })
+        m.okTitle = "拷贝代码"
+        return m
+    }
+}
+
+extension Panel { func rows_cards() { section("") } }
+
+@MainActor
+func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
+    var text = "f(x)=x^2", size = 20.0, obj: GeoObject?
+    if case .object(let id) = req.target { obj = e.sketch[id]; text = obj?.label.text ?? ""; size = obj?.label.fontSize ?? 16 }
+    let title = obj == nil ? "新建 LaTeX 文本" : obj!.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(obj!.name)"
+    return SheetModel("label" + req.id.uuidString, title, wide: true, close: { e.editRequest = nil }, build: { p in
+        p.area(text) { text = $0 }
+        p.keys(LabelSnippets.all.map { ($0.0, $0.1, $0.1) }, target: "area")
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        p.latex(DynamicText.substitute(t.isEmpty ? obj?.name ?? "" : t, context: e.evalContext))
+        p.number("字号", size, 8...60, step: 1, decimals: 0) { size = $0 }
+        p.caption("{{表达式}} 会显示实时数值，拖动图形时自动更新，例如 {{len(A,B)}}、{{angle(A,B,C)}}；写成 {{len(A,B):3}} 保留 3 位小数。")
+        if let o = obj, o.kind != .text { p.caption("留空则使用对象名称“\(o.name)”。") }
+    }, ok: { e.commitLabelEdit(req, text: text, fontSize: size) })
+}
+
+// MARK: 曲线输入
+
+@MainActor
+final class CurveModel {
+    enum Mode: Int { case graph, parametric, conic }
+    let e: EditorModel, editing: UUID?, id: UUID
+    var mode = Mode.graph, expr = "x^2-2x", x = "cos(t)", y = "sin(t)", lo = "", hi = ""
+    var label: Bool
+    var kind = ConicKind.ellipse, vertical = false, a = "3", b = "2", h = "0", k = "0"
+
+    init(_ e: EditorModel, _ input: CurveInput) {
+        self.e = e; editing = input.editing; id = input.id
+        label = e.settings.value.labelFunctions
+        if let i = editing, let o = e.sketch[i] {
+            func f(_ v: Double?) -> String { v.map { AxesLayoutFormat.format($0) } ?? "" }
+            label = o.label.visible && o.label.text != nil
+            switch o.definition {
+            case .function(let s, let p, let q): expr = s; lo = f(p); hi = f(q)
+            case .parametric(let s, let t, let p, let q): mode = .parametric; x = s; y = t; lo = f(p); hi = f(q)
+            case .conicEquation(let kk, let p, let q, let s, let t, let v): mode = .conic; kind = kk; a = p; b = q; h = s; k = t; vertical = v
+            default: break
+            }
+        }
+        push()
+    }
+    private var vars: [String: Double] { e.solved.variables }
+    private func number(_ s: String) -> Double?? {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty { return .some(nil) }
+        guard let x = try? ExprParser.parse(t), let v = try? x.evaluate(EvalContext(variables: vars)), v.isFinite else { return nil }
+        return .some(v)
+    }
+    var error: String? {
+        do {
+            switch mode {
+            case .parametric:
+                var v = vars; v["t"] = 0.5
+                _ = try ExprParser.parse(x).evaluate(EvalContext(variables: v)); _ = try ExprParser.parse(y).evaluate(EvalContext(variables: v))
+                guard let p = number(lo.isEmpty ? "0" : lo), let q = number(hi.isEmpty ? "2pi" : hi), let s = p, let t = q, t > s else { return "参数范围不正确" }
+            case .graph:
+                var v = vars; v["x"] = 0.5
+                _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
+                guard let p = number(lo), let q = number(hi) else { return "定义域不正确" }
+                if let s = p, let t = q, t <= s { return "定义域不正确" }
+            case .conic:
+                for (n, t) in [("a", a), ("b", b), ("h", h), ("k", k)] where !(kind == .parabola && n == "b") {
+                    let v = try ExprParser.parse(t).evaluate(EvalContext(variables: vars))
+                    if kind == .parabola, n == "a", v == 0 { return "p 不能为 0" }
+                    if kind != .parabola, n == "a" || n == "b", v <= 0 { return "a、b 需要大于 0" }
+                }
+            }
+            return nil
+        } catch let x as ExprError { return x.message } catch { return "\(error)" }
+    }
+    private func tex(_ s: String) -> String { (try? ExprParser.parse(s).latex) ?? s }
+    private func shifted(_ v: String, _ c: String) -> String {
+        if let n = number(c) ?? nil, n == 0 { return "\(v)^2" }
+        if let n = number(c) ?? nil, n < 0 { return "(\(v)+\(AxesLayoutFormat.format(-n)))^2" }
+        return "(\(v)-\(tex(c)))^2"
+    }
+    private func squared(_ s: String) -> String { if let n = number(s) ?? nil { return AxesLayoutFormat.format(n * n) }; return "\(tex(s))^2" }
+    var latex: String {
+        switch mode {
+        case .parametric: return "\\left\\{\\begin{matrix}x=\(tex(x))\\\\y=\(tex(y))\\end{matrix}\\right."
+        case .graph: return "y=" + tex(expr)
+        case .conic:
+            let (u, w) = vertical ? ("y", "x") : ("x", "y"), (cu, cw) = vertical ? (k, h) : (h, k)
+            if kind == .parabola {
+                let p2 = (number(a) ?? nil).map { AxesLayoutFormat.format(2 * $0) } ?? "2\(tex(a))"
+                return "\(shifted(w, cw))=\(p2)\((number(cu) ?? nil) == 0 ? u : "(\(u)-\(tex(cu)))")"
+            }
+            return "\\frac{\(shifted(u, cu))}{\(squared(a))}\(kind == .ellipse ? "+" : "-")\\frac{\(shifted(w, cw))}{\(squared(b))}=1"
+        }
+    }
+    var definition: Definition? {
+        guard error == nil else { return nil }
+        switch mode {
+        case .parametric: return .parametric(x: x, y: y, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
+        case .graph: return .function(expr: expr, xMin: number(lo) ?? nil, xMax: number(hi) ?? nil)
+        case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
+        }
+    }
+    func push() { if let d = definition { e.curvePreview = d } }
+    func commit() {
+        guard let d = definition else { return }
+        e.commitFunction(edit: editing, definition: d, label: mode != .parametric && label ? latex : nil)
+        e.closeCurveInput()
+    }
+    func build() -> Panel {
+        let p = Panel("c" + id.uuidString)
+        p.section("")
+        p.text(editing == nil ? "新建曲线" : "编辑曲线", "")
+        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "圆锥曲线"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
+        func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.field(s, v, live: true) { set($0); self.push() } }
+        let range: [(String, () -> Void)]
+        switch mode {
+        case .graph:
+            f("y =", expr) { self.expr = $0 }
+            range = [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
+        case .parametric:
+            f("x(t) =", x) { self.x = $0 }
+            f("y(t) =", y) { self.y = $0 }
+            range = [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
+        case .conic:
+            p.picker("曲线", ConicKind.allCases.map(\.title), ConicKind.allCases.firstIndex(of: kind)!, segmented: true) { self.kind = ConicKind.allCases[$0]; self.push() }
+            p.picker("方向", kind == .parabola ? ["开口沿 x 轴", "开口沿 y 轴"] : ["焦点在 x 轴", "焦点在 y 轴"], vertical ? 1 : 0) { self.vertical = $0 == 1; self.push() }
+            let set = { (kp: ReferenceWritableKeyPath<CurveModel, String>) in { (s: String) in self[keyPath: kp] = s; self.push() } }
+            p.fields(kind == .parabola ? [("p =", a, set(\.a)), ("顶点 x", h, set(\.h)), ("y", k, set(\.k))] : [("a =", a, set(\.a)), ("b =", b, set(\.b)), ("中心 x", h, set(\.h)), ("y", k, set(\.k))])
+            range = []
+        }
+        if !range.isEmpty {
+            p.fields([(mode == .graph ? "x 从" : "t 从", lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
+            p.buttons(range, label: "常用范围")
+        }
+        if let x = error { p.warn(x) } else { p.latex(latex) }
+        p.caption(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
+        if mode != .parametric { p.toggle("方程作为标注", label) { self.label = $0 } }
+        p.keys(MathKeys.rows(mode == .parametric ? "t" : "x").flatMap { $0 } + e.solved.variables.keys.sorted().prefix(6).map { ($0, $0, "滑块 \($0)") }, target: "focus")
+        return p
+    }
+}

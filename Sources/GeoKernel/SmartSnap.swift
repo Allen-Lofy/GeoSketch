@@ -209,8 +209,11 @@ public enum SmartSnap {
         var best: (d: Double, result: Result)?
         func offer(_ d: Double, _ make: () -> Result) { if d <= r, best == nil || d < best!.d - 1e-12 { best = (d, make()) } }
         let ls = lines(s, g)
-        // 垂足最优先：鼠标已经在那条线上了
+        // 点比方向优先：垂足（鼠标已经在那条线上了）、三角形的心（从顶点连到重心、垂心，就是中线、高）
         for f in feet(s, g, space, start: start, p0, mouse, r) { offer(f.point.distance(to: mouse)) { f } }
+        if let c = center(s, g, space: space, mouse: mouse, radius: r, nearOnly: true), c.point.distance(to: p0) > r {
+            offer(c.point.distance(to: mouse)) { c }
+        }
         if let b = best { return b.result }
         for (d, recipe, hint) in [(Vec2(1, 0), Recipe.horizontal(through: start), "水平"), (Vec2(0, 1), .vertical(through: start), "竖直")] {
             direction(p0, mouse, d, r) { off, t in
@@ -299,8 +302,10 @@ public enum SmartSnap {
         }
     }
 
-    /// 鼠标靠近某个三角形的某个心就取它；否则取鼠标所在的最小的三角形里最近的心
-    public static func center(_ s: Sketch, _ g: [UUID: Geometry], space: [UUID: SpacePoint] = [:], mouse: Vec2, radius r: Double) -> Result? {
+    /// 鼠标靠近某个三角形的某个心就取它；否则取鼠标所在的最小的三角形里最近的心。
+    /// nearOnly：只取鼠标附近的心（已经有起点时用，免得在三角形里随便一动都被吸走）
+    public static func center(_ s: Sketch, _ g: [UUID: Geometry], space: [UUID: SpacePoint] = [:], mouse: Vec2, radius r: Double,
+                              nearOnly: Bool = false) -> Result? {
         struct Tri { var ids: [UUID], p: [Vec2], area: Double, inside: Bool, centers: [(kind: TriangleCenterKind, at: Vec2)] }
         let tris = triangles(s, g, space: space).map { t -> Tri in
             let ids = t.sorted { name(s, $0) < name(s, $1) }   // 按名字排，提示和类型里写成 △ABC
@@ -325,7 +330,7 @@ public enum SmartSnap {
         // 先看鼠标所在的三角形，再看别的（外心、垂心可能在三角形外面）
         for t in containing { offer(t, limit: r) }
         if pick == nil { for t in tris where !t.inside { offer(t, limit: r) } }
-        if pick == nil, let t = containing.first { offer(t, limit: .infinity) }
+        if pick == nil, !nearOnly, let t = containing.first { offer(t, limit: .infinity) }
         guard let pick else { return nil }
 
         var markers: [Marker] = []

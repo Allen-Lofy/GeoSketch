@@ -1,0 +1,380 @@
+// 网页调用的入口
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import GeoKernel
+
+@MainActor
+final class WebApp {
+    let editor: EditorModel
+    let undo = UndoManager()
+    let templates = WebTemplates()
+    var canvasDirty = true, uiDirty = true
+    var sheet: SheetModel? { didSet { uiDirty = true } }
+    private var sheetCache: SheetModel?
+    private(set) var curve: CurveModel?
+    var curveModel: CurveModel? { curve }
+    var settingsPage = 0, shortcutQuery = "", shortcutNotice: (id: String, text: String, bad: Bool)?
+    var workspaceID = WorkspaceStore.shared.currentID
+    /// “存为模板”里的预览
+    var draft: SketchTemplate?, draftVersion = 0
+    var copyText: String?
+    // AI 助手（AI.swift）
+    var native = false, aiCanvas: AssistantCanvas?, aiAfter: [GeoObject]?, aiModels: [String] = [], aiCheck = 0, aiNote: (String, Bool)?, aiSteps: [String] = []
+    private var subs = Set<AnyCancellable>()
+    private var panels: [String: Panel] = [:]
+    private var menu: [MenuEntry] = []
+
+    init() {
+        editor = EditorModel(document: SketchDocument.fresh())
+        editor.undoManager = undo
+        undo.onChange = { [weak self] in self?.uiDirty = true }
+        let touch = { [weak self] (_: ()) in self?.canvasDirty = true; self?.uiDirty = true }
+        editor.objectWillChange.sink(touch).store(in: &subs)
+        editor.status.objectWillChange.sink { [weak self] _ in self?.uiDirty = true }.store(in: &subs)
+        SettingsStore.shared.objectWillChange.sink(touch).store(in: &subs)
+        ShortcutStore.shared.objectWillChange.sink(touch).store(in: &subs)
+        WorkspaceStore.shared.objectWillChange.sink(touch).store(in: &subs)
+        Exporter.download = { [weak self] n, t, d in self?.download(n, t, d) }
+    }
+    func download(_ name: String, _ type: String, _ d: Data) {
+        let b = Array(d)
+        withBytes(name) { np, nn in withBytes(type) { tp, tn in b.withUnsafeBufferPointer { hostDownload(np, nn, tp, tn, $0.baseAddress, Int32($0.count)) } } }
+    }
+
+    var currentSheet: SheetModel? {
+        if let sheet { return sheet }
+        if let r = editor.editRequest {
+            if sheetCache?.id != "label" + r.id.uuidString { sheetCache = labelSheet(r, editor) }
+            return sheetCache
+        }
+        if let a = editor.activeSheet {
+            if sheetCache?.id != a.id { sheetCache = sheetModel(a, editor, self) }
+            return sheetCache
+        }
+        sheetCache = nil
+        return nil
+    }
+
+    // MARK: 状态
+
+    struct SheetState: Codable { var id, title, ok: String, wide, enabled, hasOK: Bool, rows: [Row] }
+    struct CurveState: Codable { var rows: [Row], enabled, editing: Bool }
+    struct State: Codable {
+        var tool, hint, coord: String, zoom: Int, undo, redo, smart, animating, traced: Bool, cursor: String, selected, objects: Int
+        var groups: [[String]], workspace: String, background: String
+        var inspector: [Row], templates: [Row]?, settings: [Row]?, settingsPage: Int
+        var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
+        var sheet: SheetState?, curve: CurveState?, help: Int
+        var assistant: Int, sideToggle: Int, aiCheck: Int, toolbar: [String: Bool]
+    }
+    var wantsTemplates = false, wantsSettings = false
+
+    func state() -> State {
+        panels = [:]
+        let ins = buildInspector(editor, self)
+        panels["i"] = ins
+        var tr: [Row]?, gr: [Row]?
+        if wantsTemplates { let p = buildTemplates(); panels["t"] = p; tr = p.rows }
+        if wantsSettings { let p = buildSettings(); panels["g"] = p; gr = p.rows }
+        var ss: SheetState?
+        if let m = currentSheet {
+            let p = Panel("s" + m.id.hashKey)
+            m.build(p)
+            panels["s"] = p
+            ss = SheetState(id: m.id, title: m.title, ok: m.okTitle, wide: m.wide, enabled: m.enabled(), hasOK: m.ok != nil, rows: p.rows)
+        }
+        if let c = editor.curveInput { if curve?.id != c.id { curve = CurveModel(editor, c) } } else { curve = nil }
+        var cs: CurveState?
+        if let c = curve { let p = c.build(); panels["c"] = p; cs = CurveState(rows: p.rows, enabled: c.error == nil, editing: c.editing != nil) }
+        let w = WorkspaceStore.shared.current
+        let st = editor.status
+        return State(tool: editor.tool.rawValue, hint: st.smartHint ?? st.message ?? editor.hint,
+                     coord: SettingsStore.shared.value.showCoordinates ? st.coordinate.map { "x: " + String(format: "%.2f", $0.x) + "   y: " + String(format: "%.2f", $0.y) } ?? "" : "",
+                     zoom: Int((editor.sketch.view.scale / 50 * 100).rounded()), undo: undo.canUndo, redo: undo.canRedo, smart: st.smartHint != nil,
+                     animating: !editor.animating.isEmpty, traced: !editor.traced.isEmpty, cursor: cursor, selected: editor.selection.count, objects: editor.sketch.objects.count,
+                     groups: Tool.groups.map { $0.filter(w.contains).map(\.rawValue) }.filter { !$0.isEmpty }, workspace: w.name, background: "#" + editor.sketch.background.hex,
+                     inspector: ins.rows, templates: tr, settings: gr, settingsPage: settingsPage,
+                     commandInput: SettingsStore.shared.value.showCommandInput, showInspector: SettingsStore.shared.value.showInspector, showHidden: editor.showHidden,
+                     banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
+                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
+                     toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
+                               "help": SettingsStore.shared.value.toolbarHelp, "side": SettingsStore.shared.value.toolbarInspector])
+    }
+    private var banner: (String?, String) {
+        guard let id = editor.sketch.templateID else { return (nil, "") }
+        guard let t = templates.find(id) else { return ("这个画板关联的模板已被删除", "另存为新模板") }
+        return ((templates.isBuiltin(t) ? "正在编辑内置模板" : "正在编辑模板") + "“\(t.name)”：修改完成后点“保存到模板”" + (templates.isBuiltin(t) ? "（可在模板库 ⋯ 菜单中恢复默认）" : ""), "保存到模板")
+    }
+    private var cursor: String {
+        switch editor.tool {
+        case .select: if let h = editor.hover, let o = editor.sketch[h], o.kind != .axes, !o.locked { return "pointer" }; return "default"
+        case .text: return "text"
+        default: return "crosshair"
+        }
+    }
+    func act(_ key: String, _ value: String) {
+        FieldCommit.flush()
+        for p in panels.values { if let f = p.actions[key] { f(value); break } }
+        canvasDirty = true; uiDirty = true
+    }
+    func sheetOK() { guard let m = currentSheet, m.enabled(), let f = m.ok else { return }; m.close(); sheetCache = nil; f(); canvasDirty = true; uiDirty = true }
+    func sheetCancel() { currentSheet?.close(); sheetCache = nil; uiDirty = true }
+
+    // MARK: 菜单
+
+    struct MenuItem: Codable { var t: String, sep, on: Bool, c: String, sub: [MenuItem]? }
+    private func describe(_ es: [MenuEntry]) -> [MenuItem] {
+        es.map { e in
+            switch e.kind {
+            case .separator: MenuItem(t: "", sep: true, on: false, c: "", sub: nil)
+            case .submenu(let s): MenuItem(t: e.title, sep: false, on: false, c: "", sub: describe(s))
+            case .action: MenuItem(t: e.title, sep: false, on: e.checked, c: e.swatch.map { "#" + $0.hex } ?? "", sub: nil)
+            }
+        }
+    }
+    func openMenu(_ x: Double, _ y: Double) -> [MenuItem] { menu = editor.contextMenu(at: CGPoint(x: x, y: y)); return describe(menu) }
+    func pick(_ path: [Int]) {
+        var list = menu
+        for (d, i) in path.enumerated() {
+            guard list.indices.contains(i) else { return }
+            switch list[i].kind {
+            case .submenu(let s): list = s
+            case .action(let f): if d == path.count - 1 { f() }
+            case .separator: return
+            }
+        }
+        canvasDirty = true; uiDirty = true
+    }
+
+    // MARK: 文件
+
+    var json: Data { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; return (try? e.encode(editor.sketch)) ?? Data() }
+    func load(_ s: Sketch) {
+        editor.cancelSession()
+        editor.tool = .select
+        editor.selection = []
+        editor.closeCurveInput()
+        editor.stopAllAnimations()
+        var t = s
+        t.ensureAxisLines()
+        editor.document.sketch = t
+        undo.removeAllActions()
+    }
+    func thumb(_ id: String, _ w: Double, _ h: Double) -> CGContext? {
+        let s: Sketch
+        if id.hasPrefix("solid:"), let k = SolidKind(rawValue: String(id.dropFirst(6))) {
+            var spec = SolidSpec(kind: k), x = Sketch()
+            if k == .cuboid { spec.width = 3; spec.depth = 3; spec.height = 3 }
+            x.addSolid(spec)
+            s = x
+        } else if id == "draft", let t = draft { s = t.asSketch } else if let t = UUID(uuidString: id).flatMap(templates.find) { s = t.asSketch } else { return nil }
+        let l = TemplateThumbnail.layout(s, size: CGSize(width: w, height: h)), c = CGContext()
+        c.setFillColor(.white)
+        c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.scaleBy(x: l.scale, y: l.scale)
+        SketchRenderer(sketch: l.sketch, geometry: l.geometry, viewport: l.viewport).draw(in: c)
+        return c
+    }
+}
+
+nonisolated(unsafe) var appInstance: WebApp?
+nonisolated(unsafe) var output: [UInt8] = []
+nonisolated(unsafe) var opsBuffer: [Double] = []
+nonisolated(unsafe) var inputBuffer: UnsafeMutablePointer<UInt8>?
+
+@MainActor var app: WebApp { appInstance! }
+func onMain<T>(_ f: @MainActor () -> T) -> T { MainActor.assumeIsolated { f() } }
+
+/// 申请一块内存放传入的数据
+@_expose(wasm, "alloc") public func alloc(_ n: Int32) -> UnsafeMutablePointer<UInt8> {
+    inputBuffer?.deallocate()
+    inputBuffer = .allocate(capacity: max(1, Int(n)))
+    return inputBuffer!
+}
+@_expose(wasm, "outPtr") public func outPtr() -> UnsafePointer<UInt8>? { output.withUnsafeBufferPointer { $0.baseAddress } }
+@_expose(wasm, "opsPtr") public func opsPtr() -> UnsafePointer<Double>? { opsBuffer.withUnsafeBufferPointer { $0.baseAddress } }
+private func input(_ n: Int32) -> Data { Data(bytes: inputBuffer!, count: Int(n)) }
+func reply<T: Encodable>(_ v: T) -> Int32 { output = Array((try? JSONEncoder().encode(v)) ?? Data("null".utf8)); return Int32(output.count) }
+private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((try? JSONEncoder().encode(c.strings)) ?? Data("[]".utf8)); return Int32(output.count) }
+
+/// 启动：传入浏览器里存的偏好；mac 表示 Mac 键盘
+@_expose(wasm, "boot") public func boot(_ n: Int32, _ mac: Int32) {
+    installHost()
+    if let d = try? JSONDecoder().decode([String: String].self, from: input(n)) { UserDefaults.standard.storage = d }
+    onMain {
+        SmartKey.pcKeyboard = mac == 0      // 要在读设置之前
+        HelpTopic.settingsInMenuBar = false  // 设置在右上角的按钮
+        let a = WebApp()
+        appInstance = a
+    }
+}
+@_expose(wasm, "resize") public func resize(_ w: Double, _ h: Double) { onMain { app.editor.viewSize = CGSize(width: w, height: h); app.canvasDirty = true } }
+/// 跑到期的计时；返回 1 画布要重画，2 界面要更新
+@_expose(wasm, "tick") public func tick() -> Int32 { WebClock.run(); return onMain { (app.canvasDirty ? 1 : 0) + (app.uiDirty ? 2 : 0) } }
+
+/// 0 按下 1 拖动 2 松开 3 移动 4 离开 5 修饰键变化；mods：1 ⇧ 2 ⌃ 4 ⌥ 8 ⌘；坐标 y 向上
+@_expose(wasm, "mouse") public func mouse(_ type: Int32, _ x: Double, _ y: Double, _ mods: Int32, _ clicks: Int32, _ panning: Int32) {
+    onMain {
+        let e = app.editor, p = CGPoint(x: x, y: y)
+        var m: NSEvent.ModifierFlags = []
+        for (b, f) in [(1, NSEvent.ModifierFlags.shift), (2, .control), (4, .option), (8, .command)] where Int(mods) & b != 0 { m.insert(f) }
+        e.modifiers = m
+        switch type {
+        case 0: e.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: m.contains(.command) || m.contains(.control), panning: panning != 0)
+        case 1: e.mouseDragged(to: p)
+        case 2: e.mouseUp(at: p)
+        case 3: e.mouseMoved(to: p)
+        case 4: e.mouseMoved(to: nil)
+        default: break
+        }
+        app.canvasDirty = true
+    }
+}
+@_expose(wasm, "pan") public func pan(_ dx: Double, _ dy: Double) { onMain { app.editor.pan(byScreen: CGSize(width: dx, height: dy)); app.canvasDirty = true; app.uiDirty = true } }
+@_expose(wasm, "zoom") public func zoom(_ f: Double, _ x: Double, _ y: Double) { onMain { app.editor.zoom(by: f, around: CGPoint(x: x, y: y)); app.canvasDirty = true; app.uiDirty = true } }
+
+/// 画一帧：返回文字表的长度，指令在 opsPtr
+@_expose(wasm, "render") public func render() -> Int32 {
+    onMain {
+        let e = app.editor, c = CGContext()
+        app.canvasDirty = false
+        CGContext.current = c
+        c.setFillColor(e.sketch.background.cgColor)
+        c.fill(CGRect(origin: .zero, size: e.viewSize))
+        let d = e.display
+        SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: e.viewport, selection: d.preview.map { e.highlighted.union([$0]) } ?? e.highlighted,
+                       hover: e.hover, showHidden: e.showHidden, layout: d.preview == nil ? e.labelLayout : nil).draw(in: c)
+        e.drawOverlay(in: c)
+        CGContext.current = nil
+        return put(c)
+    }
+}
+@_expose(wasm, "opsCount") public func opsCount() -> Int32 { Int32(opsBuffer.count) }
+
+struct Request: Codable { var m: String; var k: String?; var v: String?; var x: Double?; var y: Double?; var p: [Int]?; var f: Bool? }
+
+@_expose(wasm, "call") public func call(_ n: Int32) -> Int32 {
+    guard let r = try? JSONDecoder().decode(Request.self, from: input(n)) else { return reply("bad request") }
+    return onMain { handle(r) }
+}
+@MainActor func handle(_ r: Request) -> Int32 {
+    let e = app.editor
+    func at(_ r: Request) -> Vec2? { r.x.map { e.viewport.toWorld(CGPoint(x: $0, y: r.y ?? 0)) } }
+    func done() -> Int32 { app.canvasDirty = true; app.uiDirty = true; return reply(true) }
+    switch r.m {
+    case "state":
+        app.wantsTemplates = r.p?.first == 1; app.wantsSettings = r.p?.last == 1
+        app.uiDirty = false
+        let n = reply(app.state())
+        app.uiDirty = false
+        return n
+    case "act": app.act(r.k ?? "", r.v ?? ""); return done()
+    case "sheetOK": app.sheetOK(); return done()
+    case "sheetCancel": app.sheetCancel(); return done()
+    case "curveOK": app.commitCurve(); return done()
+    case "curveCancel": e.closeCurveInput(); return done()
+    case "tool": if let t = Tool(rawValue: r.v ?? "") { FieldCommit.flush(); e.tool = t }; return done()
+    case "run": if let a = ShortcutAction.byID[r.v ?? ""] { e.run(a) }; return done()
+    case "key":   // 按键：先看快捷键
+        if let c = KeyCombo(stored: r.v ?? ""), let a = ShortcutStore.shared.action(for: c), c.modifiers.contains(.command) || r.f != true { e.run(a); _ = done(); return reply(true) }
+        return reply(false)
+    case "assign": app.assign(r.k ?? "", r.v); return done()
+    case "settingsPage": app.settingsPage = Int(r.x ?? 0); app.shortcutNotice = nil; return done()
+    case "resetPage": app.resetSettingsPage(); return done()
+    case "exportSettings": if let d = try? PreferencesFile.encode(settings: .shared, shortcuts: .shared, workspaces: .shared) { app.download("GeoSketch 设置.json", "application/json", d) }; return done()
+    case "importSettings":
+        do { try PreferencesFile.apply(Data((r.v ?? "").utf8), settings: .shared, shortcuts: .shared, workspaces: .shared); _ = done(); return reply("") }
+        catch { return reply("\((error as? PreferencesFile.Invalid)?.errorDescription ?? "读不了这个文件")") }
+    case "bannerOK": app.saveEditedTemplate(); return done()
+    case "bannerEnd": app.endTemplateEditing(); return done()
+    case "input": let ok = e.runInput(r.v ?? ""); _ = done(); return reply(ok)
+    case "inputHistory": return reply(e.inputHistory)
+    case "hideTool": if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
+    case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
+    case "transforms": return reply(Tool.allCases.filter(\.isTransform).map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
+    case "delete": e.deleteSelection(); return done()
+    case "escape":
+        if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
+        return done()
+    case "nudge": e.nudge(by: CGSize(width: r.x ?? 0, height: r.y ?? 0)); return done()
+    case "undo": FieldCommit.flush(); app.undo.undo(); return done()
+    case "redo": FieldCommit.flush(); app.undo.redo(); return done()
+    case "selectAll": e.selectAll(); return done()
+    case "fit": e.zoomToFit(); return done()
+    case "zoomBy": e.zoom(by: r.x ?? 1); return done()
+    case "stopAnimations": e.stopAllAnimations(); return done()
+    case "clearTraces": e.clearTraces(); return done()
+    case "right":   // 右键单击：能退回一步就退回，否则给出菜单
+        if e.rotating != nil { e.cancelDragRotation(); _ = done(); return reply([WebApp.MenuItem]()) }
+        if e.stepBack() { _ = done(); return reply([WebApp.MenuItem]()) }
+        let m = app.openMenu(r.x ?? 0, r.y ?? 0)
+        app.canvasDirty = true; app.uiDirty = true
+        return reply(m)
+    case "pick": app.pick(r.p ?? []); return done()
+    case "save": return reply(String(decoding: app.json, as: UTF8.self))
+    case "new": app.load(SketchDocument.fresh().sketch); return done()
+    case "load":
+        guard let s = try? JSONDecoder().decode(Sketch.self, from: Data((r.v ?? "").utf8)) else { return reply("这不是 GeoSketch 画板，或者文件已损坏") }
+        app.load(s)
+        _ = done()
+        return reply("")
+    case "script":
+        do { e.perform("脚本") { _ in }; app.load(Sketch(objects: try ConstructionScript.parse(r.v ?? ""))); e.zoomToFit(); _ = done(); return reply("") } catch { return reply("\(error)") }
+    case "copy":
+        Clipboard.copy(e)
+        let pb = NSPasteboard.general
+        if r.v == "svg" { Exporter.addSVG(e, to: pb) }           // 菜单里的“拷贝为 SVG”
+        if r.f == true { e.deleteSelection() }
+        _ = done()
+        // 拷贝成 SVG 时不给 PNG：Affinity 等只要有图片就粘成图片
+        let svgOnly = r.v == "svg" || e.settings.value.copyFormat == .svg
+        return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": svgOnly ? "" : pb.data(forType: .png)?.base64EncodedString() ?? "",
+                      "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? ""])
+    // 放进画板：x、y 是拖放的位置
+    case "objects": let ok = Clipboard.Fragment(text: r.v ?? "").map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
+    case "restore": let ok = Clipboard.Fragment(png: Data(base64Encoded: r.v ?? "") ?? Data()).map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
+    case "import": let ok = Clipboard.importImage(Data(base64Encoded: r.v ?? "") ?? Data(), into: e, at: at(r)); _ = done(); return reply(ok)
+    case "docx": return reply((try? Docx.images(Data(base64Encoded: r.v ?? "") ?? Data()))?.map { $0.base64EncodedString() })
+    case "take": let t = app.copyText; app.copyText = nil; return reply(t ?? "")
+    case "thumb":
+        guard let c = app.thumb(r.v ?? "", r.x ?? 240, r.y ?? 160) else { return reply("") }
+        return put(c)
+    case "tex":   // 预览一段公式
+        let it = LatexRenderer.shared.item(r.v ?? "", size: r.x ?? 17, color: .ink, display: r.f ?? false), c = CGContext()
+        LatexRenderer.shared.draw(it, at: CGPoint(x: 2, y: 2), in: c)
+        opsBuffer = c.ops + [-1, it.size.width + 4, it.size.height + 4]
+        output = Array((try? JSONEncoder().encode(c.strings)) ?? Data("[]".utf8))
+        return Int32(output.count)
+    case "refont": LatexRenderer.shared.reset(); return done()
+    case "icons":
+        var out: [String: String] = [:]
+        for t in Tool.allCases {
+            var g = GraphicsContext()
+            t.drawIcon(&g, CGSize(width: 22, height: 22))
+            out[t.rawValue] = g.svg
+        }
+        return reply(out)
+    case "tools": return reply(Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title + (ShortcutStore.shared.combo($0).map { "（\($0.display)）" } ?? "")) }))
+    case "commands":
+        return reply(EditorCommand.allCases.map { ["cmd:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? "", $0.group.rawValue] })
+    case "help": return reply(app.help)
+    case "workspaces": return reply(WorkspaceStore.shared.all.map { [$0.id, $0.name, $0.id == WorkspaceStore.shared.currentID ? "1" : ""] })
+    case "workspace": if WorkspaceStore.shared.state[r.v ?? ""] != nil { WorkspaceStore.shared.currentID = r.v! }; return done()
+    case "measure": return reply(SketchEdit.measure(e.sketch, expressions: [r.v ?? ""]))
+    case "names": return reply(e.sketch.objects.map(\.name))
+    case "where":   // 点在画布上的位置（测试用）
+        guard let o = e.sketch.objects.first(where: { $0.name == r.v }), let p = e.geometry[o.id]?.asPoint else { return reply([Double]()) }
+        let q = e.viewport.toScreen(p)
+        return reply([q.x, q.y, p.x, p.y])
+    default:
+        if let x = app.handleAI(r) { return reply(AnyEncodable(x)) }
+        return reply("unknown " + r.m)
+    }
+}
+struct AnyEncodable: Encodable {
+    let v: Encodable
+    init(_ v: Encodable) { self.v = v }
+    func encode(to e: Encoder) throws { try v.encode(to: e) }
+}
+extension WebApp { func commitCurve() { if let c = curveModel { c.commit() } } }

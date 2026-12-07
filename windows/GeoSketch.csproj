@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET Framework 4.8 是 Windows 10/11 自带的，用户不用装运行库；在 Mac 上也能编译（见 build.sh） -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>GeoSketch</AssemblyName>
+    <RootNamespace>GeoSketch</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <!-- 版本号由 build.sh 按 git 标签传入，这里只是直接用 dotnet build 时的默认值 -->
+    <Version>0.0.0</Version>
+    <Copyright>Copyright © 2026 Allen-Lofy · AGPL-3.0</Copyright>
+    <Product>GeoSketch</Product>
+    <AssemblyTitle>GeoSketch</AssemblyTitle>
+    <ApplicationIcon>GeoSketch.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <EmbeddedResource Include="bridge.js" LogicalName="bridge.js" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

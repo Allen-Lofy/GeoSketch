@@ -25,7 +25,7 @@ struct SketchRenderer {
         sketch.objects.filter { !$0.hidden || showHidden }
     }
 
-    func draw(in ctx: CGContext) {
+    func draw(in ctx: some DrawingSurface) {
         ctx.saveGState()
         ctx.setLineJoin(.round)
         ctx.setLineCap(.round)
@@ -35,20 +35,29 @@ struct SketchRenderer {
         func alpha(_ o: GeoObject) -> Double { (o.hidden ? 0.3 : 1) * (opacity[o.id] ?? 1) }
         for layer in -1..<4 {
             for obj in objs where Self.layer(of: obj.kind) == layer && alpha(obj) > 0.002 {
+                ctx.beginGroup(Self.groupName(obj))
                 ctx.saveGState()
                 ctx.setAlpha(alpha(obj))
                 drawObject(obj, in: ctx)
                 ctx.restoreGState()
+                ctx.endGroup()
             }
         }
         let layout = layout ?? Self.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context, showHidden: showHidden)
         for obj in objs where alpha(obj) > 0.002 {
+            ctx.beginGroup(obj.kind == .text ? Self.groupName(obj) : Self.groupName(obj) + " 标注")
             ctx.saveGState()
             ctx.setAlpha(alpha(obj))
             drawLabel(obj, context: context, layout: layout, in: ctx)
             ctx.restoreGState()
+            ctx.endGroup()
         }
         ctx.restoreGState()
+    }
+
+    /// 导出 SVG 时这个对象那一组的名字（在 Illustrator、Affinity 的图层里看到的）
+    static func groupName(_ o: GeoObject) -> String {
+        o.name.isEmpty ? o.kind.rawValue : o.name
     }
 
     static func layer(of kind: ObjectKind) -> Int {
@@ -64,7 +73,7 @@ struct SketchRenderer {
 
     // MARK: 对象
 
-    private func drawObject(_ obj: GeoObject, in ctx: CGContext) {
+    private func drawObject(_ obj: GeoObject, in ctx: some DrawingSurface) {
         guard let geo = geometry[obj.id] else { return }
         let st = obj.style
         let selected = selection.contains(obj.id)
@@ -79,7 +88,7 @@ struct SketchRenderer {
                 ctx.saveGState()
                 ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * spec.opacity)
                 ctx.interpolationQuality = .high
-                ctx.draw(img, in: rect)
+                ctx.drawImage(img, in: rect)
                 ctx.restoreGState()
             }
             if selected || hovered {
@@ -299,7 +308,7 @@ struct SketchRenderer {
         (vp.toScreen(sg.position), CGFloat(SliderGeom.screenLength))
     }
 
-    private func drawSlider(_ sg: SliderGeom, name: String, style st: Style, selected: Bool, in ctx: CGContext) {
+    private func drawSlider(_ sg: SliderGeom, name: String, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         let (p0, len) = Self.sliderTrack(sg, viewport)
         let knob = CGPoint(x: p0.x + len * CGFloat(sg.fraction), y: p0.y)
         ctx.saveGState()
@@ -398,7 +407,7 @@ struct SketchRenderer {
         return (Vec2(a, ya), Vec2(b, yb))
     }
 
-    private func drawAngle(_ a: AngleGeom, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {
+    private func drawAngle(_ a: AngleGeom, style st: Style, selected: Bool, extra: CGFloat, in ctx: some DrawingSurface) {
         let c = viewport.toScreen(a.vertex)
         let r = CGFloat(a.radius)
         let fill = st.fillOpacity > 0 ? st.color.withAlpha(st.fillOpacity) : nil
@@ -438,7 +447,7 @@ struct SketchRenderer {
         stroke(path, style: Style(color: st.color, lineWidth: st.lineWidth), selected: selected, extra: extra, in: ctx)
     }
 
-    private func drawSolid(_ g: SolidGeometry, dashHidden: Bool, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {
+    private func drawSolid(_ g: SolidGeometry, dashHidden: Bool, style st: Style, selected: Bool, extra: CGFloat, in ctx: some DrawingSurface) {
         let vp = viewport
         func arcPath(_ a: SolidGeometry.Arc, into path: CGMutablePath) {
             let c = vp.toScreen(a.center)
@@ -471,7 +480,7 @@ struct SketchRenderer {
         stroke(visible, style: st, selected: selected, extra: extra, in: ctx)
     }
 
-    private func drawTicks(_ l: LineGeom, count: Int, style st: Style, in ctx: CGContext) {
+    private func drawTicks(_ l: LineGeom, count: Int, style st: Style, in ctx: some DrawingSurface) {
         let a = viewport.toScreen(l.p), b = viewport.toScreen(l.q)
         let len = hypot(b.x - a.x, b.y - a.y)
         guard len > 1 else { return }
@@ -491,7 +500,7 @@ struct SketchRenderer {
         ctx.strokePath()
     }
 
-    private func stroke(_ path: CGPath, style st: Style, selected: Bool, extra: CGFloat, in ctx: CGContext) {
+    private func stroke(_ path: CGPath, style st: Style, selected: Bool, extra: CGFloat, in ctx: some DrawingSurface) {
         if selected {
             if st.lineWidth <= 0 {
                 // 无边框的多边形：选中时画一圈高亮
@@ -516,7 +525,7 @@ struct SketchRenderer {
         ctx.setLineDash(phase: 0, lengths: [])
     }
 
-    static func applyDash(_ dash: DashStyle, width: Double, _ ctx: CGContext) {
+    static func applyDash(_ dash: DashStyle, width: Double, _ ctx: some DrawingSurface) {
         let w = max(1, width / 1.5)
         switch dash {
         case .solid: ctx.setLineDash(phase: 0, lengths: [])
@@ -527,7 +536,7 @@ struct SketchRenderer {
 
     // MARK: 坐标轴
 
-    private func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: CGContext) {
+    private func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
         func lines(_ ls: [AxesPlan.Line]) {
             for l in ls { ctx.move(to: l.a); ctx.addLine(to: l.b) }
@@ -558,7 +567,7 @@ struct SketchRenderer {
 
     // MARK: 标注
 
-    private func drawLabel(_ obj: GeoObject, context: EvalContext, layout: [UUID: CGPoint], in ctx: CGContext) {
+    private func drawLabel(_ obj: GeoObject, context: EvalContext, layout: [UUID: CGPoint], in ctx: some DrawingSurface) {
         guard let (item, origin) = Self.labelPlacement(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) else { return }
         let rect = CGRect(origin: origin, size: item.size)
         if selection.contains(obj.id) || hover == obj.id {

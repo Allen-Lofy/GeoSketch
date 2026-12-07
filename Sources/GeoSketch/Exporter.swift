@@ -20,8 +20,8 @@ enum Exporter {
         return (r, rect)
     }
 
-    static func pdfData(_ editor: EditorModel) -> Data? {
-        guard let (r, rect) = prepare(editor) else { return nil }
+    static func pdfData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {
+        guard let (r, rect) = prepare(editor, only: only) else { return nil }
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
         var box = CGRect(origin: .zero, size: rect.size)
@@ -36,6 +36,17 @@ enum Exporter {
         ctx.endPDFPage()
         ctx.closePDF()
         return data as Data
+    }
+
+    /// SVG：和屏幕上画出来的一样；每个对象一组，带着图形数据（拖回 GeoSketch 可以继续编辑）
+    static func svgData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {
+        guard let (r, rect) = prepare(editor, only: only) else { return nil }
+        let svg = SVGSurface(size: rect.size)
+        svg.translateBy(x: -rect.minX, y: -rect.minY)
+        r.draw(in: svg)
+        let ids = only ?? Set(editor.sketch.objects.filter { !$0.hidden }.map(\.id))
+        let meta = Clipboard.Fragment(objects: editor.sketch.extract(ids)).text
+        return Data(svg.document(background: background(editor)?.cgColor, metadata: meta).utf8)
     }
 
     /// 导出时要画的底色；白色就是透明底，不画
@@ -73,6 +84,35 @@ enum Exporter {
             guard let png = pngData(editor) else { return nil }
             let f = Clipboard.Fragment(objects: editor.sketch.objects)
             return f.text.map { PNGMetadata.embed($0, keyword: Clipboard.keyword, in: png) } ?? png
+        }
+    }
+
+    static func exportSVG(_ editor: EditorModel) {
+        save(editor, type: .svg, ext: "svg") { svgData(editor) }
+    }
+
+    /// 拷贝为 SVG：Illustrator、Affinity、Figma、Inkscape 粘贴后是可以编辑的路径和文字
+    static func copySVG(_ editor: EditorModel) {
+        let ids = Clipboard.sourceIDs(editor)
+        guard let svg = svgData(editor, only: ids) else { NSSound.beep(); return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(svg, forType: Clipboard.svgType)
+        pb.setString(String(decoding: svg, as: UTF8.self), forType: .string)
+        editor.status.message = "已拷贝为 SVG，可粘贴到 Illustrator、Affinity、Figma、Inkscape"
+    }
+
+    /// ⌘C 时按设置附带的矢量格式（PNG 由 Clipboard.copy 自己放）
+    static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
+        switch editor.settings.value.copyFormat {
+        case .png: break
+        case .pdf: if let pdf = pdfData(editor, only: ids) { pb.setData(pdf, forType: .pdf) }
+        case .svg:
+            // Affinity、Figma 只认纯文本形式的 SVG 源码，Inkscape 等认 SVG 类型，两样都放
+            if let svg = svgData(editor, only: ids) {
+                pb.setData(svg, forType: Clipboard.svgType)
+                pb.setString(String(decoding: svg, as: UTF8.self), forType: .string)
+            }
         }
     }
 

@@ -35,10 +35,15 @@ struct InspectorView: View {
                 .padding(.horizontal, 12)
                 .frame(height: 44)
                 Divider()
-                switch page {
-                case .help: HelpView(editor: editor)
-                case .assistant: AssistantView(editor: editor, assistant: assistant)
+                // 最小高度定成 0：面板刚打开时宽度还没定，多行文字按极窄的宽度量出来会很高，
+                // 不压住的话窗口会被撑到比屏幕还高
+                Group {
+                    switch page {
+                    case .help: HelpView(editor: editor)
+                    case .assistant: AssistantView(editor: editor, assistant: assistant)
+                    }
                 }
+                .frame(minHeight: 0, maxHeight: .infinity)
             } else {
                 Picker("", selection: $tab) {
                     Text("属性").tag(0)

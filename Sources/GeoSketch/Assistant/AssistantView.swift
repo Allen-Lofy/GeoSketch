@@ -32,15 +32,34 @@ struct AssistantView: View {
     // MARK: 空白时
 
     private func setup(_ missing: String) -> some View {
-        VStack(spacing: 10) {
+        let p = store.value.current
+        return VStack(spacing: 10) {
             Spacer()
             Image(systemName: "sparkles").font(.system(size: 26)).foregroundStyle(.secondary)
             Text("还没有填\(missing)").font(.headline)
-            Text("用你自己在服务商那里的密钥，按用量由服务商收费。").font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button("去设置…") { SettingsWindow.show(.assistant) }.buttonStyle(.borderedProminent)
+            Text("AI 助手用你自己在服务商那里申请的密钥，按用量由服务商收费。现在选的是 \(p.name)：")
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(p.setupSteps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                        Text(step.replacingOccurrences(of: "上面的", with: "设置里的").replacingOccurrences(of: "点下面的按钮", with: "点“获取密钥”"))
+                    }
+                }
+            }
+            .font(.callout)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            HStack {
+                if let page = p.keyPage.flatMap(URL.init(string:)) {
+                    Link(p.needsKey ? "获取密钥" : "下载 Ollama", destination: page).buttonStyle(.bordered)
+                }
+                Button("去设置…") { SettingsWindow.show(.assistant) }.buttonStyle(.borderedProminent)
+            }
+            Text(p.setupNote).font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center)
             Spacer()
         }
-        .padding(20)
+        .padding(16)
         .frame(maxWidth: .infinity)
     }
 
@@ -289,8 +308,33 @@ struct AssistantPane: View {
     @State private var message: (text: String, bad: Bool)?
     @State private var loading = false
 
+    /// 还没配好时，设置页顶上的引导
+    private var firstTime: some View {
+        let p = store.value.current
+        return Section {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(p.setupSteps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
+                        Text(step).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let page = p.keyPage.flatMap(URL.init(string:)) {
+                    Link(destination: page) { Label(p.keyPageTitle, systemImage: "arrow.up.right.square") }
+                        .buttonStyle(.borderedProminent).padding(.top, 4)
+                }
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("第一次用：按下面几步配好 \(p.name)")
+        } footer: {
+            Text(p.setupNote).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     var body: some View {
         Form {
+            if store.value.missing != nil { firstTime }
             Section {
                 Picker("服务商", selection: $store.value.provider) {
                     ForEach(AIProvider.all) { p in
@@ -301,6 +345,9 @@ struct AssistantPane: View {
                     TextField("接口地址", text: $store.value.entry.baseURL, prompt: Text("https://…/v1"))
                 }
                 SecureField("密钥", text: $store.value.entry.key, prompt: Text(store.value.current.needsKey ? "API key" : "不需要就空着"))
+                if store.value.missing == nil, let page = store.value.current.keyPage.flatMap(URL.init(string:)) {
+                    Link(store.value.current.keyPageTitle, destination: page).font(.callout)
+                }
                 LabeledContent("模型") {
                     HStack {
                         TextField("", text: $store.value.entry.model, prompt: Text("模型的名字")).labelsHidden()

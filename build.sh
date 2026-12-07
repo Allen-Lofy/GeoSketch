@@ -4,6 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG="${1:-release}"
+# 版本号：发布时由 make-release.sh 给出；平常取最新的 git 标签，并标成开发版（提交号 · 日期）
+TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo v0.0.0)"
+VERSION="${GEOSKETCH_VERSION:-${TAG#v}}"
 swift build -c "$CONFIG"
 BIN=".build/$CONFIG"
 
@@ -16,6 +19,8 @@ cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
 # SwiftMath 的字体资源包放进 Contents/Resources（.app 根目录不能放文件，否则无法签名）；
 # 启动时由 SwiftMathResources.preload() 引导 SwiftMath 去那里找
 cp -R "$BIN/SwiftMath_SwiftMath.bundle" "$APP/Contents/Resources/"
+# 公式排版用的 MathJax 组件（见 MathJaxEngine）
+cp -R Resources/MathJax "$APP/Contents/Resources/MathJax"
 
 # 许可证和第三方声明（分发时要带上）
 cp LICENSE LICENSE-ADDITIONAL.md THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
@@ -44,8 +49,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>GeoSketch</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>NSHumanReadableCopyright</key><string>Copyright © 2026 Allen-Lofy · 自由软件，AGPL-3.0</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -73,6 +79,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+if [[ -z "${GEOSKETCH_VERSION:-}" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :GeoSketchDevBuild string $(git rev-parse --short HEAD 2>/dev/null || echo 本地) · $(date +%m-%d)" "$APP/Contents/Info.plist"
+fi
 
 # ad-hoc 签名整个 .app（没有开发者证书；别人下载后需要在“隐私与安全性”里允许打开）
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1

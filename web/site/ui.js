@@ -1,0 +1,198 @@
+// 界面：把内核给出的“一行一行”描述画成控件
+import { call, callPaint, isMac } from './host.js'
+
+/** 快捷键符号按平台显示 */
+// 单独出现的键（“按住 ⌘ 单击”）不带加号，组合键（⌘Z）带
+const pcNames = { '⌃': 'Ctrl', '⌥': 'Alt', '⇧': 'Shift', '⌘': 'Ctrl' }
+export const keys = s => isMac ? s : s.replace(/[⌃⌥⇧⌘](?=[\s，、。；）)+]|$)/g, k => pcNames[k]).replace(/⌃/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌫/g, 'Backspace').replace(/⎋/g, 'Esc')
+export const el = (tag, cls = '', text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
+const act = (k, v = '') => { call('act', { k, v: String(v) }); ui.changed() }
+export const ui = { changed() {}, focusCanvas() {}, record() {}, assign() {}, icon: () => '' }
+
+let lastField = null   // 符号键插到这里
+document.addEventListener('focusin', e => { if (e.target.matches('input[type=text],textarea')) lastField = e.target })
+
+export function insertTemplate(t) {
+  const f = lastField
+  if (!f || !f.isConnected) return
+  const a = f.selectionStart ?? f.value.length, b = f.selectionEnd ?? a, sel = f.value.slice(a, b)
+  const i = t.indexOf('#'), s = i < 0 ? t : t.slice(0, i) + sel + t.slice(i + 1)
+  f.setRangeText(s, a, b, 'end')
+  const pos = i < 0 ? a + s.length : sel ? a + s.length : a + i
+  f.focus(); f.setSelectionRange(pos, pos)
+  f.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function textField(r, cls = '') {
+  const i = el('input', cls); i.type = r.tip === 'secret' ? 'password' : 'text'; i.value = r.v; i.placeholder = keys(r.u || ''); i.dataset.k = r.k; i.spellcheck = false; i.autocomplete = 'off'
+  i.setAttribute('aria-label', r.s)
+  if (r.on) i.oninput = () => act(r.k, i.value)
+  else i.onchange = () => act(r.k, i.value)
+  i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (i.closest('#curve')) document.getElementById('curve-ok')?.click(); else { i.blur(); ui.focusCanvas() } } }
+  return i
+}
+
+const makers = {
+  section(r) {
+    const h = el('h3', r.on ? 'fold' : '')
+    if (r.on) { const b = el('button'); b.setAttribute('aria-expanded', !r.d); b.append(el('i', r.d ? 'chev' : 'chev open', '›'), el('b', '', r.s), el('span', '', r.u)); b.onclick = () => act(r.k); h.append(b) }
+    else { h.append(el('span', '', r.s)); if (r.v) { const b = el('button', 'link', r.v); b.onclick = () => act(r.k); h.append(b) } }
+    return h
+  },
+  check(r) { const d = el('label', 'chk-tool'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = r.s; d.append(i); d.insertAdjacentHTML('beforeend', ui.icon(r.u)); d.append(el('span', '', r.s)); return d },
+  text(r) { const d = el('div', 'row'); d.append(el('span', 'lab', keys(r.s)), el('span', 'val', r.v)); return d },
+  caption(r) { return el('p', 'cap', keys(r.s)) },
+  link(r) { const d = el('div', 'row btns'), a = el('a', r.on ? 'btn primary' : 'btn', r.s); a.href = r.v; a.target = '_blank'; a.rel = 'noopener'; d.append(a); return d },
+  warn(r) { return el('p', 'warn', keys(r.s)) },
+  latex(r) { const d = el('div', 'tex'), c = el('canvas'); d.append(c); callPaint('tex', { v: r.v, x: 18 }, c); return d },
+  button(r) { const b = el('button', r.on ? 'danger' : '', keys(r.s)); b.disabled = r.d; b.title = keys(r.tip); b.onclick = () => act(r.k); const d = el('div', 'row btns'); d.append(b); return d },
+  buttons(r) { const d = el('div', 'row btns'); if (r.s) d.append(el('span', 'lab', r.s)); for (const o of r.o) { const b = el('button', o.s.startsWith('删除') ? 'danger' : '', keys(o.s)); b.onclick = () => act(o.k); d.append(b) } return d },
+  menu(r) { const d = el('div', 'row'), s = el('select'); s.append(new Option(r.s, '')); for (const o of r.o) s.append(new Option(o.s, o.k)); s.onchange = () => { if (s.value) act(s.value) }; d.append(s); return d },
+  toggle(r) { const d = el('label', 'row tog'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = keys(r.tip); d.append(el('span', 'lab', keys(r.s)), i); return d },
+  number(r) {
+    const d = el('div', 'row num'), s = el('input'), t = el('input'); s.type = 'range'; s.min = r.lo; s.max = r.hi; s.step = r.st; s.value = r.v; s.dataset.k = r.k + '~'
+    s.setAttribute('aria-label', r.s)
+    t.type = 'text'; t.value = r.v; t.dataset.k = r.k; t.setAttribute('aria-label', r.s); s.oninput = () => { t.value = +(+s.value).toFixed(4); act(r.k, s.value) }; t.onchange = () => act(r.k, t.value.replace(r.u, ''))
+    t.onkeydown = e => { if (e.key === 'Enter') { e.stopPropagation(); t.blur() } }
+    d.append(el('span', 'lab', r.s), s, t); if (r.u) d.append(el('span', 'unit', r.u)); return d
+  },
+  field(r) { const d = el('div', 'row'); d.append(el('span', 'lab', r.s), textField(r)); return d },
+  fields(r) { const d = el('div', 'row fields'); for (const o of r.o) d.append(el('span', 'lab', o.s), textField(o)); return d },
+  picker(r) {
+    const d = el('div', 'row'); if (r.s) d.append(el('span', 'lab', keys(r.s)))
+    if (r.on) { const g = el('div', 'seg'); r.o.forEach((o, i) => { const b = el('button', String(i) === r.v ? 'on' : '', keys(o.s)); b.onclick = () => act(r.k, i); g.append(b) }); d.append(g) }
+    else { const s = el('select'); s.dataset.k = r.k; s.setAttribute('aria-label', r.s); r.o.forEach((o, i) => s.append(new Option(o.s, i))); s.value = r.v; s.onchange = () => act(r.k, s.value); d.append(s) }
+    return d
+  },
+  color(r) {
+    const d = el('div', 'row'), b = el('button', 'swatch'); b.style.setProperty('--c', r.v); b.style.setProperty('--a', r.lo); b.setAttribute('aria-label', r.s)
+    b.onclick = () => colorPopup(b, r); d.append(el('span', 'lab', r.s), b); return d
+  },
+  measure(r) {
+    const d = el('div', 'row mea'); d.append(el('span', 'lab', r.s))
+    if (r.u) { const c = el('canvas'); callPaint('tex', { v: r.u, x: 16 }, c); d.append(c) }
+    d.append(el('span', r.u ? 'val dim' : 'val', r.v)); const b = el('button', 'icon', '＋'); b.title = '在画布上添加会实时更新的数值'; b.onclick = () => act(r.k); d.append(b); return d
+  },
+  item(r) { const d = el('button', r.on ? 'item on' : 'item'); d.append(el('b', '', r.s), el('span', '', r.v)); d.onclick = () => act(r.k); if (r.u) { d.onmouseenter = () => act(r.k + '!hover', true); d.onmouseleave = () => act(r.k + '!hover', false) } return d },
+  area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
+  keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v); d.append(b) } return d },
+  code(r) { return el('pre', 'code', r.v) },
+  card(r) {
+    const d = el('div', 'card'), b = el('button', 'thumb'), c = el('canvas'); b.append(c); b.title = `插入“${r.s}”`; b.onclick = () => act(r.k); d.append(b)
+    const key = r.v + ':' + r.lo; if (thumbs.has(key)) { c.replaceWith(clone(thumbs.get(key))) } else { callPaint('thumb', { v: r.v, x: 330, y: 220 }, c, 330, 220); thumbs.set(key, c) }
+    if (r.tip) { const s = el('button', r.on ? 'star on' : 'star', r.on ? '★' : '☆'); s.title = r.on ? '取消收藏' : '收藏'; s.setAttribute('aria-label', s.title); s.onclick = () => act(r.tip); d.append(s) }
+    if (r.o?.length) {
+      const conv = l => l.map(o => ({ t: o.s, sep: o.t === 'sep', off: o.d, sub: o.o ? conv(o.o) : null, run: () => act(o.k) }))
+      const m = el('button', 'more', '⋯'); m.title = '收藏、编辑、移动分类、重命名、删除…'; m.setAttribute('aria-label', m.title)
+      m.onclick = () => { const q = m.getBoundingClientRect(); popupMenu(q.left, q.bottom + 2, conv(r.o)) }
+      d.oncontextmenu = e => { e.preventDefault(); popupMenu(e.clientX, e.clientY, conv(r.o)) }
+      d.append(m)
+    }
+    if (r.s || r.u) { const n = el('div', 'cname'); n.append(el('span', '', r.s)); if (r.u) n.append(el('i', '', r.u)); d.append(n) }
+    return d
+  },
+  shortcut(r) {
+    const d = el('div', 'row sc'), b = el('button', 'kbd', keys(r.v)); d.insertAdjacentHTML('beforeend', r.u ? ui.icon(r.u) : '<svg></svg>'); d.append(el('span', 'lab', r.s), el('span', 'sp'))
+    if (r.on) { const u = el('button', 'icon', '↩'); u.title = keys(r.tip); u.setAttribute('aria-label', u.title); u.onclick = () => ui.assign(r.k); d.append(u) }
+    b.setAttribute('aria-label', r.s + ' 的快捷键'); b.onclick = () => ui.record(r.k, b); d.append(b)
+    const x = el('button', 'icon clr', '✕'); x.title = '清除快捷键'; x.setAttribute('aria-label', x.title); x.style.visibility = r.d ? 'hidden' : ''; x.onclick = () => ui.assign(r.k, ''); d.append(x); return d
+  },
+}
+const thumbs = new Map()
+export const resetThumbs = () => thumbs.clear()
+const clone = c => { const n = el('canvas'); n.width = c.width; n.height = c.height; n.style.cssText = c.style.cssText; n.getContext('2d').drawImage(c, 0, 0); return n }
+
+const shown = new WeakMap()
+/** 更新一块面板；正在编辑、拖动的控件保留原样 */
+export function renderRows(box, rows) {
+  const sig = JSON.stringify(rows)
+  if (shown.get(box) === sig) return
+  shown.set(box, sig)
+  const f = document.activeElement, keep = f && box.contains(f) && f.dataset.k && f.matches('input:not([type=checkbox]),textarea') ? f : null
+  const frag = document.createDocumentFragment()
+  let group = null
+  for (const r of rows) {
+    if (r.t === 'section') { if (r.s) frag.append(makers.section(r)); group = el('div', 'group'); frag.append(group); continue }
+    if (!group) { group = el('div', 'group'); frag.append(group) }
+    if (r.t === 'check') { let g = group.lastElementChild; if (!g?.classList.contains('checks')) { g = el('div', 'checks'); group.append(g) } g.append(makers.check(r)) }
+    else if (r.t === 'card') { let g = group.lastElementChild; if (!g?.classList.contains('cards')) { g = el('div', 'cards'); group.append(g) } g.append(makers.card(r)) }
+    else group.append(makers[r.t](r))
+  }
+  for (const g of frag.querySelectorAll('.group:empty')) g.remove()
+  const top = box.scrollTop
+  if (!keep || !morph(box, frag, keep)) box.replaceChildren(frag)
+  box.scrollTop = top
+}
+/** 把 to 的内容换进 from，但 keep 这个控件原地不动（拆下来会丢焦点、断拖动） */
+function morph(from, to, keep) {
+  const oldK = [...from.childNodes].find(n => n === keep || n.contains(keep))
+  const newK = [...to.childNodes].find(n => n.dataset?.k === keep.dataset.k || n.querySelector?.(`[data-k="${CSS.escape(keep.dataset.k)}"]`))
+  if (!oldK || !newK) return false
+  if (oldK !== keep && newK.childNodes.length && !morph(oldK, newK, keep)) return false
+  while (from.firstChild !== oldK) from.firstChild.remove()
+  while (oldK.nextSibling) oldK.nextSibling.remove()
+  const kids = [...to.childNodes], i = kids.indexOf(newK)
+  for (const k of kids.slice(0, i)) from.insertBefore(k, oldK)
+  for (const k of kids.slice(i + 1)) from.append(k)
+  return true
+}
+
+// ---------- 弹出菜单 ----------
+let openMenus = []
+export function closeMenus() { for (const m of openMenus) m.remove(); openMenus = [] }
+addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) closeMenus() }, true)
+addEventListener('blur', closeMenus)
+export function popupMenu(x, y, items, depth = 0) {
+  while (openMenus.length > depth) openMenus.pop().remove()
+  const m = el('div', 'menu'); m.setAttribute('role', 'menu')
+  for (const it of items) {
+    if (it.sep) { m.append(el('hr')); continue }
+    const b = el('button'); b.setAttribute('role', 'menuitem'); b.disabled = !!it.off
+    b.append(el('span', 'chk', it.on ? '✓' : '')); if (it.c) { const s = el('span', 'dot'); s.style.background = it.c; b.append(s) }
+    b.append(el('span', 'mt', keys(it.t))); if (it.k) b.append(el('span', 'mk', keys(it.k))); if (it.sub) b.append(el('span', 'mk', '›'))
+    if (it.sub) { const open = () => { const r = b.getBoundingClientRect(); popupMenu(r.right - 4, r.top - 5, it.sub, depth + 1) }; b.onmouseenter = open; b.onclick = open }
+    else { b.onmouseenter = () => { while (openMenus.length > depth + 1) openMenus.pop().remove() }; b.onclick = () => { closeMenus(); it.run?.(); ui.changed() } }
+    m.append(b)
+  }
+  document.body.append(m); openMenus.push(m)
+  const r = m.getBoundingClientRect()
+  if (x + r.width > innerWidth - 6) x = depth ? Math.max(6, x - r.width * 2 + 8) : innerWidth - r.width - 6
+  m.style.left = Math.max(6, x) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + 'px'
+  return m
+}
+
+// ---------- 取色器 ----------
+const hsv2rgb = ({ h, s, v }) => [5, 3, 1].map(n => { const k = (n + h * 6) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))) })
+const hexOf = c => '#' + hsv2rgb(c).map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase()
+/** 灰色没有色相、黑色没有饱和度：沿用原来的，拖动时滑块不跳 */
+function toHSV(hex, keep) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), m = Math.max(r, g, b), d = m - Math.min(r, g, b)
+  return { v: m, s: m ? d / m : keep.s, h: d < 1e-9 ? keep.h : ((m === r ? (g - b) / d : m === g ? (b - r) / d + 2 : (r - g) / d + 4) / 6 + 1) % 1 }
+}
+function colorPopup(b, r) {
+  const p = b.getBoundingClientRect(), m = popupMenu(p.left - 200, p.bottom + 4, [])
+  m.classList.add('colors')
+  let alpha = r.lo, c = toHSV(r.v, { h: 0, s: 0, v: 0 })
+  /** 拖动区：f 收到 0…1 的位置，拖出边界停在边上 */
+  const drag = (cls, label, f) => {
+    const a = el('div', cls), k = el('i'); a.append(k); a.setAttribute('aria-label', label)
+    const go = e => { const q = a.getBoundingClientRect(), u = v => Math.min(1, Math.max(0, v)); f(u((e.clientX - q.left) / q.width), u((e.clientY - q.top) / q.height)); update(); send() }
+    a.onpointerdown = e => { a.setPointerCapture(e.pointerId); go(e) }; a.onpointermove = e => { if (a.hasPointerCapture(e.pointerId)) go(e) }
+    return a
+  }
+  const sv = drag('sv', '饱和度和亮度', (x, y) => { c.s = x; c.v = 1 - y }), hue = drag('strip hue', '色相', x => { c.h = x })
+  const al = r.on && drag('strip al', '不透明度', x => { alpha = Math.round(x * 100) / 100 })
+  const hex = el('input'), g = el('div', 'palette'), row = el('div', 'row'), sw = el('span', 'swatch')
+  const send = () => act(r.k, hexOf(c) + ',' + alpha), set = h => { c = toHSV(h, c); update(); send() }
+  function update() {
+    const h = hexOf(c); sv.style.setProperty('--h', hexOf({ h: c.h, s: 1, v: 1 })); sv.firstChild.style.cssText = `left:${c.s * 100}%;top:${(1 - c.v) * 100}%`
+    hue.firstChild.style.left = c.h * 100 + '%'; if (al) { al.style.setProperty('--c', h); al.firstChild.style.left = alpha * 100 + '%' }
+    if (document.activeElement !== hex) hex.value = h.slice(1); sw.style.setProperty('--c', h); sw.style.setProperty('--a', alpha)
+  }
+  for (const o of r.o) { const s = el('button', 'swatch'); s.style.setProperty('--c', o.v); s.title = o.v; s.onclick = () => set(o.v); g.append(s) }
+  hex.type = 'text'; hex.className = 'hex'; hex.setAttribute('aria-label', '颜色代码'); hex.oninput = () => { const t = hex.value.replace('#', ''); if (/^[0-9a-f]{6}$/i.test(t)) set('#' + t); else if (/^[0-9a-f]{3}$/i.test(t)) set('#' + t.replace(/./g, '$&$&')) }
+  row.append(el('span', 'lab', '#'), hex, el('span', 'sp'))
+  if (window.EyeDropper) { const e = el('button', 'icon', '取色'); e.title = '从屏幕上取色'; e.onclick = () => new EyeDropper().open().then(x => set(x.sRGBHex.toUpperCase()), () => {}); row.append(e) }
+  row.append(sw); m.append(sv, hue, ...(al ? [al] : []), g, row); update()
+  const q = m.getBoundingClientRect(); m.style.top = Math.max(6, Math.min(p.bottom + 4, innerHeight - q.height - 6)) + 'px'; m.style.left = Math.max(6, Math.min(p.right - q.width, innerWidth - q.width - 6)) + 'px'
+}

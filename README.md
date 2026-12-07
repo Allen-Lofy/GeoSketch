@@ -81,7 +81,7 @@ GeoSketch 是一个几何画板，专门为写数学讲义、出题、备课设�
 
 - **和画布一致**：用的是和画布同一套尺寸规则，线宽、虚线、点、标注位置、坐标轴刻度一一对应，编译出来和画布上一样。
 - **代码可读**：点会命名成 `\coordinate (A)`，线段、圆、圆弧用 TikZ 原生命令，方便手动修改。
-- **其他格式**：也能导出 PDF（矢量）、PNG，或者直接拷贝成 PDF 粘贴到别处。白色底色导出为透明。
+- **其他格式**：也能导出 PDF（矢量）、PNG、SVG，或者直接拷贝成 PDF、SVG 粘贴到别处。SVG 里每个对象一组、线条保持描边，在 Illustrator、Affinity、Figma、Inkscape 里可以接着改。⌘C 默认拷贝成 PNG，可以在设置里改成 PDF 或 SVG。白色底色导出为透明。
 - **和 Word 往返**：⌘C 拷贝的图粘到 Word 里，再拷回 GeoSketch 可以接着编辑；PNG 和 .docx 也能拖回来。
 
 ![左：画布；右：导出的 TikZ 编译结果](docs/images/tikz.png)
@@ -149,11 +149,12 @@ GeoSketch 是一个几何画板，专门为写数学讲义、出题、备课设�
 
 ## 许可证
 
-源码公开，非商用免费，采用 [PolyForm Noncommercial 1.0.0](LICENSE)，另有[补充许可](LICENSE-ADDITIONAL.md)：
+GeoSketch 是自由软件，采用 [GNU AGPL-3.0](LICENSE)，另见[补充说明](LICENSE-ADDITIONAL.md)：
 
-- **可以**：个人学习、研究和爱好使用；学校和公益、政府机构使用；老师和培训机构用来备课、授课，包括收费教学。
-- **可以**：在上述范围内画出的图随意使用，包括收费的讲义、试卷和出版物。
-- **不可以**：出售、收费分发 GeoSketch 或它的修改版，捆绑进收费产品，或拿来做收费的软件和服务。
+- 免费使用、学习、修改和再分发；个人、学校、老师和培训机构（包括收费教学）都可以用。
+- 用它画的图、导出的图片和 TikZ 代码归你自己，可以用于任何目的，包括收费的讲义、试卷和出版物。
+- 分发修改版，或者把修改版做成网站、在线服务，需要同样以 AGPL-3.0 公开源码。
+- 修改版请换一个名称和图标，不要冒充官方版本。
 
 官方下载只有本仓库的 [Releases](https://github.com/Allen-Lofy/GeoSketch/releases/latest)。用到的第三方软件和字体见[第三方声明](THIRD-PARTY-NOTICES.md)。
 
@@ -161,7 +162,7 @@ GeoSketch 是一个几何画板，专门为写数学讲义、出题、备课设�
 
 ## 开发
 
-用 Swift、SwiftUI 和 AppKit 编写，LaTeX 由 [SwiftMath](https://github.com/mgriebling/SwiftMath) 渲染。只需要 Command Line Tools，不需要 Xcode：
+用 Swift、SwiftUI 和 AppKit 编写，公式由 [MathJax](https://www.mathjax.org) 排版（[SwiftMath](https://github.com/mgriebling/SwiftMath) 作后备）。只需要 Command Line Tools，不需要 Xcode：
 
 ```bash
 ./build.sh                        # 生成 build/GeoSketch.app
@@ -175,7 +176,11 @@ Sources/GeoKernel/      几何内核：模型、求解、表达式、构造脚�
 Sources/GeoSketch/      App：画布、交互、渲染、LaTeX、检查器、模板库、TikZ 导出
 Sources/GeoSketchMCP/   MCP 服务（画图和设置由 App 以 --mcp-helper 方式完成）
 Tests/                  内核单元测试；Tests/tikz/ 是 TikZ 比对样例
+web/                    同一份代码编译成 WebAssembly，作为 Windows 版的界面（见 web/README.md）
+windows/                Windows 桌面版：WebView2 窗口、系统剪贴板、文件关联（见 windows/README.md）
 ```
+
+Windows 版在 Mac 上也能编译：先 `web/build.sh`，再 `windows/build.sh`，成品是 `build/GeoSketch-Windows.zip`。
 
 ### 接入 MCP（让 AI 使用 GeoSketch）
 

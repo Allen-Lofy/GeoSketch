@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GeoSketch</title>
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" hidden>
+  <header>
+    <nav id="menus" aria-label="菜单"></nav>
+    <div class="title"><input id="doc-name" type="text" value="未命名" aria-label="画板名字" spellcheck="false"></div>
+    <div class="bar">
+      <button id="b-undo" title="撤销" aria-label="撤销"><svg viewBox="0 0 22 22"><path d="M7 5 3.5 8.5 7 12M3.8 8.5H13a5 5 0 0 1 0 10H8"/></svg></button>
+      <button id="b-redo" title="重做" aria-label="重做"><svg viewBox="0 0 22 22"><path d="m15 5 3.5 3.5L15 12M18.2 8.5H9a5 5 0 0 0 0 10h5"/></svg></button>
+      <button id="b-ai" title="AI 助手" aria-label="AI 助手" hidden><svg viewBox="0 0 22 22"><path d="M9 3.5 10.4 7.6 14.5 9 10.4 10.4 9 14.5 7.6 10.4 3.5 9 7.6 7.6zM16 12.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></button>
+      <button id="b-export" title="导出" aria-label="导出"><svg viewBox="0 0 22 22"><path d="M11 13V3.5M7.5 6.5 11 3l3.5 3.5M6.5 9H5v9.5h12V9h-1.5"/></svg></button>
+      <button id="b-settings" title="设置" aria-label="设置"><svg viewBox="0 0 22 22"><path d="M3 6.5h9M16 6.5h3M3 15.5h3M10 15.5h9"/><circle cx="14" cy="6.5" r="2"/><circle cx="8" cy="15.5" r="2"/></svg></button>
+      <button id="b-help" title="说明" aria-label="说明"><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="8"/><path d="M8.8 8.6a2.3 2.3 0 1 1 3.3 2.1c-.8.4-1.1.9-1.1 1.8M11 15.3v.2"/></svg></button>
+      <button id="b-side" title="右侧栏" aria-label="右侧栏"><svg viewBox="0 0 22 22"><rect x="3" y="4.5" width="16" height="13" rx="2"/><path d="M13.5 4.5v13"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <div id="palette" role="toolbar" aria-label="工具"></div>
+    <section id="stage">
+      <div id="banner" hidden><span id="banner-text"></span><span class="sp"></span><button id="banner-ok" class="primary"></button><button id="banner-end" title="不再编辑模板">返回原来的画板</button></div>
+      <div id="wrap"><canvas id="canvas" tabindex="0" aria-label="画布"></canvas></div>
+      <div id="status"><span id="hint"></span><span class="sp"></span><input id="cmd" type="text" hidden spellcheck="false" autocomplete="off" placeholder="输入：A = (1, 2)   c = circleRadius(A, &quot;2&quot;)   midpoint(A, B)" title="输入构造脚本，回车执行；↑↓ 翻历史。可引用已有对象，给已有名字赋值会重新定义它。完整语法见 说明 → 输入栏" aria-label="输入栏"><button id="b-stop" hidden>停止动画</button><button id="b-clear" hidden>清除追踪</button><span id="coord"></span>
+        <button id="z-out" aria-label="缩小">−</button><span id="zoom"></span><button id="z-in" aria-label="放大">＋</button><button id="z-fit" title="显示全部">全部</button></div>
+      <div id="curve" hidden><div id="curve-rows"></div><div class="foot"><button id="curve-cancel">取消</button><button id="curve-ok" class="primary">确定</button></div></div>
+    </section>
+    <aside id="side"><div class="tabs" id="tabs" role="tablist"><button data-tab="i" class="on">属性</button><button data-tab="t">模板</button></div>
+      <div id="help-head" hidden><b>说明</b><button id="help-close" class="icon" title="关闭说明" aria-label="关闭说明">✕</button></div>
+      <div id="ai-head" hidden><b>AI 助手</b><span class="sp"></span><button id="ai-new" class="icon" title="新对话" aria-label="新对话">＋</button><button id="ai-close" class="icon" title="关闭 AI 助手" aria-label="关闭 AI 助手">✕</button></div>
+      <div id="p-a" hidden><div id="ai-list"></div><div id="ai-box"><div id="ai-images" hidden></div><textarea id="ai-text" rows="1" placeholder="想画什么，或怎么改选中的对象" aria-label="向 AI 助手提问"></textarea>
+        <div class="ai-tools"><button id="ai-pic" class="icon" title="加一张图，比如题目的截图（也可以直接粘贴或拖进来）" aria-label="加图片">🖼</button><span class="sp"></span><button id="ai-stop" hidden>停止</button><button id="ai-send" class="primary">发送</button></div></div></div>
+      <div id="p-i" class="panel"></div><div id="p-t" class="panel" hidden></div>
+      <div id="p-h" class="panel" hidden><input id="help-q" type="text" placeholder="搜索工具或功能，例如 截面、滑块" aria-label="搜索说明"><button id="help-clear" class="icon" aria-label="清除搜索" hidden>✕</button><div id="help-now" hidden></div><div id="help-list"></div></div></aside>
+  </main>
+  <div id="modal" hidden><div class="sheet" role="dialog" aria-modal="true"><h2 id="sheet-title"></h2><div id="sheet-rows"></div><div class="foot"><button id="sheet-cancel">取消</button><button id="sheet-ok" class="primary">确定</button></div></div></div>
+  <div id="prefs" hidden><div class="sheet wide" role="dialog" aria-modal="true"><h2>设置</h2><div id="prefs-body"><nav id="prefs-nav" aria-label="设置分页"></nav><div id="prefs-rows"></div></div><div class="foot"><button id="prefs-import">导入设置…</button><button id="prefs-export">导出设置…</button><span class="sp"></span><span class="cap">改动立即生效</span><button id="prefs-reset">恢复本页默认</button><button id="prefs-ok" class="primary">完成</button></div></div></div>
+  <input id="file" type="file" hidden>
+</div>
+<div id="loading"><img src="icon.png" width="96" height="96" alt=""><p id="load-text">正在打开 GeoSketch…</p></div>
+<script>
+// 从磁盘直接打开时浏览器不让读旁边的文件，换到单文件版
+if (location.protocol === 'file:' && !window.GEO_WASM) { document.getElementById('load-text').innerHTML = '直接打开要用单文件版：<a href="GeoSketch.html">GeoSketch.html</a>'; location.replace('GeoSketch.html') }
+</script>
+<script>MathJax={tex:{packages:{'[-]':['autoload','require','mhchem','bussproofs','unicode','verb','noerrors','noundefined'],'[+]':['physics','cancel','extpfeil']},macros:{bm:['\\boldsymbol{#1}',1],div:'\\mathbin{÷}',Re:'\\mathrm{ℜ}',Im:'\\mathrm{ℑ}',vv:['\\overrightarrow{#1}',1],aa:'\\text{å}',AA:'\\text{Å}',angstrom:'\\text{Å}',ae:'\\text{æ}',AE:'\\text{Æ}',o:'\\text{ø}',O:'\\text{Ø}',oe:'\\text{œ}',OE:'\\text{Œ}',ss:'\\text{ß}',cc:'\\text{ç}',CC:'\\text{Ç}',lbar:'\\text{ƛ}',upquote:'\\text{\x27}'},environments:{displaylines:['\\begin{gathered}','\\end{gathered}'],eqalign:['\\begin{aligned}','\\end{aligned}']},formatError:(j,e)=>{throw e}},svg:{fontCache:'none'},startup:{typeset:false,pageReady:()=>{MathJax.tex2svg(String.raw`\Newextarrow{\xLongrightarrow}{5,10}{0x27F9}\Newextarrow{\xLongleftarrow}{10,5}{0x27F8}\Newextarrow{\xLongleftrightarrow}{10,10}{0x27FA}\Newextarrow{\xlongrightarrow}{5,10}{0x27F6}\Newextarrow{\xlongleftarrow}{10,5}{0x27F5}\Newextarrow{\xlongleftrightarrow}{10,10}{0x27F7}`);return MathJax.startup.defaultPageReady()}},options:{enableMenu:false}}</script>
+<script src="vendor/tex-svg-full.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

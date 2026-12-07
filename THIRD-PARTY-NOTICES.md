@@ -202,9 +202,9 @@ INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
 % is part of all distributions of LaTeX version 2006/05/20 or later.
 ```
 
-## MathJax（只用于 Windows 桌面版）
+## MathJax
 
-https://www.mathjax.org/ ，版本 3.2.2，Copyright (c) The MathJax Consortium，Apache License 2.0（全文见 Windows 版安装包里的 `site/vendor/LICENSE-MathJax-Apache-2.0.txt`）。
+https://www.mathjax.org/ ，版本 3.2.2，Copyright (c) The MathJax Consortium，Apache License 2.0。用来排版标注里的公式：Mac 版在 App 里的 `Contents/Resources/MathJax`（源码仓库的 `Resources/MathJax`，许可证全文是其中的 `LICENSE`），Windows 版在安装包的 `site/vendor`（许可证全文 `site/vendor/LICENSE-MathJax-Apache-2.0.txt`）。没有修改。
 
 ## Microsoft WebView2 SDK（只用于 Windows 桌面版）
 

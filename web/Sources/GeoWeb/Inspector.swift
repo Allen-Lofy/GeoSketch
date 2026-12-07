@@ -1,0 +1,280 @@
+// 属性栏（对应 Mac 版 InspectorView）
+import AppKit
+import SwiftUI
+import GeoKernel
+
+@MainActor
+func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
+    let p = Panel("i" + e.selection.map(\.uuidString).sorted().joined().hashKey)
+    let objs = e.selectedObjects
+    guard !objs.isEmpty else {
+        p.section("画布")
+        p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
+        p.section("提示")
+        p.text("未选择对象", "")
+        let t: [(Tool, String)] = [(.select, "选择"), (.point, "点"), (.segment, "线段"), (.line, "直线"), (.circle, "圆"), (.polygon, "多边形"), (.midpoint, "中点"), (.intersection, "交点"), (.text, "文本")]
+        let keys = t.compactMap { tool, n in ShortcutStore.shared.combo(tool).map { "\($0.display) \(n)" } }.joined(separator: "，")
+        let tail = keys.isEmpty ? "快捷键在 设置（⌘,）里自定义" : "（可在 ⌘, 设置里改）"
+        for s in ["左侧选择工具后在画布上点击作图", keys + tail, "双击对象编辑 LaTeX 标注，拖动标注可调整位置", "Esc 取消当前构造，Delete 删除所选",
+                  "⌘ 或 ⇧ 单击多选；作图点错了，单击右键退回一步", "空格 / 右键拖动平移，滚轮或捏合缩放", "不知道某个工具怎么用？点右上角的 ? 看说明", "工具太多：工作区菜单里可以只显示常用的工具"] { p.caption("• " + s) }
+        return p
+    }
+    func live(_ id: UUID, _ axis: Int) -> (String, String, (String) -> Void) {
+        let q = e.geometry[id]?.asPoint
+        return (axis == 0 ? "x" : "y", q.map { AxesLayoutFormat.format(axis == 0 ? $0.x : $0.y, decimals: 4) } ?? "", { text in
+            guard e.evaluates(text), let x = try? ExprParser.parse(text), let v = try? x.evaluate(EvalContext(variables: e.solved.variables)) else { return }
+            if case .freePoint(let a, let b)? = e.sketch[id]?.definition {
+                e.edit([id], action: "修改坐标", coalesce: true) { $0.definition = axis == 0 ? .freePoint(x: v, y: b) : .freePoint(x: a, y: v) }
+            } else { _ = e.setPointCoordinate(id, axis: axis, value: v) }
+        })
+    }
+    if objs.count == 1, let o = objs.first {
+        p.section("对象")
+        p.text("类型", e.sketch.describe(o))
+        if o.kind != .axes { p.field("名称", o.name) { if !e.rename(o.id, to: $0) { app.uiDirty = true } } }
+        switch o.definition {
+        case .freePoint: p.fields([live(o.id, 0), live(o.id, 1)])
+        case .pointOnLine, .pointOnCircle, .pointOnCurve:
+            p.fields([live(o.id, 0), live(o.id, 1)])
+            p.button("变为自由点", tip: "解除附着，之后可以自由拖动") { e.detach(o.id) }
+        case .intersection: p.button("变为自由点", tip: "解除附着，之后可以自由拖动") { e.detach(o.id) }
+        case .function:
+            p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+            switch e.derivative(of: o.id) {
+            case .success(let d):
+                p.latex("\(o.name)'(x)=" + d.latex)
+                p.button("作导函数图像", tip: "作出导函数的图像，并标注它的表达式") { e.createDerivative(of: o.id) }
+            case .failure(let x): p.caption(x.description)
+            }
+        case .parametric: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+        case .conicEquation: p.button("编辑方程…") { e.curveInput = CurveInput(editing: o.id) }
+        default: break
+        }
+        if o.kind == .text { p.button("编辑 LaTeX 文本…") { e.editRequest = LabelEditRequest(target: .object(o.id)) } }
+        if o.kind == .solid { solid(p, e, o.id) }
+        if o.kind == .angle { angle(p, e, o) }
+        if o.kind == .slider { slider(p, e, o) }
+        if o.kind == .point {
+            p.section("运动")
+            if e.canAnimate(o) { p.button(e.animating.contains(o.id) ? "暂停动画" : "播放动画（沿所在的线 / 曲线运动）") { e.toggleAnimation(o.id) } }
+            p.toggle("追踪（拖动或动画时留下痕迹）", e.traced.contains(o.id)) { _ in e.toggleTrace(o.id) }
+            if e.traced.contains(o.id) { p.button("清除痕迹") { e.clearTraces() } }
+            p.caption("想得到可导出的轨迹曲线，用“轨迹”工具：先点这个点，再点驱动它的点或滑块。")
+        }
+        extra(p, e, o)
+        if o.kind == .image, case .image(let spec) = o.definition {
+            p.section("图片")
+            p.field("宽（高按比例）", AxesLayoutFormat.format(spec.width, decimals: 3), live: true) { e.setImageWidth(o.id, $0) }
+            p.caption("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。")
+            p.number("不透明度", spec.opacity, 0...1, step: 0.05) { v in
+                guard case .image(var s)? = e.sketch[o.id]?.definition else { return }
+                s.opacity = v
+                e.edit([o.id], action: "图片不透明度", coalesce: true) { $0.definition = .image(s) }
+            }
+        }
+        measure(p, e, e.measurements(for: o), near: o)
+    } else {
+        p.section("所选")
+        p.text("已选择 \(objs.count) 个对象", "")
+        if let d = e.twoPointDistance { measure(p, e, [d], near: nil) }
+    }
+    if let ax = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
+        axes(p, e, ax.id)
+    } else {
+        if objs.contains(where: { ![.text, .axes, .solid, .slider, .image].contains($0.kind) }) {
+            p.section("LaTeX 标注")
+            p.toggle("显示标注", e.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
+            if objs.count == 1, let o = objs.first {
+                p.latex(DynamicText.substitute(o.labelLatex, context: e.evalContext))
+                p.button("编辑…") { e.editRequest = LabelEditRequest(target: .object(o.id)) }
+            }
+            p.number("字号", e.binding(\.label.fontSize, fallback: 16, action: "标注字号"), 8...48, step: 1, limits: 4...120, decimals: 0)
+            p.color("标注颜色", objs.first?.label.color ?? SketchRenderer.labelDefault) { c in e.edit(e.selection, action: "标注颜色", coalesce: true) { $0.label.color = c } }
+            p.toggle("自动避让", e.binding(\.label.auto, fallback: false, action: "标注自动避让", coalesce: false), tip: "自动避开图形和其他标注；手动拖动标注后会关掉")
+        }
+        if objs.contains(where: { $0.kind != .image }) { style(p, e, objs) }
+    }
+    for (title, list, cmd) in [("父对象", e.relatives(parents: true), EditorCommand.selectParents), ("子对象", e.relatives(parents: false), .selectChildren)] where !list.isEmpty {
+        p.section("\(title)（\(list.count)）")
+        for o in list.prefix(30) {
+            p.item(o.name, e.sketch.describe(o), hover: { on in if on { e.hover = o.id } else if e.hover == o.id { e.hover = nil } }) { e.selection = [o.id]; e.hover = nil }
+        }
+        if list.count > 1 { p.button("全部选中") { e.run(cmd) } }
+    }
+    p.section("其他")
+    p.toggle("隐藏", e.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
+    if objs.contains(where: \.hidden) { p.caption("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。") }
+    if objs.contains(where: { $0.definition.isFree }) { p.toggle("锁定位置", e.binding(\.locked, fallback: false, action: "锁定", coalesce: false)) }
+    p.buttons([("存为模板…", { app.saveTemplate(whole: false) }), ("删除", { e.deleteSelection() })])
+    return p
+}
+
+@MainActor private func measure(_ p: Panel, _ e: EditorModel, _ items: [EditorModel.Measurement], near o: GeoObject?) {
+    guard !items.isEmpty else { return }
+    p.section("测量")
+    for m in items {
+        if let ex = m.exact {
+            p.measure(m.title, tex: ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ"), "≈" + AxesLayoutFormat.format(m.value, decimals: 3)) { e.addMeasurementText(m, near: o) }
+        } else { p.measure(m.title, tex: nil, m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit)) { e.addMeasurementText(m, near: o) } }
+    }
+}
+
+@MainActor private func style(_ p: Panel, _ e: EditorModel, _ objs: [GeoObject]) {
+    let kinds = Set(objs.map(\.kind))
+    p.section("样式")
+    let c = e.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
+    p.color(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", c.wrappedValue) { c.wrappedValue = $0 }
+    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
+        p.number("线宽", e.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true), 0...6, step: 0.25, limits: 0...20)
+        p.picker("线型", [("实线", DashStyle.solid), ("虚线", .dashed), ("点线", .dotted)], e.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false), segmented: true)
+    }
+    if kinds.contains(.line) || kinds.contains(.polygon) {
+        p.picker("等长标记", [("无", 0), ("|", 1), ("||", 2), ("|||", 3)], e.styleBinding(\.marks, fallback: 0, action: "等长标记", stroke: true, coalesce: false), segmented: true)
+    }
+    if objs.contains(where: { if case .lineThrough(_, _, .vector) = $0.definition { return true }; return false }) {
+        p.number("箭头大小", e.binding(\.style.arrowSize, fallback: 1, action: "箭头大小"), 0.5...3, step: 0.1, limits: 0.2...6)
+    }
+    if kinds.contains(.point) {
+        p.toggle("显示圆点", e.binding(\.style.showDot, fallback: true, action: "显示圆点", coalesce: false), tip: "关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
+        if objs.allSatisfy({ $0.style.showDot }) { p.number("点大小", e.binding(\.style.pointSize, fallback: 4, action: "点大小"), 1.5...9, step: 0.5, limits: 0.5...30) }
+    }
+    if !kinds.isDisjoint(with: [.circle, .polygon, .angle, .conic, .arc]) {
+        p.number("填充", e.binding(\.style.fillOpacity, fallback: 0, action: "填充"), 0...1, step: 0.05)
+    }
+}
+
+@MainActor private func axes(_ p: Panel, _ e: EditorModel, _ id: UUID) {
+    p.section("坐标轴")
+    p.toggle("x 轴", e.axesBinding(id, \.showXAxis, fallback: true))
+    p.toggle("y 轴", e.axesBinding(id, \.showYAxis, fallback: true))
+    if case .axes(let s)? = e.sketch[id]?.definition {
+        for a in 0...1 {
+            let finite = a == 0 ? s.xFinite : s.yFinite, lo = a == 0 ? s.xMin : s.yMin, hi = a == 0 ? s.xMax : s.yMax
+            p.picker(a == 0 ? "x 轴延伸" : "y 轴延伸", ["无限", "有限"], finite ? 1 : 0, segmented: true) { e.setAxisFinite(id, axis: a, $0 == 1) }
+            if finite {
+                p.fields([("从", AxesLayoutFormat.format(lo, decimals: 4), { _ = e.setAxisBound(id, axis: a, upper: false, $0) }),
+                          ("到", AxesLayoutFormat.format(hi, decimals: 4), { _ = e.setAxisBound(id, axis: a, upper: true, $0) })])
+            }
+        }
+    }
+    p.toggle("网格", e.axesBinding(id, \.showGrid, fallback: true))
+    p.toggle("刻度", e.axesBinding(id, \.showTicks, fallback: true))
+    p.toggle("刻度数字", e.axesBinding(id, \.showNumbers, fallback: true))
+    p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
+    p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
+    let step = e.axesBinding(id, \.tickStep, fallback: 0)
+    p.field("刻度间距（0 为自动）", AxesLayoutFormat.format(step.wrappedValue)) { if let v = Double($0), v >= 0, v.isFinite { step.wrappedValue = v } }
+    let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
+    p.field("x 轴名称（LaTeX）", xl.wrappedValue) { xl.wrappedValue = $0 }
+    p.field("y 轴名称（LaTeX）", yl.wrappedValue) { yl.wrappedValue = $0 }
+    p.section("样式")
+    p.color("颜色", e.sketch[id]?.style.color ?? .gray) { c in e.edit([id], action: "颜色", coalesce: true) { $0.style.color = c } }
+    p.number("线宽", e.binding(\.style.lineWidth, fallback: 1, action: "线宽"), 0.5...4, step: 0.25, limits: 0.25...20)
+}
+
+@MainActor private func angle(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    p.section("角标记")
+    p.toggle("显示角度值", o.label.visible && (o.label.text ?? "").contains("{{")) { e.setAngleValueShown(o.id, $0) }
+    p.picker("弧数", [("1", 1), ("2", 2), ("3", 3)], e.styleBinding(\.marks, fallback: 1, action: "弧数", stroke: true, coalesce: false), segmented: true)
+    var r = 20.0
+    if case .angleMark(_, _, _, let x) = o.definition { r = x }
+    p.number("大小", r, 8...60, step: 1, limits: 4...200, decimals: 0) { v in
+        e.edit([o.id], action: "角标记大小", coalesce: true) { if case .angleMark(let a, let b, let c, _) = $0.definition { $0.definition = .angleMark(a: a, vertex: b, c: c, radius: v) } }
+    }
+    p.caption("角度为 90° 时自动画成直角符号。")
+}
+
+@MainActor private func slider(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    guard let f = SliderFields(o.definition) else { return }
+    p.section("滑块 \(o.name)")
+    p.number("当前值", e.sliderBinding(o.id, \.value, action: "调整滑块"), min(f.min, f.max)...max(f.min, f.max) + (f.min == f.max ? 1 : 0), step: f.step > 0 ? f.step : 0.01, limits: f.min...max(f.min, f.max), decimals: 4)
+    func num(_ kp: WritableKeyPath<SliderFields, Double>, _ a: String) -> (String, (String) -> Void) {
+        let b = e.sliderBinding(o.id, kp, action: a)
+        return (AxesLayoutFormat.format(b.wrappedValue), { if let v = Double($0), v.isFinite { b.wrappedValue = v } })
+    }
+    let a = num(\.min, "滑块范围"), b = num(\.max, "滑块范围"), c = num(\.step, "滑块步长")
+    p.fields([("最小", a.0, a.1), ("最大", b.0, b.1)], live: false)
+    p.field("步长（0 为连续）", c.0, c.1)
+    p.button(e.animating.contains(o.id) ? "暂停动画" : "播放动画") { e.toggleAnimation(o.id) }
+    p.caption("在函数、方程、旋转角、位似比里写 \(o.name)，或在文本里写 {{\(o.name)}}，都会随滑块变化。")
+}
+
+@MainActor private func solid(_ p: Panel, _ e: EditorModel, _ id: UUID) {
+    guard case .solid(let spec)? = e.sketch[id]?.definition else { return }
+    func s(_ t: String, _ kp: WritableKeyPath<SolidSpec, Double>, _ r: ClosedRange<Double>, step: Double = 0.5, limits: ClosedRange<Double> = 0.05...1000, unit: String = "") {
+        p.number(t, e.solidBinding(id, kp, fallback: r.lowerBound), r, step: step, limits: limits, unit: unit)
+    }
+    p.section(spec.kind.title)
+    switch spec.kind {
+    case .cuboid:
+        if spec.base == nil { s("长", \.width, 0.5...10); s("宽", \.depth, 0.5...10) }
+        s("高", \.height, 0.5...10)
+    case .prism, .pyramid:
+        let n = e.solidBinding(id, \.sides, fallback: 4)
+        p.number("底面边数", Double(spec.sides), 3...12, step: 1, decimals: 0) { n.wrappedValue = Int($0.rounded()) }
+        if spec.base == nil { s("底面半径", \.radius, 0.5...6) }
+        s("高", \.height, 0.5...10)
+        if spec.kind == .pyramid {
+            let names = e.solidBaseNames(id)
+            let feet = SolidBuilder.feet(spec).prefix(spec.clampedSides + 1).enumerated().map { i, f in (i > 0 && i <= names.count ? names[i - 1] : f.name, f.at) }
+            let i = feet.firstIndex { $0.1.distance(to: spec.shift) < 1e-6 }
+            p.picker("顶点在正上方", feet.map(\.0) + (i == nil ? ["其他"] : []), i ?? feet.count) { k in if feet.indices.contains(k) { e.editSolid(id, action: "棱锥的顶点") { $0.shift = feet[k].1 } } }
+        }
+    case .cylinder, .cone: s("半径", \.radius, 0.3...6); s("高", \.height, 0.5...10)
+    case .frustum: s("下底半径", \.radius, 0.3...6); s("上底半径", \.topRadius, 0.1...6); s("高", \.height, 0.5...10)
+    case .sphere: s("半径", \.radius, 0.3...6)
+    }
+    p.toggle("保形（拖动只改大小）", e.solidBinding(id, \.keepShape, fallback: false, action: "保形"))
+    let opt = e.reshapeOptions(id)
+    if !opt.isEmpty { p.menu("快速变形", opt.map { o in (o.title, { e.reshapeSolid(id, o.shape, action: "变形") }) }) }
+    p.section("投影")
+    s("纵深角度", \.angle, 0...90, step: 5, limits: 0...90, unit: "°")
+    s("纵深比例", \.ratio, 0.1...1, step: 0.05, limits: 0.05...1)
+    p.buttons([("斜二测（45°，1/2）", { e.editSolid(id, action: "投影") { $0.angle = 45; $0.ratio = 0.5 } }), ("正视俯视", { e.editSolid(id, action: "投影") { $0.angle = 90; $0.ratio = 0.35 } })])
+    p.toggle("被挡住的线画成虚线", e.solidBinding(id, \.dashHidden, fallback: true))
+    p.caption("拖顶点或小方块改形状，拖棱平移。顶点是独立的点，可以直接连线、取中点、作垂线。")
+}
+
+@MainActor private func extra(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    let tip = "可以写表达式（\\sqrt{7}、e、\\pi）或滑块名字，输入后立即生效。"
+    switch o.definition {
+    case .arc(let c, let a, let b, let sector):
+        p.section("圆弧")
+        p.toggle("画成扇形", sector) { v in
+            e.edit([o.id], action: "扇形") { x in x.definition = .arc(center: c, start: a, end: b, sector: v); if v && x.style.fillOpacity == 0 { x.style.fillOpacity = 0.15 } }
+        }
+    case .transformed(_, let t, _):
+        switch t {
+        case .rotate(_, let v): p.section(t.title); p.field("角度（°）", v, live: true) { e.editTransformValue(o.id, $0) }; p.caption(tip)
+        case .dilate(_, let v): p.section(t.title); p.field("位似比", v, live: true) { e.editTransformValue(o.id, $0) }; p.caption(tip)
+        default: break
+        }
+    case .region(_, _, let a, let b):
+        p.section("区域范围")
+        p.fields([("x 从", a, { e.editRegionBounds(o.id, a: $0, b: b) }), ("到", b, { e.editRegionBounds(o.id, a: a, b: $0) })])
+        p.caption(tip)
+    case .circleRadius(_, let r):
+        p.section("半径"); p.field("r =", r, live: true) { e.editRadius(o.id, $0) }; p.caption(tip)
+    case .lineThrough(_, _, .segment):
+        if let c = e.fixedLengthCircle(of: o), case .circleRadius(_, let r)? = e.sketch[c]?.definition {
+            p.section("定长线段"); p.field("长度", r, live: true) { e.editRadius(c, $0) }; p.caption("拖动终点可以绕起点转动，长度不变。" + tip)
+        }
+    case .solidSurfacePoint(let sid, let a, let t):
+        let rim = t <= 0 || t >= 1
+        p.section(rim ? "圆周上的点" : "母线上的点")
+        p.number("方位角", (a * 180 / .pi).truncatingRemainder(dividingBy: 360), 0...360, step: 15, limits: -720...720, unit: "°", decimals: 1) { v in
+            e.edit([o.id], action: "方位角", coalesce: true) { $0.definition = .solidSurfacePoint(solid: sid, angle: v * .pi / 180, t: t) }
+        }
+        p.caption("方位角从正右方开始逆时针计（0° 在右，90° 在后，270° 在前）。拖动时沿圆周移动。")
+        if !rim { p.caption("高度比例 0 在下底面、1 在上底面（圆锥为顶点）。三个点取相同的高度比例，截面就平行于底面。"); p.number("高度比例", t, 0...1, step: 0.05, decimals: 3) { v in e.edit([o.id], action: "高度比例", coalesce: true) { $0.definition = .solidSurfacePoint(solid: sid, angle: a, t: min(0.999, max(0.001, v))) } } }
+    case .locus(let tr, let dr, let n):
+        p.section("轨迹")
+        p.number("采样点数", Double(n), 50...2000, step: 50, decimals: 0) { v in e.edit([o.id], action: "轨迹采样") { $0.definition = .locus(tracer: tr, driver: dr, samples: Int(v)) } }
+    default: break
+    }
+}
+
+extension String {
+    /// 短的稳定键
+    var hashKey: String { var h: UInt64 = 1469598103934665603; for b in utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }; return String(h, radix: 36) }
+}

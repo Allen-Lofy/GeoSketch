@@ -4,7 +4,7 @@ import GeoKernel
 /// 菜单命令：菜单、快捷键共用
 enum EditorCommand: String, CaseIterable {
     // 文件
-    case insertImage, exportPDF, exportPNG, copyPDF, exportTikZ
+    case insertImage, exportPDF, exportPNG, exportSVG, copyPDF, copySVG, exportTikZ
     // 操作
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
@@ -20,7 +20,7 @@ enum EditorCommand: String, CaseIterable {
 
     var group: Group {
         switch self {
-        case .insertImage, .exportPDF, .exportPNG, .copyPDF, .exportTikZ: return .file
+        case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ: return .file
         case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help: return .view
         default: return .operate
         }
@@ -31,7 +31,9 @@ enum EditorCommand: String, CaseIterable {
         case .insertImage: return "插入图片…"
         case .exportPDF: return "导出 PDF…"
         case .exportPNG: return "导出 PNG…"
+        case .exportSVG: return "导出 SVG…"
         case .copyPDF: return "拷贝为 PDF"
+        case .copySVG: return "拷贝为 SVG"
         case .exportTikZ: return "导出 TikZ…"
         case .hideSelection: return "隐藏 / 显示所选对象"
         case .hideAllPoints: return "隐藏全部点"
@@ -97,7 +99,9 @@ extension EditorModel {
         case .insertImage: insertImage()
         case .exportPDF: Exporter.exportPDF(self)
         case .exportPNG: Exporter.exportPNG(self)
+        case .exportSVG: Exporter.exportSVG(self)
         case .copyPDF: Exporter.copyToPasteboard(self)
+        case .copySVG: Exporter.copySVG(self)
         case .exportTikZ: activeSheet = .tikz
         case .hideSelection: hideSelection()
         case .hideAllPoints: hideAllPoints()

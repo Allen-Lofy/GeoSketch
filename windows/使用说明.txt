@@ -1,0 +1,15 @@
+GeoSketch Windows 版（测试版）
+
+1. 把整个压缩包解压出来，运行 GeoSketch.exe。不用安装，也不需要管理员权限。
+2. 如果提示“Windows 已保护你的电脑”：点“更多信息”，再点“仍要运行”（程序没有付费签名）。
+3. 需要 64 位的 Windows 10 或 11。缺少微软 WebView2 组件时，程序会提示去哪里下载（Windows 11 自带）。
+
+- 拷贝的图可以粘进 Word、WPS、PPT，从那里拷回来仍能继续编辑。
+- 双击 .geosketch 文件打开：在“文件”菜单里设一下。
+- 设置：右上角像两个滑块的按钮，或按 Ctrl+,
+- 智能吸附：作图时按住 Ctrl 吸中点、垂足、平行；按住 Alt 吸水平竖直、垂直、三角形四心；按住 Shift 拖动暂停吸附（可在 设置 → 吸附 里换键）。
+- AI 助手：右上角 ✦，先在 设置 → AI 助手 里填自己的密钥。
+- 入门指南：https://github.com/Allen-Lofy/GeoSketch/blob/main/docs/入门指南.md
+- 删掉这个文件夹就是卸载；设置和自动备份在 %LOCALAPPDATA%\GeoSketch。
+
+GeoSketch 是免费的自由软件（AGPL-3.0），如果你是花钱买到的，请反馈。官方下载只有 https://github.com/Allen-Lofy/GeoSketch

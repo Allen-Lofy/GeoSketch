@@ -10,21 +10,60 @@ struct AIProvider: Identifiable, Hashable {
     var needsKey = true
     /// 作图一般不用想很久
     var effort: String?
+    /// 申请密钥的页面（第一次用时的引导里打开）
+    var keyPage: String?
+    /// 海外的服务：在国内要能访问海外网络，一般也要海外的付款方式
+    var overseas = false
 
     static let all: [AIProvider] = [
-        .init(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com", model: "deepseek-flash", effort: "low"),
-        .init(id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1"),
-        .init(id: "anthropic", name: "Claude", baseURL: "https://api.anthropic.com/v1"),
-        .init(id: "gemini", name: "Gemini", baseURL: "https://generativelanguage.googleapis.com/v1beta/openai"),
-        .init(id: "qwen", name: "通义千问", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        .init(id: "kimi", name: "Kimi", baseURL: "https://api.moonshot.cn/v1"),
-        .init(id: "glm", name: "智谱 GLM", baseURL: "https://open.bigmodel.cn/api/paas/v4"),
-        .init(id: "doubao", name: "豆包", baseURL: "https://ark.cn-beijing.volces.com/api/v3"),
-        .init(id: "siliconflow", name: "硅基流动", baseURL: "https://api.siliconflow.cn/v1"),
-        .init(id: "openrouter", name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1"),
-        .init(id: "ollama", name: "Ollama（本机）", baseURL: "http://localhost:11434/v1", vision: false, needsKey: false),
+        .init(id: "deepseek", name: "DeepSeek", baseURL: "https://api.deepseek.com", model: "deepseek-flash", effort: "low",
+              keyPage: "https://platform.deepseek.com/api_keys"),
+        .init(id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1", keyPage: "https://platform.openai.com/api-keys", overseas: true),
+        .init(id: "anthropic", name: "Claude", baseURL: "https://api.anthropic.com/v1", keyPage: "https://platform.claude.com/keys/api-keys", overseas: true),
+        .init(id: "gemini", name: "Gemini", baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+              keyPage: "https://aistudio.google.com/apikey", overseas: true),
+        .init(id: "qwen", name: "通义千问", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+              keyPage: "https://bailian.console.aliyun.com/?tab=model#/api-key"),
+        .init(id: "kimi", name: "Kimi", baseURL: "https://api.moonshot.cn/v1", keyPage: "https://platform.kimi.com/console/api-keys"),
+        .init(id: "glm", name: "智谱 GLM", baseURL: "https://open.bigmodel.cn/api/paas/v4", keyPage: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"),
+        .init(id: "doubao", name: "豆包", baseURL: "https://ark.cn-beijing.volces.com/api/v3",
+              keyPage: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"),
+        .init(id: "siliconflow", name: "硅基流动", baseURL: "https://api.siliconflow.cn/v1", keyPage: "https://cloud.siliconflow.cn/account/ak"),
+        .init(id: "openrouter", name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", keyPage: "https://openrouter.ai/settings/keys", overseas: true),
+        .init(id: "ollama", name: "Ollama（本机）", baseURL: "http://localhost:11434/v1", vision: false, needsKey: false,
+              keyPage: "https://ollama.com/download"),
         .init(id: "custom", name: "自定义", baseURL: "", vision: false, needsKey: false),
     ]
+
+    /// 设置里“去获取密钥”按钮上的字
+    var keyPageTitle: String { needsKey ? "打开 \(name) 获取密钥" : "下载 Ollama" }
+
+    /// 第一次用的步骤（设置页和 AI 面板里显示）
+    var setupSteps: [String] {
+        switch id {
+        case "custom":
+            return ["填上服务商给的接口地址（一般以 /v1 结尾）、密钥和模型名字", "点“检查并取模型列表”，看到“可以用”就好了"]
+        case "ollama":
+            return ["安装 Ollama，再下载一个支持工具调用的模型，例如在终端里运行 ollama pull qwen3",
+                    "在“模型”一栏填这个模型的名字", "点“检查并取模型列表”，看到“可以用”就好了"]
+        default:
+            return ["点下面的按钮打开 \(name) 的开放平台，注册账号" + (id == "deepseek" ? "，充值几元（可以用支付宝、微信）" : "，按提示开通或充值"),
+                    "在 API Keys 页面新建一个密钥，复制下来（通常只显示这一次）",
+                    "粘贴到上面的“密钥”一栏",
+                    model.isEmpty ? "点“检查并取模型列表”，再从列表里选一个模型（要支持工具调用）" : "点“检查并取模型列表”，看到“可以用”就好了"]
+        }
+    }
+
+    /// 补充提示：费用、网络
+    var setupNote: String {
+        if overseas { return "\(name) 是海外的服务：在国内要能访问海外网络，付款一般要用海外的信用卡。不方便的话选 DeepSeek 等国内服务商。" }
+        switch id {
+        case "deepseek": return "费用由服务商按用量收取，用 DeepSeek 画一张图大约几分钱到一毛钱。"
+        case "ollama": return "Ollama 在你自己的电脑上运行，不花钱，但需要电脑性能够好；画图质量取决于模型。"
+        case "custom": return "可以填任何兼容 OpenAI 格式的接口，费用和网络要求看你用的服务。"
+        default: return "费用由服务商按用量收取，具体看它的价格页。不知道选哪家：推荐 DeepSeek，便宜，国内直接注册。"
+        }
+    }
 
     static func with(_ id: String) -> AIProvider { all.first { $0.id == id } ?? all[0] }
 }

@@ -1,0 +1,1 @@
+../../../../Sources/GeoSketch/Assistant/AssistantCanvas.swift

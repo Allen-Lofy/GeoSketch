@@ -9,6 +9,7 @@ enum Clipboard {
     /// Word、PowerPoint 复制图片时的私有格式：里面有原图（同时给出的 PNG 是重新压缩过的，内嵌数据已经丢了）
     static let officeType = NSPasteboard.PasteboardType("com.microsoft.Art--GVML-ClipFormat")
     static let objectsType = NSPasteboard.PasteboardType("local.geosketch.objects")
+    static let svgType = NSPasteboard.PasteboardType("public.svg-image")
     nonisolated static let keyword = "GeoSketch"
 
     /// 一组对象（带上它们依赖的）
@@ -48,8 +49,17 @@ enum Clipboard {
         }
         pb.clearContents()
         pb.setString(text, forType: objectsType)
-        if let png = Exporter.pngData(e, only: ids) { pb.setData(PNGMetadata.embed(text, keyword: keyword, in: png), forType: .png) }
-        e.status.message = e.selection.isEmpty ? "已拷贝整个画板，可粘贴到 Word 等软件" : "已拷贝所选的 \(e.selection.count) 个对象，可粘贴到 Word 等软件"
+        Exporter.addCopyFormats(e, ids: ids, to: pb)
+        // 选了 SVG 就不放 PNG：Affinity 等软件只要剪贴板里有图片就粘成图片，SVG 源码（纯文本）排在图片后面
+        if e.settings.value.copyFormat != .svg, let png = Exporter.pngData(e, only: ids) {
+            pb.setData(PNGMetadata.embed(text, keyword: keyword, in: png), forType: .png)
+        }
+        let what = e.selection.isEmpty ? "整个画板" : "所选的 \(e.selection.count) 个对象"
+        switch e.settings.value.copyFormat {
+        case .png: e.status.message = "已拷贝\(what)，可粘贴到 Word 等软件"
+        case .pdf: e.status.message = "已拷贝\(what)（PDF），可粘贴到 Pages、Keynote、Illustrator 等软件"
+        case .svg: e.status.message = "已拷贝\(what)（SVG），可粘贴到 Affinity、Illustrator、Figma、Inkscape；Word 请用 PNG 或 PDF"
+        }
         return true
     }
 
@@ -62,13 +72,21 @@ enum Clipboard {
     // MARK: 粘贴和导入
 
     static func canPaste(_ pb: NSPasteboard = .general) -> Bool {
-        pb.availableType(from: [objectsType, .png, .tiff, .fileURL, NSPasteboard.PasteboardType(UTType.jpeg.identifier)]) != nil
+        pb.availableType(from: [objectsType, svgType, .png, .tiff, .fileURL, NSPasteboard.PasteboardType(UTType.jpeg.identifier)]) != nil
     }
 
     /// at：放到这个位置（拖放）；nil 为粘贴
     @discardableResult
     static func paste(_ e: EditorModel, from pb: NSPasteboard = .general, at w: Vec2? = nil) -> Bool {
         if let t = pb.string(forType: objectsType), let f = Fragment(text: t) { return insert(f, into: e, at: w) }
+        // GeoSketch 导出的 SVG（从别的软件、文本编辑器拷回来）
+        for svg in [pb.data(forType: svgType).map { String(decoding: $0, as: UTF8.self) }, pb.string(forType: .string)].compactMap({ $0 }) {
+            if let meta = SVGSurface.metadata(in: svg), let f = Fragment(text: meta) {
+                guard insert(f, into: e, at: w) else { return false }
+                e.status.message = "已还原 SVG 里的图形，可以继续编辑"
+                return true
+            }
+        }
         if let d = pb.data(forType: officeType), let found = try? Docx.images(d).compactMap(Fragment.init(png:)), !found.isEmpty {
             for f in found { insert(f, into: e, at: w) }
             e.status.message = "已还原 Office 图片里的图形，可以继续编辑"
@@ -92,6 +110,15 @@ enum Clipboard {
         guard let d = try? Data(contentsOf: url) else {
             e.status.message = "读不了 \(url.lastPathComponent)"
             return false
+        }
+        if url.pathExtension.lowercased() == "svg" {
+            guard let meta = SVGSurface.metadata(in: String(decoding: d, as: UTF8.self)), let f = Fragment(text: meta) else {
+                e.status.message = "\(url.lastPathComponent) 不是 GeoSketch 导出的 SVG，打不开"
+                return false
+            }
+            guard insert(f, into: e, at: w) else { return false }
+            e.status.message = "已从 \(url.lastPathComponent) 取回图形，可以继续编辑"
+            return true
         }
         if url.pathExtension.lowercased() == "docx" {
             do {

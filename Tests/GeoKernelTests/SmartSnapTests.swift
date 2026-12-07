@@ -197,3 +197,21 @@ private let split = "A = (-3.6, 1.2)\nB = (3.8, 1.7)\nC = (0.5, -1.8)\na = segme
     for k in 0..<10 { _ = SmartSnap.center(s, g, mouse: Vec2(Double(k) / 3, 0), radius: r) }
     #expect(Date().timeIntervalSince(t) / 10 < 0.15)
 }
+
+/// 线段围成的三角形，从顶点 A 出发按住方向键：靠近重心、垂心时吸到心（作中线、高），离心远时仍是水平、竖直、垂直
+@Test func fromVertexSnapsToTriangleCenters() throws {
+    let s = try sketch("A = (1, 4)\nB = (0, 0)\nC = (5, 0)\nab = segment(A, B)\nbc = segment(B, C)\nca = segment(C, A)")
+    let g = Solver.evaluate(s)
+    let a = id(s, "A"), p = [Vec2(1, 4), Vec2(0, 0), Vec2(5, 0)]
+    for kind in [TriangleCenterKind.centroid, .orthocenter, .incenter] {
+        let c = try #require(GeoMath.triangleCenter(p[0], p[1], p[2], kind))
+        let m = try #require(SmartSnap.axisOrPerpendicular(s, g, start: a, mouse: c + Vec2(0.08, 0.05), radius: r))
+        guard case .center(let k, _, _, _) = m.recipe else { Issue.record("\(kind)：吸到了 \(m.hint)"); continue }
+        #expect(k == kind && m.point.distance(to: c) < 1e-9, "\(kind)")
+    }
+    // 离各个心都远：照旧是竖直
+    let v = try #require(SmartSnap.axisOrPerpendicular(s, g, start: a, mouse: Vec2(1.05, 2.6), radius: r))
+    #expect(v.hint == "竖直")
+    // 起点自己就在心附近时不吸（比如鼠标还没离开 A）
+    #expect(SmartSnap.axisOrPerpendicular(s, g, start: a, mouse: Vec2(1.02, 3.95), radius: r).map { if case .center = $0.recipe { return true }; return false } != true)
+}

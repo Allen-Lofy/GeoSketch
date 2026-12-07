@@ -197,7 +197,8 @@ func scratchDefaults() -> UserDefaults { MemoryDefaults(suiteName: "geosketch.te
 
     @Test func emptySketchIsSafe() throws {
         let e = try makeEditor("")
-        for c in EditorCommand.allCases where ![.insertImage, .exportPDF, .exportPNG, .copyPDF].contains(c) { e.run(c) }
+        // 会弹出存储窗口、会碰系统剪贴板的不跑
+        for c in EditorCommand.allCases where ![.insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG].contains(c) { e.run(c) }
         #expect(e.sketch.objects.isEmpty)
     }
 }

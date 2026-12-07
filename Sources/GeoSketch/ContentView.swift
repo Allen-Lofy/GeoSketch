@@ -83,8 +83,10 @@ struct ContentView: View {
                     Menu {
                         Button("导出 PDF…") { Exporter.exportPDF(editor) }
                         Button("导出 PNG…") { Exporter.exportPNG(editor) }
+                        Button("导出 SVG…") { Exporter.exportSVG(editor) }
                         Divider()
                         Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
+                        Button("拷贝为 SVG") { Exporter.copySVG(editor) }
                         Divider()
                         Button("导出 TikZ…") { editor.activeSheet = .tikz }
                     } label: {
@@ -244,7 +246,9 @@ struct EditorCommands: Commands {
             item(.insertImage)
             item(.exportPDF)
             item(.exportPNG)
+            item(.exportSVG)
             item(.copyPDF)
+            item(.copySVG)
             item(.exportTikZ)
         }
         CommandMenu("操作") {

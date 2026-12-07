@@ -49,6 +49,16 @@ enum SettingsWindow {
     }
 }
 
+/// 设置窗口左下角的版本号：build.sh 写进 Info.plist（本地构建另有开发版标记）
+enum AppVersion {
+    static var text: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard Bundle.main.bundleURL.pathExtension == "app", let v = info["CFBundleShortVersionString"] as? String else { return "开发版" }
+        if let dev = info["GeoSketchDevBuild"] as? String { return "版本 \(v)\n开发版 \(dev)" }
+        return "版本 \(v)"
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var nav: SettingsNavigation
     @ObservedObject private var settings = SettingsStore.shared
@@ -56,10 +66,16 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                List(selection: Binding(get: { nav.pane }, set: { if let p = $0 as SettingsPane? { nav.pane = p } })) {
-                    ForEach(SettingsPane.allCases) { p in Label(p.rawValue, systemImage: p.icon).tag(p) }
+                VStack(spacing: 0) {
+                    List(selection: Binding(get: { nav.pane }, set: { if let p = $0 as SettingsPane? { nav.pane = p } })) {
+                        ForEach(SettingsPane.allCases) { p in Label(p.rawValue, systemImage: p.icon).tag(p) }
+                    }
+                    .listStyle(.sidebar)
+                    Text(AppVersion.text)
+                        .font(.caption2).foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center).textSelection(.enabled)
+                        .padding(8).frame(maxWidth: .infinity)
                 }
-                .listStyle(.sidebar)
                 .frame(width: 150)
                 Divider()
                 Group {
@@ -187,6 +203,14 @@ struct SettingsView: View {
                 Text("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Picker("⌘C 拷贝为", selection: $settings.value.copyFormat) {
+                    ForEach(CopyFormat.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text("PNG：粘到 Word、WPS、PPT，拷回来还能编辑。PDF：矢量，适合 Keynote、Pages；粘到 Affinity、Illustrator 里是散开的路径，没有分组，文字也是轮廓。SVG：最好改，每个对象一组、带名字，点名是文字，适合 Affinity、Illustrator、Figma、Inkscape；但 Word 不认，会粘成一段代码。\n无论选哪种，粘回 GeoSketch 都是可以编辑的图形；文件菜单里也能临时拷贝为 PDF 或 SVG。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -246,7 +270,7 @@ struct SettingsView: View {
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
         case .axes: reset(\.axesFinite)
         case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape)
-        case .canvas: reset(\.newBackground); reset(\.exportBackground)
+        case .canvas: reset(\.newBackground); reset(\.exportBackground); reset(\.copyFormat)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)
