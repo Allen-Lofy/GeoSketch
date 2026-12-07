@@ -54,6 +54,7 @@ icons.select = '<path d="M5 2.5v15l4-3.8 2.6 6 2.4-1.1-2.6-5.8 5.4-.4z" fill="cu
 icons.text = '<text x="11" y="17" font-size="16" font-family="Georgia,serif" font-style="italic" font-weight="500" text-anchor="middle" fill="currentColor">Tx</text>'
 ui.icon = t => svg(t)
 const svg = t => `<svg viewBox="0 0 22 22" aria-hidden="true">${icons[t] || ''}</svg>`
+let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
 let tab = 'i', paletteSig = '', sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
  *  Windows 自带的这两个是“反色”光标，经 WebView2 转交后会变成纯白，在白画布上看不见 */
@@ -96,6 +97,7 @@ function refresh() {
   for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
+  if (!zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
   $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; $('b-stop').hidden = !state.animating; $('b-clear').hidden = !state.traced
   setCursor(panning ? 'grabbing' : space ? 'grab' : state.cursor)
   if (tab === 'i') renderRows($('p-i'), state.inspector)
@@ -222,7 +224,13 @@ const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2]
 $('prefs-ok').onclick = () => { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
 $('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }
-$('z-in').onclick = () => { call('zoomBy', { x: 1.25 }); ui.changed() }; $('z-out').onclick = () => { call('zoomBy', { x: 0.8 }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }
+$('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }
+// 缩放划条：对数刻度，10%–1000%，100% 在正中；双击、点百分比回到 100%
+const zs = $('z-slider'), toPct = v => 10 ** (1 + 2 * v / 1000)
+zs.onpointerdown = () => { zsDragging = true }; zs.onpointerup = zs.onpointercancel = () => { zsDragging = false }
+zs.oninput = () => { call('zoomTo', { x: toPct(+zs.value) }); ui.changed() }
+zs.ondblclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
+$('zoom').onclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
 const run = v => () => { call('run', { v }); ui.changed() }
 const exportItems = () => [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
@@ -287,10 +295,24 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up)
 cv.addEventListener('pointerleave', () => { if (buttons < 0) { X.mouse(4, 0, 0, 0, 1, 0); dirty |= 3 } })
 cv.addEventListener('contextmenu', e => e.preventDefault())
 function showMenu(x, y, m) { const conv = (l, p) => l.map((i, k) => ({ t: i.t, sep: i.sep, on: i.on, c: i.c, sub: i.sub ? conv(i.sub, [...p, k]) : null, run: () => { call('pick', { p: [...p, k] }) } })); popupMenu(x, y, conv(m, [])) }
+// 鼠标滚轮一格一格的：分几帧走完，看起来是连续的
+let zoomLeft = 0, zoomAt = [0, 0], zoomAnim = 0
+function smoothZoom(amount, x, y) {
+  zoomLeft += amount; zoomAt = [x, y]
+  if (zoomAnim) return
+  const tick = () => {
+    const step = Math.abs(zoomLeft) < 0.002 ? zoomLeft : zoomLeft * 0.3   // 每帧走剩下的三成
+    zoomLeft -= step; X.zoom(Math.exp(step), zoomAt[0], zoomAt[1]); dirty |= 3
+    zoomAnim = zoomLeft ? requestAnimationFrame(tick) : 0
+  }
+  zoomAnim = requestAnimationFrame(tick)
+}
 cv.addEventListener('wheel', e => {
   e.preventDefault(); const [x, y] = pos(e)
   const wheel = e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 80 && e.deltaX === 0 && Number.isInteger(e.deltaY))
-  if (e.ctrlKey || e.metaKey || wheel) X.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.06 : e.ctrlKey && !wheel ? 0.01 : 0.0016)), x, y)
+  // Ctrl / ⌘，或者和 Photoshop 一样按住 Alt（⌥）：缩放；触控板捏合在浏览器里也是 Ctrl + 滚动
+  if (wheel) smoothZoom(-e.deltaY * (e.deltaMode ? 0.06 : 0.0016), x, y)
+  else if (e.ctrlKey || e.metaKey || e.altKey) X.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.004)), x, y)
   else X.pan(-e.deltaX, e.deltaY)
   dirty |= 3
 }, { passive: false })

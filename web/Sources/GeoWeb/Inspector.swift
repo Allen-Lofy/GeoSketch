@@ -16,7 +16,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         let keys = t.compactMap { tool, n in ShortcutStore.shared.combo(tool).map { "\($0.display) \(n)" } }.joined(separator: "，")
         let tail = keys.isEmpty ? "快捷键在 设置（⌘,）里自定义" : "（可在 ⌘, 设置里改）"
         for s in ["左侧选择工具后在画布上点击作图", keys + tail, "双击对象编辑 LaTeX 标注，拖动标注可调整位置", "Esc 取消当前构造，Delete 删除所选",
-                  "⌘ 或 ⇧ 单击多选；作图点错了，单击右键退回一步", "空格 / 右键拖动平移，滚轮或捏合缩放", "不知道某个工具怎么用？点右上角的 ? 看说明", "工具太多：工作区菜单里可以只显示常用的工具"] { p.caption("• " + s) }
+                  "⌘ 或 ⇧ 单击多选；作图点错了，单击右键退回一步", "空格 / 右键拖动平移，滚轮或捏合缩放，底部划条双击回到 100%", "不知道某个工具怎么用？点右上角的 ? 看说明", "工具太多：工作区菜单里可以只显示常用的工具"] { p.caption("• " + s) }
         return p
     }
     func live(_ id: UUID, _ axis: Int) -> (String, String, (String) -> Void) {

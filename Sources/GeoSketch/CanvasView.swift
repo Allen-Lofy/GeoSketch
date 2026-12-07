@@ -150,14 +150,41 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     }
 
     override func scrollWheel(with e: NSEvent) {
-        if e.hasPreciseScrollingDeltas && !e.modifierFlags.contains(.command) {
+        // ⌘ 或 ⌥（和 Photoshop 一样）加滚动：缩放
+        let zoomKey = !e.modifierFlags.intersection([.command, .option]).isEmpty
+        if e.hasPreciseScrollingDeltas && !zoomKey {
             // 触控板双指：平移
             editor.pan(byScreen: CGSize(width: e.scrollingDeltaX, height: -e.scrollingDeltaY))
+        } else if e.hasPreciseScrollingDeltas {
+            // 触控板本身就是连续的
+            editor.zoom(by: exp(e.scrollingDeltaY * 0.01), around: point(e))
         } else {
-            // 鼠标滚轮或 ⌘+滚动：缩放
-            let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 8
-            editor.zoom(by: exp(dy * 0.01), around: point(e))
+            // 鼠标滚轮一格一格的：分几帧走完，看起来是连续的
+            smoothZoom(e.scrollingDeltaY * 0.08, around: point(e))
         }
+    }
+
+    /// 还没走完的缩放（对数），和缩放的中心
+    private var zoomLeft = 0.0
+    private var zoomAnchor = CGPoint.zero
+    private var zoomTimer: Timer?
+
+    private func smoothZoom(_ amount: Double, around p: CGPoint) {
+        zoomLeft += amount
+        zoomAnchor = p
+        guard zoomTimer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { t.invalidate(); return }
+                // 每帧走剩下的三成，最后一点一次走完
+                let step = abs(self.zoomLeft) < 0.002 ? self.zoomLeft : self.zoomLeft * 0.3
+                self.zoomLeft -= step
+                self.editor.zoom(by: exp(step), around: self.zoomAnchor)
+                if self.zoomLeft == 0 { t.invalidate(); self.zoomTimer = nil }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        zoomTimer = t
     }
 
     override func magnify(with e: NSEvent) {

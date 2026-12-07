@@ -159,11 +159,17 @@ struct StatusBar: View {
             }
             Divider().frame(height: 14)
             HStack(spacing: 6) {
-                Button { editor.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
-                Text("\(Int((editor.sketch.view.scale / 50 * 100).rounded()))%")
-                    .monospacedDigit()
-                    .frame(minWidth: 42)
-                Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                Button { editor.zoomStep(false) } label: { Image(systemName: "minus.magnifyingglass") }
+                    .help("缩小一档" + (ShortcutStore.shared.combo(.zoomOut).map { "（\($0.display)）" } ?? ""))
+                ZoomSlider(percent: editor.zoomPercent) { editor.zoom(toPercent: $0) }
+                    .frame(width: 96)
+                    .help("拖动缩放；双击回到 100%")
+                Button { editor.zoomStep(true) } label: { Image(systemName: "plus.magnifyingglass") }
+                    .help("放大一档" + (ShortcutStore.shared.combo(.zoomIn).map { "（\($0.display)）" } ?? ""))
+                Button { editor.zoom(toPercent: 100) } label: {
+                    Text("\(Int(editor.zoomPercent.rounded()))%").monospacedDigit().frame(minWidth: 42)
+                }
+                .help("回到 100%")
                 Button { editor.zoomToFit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
                     .help("显示全部（⌘0）")
             }
@@ -358,5 +364,44 @@ struct TemplateEditBanner: View {
         .background(Color.accentColor.opacity(0.15))
         .overlay(alignment: .bottom) { Divider() }
         .onChange(of: editor.sketch.objects) { _, _ in saved = false }
+    }
+}
+
+
+/// 状态栏的缩放划条：对数刻度（100% 在正中），拖动连续缩放，双击回到 100%
+struct ZoomSlider: NSViewRepresentable {
+    var percent: Double
+    var set: (Double) -> Void
+
+    final class Slider: NSSlider {
+        var onDoubleClick: (() -> Void)?
+        override func mouseDown(with e: NSEvent) {
+            if e.clickCount == 2 { onDoubleClick?(); return }
+            super.mouseDown(with: e)
+        }
+    }
+
+    private static var range: ClosedRange<Double> { log10(EditorModel.zoomSliderRange.lowerBound)...log10(EditorModel.zoomSliderRange.upperBound) }
+
+    func makeNSView(context: Context) -> Slider {
+        let s = Slider(value: 2, minValue: Self.range.lowerBound, maxValue: Self.range.upperBound, target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        s.controlSize = .mini
+        s.isContinuous = true
+        return s
+    }
+
+    func updateNSView(_ s: Slider, context: Context) {
+        context.coordinator.set = set
+        s.onDoubleClick = { set(100) }
+        let v = min(max(log10(max(percent, 1e-6)), Self.range.lowerBound), Self.range.upperBound)
+        if abs(s.doubleValue - v) > 1e-6 { s.doubleValue = v }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(set: set) }
+
+    final class Coordinator: NSObject {
+        var set: (Double) -> Void
+        init(set: @escaping (Double) -> Void) { self.set = set }
+        @MainActor @objc func changed(_ s: NSSlider) { set(pow(10, s.doubleValue)) }
     }
 }

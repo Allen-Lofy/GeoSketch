@@ -382,6 +382,29 @@ final class EditorModel: ObservableObject {
         document.sketch.view = v
     }
 
+    // MARK: 缩放档位
+
+    /// 放大、缩小按钮和快捷键依次经过的百分比（和 Word、预览一样）；触控板、滚轮、划条是连续的
+    static let zoomLevels: [Double] = [5, 10, 25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
+                                       750, 1000, 1500, 2000, 3000, 5000, 7500, 10000]
+    /// 状态栏划条的范围（对数刻度，100% 在正中）
+    static let zoomSliderRange: ClosedRange<Double> = 10...1000
+
+    /// 当前比例（100 = 每单位 50 像素）
+    var zoomPercent: Double { sketch.view.scale * 2 }
+
+    func zoom(toPercent p: Double, around anchor: CGPoint? = nil) {
+        guard p > 0, zoomPercent > 0 else { return }
+        zoom(by: p / zoomPercent, around: anchor)
+    }
+
+    /// 放大 / 缩小到下一档：137% 放大到 150%，缩小到 125%
+    func zoomStep(_ up: Bool) {
+        let cur = zoomPercent
+        let next = up ? Self.zoomLevels.first { $0 > cur * 1.001 } : Self.zoomLevels.last { $0 < cur / 1.001 }
+        if let next { zoom(toPercent: next) }
+    }
+
     func zoomToFit() {
         if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60) {
             document.sketch.view = v

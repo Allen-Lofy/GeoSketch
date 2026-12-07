@@ -96,7 +96,7 @@ enum Tool: String, CaseIterable, Identifiable {
             return "单击要\(title)的对象（也可以先选中多个对象再选这个工具）"
         }
         switch self {
-        case .select: return "单击选择，拖动移动；在空白处拖动可框选；双击编辑标注；双指滑动平移，捏合或 ⌘+滚轮缩放"
+        case .select: return "单击选择，拖动移动；在空白处拖动可框选；双击编辑标注；双指滑动平移，捏合或 ⌘ / ⌥ + 滚轮缩放"
         case .point: return "在空白处、线或曲线上、交点处、立体图形的棱上或圆柱圆锥的圆周 / 母线上单击创建点"
         case .segment, .line, .ray: return step == 0 ? "选择或创建第一个点" : "选择或创建第二个点"
         case .vector: return step == 0 ? "选择或创建向量的起点" : "选择或创建向量的终点"

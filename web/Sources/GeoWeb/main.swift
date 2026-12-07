@@ -303,6 +303,8 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "selectAll": e.selectAll(); return done()
     case "fit": e.zoomToFit(); return done()
     case "zoomBy": e.zoom(by: r.x ?? 1); return done()
+    case "zoomTo": e.zoom(toPercent: r.x ?? 100); return done()          // 划条、点百分比回到 100%
+    case "zoomStep": e.zoomStep(r.f == true); return done()              // 放大、缩小一档
     case "stopAnimations": e.stopAllAnimations(); return done()
     case "clearTraces": e.clearTraces(); return done()
     case "right":   // 右键单击：能退回一步就退回，否则给出菜单

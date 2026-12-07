@@ -129,8 +129,8 @@ extension EditorModel {
             selection = Set(sketch.objects.filter { isListed($0) && $0.kind == .point }.map(\.id))
         case .invertSelection:
             selection = Set(sketch.objects.filter { isListed($0) }.map(\.id)).subtracting(selection)
-        case .zoomIn: zoom(by: 1.25)
-        case .zoomOut: zoom(by: 1 / 1.25)
+        case .zoomIn: zoomStep(true)
+        case .zoomOut: zoomStep(false)
         case .zoomFit: zoomToFit()
         case .toggleShowHidden: showHidden.toggle()
         case .assistant: assistantRequest += 1
