@@ -4,11 +4,13 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
 using Microsoft.Web.WebView2.WinForms;
 
 namespace GeoSketch
@@ -39,7 +41,10 @@ namespace GeoSketch
             this.initial = initial;
             Text = "GeoSketch";
             AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.FromArgb(0xF6, 0xF5, 0xF2);
+            ApplyTheme();
+            // 系统切换深色 / 浅色时跟着变（网页那边由 prefers-color-scheme 自动切换）
+            SystemEvents.UserPreferenceChanged += ThemeChanged;
+            FormClosed += (o, e) => SystemEvents.UserPreferenceChanged -= ThemeChanged;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             MinimumSize = new Size(760, 520);
             Size = new Size(1280, 820);
@@ -48,6 +53,44 @@ namespace GeoSketch
             Controls.Add(web);
             Load += async (o, e) => await Start();
         }
+
+        // MARK: 深色模式
+
+        /// Windows 的“应用模式”是不是深色
+        static bool SystemDark()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                    return k?.GetValue("AppsUseLightTheme") is int v && v == 0;
+            }
+            catch { return false; }
+        }
+
+        /// 窗口底色和标题栏跟着系统：标题栏默认总是白的，要告诉系统用深色
+        void ApplyTheme()
+        {
+            var dark = SystemDark();
+            BackColor = dark ? Color.FromArgb(0x1C, 0x1C, 0x1E) : Color.FromArgb(0xF0, 0xF0, 0xEF);
+            web.DefaultBackgroundColor = BackColor;   // 网页加载出来之前不闪白
+            if (!IsHandleCreated) return;
+            int on = dark ? 1 : 0;
+            // 20 是 Windows 10 20H1 以后的编号，更早的版本用 19
+            if (DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)) != 0) DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyTheme();
+        }
+
+        void ThemeChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (e.Category == UserPreferenceCategory.General && IsHandleCreated && !IsDisposed) BeginInvoke((Action)ApplyTheme);
+        }
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
         async Task Start()
         {
