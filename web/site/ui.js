@@ -104,7 +104,21 @@ const clone = c => { const n = el('canvas'); n.width = c.width; n.height = c.hei
 
 const shown = new WeakMap()
 /** 更新一块面板；正在编辑、拖动的控件保留原样 */
+// 鼠标在某个面板里按着时先不重建它：动画时属性栏每帧都在变，重建会让按下和松开落在新旧两个按钮上，
+// “暂停动画”这类按钮就点不中；滑块也会被拖断。松开后（点击处理完）再补上最新的内容
+let pressedBox = null
+const waiting = new Map()
+addEventListener('pointerdown', e => { pressedBox = [...waiting.keys(), ...shownBoxes].find(b => b.contains(e.target)) ?? null }, true)
+const release = () => {
+  if (!pressedBox) return
+  setTimeout(() => { pressedBox = null; for (const [b, r] of [...waiting]) { waiting.delete(b); renderRows(b, r) } }, 0)
+}
+addEventListener('pointerup', release, true); addEventListener('pointercancel', release, true)
+const shownBoxes = new Set()
+
 export function renderRows(box, rows) {
+  shownBoxes.add(box)
+  if (pressedBox === box) { waiting.set(box, rows); return }
   const sig = JSON.stringify(rows)
   if (shown.get(box) === sig) return
   shown.set(box, sig)

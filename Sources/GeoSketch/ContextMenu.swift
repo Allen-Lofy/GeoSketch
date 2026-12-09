@@ -129,6 +129,10 @@ extension EditorModel {
             m.append(.separator)
         }
 
+        // 设为定值：线段设长度、角设角度
+        let fixes = fixedValueMenu()
+        if !fixes.isEmpty { m += fixes + [.separator] }
+
         // 等分、填充、变换
         let extra = m.count
         if let t = divideTarget {

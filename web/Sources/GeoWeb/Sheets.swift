@@ -71,20 +71,29 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
         }, ok: { e.divide(target, into: n, only: one ? k : nil) })
     case .valuePrompt(let vp):
         var sides = false, isAngle = false, title = "半径"
-        switch vp { case .sides: sides = true; title = "正多边形的边数"; case .angle: isAngle = true; title = "角度（°）"; case .length: title = "线段长度"; case .radius: break }
-        var t = sides ? "4" : isAngle ? "60" : "3"
+        let fixed = e.fixedValuePrompt(vp)   // 给已有的线段、角设值
+        switch vp {
+        case .sides: sides = true; title = "正多边形的边数"
+        case .angle: isAngle = true; title = "角度（°）"
+        case .length: title = "线段长度"
+        case .radius: break
+        case .setAngle: isAngle = true; title = fixed?.title ?? ""
+        case .setLength: title = fixed?.title ?? ""
+        }
+        var t = fixed?.value ?? (sides ? "4" : isAngle ? "60" : "3")
         func error() -> String? {
             if sides { if let n = Int(t.trimmingCharacters(in: .whitespaces)), n >= 3, n <= 60 { return nil }; return "边数应为 3～60 的整数" }
             if let x = problem(t) { return x }
             let v = value(t) ?? 0
+            if fixed != nil && isAngle { return v > 0 && v < 180 ? nil : "角度应在 0° 和 180° 之间" }
             return isAngle ? (v != 0 ? nil : "角度不能为 0") : (v > 0 ? nil : "需要大于 0")
         }
         return SheetModel(s.id, title, close: close, build: { p in
             p.field(sides ? "边数" : isAngle ? "角度" : "数值", t, live: true) { t = $0 }
             if let x = error() { p.warn(x) }
             p.buttons(sides ? [("正三角形", { t = "3" }), ("正方形", { t = "4" }), ("五边形", { t = "5" }), ("六边形", { t = "6" }), ("八边形", { t = "8" })]
-                            : (isAngle ? ["30", "45", "60", "90", "120", "-60"] : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]).map { v in (isAngle ? v + "°" : v, { t = v }) })
-            p.caption(sides ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。" : isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。" : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。")
+                            : (isAngle ? (fixed != nil ? ["30", "45", "60", "90", "120"] : ["30", "45", "60", "90", "120", "-60"]) : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]).map { v in (isAngle ? v + "°" : v, { t = v }) })
+            p.caption(fixed?.note ?? (sides ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。" : isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。" : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。"))
         }, enabled: { error() == nil }, ok: { e.commitValuePrompt(vp, value: t.trimmingCharacters(in: .whitespaces)) })
     case .region(let u, let l):
         var (a, b) = e.suggestedBounds(upper: u, lower: l)

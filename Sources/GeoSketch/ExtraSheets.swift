@@ -226,7 +226,11 @@ struct ValuePromptSheet: View {
 
     private var isSides: Bool { if case .sides = prompt { return true }; return false }
 
-    private var isAngle: Bool { if case .angle = prompt { return true }; return false }
+    private var isAngle: Bool {
+        switch prompt { case .angle, .setAngle: return true; default: return false }
+    }
+    /// 给已有的线段、角设值（标题、现在的值、说明）
+    private var fixed: (title: String, value: String, note: String)? { editor.fixedValuePrompt(prompt) }
 
     private var title: String {
         switch prompt {
@@ -234,6 +238,7 @@ struct ValuePromptSheet: View {
         case .length: return "线段长度"
         case .radius: return "半径"
         case .sides: return "正多边形的边数"
+        case .setLength, .setAngle: return fixed?.title ?? ""
         }
     }
 
@@ -245,6 +250,7 @@ struct ValuePromptSheet: View {
         }
         guard let e = try? ExprParser.parse(text) else { return "表达式不正确" }
         guard let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return "无法计算（滑块名字写对了吗？）" }
+        if case .setAngle = prompt { return v > 0 && v < 180 ? nil : "角度应在 0° 和 180° 之间" }
         if isAngle { return v != 0 ? nil : "角度不能为 0" }
         return v > 0 ? nil : "需要大于 0"
     }
@@ -256,15 +262,15 @@ struct ValuePromptSheet: View {
                 .font(.system(.body, design: .monospaced))
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
             HStack(spacing: 6) {
-                ForEach(isSides ? ["3", "4", "5", "6", "8"] : (isAngle ? ["30", "45", "60", "90", "120", "-60"] : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]), id: \.self) { v in
+                ForEach(isSides ? ["3", "4", "5", "6", "8"] : (isAngle ? (fixed != nil ? ["30", "45", "60", "90", "120"] : ["30", "45", "60", "90", "120", "-60"]) : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]), id: \.self) { v in
                     Button(isSides ? ["3": "正三角形", "4": "正方形", "5": "五边形", "6": "六边形", "8": "八边形"][v]! : (isAngle ? v + "°" : v)) { text = v }
                         .controlSize(.small)
                 }
             }
-            Text(isSides
+            Text(fixed?.note ?? (isSides
                  ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。"
                  : (isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。"
-                            : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。"))
+                            : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。")))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -280,7 +286,7 @@ struct ValuePromptSheet: View {
         }
         .padding(18)
         .frame(width: 380)
-        .onAppear { text = isSides ? "4" : (isAngle ? "60" : "3") }
+        .onAppear { text = fixed?.value ?? (isSides ? "4" : (isAngle ? "60" : "3")) }
     }
 }
 

@@ -29,6 +29,10 @@ enum ValuePrompt: Hashable {
     case length(start: UUID)
     case radius(center: UUID)
     case sides(a: UUID, b: UUID)
+    /// 给已有的线段 AB 设长度（见 FixedValueEditing）
+    case setLength(a: UUID, b: UUID)
+    /// 给已有的 ∠AVC 设角度
+    case setAngle(a: UUID, vertex: UUID, c: UUID)
 }
 
 enum ActiveSheet: Identifiable {
@@ -2618,6 +2622,8 @@ final class EditorModel: ObservableObject {
 
     func commitValuePrompt(_ prompt: ValuePrompt, value: String) {
         switch prompt {
+        case .setLength, .setAngle:
+            commitFixedValue(prompt, value: value)
         case .angle(let a, let v):
             // 定角：A 绕顶点 V 旋转得到 A′，画出边 VA′ 和角标记（显示度数）
             var mark: UUID?
