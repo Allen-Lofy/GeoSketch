@@ -67,6 +67,8 @@ final class WebApp {
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
         var sheet: SheetState?, curve: CurveState?, help: Int
         var assistant: Int, sideToggle: Int, aiCheck: Int, toolbar: [String: Bool]
+        /// 外观：system / light / dark
+        var appearance: String
     }
     var wantsTemplates = false, wantsSettings = false
 
@@ -99,7 +101,8 @@ final class WebApp {
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
                      assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
-                               "help": SettingsStore.shared.value.toolbarHelp, "side": SettingsStore.shared.value.toolbarInspector])
+                               "help": SettingsStore.shared.value.toolbarHelp, "side": SettingsStore.shared.value.toolbarInspector],
+                     appearance: SettingsStore.shared.value.appearance.rawValue)
     }
     private var banner: (String?, String) {
         guard let id = editor.sketch.templateID else { return (nil, "") }

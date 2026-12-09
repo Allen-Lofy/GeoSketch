@@ -41,10 +41,8 @@ namespace GeoSketch
             this.initial = initial;
             Text = "GeoSketch";
             AutoScaleMode = AutoScaleMode.Dpi;
+            dark = LastDark();
             ApplyTheme();
-            // 系统切换深色 / 浅色时跟着变（网页那边由 prefers-color-scheme 自动切换）
-            SystemEvents.UserPreferenceChanged += ThemeChanged;
-            FormClosed += (o, e) => SystemEvents.UserPreferenceChanged -= ThemeChanged;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             MinimumSize = new Size(760, 520);
             Size = new Size(1280, 820);
@@ -67,10 +65,19 @@ namespace GeoSketch
             catch { return false; }
         }
 
-        /// 窗口底色和标题栏跟着系统：标题栏默认总是白的，要告诉系统用深色
+        bool dark;
+        static string ThemeFile => Path.Combine(Program.Data, "theme.txt");
+
+        /// 上次用的外观（网页按设置算好后告诉我们）；没有记录就看系统。启动时先用它上色，网页加载前不闪
+        static bool LastDark()
+        {
+            try { if (File.Exists(ThemeFile)) return File.ReadAllText(ThemeFile).Trim() == "dark"; } catch { }
+            return SystemDark();
+        }
+
+        /// 窗口底色和标题栏：标题栏默认总是白的，要告诉系统用深色。外观由设置决定（跟随系统 / 浅色 / 深色），网页算好后发 theme 过来
         void ApplyTheme()
         {
-            var dark = SystemDark();
             BackColor = dark ? Color.FromArgb(0x1C, 0x1C, 0x1E) : Color.FromArgb(0xF0, 0xF0, 0xEF);
             web.DefaultBackgroundColor = BackColor;   // 网页加载出来之前不闪白
             if (!IsHandleCreated) return;
@@ -85,10 +92,6 @@ namespace GeoSketch
             ApplyTheme();
         }
 
-        void ThemeChanged(object sender, UserPreferenceChangedEventArgs e)
-        {
-            if (e.Category == UserPreferenceCategory.General && IsHandleCreated && !IsDisposed) BeginInvoke((Action)ApplyTheme);
-        }
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
@@ -175,6 +178,11 @@ namespace GeoSketch
                 case "newWindow":
                     Program.Current.NewWindow(s("text") == "" ? null : new Document { Path = s("path"), Name = s("name"), Text = s("text") },
                                               a.TryGetValue("slot", out var n) && n is int i ? i : (int?)null);
+                    return true;
+                case "theme":
+                    dark = a.TryGetValue("dark", out var d) && d is true;
+                    ApplyTheme();
+                    try { File.WriteAllText(ThemeFile, dark ? "dark" : "light"); } catch { }
                     return true;
                 case "title": Text = (a["changed"] is true ? "● " : "") + s("name") + " - GeoSketch"; return true;
                 case "ask":

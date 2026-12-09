@@ -34,10 +34,24 @@ enum CopyFormat: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 外观：跟随系统，或者固定浅色、深色（画布始终是白纸）
+enum Appearance: String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+}
+
 /// 偏好设置（工作区和快捷键另外存）
 struct AppSettings: Codable, Equatable {
     // 常规
     var returnToSelect = false
+    var appearance = Appearance.system
     /// 删除父对象时，子对象尽量留在原处
     var deleteKeepsChildren = false
     var showInspector = true
@@ -110,6 +124,7 @@ struct AppSettings: Codable, Equatable {
         ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
         ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
         ("exportBackground", "导出时带上底色（true / false）"),
+        ("appearance", "外观：system（跟随系统）/ light（浅色）/ dark（深色）；画布始终是白色"),
         ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）"),
         ("snapGrid", "拖动、作图时吸附到网格（true / false）"),
         ("snapAxes", "吸附到坐标轴（true / false）"),

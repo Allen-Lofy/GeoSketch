@@ -110,6 +110,16 @@ struct SettingsView: View {
 
     private var general: some View {
         Form {
+            Section {
+                Picker("外观", selection: $settings.value.appearance) {
+                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } header: {
+                Text("外观")
+            } footer: {
+                Text("画布、模板缩略图始终是白纸，和导出的效果一致。").font(.caption).foregroundStyle(.secondary)
+            }
             Section("作图") {
                 Toggle("作完一个图形后回到“选择”工具", isOn: $settings.value.returnToSelect)
             }
@@ -264,7 +274,7 @@ struct SettingsView: View {
         func reset<T>(_ kp: WritableKeyPath<AppSettings, T>) { settings.value[keyPath: kp] = d[keyPath: kp] }
         switch nav.pane {
         case .general:
-            reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
+            reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
             reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)

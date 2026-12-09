@@ -5,7 +5,7 @@
   const waiting = new Map(), view = window.chrome.webview
   const ask = (cmd, args = {}) => new Promise((ok, no) => { waiting.set(++n, [ok, no]); view.postMessage({ id: n, cmd, args }) })
   const api = { ...__BOOT__ }
-  for (const c of ['write', 'read', 'open', 'save', 'exportFile', 'newWindow', 'title', 'ask', 'close', 'register', 'http', 'httpCancel']) api[c] = a => ask(c, a)
+  for (const c of ['write', 'read', 'open', 'save', 'exportFile', 'newWindow', 'title', 'ask', 'close', 'register', 'http', 'httpCancel', 'theme']) api[c] = a => ask(c, a)
   view.addEventListener('message', ({ data: m }) => {
     if (m.event) return api['on' + m.event]?.(m.args)
     const w = waiting.get(m.id)

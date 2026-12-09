@@ -174,6 +174,10 @@ extension WebApp {
         func t(_ s: String, _ kp: WritableKeyPath<AppSettings, Bool>, disabled: Bool = false) { p.toggle(s, st.value[keyPath: kp], disabled: disabled) { st.value[keyPath: kp] = $0 } }
         switch settingsPage {
         case 0:
+            p.section("外观")
+            let looks = Appearance.allCases
+            p.picker("", looks.map(\.title), looks.firstIndex(of: st.value.appearance) ?? 0, segmented: true) { st.value.appearance = looks[$0] }
+            p.caption("画布、模板缩略图始终是白纸，和导出的效果一致。")
             p.section("作图")
             t("作完一个图形后回到“选择”工具", \.returnToSelect)
             p.section("父子对象")
@@ -273,7 +277,7 @@ extension WebApp {
         let d = AppSettings(), st = SettingsStore.shared
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
-        case 0: r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
+        case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
             r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector)
         case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto)
         case 2: r(\.axesFinite)

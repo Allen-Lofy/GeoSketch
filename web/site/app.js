@@ -54,6 +54,17 @@ icons.select = '<path d="M5 2.5v15l4-3.8 2.6 6 2.4-1.1-2.6-5.8 5.4-.4z" fill="cu
 icons.text = '<text x="11" y="17" font-size="16" font-family="Georgia,serif" font-style="italic" font-weight="500" text-anchor="middle" fill="currentColor">Tx</text>'
 ui.icon = t => svg(t)
 const svg = t => `<svg viewBox="0 0 22 22" aria-hidden="true">${icons[t] || ''}</svg>`
+// ---------- 外观 ----------
+const systemDark = matchMedia('(prefers-color-scheme: dark)')
+let appearance = ''
+function applyTheme() {
+  const dark = appearance === 'dark' || (appearance !== 'light' && systemDark.matches)
+  document.documentElement.classList.toggle('dark', dark)
+  try { localStorage.setItem('geosketch-appearance', appearance || 'system') } catch { }
+  native?.theme?.({ dark })   // Windows：标题栏、窗口底色跟着变
+}
+systemDark.addEventListener('change', () => { if (appearance === 'system') applyTheme() })
+
 let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
 let tab = 'i', paletteSig = '', sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
@@ -96,6 +107,7 @@ function refresh() {
   }
   for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
+  if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
   if (!zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
   $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; $('b-stop').hidden = !state.animating; $('b-clear').hidden = !state.traced

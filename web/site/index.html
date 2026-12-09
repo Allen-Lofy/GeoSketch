@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta name="color-scheme" content="light dark"><meta charset="utf-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GeoSketch</title>
 <link rel="icon" href="icon.png">
@@ -45,7 +45,7 @@
   <input id="file" type="file" hidden>
 </div>
 <div id="loading"><img src="icon.png" width="96" height="96" alt=""><p id="load-text">正在打开 GeoSketch…</p></div>
-<script>
+<script>try{const p=localStorage.getItem('geosketch-appearance')||'system';if(p==='dark'||(p==='system'&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}</script><script>
 // 从磁盘直接打开时浏览器不让读旁边的文件，换到单文件版
 if (location.protocol === 'file:' && !window.GEO_WASM) { document.getElementById('load-text').innerHTML = '直接打开要用单文件版：<a href="GeoSketch.html">GeoSketch.html</a>'; location.replace('GeoSketch.html') }
 </script>

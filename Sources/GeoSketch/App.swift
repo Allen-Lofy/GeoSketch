@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -9,6 +10,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         ShortcutMonitor.install()
         PreferencesSync.install()
+        AppearanceSync.install()
+    }
+}
+
+/// 设置里的外观：跟随系统，或固定浅色、深色（画布的底色由画板决定，不受影响）
+@MainActor
+enum AppearanceSync {
+    private static var token: AnyCancellable?
+    static func install() {
+        token = SettingsStore.shared.$value.map(\.appearance).removeDuplicates().sink { a in
+            MainActor.assumeIsolated {
+                switch a {
+                case .system: NSApp.appearance = nil
+                case .light: NSApp.appearance = NSAppearance(named: .aqua)
+                case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+                }
+            }
+        }
     }
 }
 
