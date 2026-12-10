@@ -34,6 +34,29 @@ public enum Solver {
         return SolveResult(geometry: ctx.geometry, variables: ctx.variables, space: ctx.space)
     }
 
+    /// 连续地求解（拖动、滑块、动画时用）。previous：交点上一次有定义时的位置。
+    /// 同一对曲线的几个交点按“移动距离的平方和最小”重新配对（GeoGebra 的做法），不按固定的序号，
+    /// 所以曲线的交点数变了、或者两个交点的先后变了，点也不会突然跳到另一个交点上。
+    /// 返回求解结果和需要写回的新序号（只含变了的）
+    public static func solve(_ sketch: Sketch, following previous: [UUID: Vec2]) -> (result: SolveResult, branches: [UUID: Int]) {
+        var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
+        ctx.follow = previous
+        for obj in sketch.objects where !obj.isLocus {
+            ctx.evaluate(obj, obj.definition)
+        }
+        for obj in sketch.objects where obj.isLocus {
+            if case .locus(let tracer, let driver, let n) = obj.definition {
+                ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: n, sketch: sketch, base: ctx)
+            }
+        }
+        var branches: [UUID: Int] = [:]
+        for (id, k) in ctx.chosen {
+            guard let k = k >= 0 ? k : ctx.parked[id] else { continue }
+            if case .intersection(_, _, let old)? = ctx.objects[id]?.definition, old != k { branches[id] = k }
+        }
+        return (SolveResult(geometry: ctx.geometry, variables: ctx.variables, space: ctx.space), branches)
+    }
+
     /// 所有滑块的当前值（名字 → 值）
     public static func variables(of sketch: Sketch) -> [String: Double] {
         var v: [String: Double] = [:]
@@ -83,6 +106,17 @@ public enum Solver {
         }
     }
 
+    /// 驱动点（滑块）现在的参数
+    static func currentParameter(_ def: Definition) -> Double? {
+        switch def {
+        case .pointOnLine(_, let t), .pointOnCurve(_, let t), .solidEdgePoint(_, _, _, let t): return t
+        case .pointOnCircle(_, let a): return a
+        case .solidSurfacePoint(_, let a, let u): return (u <= 0 || u >= 1) ? a : u
+        case .slider(let v, _, _, _, _, _): return v
+        default: return nil
+        }
+    }
+
     static func withParameter(_ def: Definition, _ t: Double) -> Definition {
         switch def {
         case .pointOnLine(let l, _): return .pointOnLine(line: l, t: t)
@@ -110,16 +144,38 @@ public enum Solver {
             affected = sketch.objects.filter { ($0.id == driver || desc.contains($0.id)) && !$0.isLocus }
         }
         let n = max(10, min(2000, samples))
+        let span = range.upperBound - range.lowerBound
+        // 交点连续：从驱动点现在的位置出发，向两边一步步走，每一步的交点跟着上一步配对，
+        // 这样轨迹一定经过现在的点，中途也不会跳到另一个交点上
+        let intersections = affected.filter { if case .intersection = $0.definition { return true }; return false }.map(\.id)
+        var start: [UUID: Vec2] = [:]
+        for id in intersections { if let p = base.g(id).asPoint { start[id] = p } }
+        let i0: Int = {
+            guard let t = currentParameter(drv.definition), span > 0 else { return 0 }
+            var u = t
+            if case .pointOnCircle = drv.definition { u = range.lowerBound + (t - range.lowerBound).truncatingRemainder(dividingBy: span); if u < range.lowerBound { u += span } }
+            return min(n, max(0, Int(((u - range.lowerBound) / span * Double(n)).rounded())))
+        }()
+        var samplesAt = [Vec2?](repeating: nil, count: n + 1)
+        for order in [Array(i0...n), Array((0..<i0).reversed())] {
+            var memory = start
+            for i in order {
+                let t = range.lowerBound + span * Double(i) / Double(n)
+                var ctx = base
+                ctx.follow = intersections.isEmpty ? nil : memory
+                ctx.chosen = [:]
+                if isSlider { ctx.variables[drv.name] = t }
+                for obj in affected {
+                    ctx.evaluate(obj, obj.id == driver ? withParameter(obj.definition, t) : obj.definition)
+                }
+                for id in intersections { if let p = ctx.g(id).asPoint { memory[id] = p } }
+                if let p = ctx.g(tracer).asPoint, p.isFinite { samplesAt[i] = p }
+            }
+        }
         var runs: [[Vec2]] = []
         var cur: [Vec2] = []
-        for i in 0...n {
-            let t = range.lowerBound + (range.upperBound - range.lowerBound) * Double(i) / Double(n)
-            var ctx = base
-            if isSlider { ctx.variables[drv.name] = t }
-            for obj in affected {
-                ctx.evaluate(obj, obj.id == driver ? withParameter(obj.definition, t) : obj.definition)
-            }
-            if let p = ctx.g(tracer).asPoint, p.isFinite {
+        for p in samplesAt {
+            if let p {
                 if let last = cur.last, last.distance(to: p) > 1e6 { runs.append(cur); cur = [] }
                 cur.append(p)
             } else if !cur.isEmpty {
@@ -143,6 +199,12 @@ struct SolverContext {
     var space: [UUID: SpacePoint] = [:]
     var variables: [String: Double]
     let objects: [UUID: GeoObject]
+    /// 连续模式：交点上一次的位置（nil 为普通求解，按定义里的序号）
+    var follow: [UUID: Vec2]?
+    /// 连续模式下为交点选定的序号；−1 表示这一帧没有可配的交点
+    var chosen: [UUID: Int] = [:]
+    /// 这一帧没有可配交点的点：写回定义时用的序号（不和别的点重复，免得按序号重算时两个点叠在一起）
+    var parked: [UUID: Int] = [:]
 
     init(sketch: Sketch, variables: [String: Double]) {
         self.variables = variables
@@ -172,9 +234,70 @@ struct SolverContext {
     }
 
     mutating func evaluate(_ obj: GeoObject, _ def: Definition) {
+        var def = def
+        if follow != nil, case .intersection(let a, let b, _) = def {
+            if chosen[obj.id] == nil { pairIntersections(a, b) }
+            if let k = chosen[obj.id] { def = .intersection(a: a, b: b, branch: k) }
+        }
         let geo = compute(def)
         geometry[obj.id] = geo
         if geo.isDefined, let sp = spaceOf(def) { space[obj.id] = sp } else { space[obj.id] = nil }
+    }
+
+    /// a、b 这对曲线的所有交点一起重新配对：先让尽量多的点有定义，再让移动距离的平方和最小
+    mutating func pairIntersections(_ a: UUID, _ b: UUID) {
+        func branch(_ o: GeoObject) -> Int { if case .intersection(_, _, let k) = o.definition { return k }; return 0 }
+        let members = objects.values.filter {
+            if case .intersection(let x, let y, _) = $0.definition { return x == a && y == b }
+            return false
+        }.sorted { $0.id.uuidString < $1.id.uuidString }
+        let cands = GeoMath.intersections(g(a), g(b))
+        let defined = cands.indices.filter { cands[$0] != nil }
+        let tracked = members.filter { follow?[$0.id] != nil }
+        let prev = tracked.map { follow![$0.id]! }
+
+        var best: (missing: Int, cost: Double, pick: [Int?]) = (Int.max, .infinity, [])
+        if tracked.count <= 6 {
+            var pick = [Int?](repeating: nil, count: tracked.count), used = Set<Int>()
+            func go(_ i: Int, _ missing: Int, _ cost: Double) {
+                if missing > best.missing || (missing == best.missing && cost >= best.cost) { return }
+                if i == tracked.count { best = (missing, cost, pick); return }
+                for k in defined where !used.contains(k) {
+                    let d = cands[k]!.distance(to: prev[i])
+                    used.insert(k); pick[i] = k
+                    go(i + 1, missing, cost + d * d)
+                    used.remove(k)
+                }
+                pick[i] = nil
+                go(i + 1, missing + 1, cost)
+            }
+            go(0, 0, 0)
+        } else {   // 点太多时贪心
+            var used = Set<Int>()
+            best.pick = prev.map { p in
+                let k = defined.filter { !used.contains($0) }.min { cands[$0]!.distance(to: p) < cands[$1]!.distance(to: p) }
+                if let k { used.insert(k) }
+                return k
+            }
+        }
+        var used = Set<Int>()
+        var missing: [GeoObject] = []
+        for (i, o) in tracked.enumerated() {
+            if let k = best.pick[i] { chosen[o.id] = k; used.insert(k) } else { chosen[o.id] = -1; missing.append(o) }   // 暂时没有交点
+        }
+        // 新加的点（没有上一次的位置）：保留原来的序号，和别的点重了就换一个空着的
+        for o in members where chosen[o.id] == nil {
+            var k = branch(o)
+            if used.contains(k) { k = defined.first { !used.contains($0) } ?? -1 }
+            chosen[o.id] = k
+            if k >= 0 { used.insert(k) }
+        }
+        for o in missing {
+            var k = branch(o)
+            if used.contains(k) { k = (0..<max(8, cands.count)).first { !used.contains($0) && ($0 >= cands.count || cands[$0] == nil) } ?? k }
+            parked[o.id] = k
+            used.insert(k)
+        }
     }
 
     func spaceOf(_ def: Definition) -> SpacePoint? {

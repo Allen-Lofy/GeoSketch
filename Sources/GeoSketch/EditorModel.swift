@@ -200,6 +200,46 @@ final class EditorModel: ObservableObject {
     }
 
     var geometry: [UUID: Geometry] { solved.geometry }
+
+    // MARK: 交点连续
+
+    /// 连续变化（拖动、滑块、动画）期间，交点上一次有定义时的位置；nil 表示不在连续变化中
+    private var intersectionMemory: [UUID: Vec2]?
+
+    /// 连续变化时更新画板：交点跟着上一次的位置走，不会突然换成另一个交点（见 Solver.solve(_:following:)）。
+    /// 选定的序号写回定义，存盘、撤销后还是同一个点
+    func setSketchContinuously(_ new: Sketch) {
+        guard new.objects.contains(where: { if case .intersection = $0.definition { return true }; return false }) else {
+            document.sketch = new
+            return
+        }
+        var memory = intersectionMemory ?? intersectionPositions()
+        var s = new
+        let (result, branches) = Solver.solve(s, following: memory)
+        for (id, k) in branches {
+            if case .intersection(let a, let b, _)? = s[id]?.definition { s[id]?.definition = .intersection(a: a, b: b, branch: k) }
+        }
+        for o in s.objects {
+            if case .intersection = o.definition, let p = result.geometry[o.id]?.asPoint { memory[o.id] = p }
+        }
+        intersectionMemory = memory
+        document.sketch = s
+        // 这一帧已经算好了（暂时没有交点的点是未定义，按序号重算会不一样），直接用
+        cachedSolve = result
+        cachedContext = EvalContext.of(s, result: result)
+        cachedRevision = document.revision
+    }
+
+    /// 连续变化结束（松手、动画停止）
+    func endContinuousChange() { intersectionMemory = nil }
+
+    private func intersectionPositions() -> [UUID: Vec2] {
+        var m: [UUID: Vec2] = [:]
+        for o in sketch.objects {
+            if case .intersection = o.definition, let p = geometry[o.id]?.asPoint { m[o.id] = p }
+        }
+        return m
+    }
     /// 立体图形中各点的三维坐标
     var space: [UUID: SpacePoint] { solved.space }
 
@@ -1529,6 +1569,7 @@ final class EditorModel: ObservableObject {
     // MARK: - 鼠标事件（来自画布）
 
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
+        if animating.isEmpty { endContinuousChange() }
         FieldCommit.flush()
         mouseScreen = p
         press = (p, multi: false, moved: false)
@@ -1746,7 +1787,7 @@ final class EditorModel: ObservableObject {
                     }
                 }
             }
-            document.sketch = s
+            setSketchContinuously(s)
             recordTraces()
 
         case .slider(let id, _):
@@ -1782,7 +1823,7 @@ final class EditorModel: ObservableObject {
                 drag = .none
                 return
             }
-            document.sketch = InverseDrag.solve(document.sketch, point: id, to: viewport.toWorld(p) + offset, handles: handles)
+            setSketchContinuously(InverseDrag.solve(document.sketch, point: id, to: viewport.toWorld(p) + offset, handles: handles))
             recordTraces()
 
         case .label(let id, let start, let startOffset, _):
@@ -1965,6 +2006,7 @@ final class EditorModel: ObservableObject {
     }
 
     func mouseUp(at p: CGPoint) {
+        if animating.isEmpty { endContinuousChange() }
         if rotating != nil, case .none = drag { finishDragRotation(); press = nil; return }
         if let id = deselectOnUp, press?.moved == false { selection.remove(id) }
         if let id = selectOnlyOnUp, press?.moved == false { selection = [id] }
@@ -3021,7 +3063,9 @@ final class EditorModel: ObservableObject {
         var v = lo + frac * (hi - lo)
         if st > 0 { v = lo + ((v - lo) / st).rounded() * st }
         v = (v * 1e9).rounded() / 1e9
-        document.sketch[id]?.definition = .slider(value: v, min: lo, max: hi, step: st, x: px, y: py)
+        var s = document.sketch
+        s[id]?.definition = .slider(value: v, min: lo, max: hi, step: st, x: px, y: py)
+        setSketchContinuously(s)
     }
 
     func sliderBinding(_ id: UUID, _ which: WritableKeyPath<SliderFields, Double>, action: String) -> Binding<Double> {
@@ -3061,6 +3105,7 @@ final class EditorModel: ObservableObject {
         if animating.isEmpty {
             animationTimer?.invalidate()
             animationTimer = nil
+            endContinuousChange()
         } else if animationTimer == nil {
             lastTick = Date()
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -3137,7 +3182,7 @@ final class EditorModel: ObservableObject {
             }
         }
         if animating.isEmpty { updateTimer() }
-        document.sketch = s
+        setSketchContinuously(s)
         recordTraces()
     }
 

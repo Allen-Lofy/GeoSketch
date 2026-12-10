@@ -221,4 +221,40 @@ struct GeoGebraImportTests {
         #expect(l.hidden && l.style.dash == .dashed && abs(l.style.lineWidth - 3) < 1e-9 && l.style.color == RGBA(1, 0, 0))
         #expect(close(pos(g, s, "X"), Vec2(-1, 0)))
     }
+
+    @Test func inlineCommandsPolyLineAndExpressionsAsNumbers() throws {
+        // OrthogonalLine(A, Line[B, C])：输入里套命令；Curve 的范围写成 2π；坐标里有 ℯ
+        let xml = ggb(point("A", 0, 0) + point("B", 4, 0) + point("C", 0, 4)
+            + command("OrthogonalLine", ["A", "Line[B, C]"], ["h"]) + element("line", "h", #"<coords x="1" y="-1" z="0"/>"#)
+            + command("PolyLine", ["A", "B", "C"], ["route"]) + element("polyline", "route")
+            + command("CurveCartesian", ["cos(t)", "sin(t)", "t", "0", "(2 * pi)"], ["k"]) + element("curvecartesian", "k")
+            + #"<expression label="U" exp="(1, ℯ - 2)" type="point"/>"# + point("U", 1, M_E - 2))
+        let (s, r, g) = try load(xml)
+        #expect(r.approximated.isEmpty && r.skipped.isEmpty && r.mismatched.isEmpty)
+        #expect(onCurve(g[obj(s, "h").id]!) { $0.x - $0.y })
+        #expect(s.objects.filter { $0.name.hasPrefix("route") }.count == 2)
+        if case .parametric(_, _, _, let hi) = obj(s, "k").definition { #expect(abs(hi - 2 * .pi) < 1e-12) } else { Issue.record("k 应该是参数曲线") }
+        #expect(close(pos(g, s, "U"), Vec2(1, M_E - 2)))
+    }
+
+    @Test func calculusCommands() throws {
+        let xml = ggb(#"<expression label="f" exp="f(x) = x^(2) - 1"/>"# + element("function", "f")
+            + command("Root", ["f", "0", "4"], ["R"]) + point("R", 1, 0, free: false)
+            + command("Extremum", ["f"], ["V"]) + point("V", 0, -1, free: false)
+            + command("Derivative", ["f"], ["df"]) + element("function", "df")
+            + #"<expression label="s3" exp="df(3)"/><element type="numeric" label="s3"><value val="6"/></element>"#
+            + command("Circle", ["V", "s3"], ["c"]) + element("conic", "c", #"<matrix A0="1" A1="1" A2="-35" A3="0" A4="0" A5="1"/>"#)
+            + command("Integral", ["f", "-1", "2"], ["I"]) + #"<element type="numeric" label="I"><value val="0"/></element>"#
+            + #"<expression label="g" exp="g(x) = If[x &lt; 0, (-x), If[0 ≤ x ≤ 2, 1, x - 1]]"/>"# + element("function", "g"))
+        let (s, r, g) = try load(xml)
+        #expect(r.approximated.isEmpty && r.skipped.isEmpty && r.mismatched.isEmpty)
+        #expect(close(pos(g, s, "R"), Vec2(1, 0), 1e-6))
+        #expect(close(pos(g, s, "V"), Vec2(0, -1), 1e-6))
+        if case .circle(_, let rad) = g[obj(s, "c").id]! { #expect(abs(rad - 6) < 1e-9) } else { Issue.record("c 应该是圆") }
+        if case .region = obj(s, "I").definition {} else { Issue.record("I 应该是定积分区域") }
+        guard case .function(let ge, _, _) = obj(s, "g").definition else { Issue.record("g 应该是函数"); return }
+        for (x, y) in [(-2.0, 2.0), (0.0, 1.0), (1.5, 1.0), (2.0, 1.0), (3.0, 2.0)] {
+            #expect(abs(try ExprParser.parse(ge).evaluate(EvalContext(variables: ["x": x])) - y) < 1e-12)
+        }
+    }
 }

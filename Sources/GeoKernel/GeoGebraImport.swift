@@ -38,8 +38,9 @@ public enum GeoGebraImport {
             return s
         }
 
-        /// 详细说明；全部顺利导入时为 nil
+        /// 详细说明；全部顺利导入时为 nil（只有一般提示时也不弹窗）
         public var details: String? {
+            guard !(approximated.isEmpty && skipped.isEmpty && mismatched.isEmpty) else { return nil }
             var lines: [String] = []
             if !approximated.isEmpty {
                 lines.append("只按位置导入（拖动别的对象时不再跟着变）：" + approximated.joined(separator: "、"))
@@ -298,7 +299,7 @@ private final class GGBBuilder {
                 approximate(l, why: exp)
             }
         case "point":
-            if let p = Self.literalPoint(exp) {
+            if let p = pointValue(exp) {
                 put(l, .freePoint(x: p.x, y: p.y))
                 report.converted += 1
             } else {
@@ -478,10 +479,12 @@ private final class GGBBuilder {
         case "Polygon":
             return polygon(inp, out)
 
-        case "Polyline":
+        case "Polyline", "PolyLine":
             guard inp.count >= 2, allPoints else { return false }
+            // 我们没有折线：拆成线段，只有第一段显示 GeoGebra 的标签
             for i in 0..<(inp.count - 1) {
-                put(i == 0 ? first : "\(first)_\(i + 1)", .lineThrough(a: P(i), b: P(i + 1), kind: .segment), styleFrom: first)
+                let id = put(i == 0 ? first : "\(first)_\(i + 1)", .lineThrough(a: P(i), b: P(i + 1), kind: .segment), styleFrom: first)
+                if i > 0 { s[id]?.label.visible = false }
             }
 
         case "TriangleCenter":
@@ -527,12 +530,36 @@ private final class GGBBuilder {
             if name == "Length", let ab = endpoints(inp[0]) { distancePairs[first] = ab }
 
         case "Function":
-            guard inp.count == 3, let f = functions[inp[0]], let a = Double(inp[1]), let b = Double(inp[2]) else { return false }
+            guard inp.count == 3, let f = functions[inp[0]], let a = value(inp[1]), let b = value(inp[2]) else { return false }
             functions[first] = f
             put(first, .function(expr: f, xMin: a, xMax: b))
 
+        case "Root", "Roots", "Extremum":
+            guard let f = inp.first.flatMap({ curve($0) }), s[f]?.kind == .function else { return false }
+            let kind: FunctionPointKind = name.hasPrefix("Root") ? .zero : .extremum
+            for (k, l) in out.enumerated() where !l.isEmpty {
+                let cands = (0..<16).map { Definition.functionPoint(curve: f, kind: kind, index: $0) }
+                put(l, best(l, cands)?.0 ?? cands[k])
+            }
+
+        case "Derivative":
+            guard let src = inp.first.flatMap({ functions[$0] }) else { return false }
+            let times = inp.count >= 2 ? (value(inp[1], sliders: false).map { Int($0) } ?? 0) : 1
+            guard (1...4).contains(times), var e = try? ExprParser.parse(src) else { return false }
+            for _ in 0..<times { guard let d = try? Symbolic.derivative(e) else { return false }; e = d }
+            functions[first] = e.latex
+            put(first, .function(expr: e.latex, xMin: nil, xMax: nil))
+
+        case "Integral", "IntegralBetween":
+            // 定积分：画出阴影区域（数值本身不导入）
+            let k = name == "Integral" ? 1 : 2
+            guard inp.count == k + 2, let f = curve(inp[0]), s[f]?.kind == .function else { return false }
+            let g = k == 2 ? curve(inp[1]) : nil
+            guard k == 1 || g != nil, let a = construction(inp[k]), let b = construction(inp[k + 1]) else { return false }
+            put(first, .region(upper: f, lower: g, a: a, b: b))
+
         case "Curve", "CurveCartesian":
-            guard inp.count == 5, let a = Double(inp[3]), let b = Double(inp[4]),
+            guard inp.count == 5, let a = value(inp[3]), let b = value(inp[4]),
                   let x = construction(inp[0], variable: inp[2], as: "t"), let y = construction(inp[1], variable: inp[2], as: "t") else { return false }
             put(first, .parametric(x: x, y: y, tMin: a, tMax: b))
 
@@ -546,7 +573,7 @@ private final class GGBBuilder {
         guard let first = out.first, !first.isEmpty || out.count > 1 else { return false }
         var verts: [UUID]
         let pts = inp.map { point($0) }
-        if inp.count == 3, let a = pts[0], let b = pts[1], let n = Int(inp[2]), n >= 3, n <= 100 {
+        if inp.count == 3, let a = pts[0], let b = pts[1], let n = value(inp[2]).map({ Int($0.rounded()) }), n >= 3, n <= 100 {
             // 正多边形：输出里新的顶点按位置对应到第几个顶点
             verts = [a, b]
             var made: [Int: UUID] = [:]
@@ -726,6 +753,7 @@ private final class GGBBuilder {
         if let old = ids[label], s[old] != nil { s[old]?.definition = def; return old }
         var o = GeoObject(name: label, definition: def)
         applyStyle(&o, elements[styleFrom ?? label])
+        if o.label.text == nil, let latex = Self.labelLatex(label) { o.label.text = latex }
         s.objects.append(o)
         ids[label] = o.id
         return o.id
@@ -733,9 +761,13 @@ private final class GGBBuilder {
 
     /// 隐藏的辅助对象
     func helper(_ def: Definition) -> UUID {
+        s.add(def, name: nextHelperName(), label: LabelSpec(visible: false), hidden: true, locked: true)
+    }
+
+    func nextHelperName() -> String {
         helperIndex += 1
         while s.objects.contains(where: { $0.name == "\(SmartSnap.helperPrefix)\(helperIndex)" }) { helperIndex += 1 }
-        return s.add(def, name: "\(SmartSnap.helperPrefix)\(helperIndex)", label: LabelSpec(visible: false), hidden: true, locked: true)
+        return "\(SmartSnap.helperPrefix)\(helperIndex)"
     }
 
     func origin() -> UUID {
@@ -789,27 +821,28 @@ private final class GGBBuilder {
     /// 点：标签，或者 (1, 2) 这样的坐标（作成隐藏的辅助点）
     func point(_ l: String) -> UUID? {
         if let id = ids[l], s[id]?.kind == .point { return id }
-        if let p = Self.literalPoint(l) { return helper(.freePoint(x: p.x, y: p.y)) }
+        if let p = pointValue(l) { return helper(.freePoint(x: p.x, y: p.y)) }
+        if let id = inline(l), s[id]?.kind == .point { return id }
         return nil
     }
 
     func line(_ l: String) -> UUID? {
         if l == "xAxis" { return axisLine(0) }
         if l == "yAxis" { return axisLine(1) }
-        guard let id = ids[l], s[id]?.kind == .line else { return nil }
+        guard let id = ids[l] ?? inline(l), s[id]?.kind == .line else { return nil }
         return id
     }
 
     /// 可以求交、作切线的对象
     func curve(_ l: String) -> UUID? {
         if let id = line(l) { return id }
-        guard let id = ids[l], let k = s[id]?.kind, [.circle, .conic, .arc, .function].contains(k) else { return nil }
+        guard let id = ids[l] ?? inline(l), let k = s[id]?.kind, [.circle, .conic, .arc, .function].contains(k) else { return nil }
         return id
     }
 
     /// 线段（向量）的两个端点
     func endpoints(_ l: String) -> (UUID, UUID)? {
-        guard let id = ids[l] else { return nil }
+        guard let id = ids[l] ?? inline(l) else { return nil }
         switch s[id]?.definition {
         case .lineThrough(let a, let b, .segment)?, .lineThrough(let a, let b, .vector)?: return (a, b)
         default: return nil
@@ -966,6 +999,46 @@ private final class GGBBuilder {
 
     // MARK: 表达式翻译
 
+    /// 数值：可以是 2π、√2 这样的表达式；sliders 为 false 时不许引用滑块（结果必须是常数）
+    func value(_ src: String, sliders: Bool = true) -> Double? {
+        guard let e = construction(src), let p = try? ExprParser.parse(e) else { return nil }
+        var vars: [String: Double] = [:]
+        if sliders {
+            for o in s.objects { if case .slider(let v, _, _, _, _, _) = o.definition { vars[o.name] = v } }
+        }
+        guard let v = try? p.evaluate(EvalContext(variables: vars)), v.isFinite else { return nil }
+        return v
+    }
+
+    /// (1, 2)、(2π, √3) 这样的坐标；只认常数
+    func pointValue(_ src: String) -> Vec2? {
+        let t = src.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("("), t.hasSuffix(")") else { return nil }
+        let p = Self.splitTopLevel(String(t.dropFirst().dropLast()), by: ",")
+        guard p.count == 2, let x = value(p[0], sliders: false), let y = value(p[1], sliders: false) else { return nil }
+        return Vec2(x, y)
+    }
+
+    /// 写在输入里的命令，例如 OrthogonalLine(A, Line[B, C]) 里的 Line[B, C]：作成隐藏的辅助对象
+    var inlineCount = 0
+    func inline(_ src: String) -> UUID? {
+        let t = src.trimmingCharacters(in: .whitespaces)
+        guard let open = t.firstIndex(where: { $0 == "[" || $0 == "(" }), t.last == "]" || t.last == ")" else { return nil }
+        let name = String(t[..<open])
+        guard let f = name.first, f.isUppercase, name.allSatisfy({ $0.isLetter }) else { return nil }
+        let inner = String(t[t.index(after: open)..<t.index(before: t.endIndex)])
+        let args = Self.splitTopLevel(inner, by: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        inlineCount += 1
+        let label = "\u{1}内联\(inlineCount)"
+        defer { ids[label] = nil }
+        guard handle(name, args, [label]), let id = ids[label], s[id] != nil else { return nil }
+        let helperName = nextHelperName()
+        s[id]?.name = helperName
+        s[id]?.hidden = true
+        s[id]?.label.visible = false
+        return id
+    }
+
     /// 角度（GeoGebra 的弧度，或写了 °）→ 我们的度数表达式
     func degrees(_ src: String) -> String? {
         let t = src.trimmingCharacters(in: .whitespaces)
@@ -1051,10 +1124,44 @@ private final class GGBBuilder {
         }
     }
 
+    /// 条件 → 成立时为 1、不成立时为 0 的表达式。支持 x < 1、-1 ≤ x < 2、条件 ∧ 条件
+    func indicator(_ cond: String, _ v: String, _ vOut: String) -> String? {
+        let c = cond.replacingOccurrences(of: "<=", with: "≤").replacingOccurrences(of: ">=", with: "≥")
+            .replacingOccurrences(of: "&&", with: "∧")
+        var factors: [String] = []
+        for part in Self.splitTopLevel(c, by: "∧") {
+            var exprs: [String] = [], ops: [Character] = [], cur = "", depth = 0
+            for ch in part {
+                if "([{".contains(ch) { depth += 1 }
+                if ")]}".contains(ch) { depth -= 1 }
+                if depth == 0, "<>≤≥".contains(ch) { exprs.append(cur); ops.append(ch); cur = ""; continue }
+                cur.append(ch)
+            }
+            exprs.append(cur)
+            guard !ops.isEmpty else { return nil }
+            for (i, op) in ops.enumerated() {
+                guard let l = expr(exprs[i], variable: v, as: vOut), let r = expr(exprs[i + 1], variable: v, as: vOut) else { return nil }
+                switch op {
+                case "<": factors.append("max(0,sign((\(r))-(\(l))))")
+                case ">": factors.append("max(0,sign((\(l))-(\(r))))")
+                case "≤": factors.append("(1-max(0,sign((\(l))-(\(r)))))")
+                default: factors.append("(1-max(0,sign((\(r))-(\(l)))))")
+                }
+            }
+        }
+        return factors.isEmpty ? nil : factors.joined(separator: "*")
+    }
+
     /// 带括号的调用：数学函数、度量、用户定义的函数
     func callExpr(_ name: String, _ inner: String, _ v: String, _ vOut: String) -> String? {
         let parts = Self.splitTopLevel(inner, by: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         func sub(_ k: Int) -> String? { expr(parts[k], variable: v, as: vOut) }
+        if name == "If", parts.count == 2 || parts.count == 3, let h = indicator(parts[0], v, vOut), let a = sub(1) {
+            // 分段：条件写成 0 / 1 的乘子。没有“否则”的，条件不成立时没有定义
+            if parts.count == 2 { return "((\(a))/(\(h)))" }
+            guard let b = sub(2) else { return nil }
+            return "((\(a))*(\(h))+(\(b))*(1-(\(h))))"
+        }
         if let f = functions[name], parts.count == 1, let a = sub(0) {
             return "(\(Self.replaceWord(f, "x", with: "(\(a))")))"
         }
@@ -1110,14 +1217,24 @@ private final class GGBBuilder {
         return parts
     }
 
+    /// GeoGebra 的名字 → 标注：U_15 是 U 下标 15，LaTeX 里要写成 U_{15}
+    static func labelLatex(_ name: String) -> String? {
+        guard let u = name.firstIndex(of: "_"), name.index(after: u) < name.endIndex else { return nil }
+        let sub = name[name.index(after: u)...]
+        guard !sub.hasPrefix("{"), sub.count > 1 else { return nil }
+        return "\(name[..<u])_{\(sub)}"
+    }
+
     /// 把单独的一个词换掉（不换更长的名字里的）
     static func replaceWord(_ s: String, _ word: String, with r: String) -> String {
         let c = Array(s), w = Array(word)
         var out = "", i = 0
-        func isWord(_ ch: Character) -> Bool { ch.isLetter || ch.isNumber || ch == "_" }
+        // 前面是数字不算连在一起（2x 是 2 乘 x），后面是数字算（x2 是另一个名字）；LaTeX 命令（\\exp）前面是字母
+        func before(_ ch: Character) -> Bool { ch.isLetter || ch == "_" || ch == "\\" }
+        func after(_ ch: Character) -> Bool { ch.isLetter || ch.isNumber || ch == "_" }
         while i < c.count {
             if i + w.count <= c.count, Array(c[i..<(i + w.count)]) == w,
-               i == 0 || !isWord(c[i - 1]), i + w.count == c.count || !isWord(c[i + w.count]) {
+               i == 0 || !before(c[i - 1]), i + w.count == c.count || !after(c[i + w.count]) {
                 out += r
                 i += w.count
             } else {
@@ -1136,15 +1253,6 @@ private final class GGBBuilder {
         let v = lhs[lhs.index(after: open)..<lhs.index(before: lhs.endIndex)].trimmingCharacters(in: .whitespaces)
         guard !v.isEmpty, v.allSatisfy({ $0.isLetter }) else { return nil }
         return (v, String(exp[exp.index(after: eq)...]))
-    }
-
-    /// "(1, 2)" 这样的坐标
-    static func literalPoint(_ s: String) -> Vec2? {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        guard t.hasPrefix("("), t.hasSuffix(")") else { return nil }
-        let p = t.dropFirst().dropLast().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard p.count == 2, let x = Double(p[0]), let y = Double(p[1]) else { return nil }
-        return Vec2(x, y)
     }
 
     /// 只含 x、y、数字和运算的方程（不引用别的对象）

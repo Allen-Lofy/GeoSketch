@@ -196,6 +196,15 @@ Claude Desktop：在 `~/Library/Application Support/Claude/claude_desktop_config
 "geosketch": { "command": "/Applications/GeoSketch.app/Contents/MacOS/geosketch-mcp" }
 ```
 
+Codex CLI（用 ChatGPT 账号登录即可，不需要 API 密钥）：在 `~/.codex/config.toml` 里加：
+
+```toml
+[mcp_servers.geosketch]
+command = "/Applications/GeoSketch.app/Contents/MacOS/geosketch-mcp"
+```
+
+MCP 是通用的协议，其他支持 MCP 的客户端（Cursor、Cherry Studio 等）也照这样填命令路径。
+
 提供的工具：
 
 | 用途 | 工具 |
