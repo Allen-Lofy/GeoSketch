@@ -65,6 +65,22 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <key>LSHandlerRank</key><string>Owner</string>
       <key>LSItemContentTypes</key><array><string>local.geosketch.sketch</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>GeoGebra 文件</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>org.geogebra.ggb</string></array>
+    </dict>
+  </array>
+  <key>UTImportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.geogebra.ggb</string>
+      <key>UTTypeDescription</key><string>GeoGebra 文件</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>ggb</string></array></dict>
+    </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>
   <array>

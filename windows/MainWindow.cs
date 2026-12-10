@@ -208,7 +208,7 @@ namespace GeoSketch
 
         Document Open()
         {
-            using (var d = new OpenFileDialog { Filter = "GeoSketch 画板|*.geosketch;*.json|所有文件|*.*" })
+            using (var d = new OpenFileDialog { Filter = "GeoSketch 画板、GeoGebra 文件|*.geosketch;*.json;*.ggb|GeoSketch 画板|*.geosketch;*.json|GeoGebra 文件|*.ggb|所有文件|*.*" })
                 return d.ShowDialog(this) == DialogResult.OK ? Document.Read(d.FileName) : null;
         }
 

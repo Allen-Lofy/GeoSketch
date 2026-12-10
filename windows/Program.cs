@@ -123,6 +123,9 @@ namespace GeoSketch
         public static Document Read(string path)
         {
             if (new FileInfo(path).Length > 200_000_000) throw new IOException("文件太大");
+            // GeoGebra 文件是 zip：交给网页转换。没有对应的路径，存盘时另存为 .geosketch，不碰原文件
+            if (System.IO.Path.GetExtension(path).Equals(".ggb", StringComparison.OrdinalIgnoreCase))
+                return new Document { Path = "", Name = System.IO.Path.GetFileName(path), Text = "ggb:" + Convert.ToBase64String(File.ReadAllBytes(path)) };
             return new Document { Path = path, Name = System.IO.Path.GetFileName(path), Text = File.ReadAllText(path, Encoding.UTF8) };
         }
 

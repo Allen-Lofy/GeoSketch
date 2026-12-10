@@ -111,6 +111,15 @@ enum Clipboard {
             e.status.message = "读不了 \(url.lastPathComponent)"
             return false
         }
+        #if !os(WASI)
+        if url.pathExtension.lowercased() == "ggb" {
+            // GeoGebra 文件：在新窗口里打开（转换成新的画板）。网页版由 app.js 处理
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                if let error { NSAlert(error: error).runModal() }
+            }
+            return true
+        }
+        #endif
         if url.pathExtension.lowercased() == "svg" {
             guard let meta = SVGSurface.metadata(in: String(decoding: d, as: UTF8.self)), let f = Fragment(text: meta) else {
                 e.status.message = "\(url.lastPathComponent) 不是 GeoSketch 导出的 SVG，打不开"

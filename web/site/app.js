@@ -479,13 +479,24 @@ function newDoc() {
 }
 function pick(accept, f) { const i = $('file'); i.accept = accept; i.value = ''; i.onchange = () => i.files[0] && f(i.files[0]); i.click() }
 function openText(text, name, p = '') {
+  if (text.startsWith('ggb:')) return openGgb(text.slice(4), name)   // 桌面端读来的 GeoGebra 文件
   if (state.banner) call('bannerEnd')
   const err = call('load', { v: text })
   if (err) { alert(err); return false }
   handle = null; setFile(p, name); savedJSON = call('save'); ui.changed()
   return true
 }
-const openDoc = async f => openText(await f.text(), f.name)
+const openDoc = async f => /\.ggb$/i.test(f.name) ? openGgb(b64(new Uint8Array(await f.arrayBuffer())), f.name) : openText(await f.text(), f.name)
+/** GeoGebra 文件：转换成新的画板，没有对应的文件（存盘时另存为 .geosketch，不碰原文件） */
+function openGgb(data, name) {
+  if (state.banner) call('bannerEnd')
+  const r = call('ggb', { v: data })
+  if (r.error) { alert('打不开：' + r.error); return false }
+  handle = null; setFile('', name.replace(/\.ggb$/i, '')); savedJSON = ''; ui.changed()
+  note(r.summary)
+  if (r.details) setTimeout(() => alert(r.summary + '\n\n' + r.details + '\n\n存盘时会存成 GeoSketch 画板（.geosketch），不会改动原来的 GeoGebra 文件。'), 50)
+  return true
+}
 async function openFile() {
   if (native) {
     const d = await native.open().catch(e => (alert('打不开：' + e.message), null))
@@ -493,12 +504,12 @@ async function openFile() {
     return
   }
   if (changed() && !confirm('现在的画板还没有存成文件，打开别的会清空它。继续吗？')) return
-  pick('.geosketch,application/json', openDoc)
+  pick('.geosketch,.ggb,application/json', openDoc)
 }
 const insertFile = () => pick('image/png,image/jpeg,.docx', f => importFile(f))
 async function importFile(f, x, y) {
   const n = f.name.toLowerCase()
-  if (/\.(geosketch|json)$/.test(n)) return openDoc(f)
+  if (/\.(geosketch|json|ggb)$/.test(n)) return openDoc(f)
   if (n.endsWith('.docx')) {
     const list = call('docx', { v: b64(new Uint8Array(await f.arrayBuffer())) }); let k = 0
     for (const b of list || []) if (await restore(bytes(b), x, y)) k++
@@ -506,7 +517,7 @@ async function importFile(f, x, y) {
   } else await insertImage(f, x, y)
   ui.changed()
 }
-addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(geosketch|json)$/i.test(f.name) && changed() && !confirm('打开这个文件会清空现在的画板。继续吗？')) return; const [x, y] = pos(e); importFile(f, x, y) })
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(geosketch|json|ggb)$/i.test(f.name) && changed() && !confirm('打开这个文件会清空现在的画板。继续吗？')) return; const [x, y] = pos(e); importFile(f, x, y) })
 // 自动备份。桌面端每个窗口一份，正常关闭就删掉，没正常关闭的下次打开时恢复
 const slot = native ? '.' + native.slot : ''
 const keep = (k, v) => { v === null ? localStorage.removeItem(k + slot) : localStorage.setItem(k + slot, v) }

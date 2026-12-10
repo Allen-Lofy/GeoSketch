@@ -10,6 +10,15 @@ enum Docx {
         try entries(data).filter { $0.name.contains("/media/") && !$0.name.hasSuffix("/") }.compactMap { try? content(of: $0, in: data) }
     }
 
+    /// zip 里所有的文件（GeoGebra 的 .ggb 也是 zip）
+    static func files(_ data: Data) throws -> [String: Data] {
+        var out: [String: Data] = [:]
+        for e in try entries(data) where !e.name.hasSuffix("/") {
+            if let d = try? content(of: e, in: data) { out[e.name] = d }
+        }
+        return out
+    }
+
     private struct Entry { var name: String, method: Int, packed: Int, size: Int, offset: Int }
 
     private static func u16(_ d: Data, _ i: Int) throws -> Int {

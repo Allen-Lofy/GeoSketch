@@ -10,6 +10,8 @@ struct ContentView: View {
     @State private var page: SidePage?
     @StateObject private var assistant = Assistant()
     @ObservedObject private var settings = SettingsStore.shared
+    /// 打开 GeoGebra 文件后，没导入好的对象列在这里弹出
+    @State private var importNotice: GeoGebraImport.Report?
 
     /// 顶栏的 ✦、? 按钮：打开 / 关闭这一页（关闭后回到原来的 属性 / 模板 页）
     private func toggle(_ p: SidePage) {
@@ -26,6 +28,18 @@ struct ContentView: View {
         UserDefaults.standard.set(true, forKey: HelpTopic.introOpenKey)
         showInspector = true
         page = .help
+    }
+
+    /// 从 GeoGebra 文件转换来的：状态栏写结果；有没导入好的，弹窗列出来
+    private func showImportReport() {
+        guard let r = document.importReport else { return }
+        document.importReport = nil
+        editor.status.message = r.summary
+        DispatchQueue.main.async {
+            SketchDocument.detachGeoGebraDocuments()
+            editor.zoomToFitIfOffscreen()
+            if r.details != nil { importNotice = r }
+        }
     }
 
     private func hint(_ c: EditorCommand) -> String { ShortcutStore.shared.combo(c).map { "（\($0.display)）" } ?? "" }
@@ -114,6 +128,7 @@ struct ContentView: View {
         .focusedSceneObject(editor)
         .onAppear {
             editor.undoManager = undoManager
+            showImportReport()
             // 第一次打开 GeoSketch：右侧显示入门，只这一次
             let d = UserDefaults.standard
             if !d.bool(forKey: HelpTopic.introShownKey) {
@@ -122,6 +137,11 @@ struct ContentView: View {
             }
         }
         .onChange(of: undoManager) { _, new in editor.undoManager = new }
+        .alert(importNotice?.summary ?? "", isPresented: Binding(get: { importNotice != nil }, set: { if !$0 { importNotice = nil } })) {
+            Button("好") {}
+        } message: {
+            Text((importNotice?.details ?? "") + "\n\n存盘时会存成 GeoSketch 画板（.geosketch），不会改动原来的 GeoGebra 文件。")
+        }
     }
 }
 

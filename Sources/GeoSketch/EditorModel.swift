@@ -409,6 +409,14 @@ final class EditorModel: ObservableObject {
         if let next { zoom(toPercent: next) }
     }
 
+    /// 图形有一部分在画面外时，缩放到全部看得见（打开 GeoGebra 文件时用：窗口大小和原来不一样）
+    func zoomToFitIfOffscreen() {
+        guard viewSize.width > 10, viewSize.height > 10,
+              let b = SketchRenderer(sketch: sketch, geometry: geometry, viewport: viewport).contentBounds(),
+              !viewport.bounds.contains(b) else { return }
+        zoomToFit()
+    }
+
     func zoomToFit() {
         if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60) {
             document.sketch.view = v

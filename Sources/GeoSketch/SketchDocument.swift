@@ -4,13 +4,21 @@ import GeoKernel
 
 extension UTType {
     static let geoSketch = UTType(exportedAs: "local.geosketch.sketch", conformingTo: .json)
+    /// GeoGebra 的 .ggb：只能打开（转换成 GeoSketch 画板），存盘时另存为 .geosketch
+    static let geoGebra = UTType(importedAs: "org.geogebra.ggb", conformingTo: .data)
+    /// 装了 GeoGebra 的电脑上，系统可能把 .ggb 认作 GeoGebra 自己声明的类型
+    static var geoGebraTypes: [UTType] {
+        var t = [geoGebra]
+        if let other = UTType(filenameExtension: "ggb"), other != geoGebra { t.append(other) }
+        return t
+    }
 }
 
 /// 文档：只保存 Sketch（构造定义 + 视图），几何位置都是计算出来的
 final class SketchDocument: ReferenceFileDocument {
     typealias Snapshot = Sketch
 
-    static var readableContentTypes: [UTType] { [.geoSketch] }
+    static var readableContentTypes: [UTType] { [.geoSketch] + UTType.geoGebraTypes }
     static var writableContentTypes: [UTType] { [.geoSketch] }
 
     @Published var sketch: Sketch {
@@ -18,6 +26,8 @@ final class SketchDocument: ReferenceFileDocument {
     }
     /// 每次修改递增，用于几何缓存失效
     private(set) var revision = 0
+    /// 从 GeoGebra 文件转换来的：转换结果，窗口打开时显示
+    var importReport: GeoGebraImport.Report?
 
     init(sketch: Sketch = Sketch()) {
         self.sketch = sketch
@@ -25,6 +35,7 @@ final class SketchDocument: ReferenceFileDocument {
 
     /// 新建的画板：底色用设置里的
     static func fresh() -> SketchDocument {
+
         var s = Sketch()
         s.background = SettingsStore.stored().newBackground
         return SketchDocument(sketch: s)
@@ -34,14 +45,41 @@ final class SketchDocument: ReferenceFileDocument {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        if UTType.geoGebraTypes.contains(where: { configuration.contentType.conforms(to: $0) })
+            || configuration.file.filename?.lowercased().hasSuffix(".ggb") == true {
+            do {
+                (sketch, importReport) = try GeoGebraFile.sketch(from: data)
+            } catch {
+                throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "\(error)"])
+            }
+            return
+        }
         sketch = try JSONDecoder().decode(Sketch.self, from: data)
     }
 
     func snapshot(contentType: UTType) throws -> Sketch { sketch }
 
     func fileWrapper(snapshot: Sketch, configuration: WriteConfiguration) throws -> FileWrapper {
+        // 绝不把画板写进 GeoGebra 文件
+        if UTType.geoGebraTypes.contains(where: { configuration.contentType.conforms(to: $0) }) {
+            throw CocoaError(.fileWriteUnsupportedScheme, userInfo: [NSLocalizedDescriptionKey: "不能存回 GeoGebra 文件，请用“存储为…”存成 GeoSketch 画板"])
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return FileWrapper(regularFileWithContents: try encoder.encode(snapshot))
+    }
+}
+
+
+extension SketchDocument {
+    /// 打开的 .ggb 变成未存盘的新画板：不然“存储”会把 GeoSketch 画板写进原来的 GeoGebra 文件
+    @MainActor
+    static func detachGeoGebraDocuments() {
+        for d in NSDocumentController.shared.documents {
+            guard let url = d.fileURL, url.pathExtension.lowercased() == "ggb" else { continue }
+            d.fileType = UTType.geoSketch.identifier
+            d.fileURL = nil
+            d.displayName = url.deletingPathExtension().lastPathComponent
+        }
     }
 }

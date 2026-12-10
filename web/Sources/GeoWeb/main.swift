@@ -324,6 +324,14 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         app.load(s)
         _ = done()
         return reply("")
+    case "ggb":   // GeoGebra 文件（base64）
+        do {
+            let (s, rep) = try GeoGebraFile.sketch(from: Data(base64Encoded: r.v ?? "") ?? Data())
+            app.load(s)
+            e.zoomToFitIfOffscreen()
+            _ = done()
+            return reply(["error": "", "summary": rep.summary, "details": rep.details ?? ""])
+        } catch { return reply(["error": "\(error)", "summary": "", "details": ""]) }
     case "script":
         do { e.perform("脚本") { _ in }; app.load(Sketch(objects: try ConstructionScript.parse(r.v ?? ""))); e.zoomToFit(); _ = done(); return reply("") } catch { return reply("\(error)") }
     case "copy":
