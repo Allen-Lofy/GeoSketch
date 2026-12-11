@@ -3,7 +3,7 @@ import Foundation
 // 宽松解码：缺失的字段使用默认值，保证以后加字段时旧文件 / 旧模板仍能打开。
 
 extension GeoObject {
-    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked }
+    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked, animation }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -13,6 +13,7 @@ extension GeoObject {
         label = try c.decodeIfPresent(LabelSpec.self, forKey: .label) ?? LabelSpec()
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
+        animation = try? c.decodeIfPresent(AnimationSpec.self, forKey: .animation)
         // 旧文件中的立体顶点：标注改为自动避让
         if case .solidVertex = definition,
            let lc = try? c.nestedContainer(keyedBy: LabelSpec.CodingKeys.self, forKey: .label), !lc.contains(.auto) {
@@ -52,7 +53,7 @@ extension LabelSpec {
 extension AxesSpec {
     enum CodingKeys: String, CodingKey {
         case showGrid, showTicks, showNumbers, showArrows, tickStep, xLabel, yLabel, showOrigin, showXAxis, showYAxis
-        case xFinite, yFinite, xMin, xMax, yMin, yMax
+        case xFinite, yFinite, xMin, xMax, yMin, yMax, xPiTicks
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -73,6 +74,7 @@ extension AxesSpec {
         xMax = try c.decodeIfPresent(Double.self, forKey: .xMax) ?? xMax
         yMin = try c.decodeIfPresent(Double.self, forKey: .yMin) ?? yMin
         yMax = try c.decodeIfPresent(Double.self, forKey: .yMax) ?? yMax
+        xPiTicks = try c.decodeIfPresent(Bool.self, forKey: .xPiTicks) ?? xPiTicks
     }
 }
 

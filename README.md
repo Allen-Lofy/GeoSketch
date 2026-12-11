@@ -212,6 +212,7 @@ MCP 是通用的协议，其他支持 MCP 的客户端（Cursor、Cherry Studio 
 | 看图、导出 | `preview`、`export_figure`（PNG / PDF / TikZ） |
 | 画板文件 | `read_sketch`、`create_sketch`、`update_sketch`（改之前自动备份到 `Backups`） |
 | 改几个对象 | `edit_objects`（模板或文件） |
+| 动画 | `set_animation`（速度、方向、只播一次、自动播放）、`export_animation`（录成 MP4） |
 | 测量 | `measure`（认得出精确值） |
 | 设置与工作区 | `get_settings`、`update_settings`、`set_shortcut`、`list_workspaces`、`change_workspace` |
 | 查看模板 | `list_templates`、`get_template` |

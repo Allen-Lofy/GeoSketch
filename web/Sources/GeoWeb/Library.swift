@@ -165,7 +165,7 @@ extension WebApp {
     // MARK: 设置
 
     /// 网页里做不了的命令
-    static let unsupported: Set<EditorCommand> = [.exportPDF, .copyPDF, .copySVG]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
+    static let unsupported: Set<EditorCommand> = [.exportPDF, .copyPDF, .copySVG, .exportVideo]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
     /// 浏览器里还没有 AI 助手（只在 Windows 桌面版里有）
     var unsupported: Set<EditorCommand> { native ? Self.unsupported : Self.unsupported.union([.assistant]) }
 
@@ -185,7 +185,7 @@ extension WebApp {
             p.caption("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
             p.section("顶栏按钮")
             if native { t("AI 助手", \.toolbarAssistant) }
-            t("导出", \.toolbarExport); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
+            t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
             p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
             p.section("窗口")
             t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
@@ -285,7 +285,7 @@ extension WebApp {
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
-            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector)
+            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion)
         case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
         case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape)

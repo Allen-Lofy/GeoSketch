@@ -140,6 +140,7 @@ struct SettingsView: View {
             Section {
                 Toggle("AI 助手", isOn: $settings.value.toolbarAssistant)
                 Toggle("导出", isOn: $settings.value.toolbarExport)
+                Toggle("运动控制台", isOn: $settings.value.toolbarMotion)
                 Toggle("说明", isOn: $settings.value.toolbarHelp)
                 Toggle("检查器", isOn: $settings.value.toolbarInspector)
             } header: {
@@ -284,7 +285,7 @@ struct SettingsView: View {
         switch nav.pane {
         case .general:
             reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
-            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector)
+            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
             reset(\.functionLabelsFollowView)

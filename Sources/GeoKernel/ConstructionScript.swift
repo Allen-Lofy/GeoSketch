@@ -71,6 +71,15 @@ public enum ConstructionScript {
             attrs += labelAttrs(o.label, default: defaultLabel(for: o.definition))
             if o.hidden { attrs.append("hidden") }
             if o.locked { attrs.append("locked") }
+            if let a = o.animation {
+                if a.isDefault { attrs.append("anim") }
+                if let d = a.direction { attrs.append("animDir=\(d.rawValue)") }
+                if a.speed != 1 { attrs.append("animSpeed=\(num(a.speed))") }
+                if a.once { attrs.append("animOnce") }
+                if let f = a.from { attrs.append("animFrom=\(num(f))") }
+                if let t = a.to { attrs.append("animTo=\(num(t))") }
+                if a.autoplay { attrs.append("autoplay") }
+            }
             if !attrs.isEmpty { line += " [\(attrs.joined(separator: ", "))]" }
             lines.append(line)
         }
@@ -113,6 +122,7 @@ public enum ConstructionScript {
             if s.showNumbers != d.showNumbers { kw.append("numbers=\(s.showNumbers)") }
             if s.showArrows != d.showArrows { kw.append("arrows=\(s.showArrows)") }
             if s.tickStep != d.tickStep { kw.append("tickStep=\(num(s.tickStep))") }
+            if s.xPiTicks { kw.append("piTicks=true") }
             if s.xLabel != d.xLabel { kw.append("xLabel=\(quote(s.xLabel))") }
             if s.yLabel != d.yLabel { kw.append("yLabel=\(quote(s.yLabel))") }
             if s.showOrigin != d.showOrigin { kw.append("origin=\(s.showOrigin)") }
@@ -507,12 +517,16 @@ public enum ConstructionScript {
                     let (name, style, label, hidden, locked) = try attributes(st, def, baseName: n, base: obj)
                     sketch[old] = GeoObject(id: old, name: name, definition: def, style: style, label: label,
                                             hidden: hidden, locked: locked)
+                    let anim = try animation(st, base: obj.animation)
+                    sketch[old]?.animation = anim
                     redefined = true
                     continue
                 }
                 let auto = st.name ?? autoName(for: def.kind)
                 let (name, style, label, hidden, locked) = try attributes(st, def, baseName: auto, base: nil)
                 let id = sketch.add(def, name: name, style: style, label: label, hidden: hidden, locked: locked)
+                let anim = try animation(st, base: nil)
+                sketch[id]?.animation = anim
                 names[auto] = id   // 脚本里用左边的名字引用（name= 属性只改显示名）
                 autoChildren(st, def, id)
             }
@@ -643,6 +657,7 @@ public enum ConstructionScript {
                 s.showNumbers = try a.bool("numbers", default: s.showNumbers)
                 s.showArrows = try a.bool("arrows", default: s.showArrows)
                 s.tickStep = try a.number("tickStep", default: s.tickStep)
+                s.xPiTicks = try a.bool("piTicks", default: s.xPiTicks)
                 s.xLabel = try a.string("xLabel", default: s.xLabel)
                 s.yLabel = try a.string("yLabel", default: s.yLabel)
                 s.showOrigin = try a.bool("origin", default: s.showOrigin)
@@ -758,6 +773,30 @@ public enum ConstructionScript {
             }
         }
 
+        /// 动画属性：animDir=bounce|forward|backward animSpeed=1 animOnce animFrom= animTo= autoplay
+        func animation(_ st: Statement, base: AnimationSpec?) throws -> AnimationSpec? {
+            var a = base ?? AnimationSpec()
+            var listed = base != nil
+            for at in st.attrs {
+                if ["anim", "animDir", "animSpeed", "animOnce", "animFrom", "animTo", "autoplay"].contains(at.key ?? at.text) { listed = true }
+                switch (at.key, at.text) {
+                case (nil, "anim"): break
+                case (nil, "animOnce"): a.once = true
+                case (nil, "autoplay"): a.autoplay = true
+                case ("animDir"?, let v):
+                    guard let d = AnimationSpec.Direction(rawValue: ConstructionScript.unquote(v) ?? v) else { throw fail("animDir 应为 bounce（往返）、forward（正向）或 backward（反向）") }
+                    a.direction = d
+                case ("animSpeed"?, let v): a.speed = max(0, try number(v, "animSpeed"))
+                case ("animOnce"?, let v): a.once = try bool(v, "animOnce")
+                case ("animFrom"?, let v): a.from = try number(v, "animFrom")
+                case ("animTo"?, let v): a.to = try number(v, "animTo")
+                case ("autoplay"?, let v): a.autoplay = try bool(v, "autoplay")
+                default: break
+                }
+            }
+            return listed ? a : nil
+        }
+
         /// base 不为空时（重新定义）：在原有样式上修改
         func attributes(_ st: Statement, _ def: Definition, baseName: String, base: GeoObject?) throws
             -> (String, Style, LabelSpec, Bool, Bool) {
@@ -773,6 +812,7 @@ public enum ConstructionScript {
                     case "hidden": hidden = true
                     case "locked": locked = true
                     case "autoLabel": label.auto = true
+                    case "anim", "animOnce", "autoplay": break   // 动画属性，见 animation(_:base:)
                     default: throw fail("不认识的属性 \(v)（属性写成 key=value，或 hidden、locked）")
                     }
                     continue
@@ -798,6 +838,7 @@ public enum ConstructionScript {
                 case "autoLabel": label.auto = try bool(v, key)
                 case "hidden": hidden = try bool(v, key)
                 case "locked": locked = try bool(v, key)
+                case "animDir", "animSpeed", "animOnce", "animFrom", "animTo", "autoplay": break   // 见 animation(_:base:)
                 default:
                     throw fail("不认识的属性 \(key)。可用：name color width dash size fill marks dot arrow label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
                 }

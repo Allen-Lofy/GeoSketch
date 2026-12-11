@@ -11,7 +11,7 @@ enum CASExact {
         if let hit = cache[cmd] { return hit }
         if cache.count > 2000 { cache.removeAll() }
         let r = GiacCAS.shared.eval(cmd)
-        cache[cmd] = r
+        if GiacCAS.shared.ready { cache[cmd] = r }
         return r
     }
 

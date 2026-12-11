@@ -10,6 +10,8 @@ loader = [os.path.join(d, 'WebView2Loader.dll') for d, _, f in os.walk(bin_) if 
 files['WebView2Loader.dll'] = loader[0]
 for n in ('app.js', 'assistant.js', 'host.js', 'pixels.js', 'ui.js', 'index.html', 'style.css', 'icon.png', 'geo.wasm'):
     files['site/' + n] = os.path.join(site, n)
+for n in ('giac.wasm', 'giac-loader.js'):
+    files['site/giac/' + n] = os.path.join(here, '..', 'Resources', 'Giac', n)
 for n in os.listdir(os.path.join(site, 'vendor')):
     files['site/vendor/' + n] = os.path.join(site, 'vendor', n)
 for n in ('LICENSE', 'LICENSE-ADDITIONAL.md', 'THIRD-PARTY-NOTICES.md'):

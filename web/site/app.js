@@ -110,7 +110,7 @@ function refresh() {
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
   if (!zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
-  $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; $('b-stop').hidden = !state.animating; $('b-clear').hidden = !state.traced
+  $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; $('anim').hidden = !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = !state.traced
   setCursor(panning ? 'grabbing' : space ? 'grab' : state.cursor)
   if (tab === 'i') renderRows($('p-i'), state.inspector)
   if (tab === 't' && state.templates) renderRows($('p-t'), state.templates)
@@ -127,7 +127,7 @@ function refresh() {
   if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
-  const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-side').hidden = !bar.side
+  const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
@@ -153,11 +153,26 @@ function showTab(t) {
 for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab)
 $('b-side').onclick = () => { $('side').hidden = !$('side').hidden }
 const toggleHelp = () => showTab(tab === 'h' && !$('side').hidden ? lastTab : 'h')
-$('b-help').onclick = toggleHelp; $('help-close').onclick = () => showTab(lastTab)
+$('b-help').onclick = toggleHelp; $('b-motion').onclick = () => { call('motionConsole'); ui.changed() }; $('help-close').onclick = () => showTab(lastTab)
 // AI 助手：只在桌面版里有（要经桌面程序联网）
 const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
 call('platform', { v: (native ? 'Windows 版 ' + String(native.version || '') : '网页版') + '|' + navigator.userAgent })
+// Giac（计算机代数系统）：Windows 版带着 site/giac（14 MB），用来给出零点、极值点、积分的精确值。
+// 编译在后台，加载好以后通知内核重新算一遍；浏览器里默认不加载（加 ?giac 可以试）
+async function loadGiac() {
+  try {
+    const r = await fetch('giac/giac.wasm'); if (!r.ok) return
+    const bytes = await r.arrayBuffer()
+    window.giacModule = window.Module = {
+      print() {}, printErr() {},
+      instantiateWasm(imports, done) { WebAssembly.instantiate(bytes, imports).then(m => done(m.instance, m.module)); return {} },
+      onRuntimeInitialized() { window.giacReady = true; call('giacReady'); ui.changed() },
+    }
+    const s = document.createElement('script'); s.src = 'giac/giac-loader.js'; document.head.append(s)
+  } catch (e) { console.log('Giac 没有加载', e) }
+}
+if (native || location.search.includes('giac')) setTimeout(loadGiac, 1500)
 if (native) { call('native'); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */
@@ -236,7 +251,7 @@ const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2]
 
 $('prefs-ok').onclick = () => { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
-$('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }
+$('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }
 $('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }
 // 缩放划条：对数刻度，10%–1000%，100% 在正中；双击、点百分比回到 100%
 const zs = $('z-slider'), toPct = v => 10 ** (1 + 2 * v / 1000)
@@ -253,7 +268,7 @@ const menus = {
   编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }],
   操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - toggleLock markCenters divide fillHoles fillCommon'),
     { t: '变换', sub: call('transforms').map(c => ({ t: c[1], k: c[2], run: run(c[0]) })) }, { sep: 1 }, { t: '设置快捷键…', run: () => openPrefs(6) }],
-  显示: () => commandMenu('zoomIn zoomOut zoomFit toggleShowHidden - ' + (native ? 'assistant ' : '') + 'toggleInspector').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m),
+  显示: () => commandMenu('zoomIn zoomOut zoomFit toggleShowHidden - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m),
   工作区: () => workspaceMenu(),
   帮助: () => [{ t: '入门', run: showIntro }, ...commandMenu('help')],
 }

@@ -56,7 +56,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         if o.kind == .slider { slider(p, e, o) }
         if o.kind == .point {
             p.section("运动")
-            if e.canAnimate(o) { p.button(e.animating.contains(o.id) ? "暂停动画" : "播放动画（沿所在的线 / 曲线运动）") { e.toggleAnimation(o.id) } }
+            if e.canAnimate(o) { animation(p, e, o) }
             p.toggle("追踪（拖动或动画时留下痕迹）", e.traced.contains(o.id)) { _ in e.toggleTrace(o.id) }
             if e.traced.contains(o.id) { p.button("清除痕迹") { e.clearTraces() } }
             p.caption("想得到可导出的轨迹曲线，用“轨迹”工具：先点这个点，再点驱动它的点或滑块。")
@@ -162,6 +162,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.toggle("刻度数字", e.axesBinding(id, \.showNumbers, fallback: true))
     p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
     p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
+    p.toggle("横轴按 π 标刻度（π/2、π、3π/2…）", e.axesBinding(id, \.xPiTicks, fallback: false))
     let step = e.axesBinding(id, \.tickStep, fallback: 0)
     p.field("刻度间距（0 为自动）", AxesLayoutFormat.format(step.wrappedValue)) { if let v = Double($0), v >= 0, v.isFinite { step.wrappedValue = v } }
     let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
@@ -195,7 +196,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     let a = num(\.min, "滑块范围"), b = num(\.max, "滑块范围"), c = num(\.step, "滑块步长")
     p.fields([("最小", a.0, a.1), ("最大", b.0, b.1)], live: false)
     p.field("步长（0 为连续）", c.0, c.1)
-    p.button(e.animating.contains(o.id) ? "暂停动画" : "播放动画") { e.toggleAnimation(o.id) }
+    animation(p, e, o)
     p.caption("在函数、方程、旋转角、位似比里写 \(o.name)，或在文本里写 {{\(o.name)}}，都会随滑块变化。")
 }
 
@@ -277,4 +278,21 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
 extension String {
     /// 短的稳定键
     var hashKey: String { var h: UInt64 = 1469598103934665603; for b in utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }; return String(h, radix: 36) }
+}
+
+/// 播放按钮和运动控制台的入口（和 Mac 版的 AnimationControls 一样）；滑块另外可以填动画范围
+@MainActor private func animation(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    p.buttons([(e.animating.contains(o.id) ? "暂停动画" : "播放动画", { e.toggleAnimation(o.id) }),
+               ("运动控制台…", { e.addToMotionConsole([o.id]) })])
+    if let f = SliderFields(o.definition) {
+        func opt(_ kp: WritableKeyPath<AnimationSpec, Double?>) -> (String, (String) -> Void) {
+            let b = e.animationBinding(o.id, kp, action: "动画范围")
+            return (b.wrappedValue.map { AxesLayoutFormat.format($0) } ?? "", { t in
+                let v = Double(t.trimmingCharacters(in: .whitespaces))
+                b.wrappedValue = v.flatMap { $0.isFinite ? $0 : nil }
+            })
+        }
+        let a = opt(\.from), b = opt(\.to)
+        p.fields([("动画从（空着为 \(AxesLayoutFormat.format(min(f.min, f.max)))）", a.0, a.1), ("到（空着为 \(AxesLayoutFormat.format(max(f.min, f.max)))）", b.0, b.1)], live: false)
+    }
 }

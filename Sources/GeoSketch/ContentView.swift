@@ -2,7 +2,8 @@ import SwiftUI
 import GeoKernel
 
 struct ContentView: View {
-    @ObservedObject var document: SketchDocument
+    /// 不直接观察文档：画板的变化经 editor 转发（拖动时面板限速刷新，见 EditorModel.canvasChanged）
+    let document: SketchDocument
     @StateObject private var editor: EditorModel
     @Environment(\.undoManager) private var undoManager
     @State private var showInspector = SettingsStore.shared.value.showInspector
@@ -59,7 +60,16 @@ struct ContentView: View {
                 }
                 ZStack(alignment: .bottom) {
                     CanvasRepresentable(editor: editor)
-                    StatusBar(editor: editor, status: editor.status)
+                    VStack(spacing: 0) {
+                        if editor.showMotionConsole {
+                            MotionConsole(editor: editor)
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 6)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        StatusBar(editor: editor, status: editor.status)
+                    }
+                    .animation(.easeOut(duration: 0.15), value: editor.showMotionConsole)
                 }
                 if let input = editor.curveInput {
                     Divider()
@@ -80,6 +90,7 @@ struct ContentView: View {
                 case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
                 case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
                 case .feedback: FeedbackSheet(sketch: editor.sketch)
+                case .recordVideo: RecordVideoSheet(editor: editor)
                 }
             }
         }
@@ -104,10 +115,17 @@ struct ContentView: View {
                         Button("拷贝为 SVG") { Exporter.copySVG(editor) }
                         Divider()
                         Button("导出 TikZ…") { editor.activeSheet = .tikz }
+                        Button("导出动画（MP4）…") { editor.activeSheet = .recordVideo }
                     } label: {
                         Label("导出", systemImage: "square.and.arrow.up")
                     }
                     .menuIndicator(.hidden)
+                }
+                if settings.value.toolbarMotion {
+                    Button { editor.showMotionConsole.toggle() } label: {
+                        Label("运动控制台", systemImage: editor.showMotionConsole ? "play.circle.fill" : "play.circle")
+                    }
+                    .help("运动控制台：播放、暂停动画，调快慢和方向" + hint(.motionConsole))
                 }
                 if settings.value.toolbarHelp {
                     Button { toggle(.help) } label: { Label("说明", systemImage: "questionmark.circle") }
@@ -131,6 +149,8 @@ struct ContentView: View {
             editor.undoManager = undoManager
             EditorModel.current = editor
             showImportReport()
+            // 设了“打开文件时自动播放”的动画（等画布量好大小再开始：直线上的点按画面范围动）
+            DispatchQueue.main.async { editor.startAutoplay() }
             // 第一次打开 GeoSketch：右侧显示入门，只这一次
             let d = UserDefaults.standard
             if !d.bool(forKey: HelpTopic.introShownKey) {
@@ -155,6 +175,29 @@ struct StatusBar: View {
     @State private var historyIndex: Int?
     @FocusState private var inputFocused: Bool
 
+    /// 动画控制条：全部暂停 / 继续、单步、调速、停止
+    private var animationBar: some View {
+        HStack(spacing: 8) {
+            if editor.animating.isEmpty {
+                Button { editor.resumeAnimations() } label: { Image(systemName: "play.fill") }.help("继续播放")
+                Button { editor.stepAnimations() } label: { Image(systemName: "forward.frame.fill") }.help("单步")
+            } else {
+                Button { editor.pauseAnimations() } label: { Image(systemName: "pause.fill") }.help("全部暂停（停在这里，可以撤销）")
+            }
+            Menu {
+                ForEach([0.25, 0.5, 1, 2, 4], id: \.self) { r in
+                    Button { editor.animationRate = r } label: {
+                        if editor.animationRate == r { Label(Self.rateTitle(r), systemImage: "checkmark") } else { Text(Self.rateTitle(r)) }
+                    }
+                }
+            } label: { Text(Self.rateTitle(editor.animationRate)).monospacedDigit() }
+            .menuStyle(.borderlessButton).fixedSize().help("全部动画的速度")
+            Button { editor.stopAllAnimations() } label: { Image(systemName: "stop.fill") }.help("停止动画")
+        }
+        .buttonStyle(.borderless)
+    }
+    static func rateTitle(_ r: Double) -> String { "×" + AxesLayoutFormat.format(r, decimals: 2) }
+
     var body: some View {
         HStack(spacing: 12) {
             Text(status.smartHint ?? status.message ?? editor.hint)
@@ -163,14 +206,8 @@ struct StatusBar: View {
             Spacer(minLength: 8)
             // 输入栏：直接输入构造脚本（A = (1, 2)、c = circleRadius(A, "2")、midpoint(A, B)…），默认不显示
             if settings.value.showCommandInput { commandInput }
-            if !editor.animating.isEmpty {
-                Button {
-                    editor.stopAllAnimations()
-                } label: {
-                    Label("停止动画", systemImage: "pause.fill")
-                }
-                .buttonStyle(.borderless)
-            }
+            // 运动控制台收起时，状态栏上留一个小控制条
+            if !editor.showMotionConsole, !editor.animating.isEmpty || !editor.pausedAnimations.isEmpty { animationBar }
             if !editor.traced.isEmpty {
                 Button("清除追踪") { editor.clearTraces() }
                     .buttonStyle(.borderless)
@@ -278,6 +315,7 @@ struct EditorCommands: Commands {
             item(.copyPDF)
             item(.copySVG)
             item(.exportTikZ)
+            item(.exportVideo)
         }
         CommandMenu("操作") {
             item(.hideSelection)
@@ -327,6 +365,7 @@ struct EditorCommands: Commands {
             item(.zoomFit)
             item(.assistant)
             item(.toggleInspector)
+            item(.motionConsole, title: editor?.showMotionConsole == true ? "隐藏运动控制台" : "显示运动控制台")
             Divider()
             item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
             Divider()

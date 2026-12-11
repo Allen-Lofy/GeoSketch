@@ -33,6 +33,8 @@ final class WebApp {
         undo.onChange = { [weak self] in self?.uiDirty = true }
         let touch = { [weak self] (_: ()) in self?.canvasDirty = true; self?.uiDirty = true }
         editor.objectWillChange.sink(touch).store(in: &subs)
+        // 拖动、动画时画板每帧都变，属性栏限速刷新（见 EditorModel.canvasChanged）
+        editor.canvasChanged.sink { [weak self] _ in self?.canvasDirty = true }.store(in: &subs)
         editor.status.objectWillChange.sink { [weak self] _ in self?.uiDirty = true }.store(in: &subs)
         SettingsStore.shared.objectWillChange.sink(touch).store(in: &subs)
         ShortcutStore.shared.objectWillChange.sink(touch).store(in: &subs)
@@ -64,6 +66,10 @@ final class WebApp {
     struct CurveState: Codable { var rows: [Row], enabled, editing: Bool }
     struct State: Codable {
         var tool, hint, coord: String, zoom: Int, undo, redo, smart, animating, traced: Bool, cursor: String, selected, objects: Int
+        /// 动画控制条：有暂停的动画、全部动画的速度倍数
+        var paused = false, rate = 1.0
+        /// 运动控制台（打开时才有）
+        var motion: [Row]? = nil
         var groups: [[String]], workspace: String, background: String
         var inspector: [Row], templates: [Row]?, settings: [Row]?, settingsPage: Int
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
@@ -93,7 +99,7 @@ final class WebApp {
         if let c = curve { let p = c.build(); panels["c"] = p; cs = CurveState(rows: p.rows, enabled: c.error == nil, editing: c.editing != nil) }
         let w = WorkspaceStore.shared.current
         let st = editor.status
-        return State(tool: editor.tool.rawValue, hint: st.smartHint ?? st.message ?? editor.hint,
+        var state = State(tool: editor.tool.rawValue, hint: st.smartHint ?? st.message ?? editor.hint,
                      coord: SettingsStore.shared.value.showCoordinates ? st.coordinate.map { "x: " + String(format: "%.2f", $0.x) + "   y: " + String(format: "%.2f", $0.y) } ?? "" : "",
                      zoom: Int((editor.sketch.view.scale / 50 * 100).rounded()), undo: undo.canUndo, redo: undo.canRedo, smart: st.smartHint != nil,
                      animating: !editor.animating.isEmpty, traced: !editor.traced.isEmpty, cursor: cursor, selected: editor.selection.count, objects: editor.sketch.objects.count,
@@ -103,8 +109,12 @@ final class WebApp {
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
                      assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
-                               "help": SettingsStore.shared.value.toolbarHelp, "side": SettingsStore.shared.value.toolbarInspector],
+                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
+        state.paused = !editor.pausedAnimations.isEmpty
+        if editor.showMotionConsole { let p = buildMotion(); panels["m"] = p; state.motion = p.rows } else { panels["m"] = nil }
+        state.rate = editor.animationRate
+        return state
     }
     private var banner: (String?, String) {
         guard let id = editor.sketch.templateID else { return (nil, "") }
@@ -118,6 +128,49 @@ final class WebApp {
         default: return "crosshair"
         }
     }
+    /// 运动控制台：第一行管全部，下面每个对象一行（和 Mac 版的 MotionConsole 一样）
+    func buildMotion() -> Panel {
+        let p = Panel("m"), e = editor
+        let objs = e.motionObjects
+        var head: [(String, () -> Void)] = []
+        if e.animating.isEmpty {
+            if !objs.isEmpty { head.append(("▶ 全部播放", { e.playAllMotion() })) }
+            if !e.pausedAnimations.isEmpty { head.append(("单步", { e.stepAnimations() })) }
+        } else {
+            head.append(("⏸ 全部暂停", { e.pauseAnimations() }))
+        }
+        if !e.animating.isEmpty || !e.pausedAnimations.isEmpty { head.append(("⏹ 停止", { e.stopAllAnimations() })) }
+        let rates = [0.25, 0.5, 1, 2, 4]
+        let next = rates.first { $0 > e.animationRate + 1e-9 } ?? rates[0]
+        head.append(("×" + AxesLayoutFormat.format(e.animationRate, decimals: 2), { e.animationRate = next }))
+        let adding = e.animatableSelection.filter { $0.animation == nil }
+        if !adding.isEmpty { head.append(("＋ 添加所选", { e.addToMotionConsole(adding.map(\.id)) })) }
+        head.append(("收起", { e.showMotionConsole = false }))
+        p.buttons(head, label: "运动控制台")
+        if objs.isEmpty { p.caption("选中线上、圆上、曲线上的点或滑块，点“＋ 添加所选”。") }
+        for o in objs {
+            let spec = o.animation ?? AnimationSpec()
+            let slider = Animator.isSlider(o.definition)
+            let around = !slider && e.animatesAround(o)
+            let dir = spec.direction ?? (around ? .forward : .bounce)
+            let dirs = AnimationSpec.Direction.allCases
+            func set<T>(_ kp: WritableKeyPath<AnimationSpec, T>, _ v: T, _ a: String) { e.animationBinding(o.id, kp, action: a).wrappedValue = v }
+            let presets = AnimationSpec.presets
+            let k = presets.firstIndex { abs($0.speed - spec.speed) < 1e-9 }
+            let speedTitle = k.map { presets[$0].title } ?? "×" + AxesLayoutFormat.format(spec.speed, decimals: 2)
+            let nextSpeed = presets[k.map { ($0 + 1) % presets.count } ?? 0].speed
+            p.buttons([
+                (e.animating.contains(o.id) ? "⏸" : "▶", { e.toggleAnimation(o.id) }),
+                ("速度：" + speedTitle, { set(\.speed, nextSpeed, "动画速度") }),
+                (e.directionTitle(dir, around: around), { set(\.direction, dirs[(dirs.firstIndex(of: dir)! + 1) % dirs.count], "动画方向") }),
+                (spec.once ? "只播一次 ✓" : "只播一次", { set(\.once, !spec.once, "只播放一次") }),
+                (spec.autoplay ? "自动播放 ✓" : "自动播放", { set(\.autoplay, !spec.autoplay, "自动播放") }),
+                ("移出", { e.removeFromMotionConsole(o.id) }),
+            ], label: o.name)
+        }
+        return p
+    }
+
     func act(_ key: String, _ value: String) {
         FieldCommit.flush()
         for p in panels.values { if let f = p.actions[key] { f(value); break } }
@@ -165,6 +218,7 @@ final class WebApp {
         t.ensureAxisLines()
         editor.document.sketch = t
         undo.removeAllActions()
+        editor.startAutoplay()
     }
     func thumb(_ id: String, _ w: Double, _ h: Double) -> CGContext? {
         let s: Sketch
@@ -311,6 +365,10 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "zoomTo": e.zoom(toPercent: r.x ?? 100); return done()          // 划条、点百分比回到 100%
     case "zoomStep": e.zoomStep(r.f == true); return done()              // 放大、缩小一档
     case "stopAnimations": e.stopAllAnimations(); return done()
+    case "motionConsole": e.showMotionConsole.toggle(); return done()
+    case "pauseAnimations": if e.animating.isEmpty { e.resumeAnimations() } else { e.pauseAnimations() }; return done()
+    case "stepAnimations": e.stepAnimations(); return done()
+    case "animationRate": e.animationRate = r.x ?? 1; return done()
     case "clearTraces": e.clearTraces(); return done()
     case "right":   // 右键单击：能退回一步就退回，否则给出菜单
         if e.rotating != nil { e.cancelDragRotation(); _ = done(); return reply([WebApp.MenuItem]()) }

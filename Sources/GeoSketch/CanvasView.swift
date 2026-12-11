@@ -32,9 +32,27 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         editor.objectWillChange
             .sink { [weak self] _ in self?.needsDisplay = true }
             .store(in: &cancellables)
+        editor.canvasChanged
+            .sink { [weak self] _ in self?.needsDisplay = true }
+            .store(in: &cancellables)
+        // 动画跟着屏幕刷新走（ProMotion 屏幕上也是每帧一步，不会时快时慢）
+        editor.animationClock = { [weak self] on in self?.setAnimationClock(on) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    private var link: CADisplayLink?
+    private func setAnimationClock(_ on: Bool) {
+        if on, link == nil {
+            let l = displayLink(target: self, selector: #selector(animationFrame(_:)))
+            l.add(to: .main, forMode: .common)
+            link = l
+        } else if !on {
+            link?.invalidate()
+            link = nil
+        }
+    }
+    @objc private func animationFrame(_ l: CADisplayLink) { editor.animationFrame() }
 
     override var isFlipped: Bool { false }
     override var acceptsFirstResponder: Bool { true }
@@ -56,15 +74,32 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         editor.viewSize = bounds.size
-        ctx.setFillColor(editor.sketch.background.cgColor)
-        ctx.fill(bounds)
         let d = editor.display
-        let r = SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: editor.viewport,
+        var r = SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: editor.viewport,
                                selection: d.preview.map { editor.highlighted.union([$0]) } ?? editor.highlighted, hover: editor.hover,
                                showHidden: editor.showHidden, layout: d.preview == nil ? editor.labelLayout : nil)
+        r.raster = true
+        let scale = window?.backingScaleFactor ?? 2
+        let t0 = CACurrentMediaTime()
+        // 整个画一遍本来就很快（< 4 ms）时不用缓存：贴一张整屏的图也要 1 ms 左右
+        if editor.changingContinuously, still.fullDrawTime > 0.004,
+           let image = still.image(for: r, background: editor.sketch.background, size: bounds.size, scale: scale) {
+            // 拖动、动画时：不变的对象用缓存的图，只重画变化的对象和全部标注
+            ctx.interpolationQuality = .none
+            ctx.draw(image, in: bounds)
+            r.shapes = still.moving
+        } else {
+            still.reset(r)
+            ctx.setFillColor(editor.sketch.background.cgColor)
+            ctx.fill(bounds)
+        }
+        let full = r.shapes == nil
         r.draw(in: ctx)
         editor.drawOverlay(in: ctx)
+        if full { still.fullDrawTime = CACurrentMediaTime() - t0 }
     }
+
+    private let still = StillLayer()
 
     // MARK: 鼠标
 
@@ -251,4 +286,64 @@ struct CanvasRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> CanvasNSView { CanvasNSView(editor: editor) }
     func updateNSView(_ v: CanvasNSView, context: Context) { v.needsDisplay = true }
+}
+
+/// 拖动、动画时不变的那部分画面。每一帧和上一帧比较，图形或样式变了的对象记为“在动”（只增不减）；
+/// 其余对象的图形画进一张缓存的图，每帧直接贴上去，再在上面画在动的对象、全部标注（标注会互相避让，一直重画）。
+/// 画面平移缩放、选择或悬停变了、又有对象开始动时重画缓存。在动的对象这时总在不动的对象上面，松手后恢复原来的层次
+@MainActor
+final class StillLayer {
+    private struct Key: Equatable {
+        var view: ViewState, size: CGSize, scale: CGFloat, background: RGBA
+        var selection: Set<UUID>, hover: UUID?, showHidden: Bool
+    }
+    private var key: Key?
+    private var cached: CGImage?
+    private var last: [UUID: (GeoObject, Geometry?)] = [:]
+    private(set) var moving: Set<UUID> = []
+    /// 上一次完整画一帧用的时间（秒）
+    var fullDrawTime: Double = 0
+
+    /// 完整地画了一帧（没有在拖动）：记下这一帧，丢掉缓存
+    func reset(_ r: SketchRenderer) {
+        cached = nil; key = nil; moving = []
+        last = snapshot(r)
+    }
+
+    func image(for r: SketchRenderer, background: RGBA, size: CGSize, scale: CGFloat) -> CGImage? {
+        guard r.opacity.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
+        let now = snapshot(r)
+        var grew = false
+        for (id, v) in now where !moving.contains(id) {
+            if let old = last[id], old.0 == v.0, old.1 == v.1 { continue }
+            moving.insert(id); grew = true
+        }
+        for id in last.keys where now[id] == nil && !moving.contains(id) { moving.insert(id); grew = true }
+        last = now
+        // 几乎全都在动（拖整个图形）就不用缓存了
+        if moving.count * 4 > max(now.count, 1) * 3 { cached = nil; return nil }
+        let k = Key(view: r.sketch.view, size: size, scale: scale, background: background, selection: r.selection, hover: r.hover, showHidden: r.showHidden)
+        if let cached, !grew, k == key { return cached }
+        let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(background.cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        var still = r
+        still.shapes = Set(now.keys).subtracting(moving)
+        still.labels = false
+        still.draw(in: ctx)
+        cached = ctx.makeImage()
+        key = k
+        return cached
+    }
+
+    private func snapshot(_ r: SketchRenderer) -> [UUID: (GeoObject, Geometry?)] {
+        var out: [UUID: (GeoObject, Geometry?)] = [:]
+        out.reserveCapacity(r.sketch.objects.count)
+        for o in r.sketch.objects { out[o.id] = (o, r.geometry[o.id]) }
+        return out
+    }
 }

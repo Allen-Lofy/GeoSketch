@@ -55,7 +55,7 @@ extension ConstructionScript {
 
     ## 坐标轴、函数、圆锥曲线
     ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
-                                         tickStep=1、xLabel="x"、yLabel="y"
+                                         tickStep=1、piTicks=true（横轴按 π/2、π 标刻度）、xLabel="x"、yLabel="y"
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
@@ -105,6 +105,9 @@ extension ConstructionScript {
     marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
     label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
     autoLabel  hidden  locked  name="真实名字"
+    动画（滑块、线上 / 圆上 / 曲线上 / 棱上的点；写了任何一个就加进运动控制台，只写 anim 为默认设置）：animDir=bounce|forward|backward（往返 / 正向 / 反向，圆上默认逆时针绕圈）
+    animSpeed=1（1 为中速：点每秒在屏幕上走约 100 点，滑块 4 秒一趟）  animOnce（只播放一次）
+    animFrom=0 animTo=2（滑块只在这一段里动）  autoplay（打开文件时自动播放）
 
     ## 例子：三角形的外接圆
     A = point(-1, 2.5)

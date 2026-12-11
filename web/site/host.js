@@ -170,6 +170,13 @@ const geo = {
     f[0] = r.w; f[1] = r.above; f[2] = r.below; return r.id
   },
   take(p) { u8(p, lastText.length).set(lastText) },
+  // Giac（Windows 版另外加载，见 app.js 的 loadGiac）：返回结果的字节数，没加载时 -1
+  giac(p, n) {
+    const G = window.giacModule
+    if (!G || !window.giacReady) return -1
+    try { lastText = te.encode(G.ccall('caseval', 'string', ['string'], [str(p, n)])) } catch (e) { return -1 }
+    return lastText.length
+  },
   // 导出 SVG：公式拆好的路径（d、变换、颜色、裁剪），以 1/1000 em 为单位、y 向下
   mathParts(id) {
     const parts = (formulas[id] || []).map(p => p.text !== undefined ? { t: p.text, size: p.size, m: p.m, c: p.color } : { d: p.d, m: p.m, s: p.stroke, c: p.color, k: p.clip })

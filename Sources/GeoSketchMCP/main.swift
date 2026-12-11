@@ -31,6 +31,7 @@ GeoSketch 是一个 macOS 几何画板。这些工具可以画图、看图、导
 画图的一般步骤：写脚本 → validate_script → preview 看一眼（比例、标签、虚实线）→ 修改 → 保存（create_template / create_sketch）或导出（export_figure）。
 图形里的数据用 measure 核对，不要凭图估计。
 只改几个对象时用 edit_objects，不用整份重写。
+动画：滑块和线上、圆上、曲线上的点可以动。用 set_animation 设速度、方向、只播一次、自动播放（或在脚本里写 animSpeed 等属性），用 export_animation 录成 MP4。
 修改已有模板时，先 get_template 取得当前脚本，在它的基础上改，再用 update_template 写回（未写出的对象会被删除）。
 删除自己的模板会移到废纸篓，可用 restore_template 恢复；删除内置模板等于恢复默认。
 设置、快捷键、工作区只在用户要求时修改。不要覆盖用户的文件，除非用户要求。
@@ -290,7 +291,7 @@ func handle(_ msg: [String: Any]) {
         reply([
             "protocolVersion": requested,
             "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.3.3"],
+            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.3.7"],
             "instructions": serverInstructions,
         ])
     case "ping":

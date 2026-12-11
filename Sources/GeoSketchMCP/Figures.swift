@@ -39,6 +39,34 @@ let figureTools: [[String: Any]] = [
         "factor": ["type": "number", "description": "TikZ 的缩放，默认 0.6"],
         "document_font": ["type": "boolean", "description": "TikZ 的字号跟随文档正文"],
      ]), required: ["format"])],
+    ["name": "set_animation", "title": "设置动画",
+     "description": "给 .geosketch 文件或模板里能动的对象（滑块，线上、圆上、曲线上、棱上的点）加上或修改动画设置，它们会出现在 App 的运动控制台里；remove=true 移出。没写的设置保持原样。也可以直接在构造脚本里写 animDir、animSpeed、animOnce、animFrom、animTo、autoplay、anim 属性（见 script_reference）。",
+     "inputSchema": schema([
+        "template": sourceProps["template"]!, "path": sourceProps["path"]!,
+        "objects": ["type": "array", "description": "每个对象的设置", "items": ["type": "object", "properties": [
+            "name": ["type": "string", "description": "对象名字"],
+            "direction": ["type": "string", "enum": ["bounce", "forward", "backward"], "description": "往返 / 正向（圆上为逆时针）/ 反向"],
+            "speed": ["type": "number", "description": "速度倍数，1 为中速（点每秒在屏幕上走约 100 点，滑块 4 秒一趟），慢 0.4、快 2.5"],
+            "once": ["type": "boolean", "description": "只播放一次（转一圈 / 走一个来回 / 走到头就停）"],
+            "from": ["type": "number", "description": "滑块只在 from…to 之间动"], "to": ["type": "number"],
+            "autoplay": ["type": "boolean", "description": "打开文件时自动播放"],
+            "remove": ["type": "boolean", "description": "移出运动控制台（去掉动画设置）"],
+        ], "required": ["name"]]],
+     ], required: ["objects"]), "annotations": ["destructiveHint": true]],
+    ["name": "export_animation", "title": "导出动画（MP4）",
+     "description": "把动画录成 MP4 视频（H.264）。默认让运动控制台里的对象动（没有就是所有能动的），时长为“播放一遍”（每个动画转一圈 / 走一个来回，以最慢的为准，最多 120 秒）。画面自动框住全部图形；.geosketch 文件可以用 keep_view 按文件里保存的视图。",
+     "inputSchema": schema(withSource([
+        "output": ["type": "string", "description": "保存到的绝对路径（.mp4）"],
+        "overwrite": ["type": "boolean", "description": "文件已存在时覆盖，默认 false"],
+        "seconds": ["type": "number", "description": "时长（秒）；不给为播放一遍"],
+        "fps": ["type": "number", "description": "帧率，默认 30"],
+        "width": ["type": "number", "description": "画面宽（点），默认 800"],
+        "height": ["type": "number", "description": "画面高（点），默认 560"],
+        "scale": ["type": "number", "description": "像素倍数，默认 2（800×560 → 1600×1120）"],
+        "objects": stringList.merging(["description": "让哪些对象动（名字）；不给为运动控制台里的全部"]) { a, _ in a },
+        "trace": stringList.merging(["description": "留下痕迹的点（名字）"]) { a, _ in a },
+        "keep_view": ["type": "boolean", "description": ".geosketch 文件按它自己保存的视图（中心、缩放），默认 false：自动框住"],
+     ]), required: ["output"])],
     ["name": "read_sketch", "title": "读取画板文件",
      "description": "读取一个 .geosketch 文件的构造脚本和对象说明。修改前先读。",
      "inputSchema": schema(["path": sourceProps["path"]!], required: ["path"]), "annotations": ["readOnlyHint": true]],
@@ -163,7 +191,7 @@ let openNote = "\n（如果这个文件正在 GeoSketch 里打开着，窗口里
 
 // MARK: - 调用 App
 
-func helper(_ request: [String: Any]) throws -> [String: Any] {
+func helper(_ request: [String: Any], timeout: Double = 60) throws -> [String: Any] {
     var me = [CChar](repeating: 0, count: 4096)
     let n = proc_pidpath(getpid(), &me, UInt32(me.count))
     let exe = n > 0 ? URL(fileURLWithPath: String(cString: me)) : URL(fileURLWithPath: CommandLine.arguments[0])
@@ -183,9 +211,9 @@ func helper(_ request: [String: Any]) throws -> [String: Any] {
     let done = DispatchSemaphore(value: 0)
     p.terminationHandler = { _ in done.signal() }
     try p.run()
-    if done.wait(timeout: .now() + 60) == .timedOut {
+    if done.wait(timeout: .now() + timeout) == .timedOut {
         p.terminate()
-        throw ToolError(message: "GeoSketch 没有在 60 秒内完成")
+        throw ToolError(message: "GeoSketch 没有在 \(Int(timeout)) 秒内完成")
     }
     guard let data = try? Data(contentsOf: resp), let out = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         throw ToolError(message: "GeoSketch 没有返回结果（退出码 \(p.terminationStatus)）。它的版本可能比 geosketch-mcp 旧")
@@ -244,6 +272,75 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         try data.write(to: dst, options: .atomic)
         let size = (out["size"] as? [Int]).map { "，\($0[0])×\($0[1]) 像素" } ?? ""
         return ToolResult(text: "\(title) 已导出：\(dst.path)（\(data.count / 1024 + 1) KB\(size)）\(problemsText(s.objects))")
+
+    case "set_animation":
+        let byPath = !(str(args, "path") ?? "").isEmpty
+        guard byPath != !(str(args, "template") ?? "").isEmpty else { throw ToolError(message: "template、path 要给且只给一个") }
+        let list = args["objects"] as? [[String: Any]] ?? []
+        guard !list.isEmpty else { throw ToolError(message: "objects 是空的") }
+        func apply(_ s: inout Sketch) throws -> String {
+            var lines: [String] = []
+            for item in list {
+                guard let name = item["name"] as? String, let o = s.objects.first(where: { $0.name == name }) else { throw ToolError(message: "没有叫 \(item["name"] ?? "") 的对象") }
+                switch o.definition {
+                case .slider, .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint, .solidSurfacePoint: break
+                default: throw ToolError(message: "\(name) 不能动：能放动画的是滑块，以及线上、圆上、曲线上、棱上、立体表面上的点")
+                }
+                if item["remove"] as? Bool == true { s[o.id]?.animation = nil; lines.append("\(name)：移出运动控制台"); continue }
+                var a = o.animation ?? AnimationSpec()
+                if let d = item["direction"] as? String {
+                    guard let v = AnimationSpec.Direction(rawValue: d) else { throw ToolError(message: "direction 只能是 bounce、forward、backward") }
+                    a.direction = v
+                }
+                if let v = (item["speed"] as? NSNumber)?.doubleValue { guard v > 0, v <= 50 else { throw ToolError(message: "speed 应在 0 到 50 之间") }; a.speed = v }
+                if let v = item["once"] as? Bool { a.once = v }
+                if let v = item["autoplay"] as? Bool { a.autoplay = v }
+                if item.keys.contains("from") { a.from = (item["from"] as? NSNumber)?.doubleValue }
+                if item.keys.contains("to") { a.to = (item["to"] as? NSNumber)?.doubleValue }
+                s[o.id]?.animation = a
+                var desc = ["速度 ×" + String(format: "%g", a.speed)]
+                if let d = a.direction { desc.append(d.title) }
+                if a.once { desc.append("只播放一次") }
+                if let f = a.from, let t = a.to { desc.append("范围 \(String(format: "%g", f))…\(String(format: "%g", t))") }
+                if a.autoplay { desc.append("打开时自动播放") }
+                lines.append("\(name)：" + desc.joined(separator: "，"))
+            }
+            return lines.joined(separator: "\n")
+        }
+        if byPath {
+            let u = try fileURL(str(args, "path"), ext: "geosketch")
+            var s = try readSketch(u)
+            let text = try apply(&s)
+            let saved = try backup(u)
+            try write(s, to: u)
+            return ToolResult(text: "\(u.lastPathComponent) 已修改：\n\(text)\n原来的备份在 \(saved?.path ?? "")\(openNote)")
+        }
+        var t = try findTemplate(str(args, "template")!)
+        var s = t.asSketch
+        let text = try apply(&s)
+        t.objects = s.objects
+        try library.save(t)
+        return ToolResult(text: "模板“\(t.name)”已修改：\n\(text)")
+
+    case "export_animation":
+        let (s, title, isFile) = try source(args)
+        let dst = try fileURL(str(args, "output"), ext: "mp4")
+        if FileManager.default.fileExists(atPath: dst.path), args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(dst.path)。要覆盖就传 overwrite=true") }
+        guard FileManager.default.fileExists(atPath: dst.deletingLastPathComponent().path) else { throw ToolError(message: "文件夹不存在：\(dst.deletingLastPathComponent().path)") }
+        func ids(_ key: String) throws -> [String]? {
+            guard let names = args[key] as? [String] else { return nil }
+            for n in names where !s.objects.contains(where: { $0.name == n }) { throw ToolError(message: "没有叫 \(n) 的对象") }
+            return names
+        }
+        var req: [String: Any] = ["op": "video", "sketch": try sketchJSON(s), "output": dst.path, "keepView": isFile && args["keep_view"] as? Bool == true]
+        for k in ["width", "height", "scale", "seconds", "fps"] { if let v = args[k] as? NSNumber { req[k] = v } }
+        if let o = try ids("objects") { req["objects"] = o }
+        if let t = try ids("trace") { req["trace"] = t }
+        let out = try helper(req, timeout: 600)
+        let size = (out["size"] as? [Int]).map { "\($0[0])×\($0[1])" } ?? ""
+        let secs = (out["seconds"] as? NSNumber)?.doubleValue ?? 0
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: dst.path)[.size] as? Int) ?? 0
+        return ToolResult(text: "\(title) 的动画已导出：\(dst.path)（\(String(format: "%.1f", secs)) 秒，\(out["fps"] ?? 30) 帧 / 秒，\(size)，\(bytes / 1024 + 1) KB）。动的对象：\((out["objects"] as? [String] ?? []).joined(separator: "、"))")
 
     case "read_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")

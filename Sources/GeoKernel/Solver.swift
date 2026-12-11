@@ -11,50 +11,94 @@ public struct SolveResult: Sendable {
     /// 滑块变量
     public var variables: [String: Double]
     public var space: [UUID: SpacePoint]
+    /// 按草稿精度算的轨迹（拖动时点少一半），松手后要重算
+    public var draftLoci: Set<UUID> = []
 
     public init(geometry: [UUID: Geometry], variables: [String: Double], space: [UUID: SpacePoint]) {
         self.geometry = geometry; self.variables = variables; self.space = space
     }
 }
 
+/// 上一次的求解结果：轨迹依赖的对象（驱动点、描迹点和它们的全部祖先）定义和位置都没变、滑块也没变时，直接用上次的轨迹。
+/// 轨迹最费时（每个点都要把一段构造重算一遍），拖动和它无关的点时不用每帧重算
+public struct PreviousSolve: Sendable {
+    public var sketch: Sketch
+    public var result: SolveResult
+    public init(sketch: Sketch, result: SolveResult) { self.sketch = sketch; self.result = result }
+}
+
 /// 根据构造定义计算所有对象的实际几何。对象数组本身是拓扑序，顺序计算即可；轨迹最后单独计算。
 public enum Solver {
     public static func evaluate(_ sketch: Sketch) -> [UUID: Geometry] { solve(sketch).geometry }
 
-    public static func solve(_ sketch: Sketch) -> SolveResult {
+    public static func solve(_ sketch: Sketch, reusing previous: PreviousSolve? = nil) -> SolveResult {
         var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
         for obj in sketch.objects where !obj.isLocus {
             ctx.evaluate(obj, obj.definition)
         }
+        var r = SolveResult(geometry: [:], variables: [:], space: [:])
+        loci(sketch, &ctx, previous: previous, draft: false, into: &r)
+        r.geometry = ctx.geometry; r.variables = ctx.variables; r.space = ctx.space
+        return r
+    }
+
+    /// 算轨迹（放在最后：要用到其他对象的结果）。draft：拖动、动画时点少一半
+    static func loci(_ sketch: Sketch, _ ctx: inout SolverContext, previous: PreviousSolve?, draft: Bool, into r: inout SolveResult) {
+        var byId: [UUID: GeoObject]?
         for obj in sketch.objects where obj.isLocus {
-            if case .locus(let tracer, let driver, let n) = obj.definition {
-                ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: n, sketch: sketch, base: ctx)
+            guard case .locus(let tracer, let driver, let n) = obj.definition else { continue }
+            if let prev = previous, let old = prev.result.geometry[obj.id], prev.result.variables == ctx.variables,
+               draft || !prev.result.draftLoci.contains(obj.id) {
+                if byId == nil { byId = Dictionary(prev.sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+                let deps = sketch.ancestors(of: [tracer, driver]).union([tracer, driver, obj.id])
+                // 驱动点自己动（拖它、给它放动画）不改变轨迹的形状：驱动点只比参数以外的部分，
+                // 驱动点和描迹点之间的对象只比定义（位置跟着驱动点变），交点的序号也不比
+                let chain = sketch.descendants(of: [driver])
+                func same(_ id: UUID) -> Bool {
+                    guard let a = ctx.objects[id], let b = byId![id] else { return false }
+                    if id == obj.id { return a == b }
+                    if id == driver {
+                        var x = a, y = b
+                        x.definition = withParameter(a.definition, 0); y.definition = withParameter(b.definition, 0)
+                        return x == y
+                    }
+                    if chain.contains(id) {
+                        var x = a, y = b
+                        if a.definition.branchGroup != nil { x.definition = a.definition.withBranch(0); y.definition = b.definition.withBranch(0) }
+                        return x == y
+                    }
+                    return a == b && ctx.geometry[id] == prev.result.geometry[id]
+                }
+                if deps.allSatisfy(same) {
+                    ctx.geometry[obj.id] = old
+                    if prev.result.draftLoci.contains(obj.id) { r.draftLoci.insert(obj.id) }
+                    continue
+                }
             }
+            ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: draft ? max(10, n / 2) : n, sketch: sketch, base: ctx, draft: draft)
+            if draft { r.draftLoci.insert(obj.id) }
         }
-        return SolveResult(geometry: ctx.geometry, variables: ctx.variables, space: ctx.space)
     }
 
     /// 连续地求解（拖动、滑块、动画时用）。memory：交点上一次有定义时的位置，以及没作出来的交点上一次的位置。
     /// 同一对曲线的所有交点（作出来的和没作出来的）按“移动距离的平方和最小”重新配对（GeoGebra 的做法），
     /// 不按固定的序号，所以曲线的交点数变了、或者交点的先后变了，点也不会突然跳到另一个交点上。
     /// 返回求解结果、需要写回的新序号（只含变了的）和下一帧用的记忆
-    public static func solve(_ sketch: Sketch, following memory: Continuity) -> (result: SolveResult, branches: [UUID: Int], memory: Continuity) {
+    public static func solve(_ sketch: Sketch, following memory: Continuity, reusing previous: PreviousSolve? = nil, draft: Bool = false) -> (result: SolveResult, branches: [UUID: Int], memory: Continuity) {
         var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
         ctx.follow = memory
         for obj in sketch.objects where !obj.isLocus {
             ctx.evaluate(obj, obj.definition)
         }
-        for obj in sketch.objects where obj.isLocus {
-            if case .locus(let tracer, let driver, let n) = obj.definition {
-                ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: n, sketch: sketch, base: ctx)
-            }
-        }
+        var r = SolveResult(geometry: [:], variables: [:], space: [:])
+        loci(sketch, &ctx, previous: previous, draft: draft, into: &r)
         var branches: [UUID: Int] = [:]
         for (id, k) in ctx.chosen {
             guard let k = k >= 0 ? k : ctx.parked[id] else { continue }
             if let old = ctx.objects[id]?.definition.branchGroup?.branch, old != k { branches[id] = k }
         }
-        return (SolveResult(geometry: ctx.geometry, variables: ctx.variables, space: ctx.space), branches, ctx.remembered(memory))
+        r.geometry = ctx.geometry; r.variables = ctx.variables; r.space = ctx.space
+        return (r, branches, ctx.remembered(memory))
     }
 
     /// 只记作出来的交点的位置（测试、旧接口用）
@@ -137,7 +181,7 @@ public enum Solver {
         }
     }
 
-    static func locus(tracer: UUID, driver: UUID, samples: Int, sketch: Sketch, base: SolverContext) -> Geometry {
+    static func locus(tracer: UUID, driver: UUID, samples: Int, sketch: Sketch, base: SolverContext, draft: Bool = false) -> Geometry {
         guard let drv = sketch.object(driver), let range = parameterRange(drv, base) else { return .undefined }
         let isSlider: Bool = { if case .slider = drv.definition { return true }; return false }()
         // 只重算受驱动对象影响的部分（滑块会影响所有用到变量的对象，所以全部重算）
@@ -200,7 +244,7 @@ public enum Solver {
             let maxSeg = size / 150, breakLen = size / 4
             let minGap = span / Double(n) / 128
             var settled = Set<Double>()   // 分到头的段（按右端的参数记）
-            var budget = 2 * n            // 最多再多算两倍的点：拖动时轨迹每一帧都要重算
+            var budget = draft ? n : 2 * n   // 最多再多算两倍的点（草稿一倍）：拖动时轨迹每一帧都要重算
             while budget > 0 {
                 var worst = -1, worstLen = maxSeg
                 for i in 1..<result.count {
@@ -240,7 +284,7 @@ public enum Solver {
 }
 
 extension GeoObject {
-    var isLocus: Bool { if case .locus = definition { return true }; return false }
+    public var isLocus: Bool { if case .locus = definition { return true }; return false }
 }
 
 /// 在几个解里按序号取一个的对象：交点（两条曲线的第几个交点）、切线（过一点的第几条切线）。

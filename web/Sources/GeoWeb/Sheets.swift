@@ -119,6 +119,8 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             d.set(chosen.sorted().joined(separator: ","), forKey: "triangleCenterChoice"); d.set(aux ? "1" : "0", forKey: "triangleCenterAux")
             e.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
         })
+    case .recordVideo:
+        return SheetModel(s.id, "导出动画（MP4）", close: close, build: { p in p.caption("录制 MP4 目前只有 Mac 版。") })
     case .feedback:
         var f = Feedback.Form()
         let parts = app.platform.split(separator: "|", maxSplits: 1).map(String.init)

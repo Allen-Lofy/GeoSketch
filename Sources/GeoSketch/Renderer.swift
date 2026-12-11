@@ -14,6 +14,13 @@ struct SketchRenderer {
     var opacity: [UUID: Double] = [:]
     /// 已经算好的自动标签位置（没有就自己算）
     var layout: [UUID: CGPoint]?
+    /// 只画哪些对象的图形（nil：全部）。画布拖动时分两次画：不变的对象画进缓存，变化的每帧重画（见 CanvasNSView）
+    var shapes: Set<UUID>?
+    /// 画不画标注
+    var labels = true
+    /// 画到屏幕上的位图时为 true：长直线分块画、网格逐条画，CoreGraphics 只处理线条附近的像素，快很多。
+    /// 导出 PDF、SVG 时不能这样（文件里会多出很多裁剪和小路径）
+    var raster = false
 
     static let accent = RGBA(0.18, 0.52, 1.0)
     static let labelDefault = RGBA(0.1, 0.1, 0.12)
@@ -34,7 +41,7 @@ struct SketchRenderer {
         // 分层：坐标轴 → 多边形 / 角标记 → 圆 / 线 / 函数 / 立体 → 点
         func alpha(_ o: GeoObject) -> Double { (o.hidden ? 0.3 : 1) * (opacity[o.id] ?? 1) }
         for layer in -1..<4 {
-            for obj in objs where Self.layer(of: obj.kind) == layer && alpha(obj) > 0.002 {
+            for obj in objs where Self.layer(of: obj.kind) == layer && alpha(obj) > 0.002 && shapes.map({ $0.contains(obj.id) }) ?? true {
                 ctx.beginGroup(Self.groupName(obj))
                 ctx.saveGState()
                 ctx.setAlpha(alpha(obj))
@@ -43,6 +50,7 @@ struct SketchRenderer {
                 ctx.endGroup()
             }
         }
+        guard labels else { ctx.restoreGState(); return }
         let layout = layout ?? Self.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context, showHidden: showHidden)
         for obj in objs where alpha(obj) > 0.002 {
             ctx.beginGroup(obj.kind == .text ? Self.groupName(obj) : Self.groupName(obj) + " 标注")
@@ -177,7 +185,13 @@ struct SketchRenderer {
                 ctx.fillPath()
             } else {
                 path.addLine(to: viewport.toScreen(b))
-                stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+                if raster {
+                    tiled(viewport.toScreen(a), viewport.toScreen(b), width: st.lineWidth + extra + (selected ? 7 : 0), in: ctx) {
+                        stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+                    }
+                } else {
+                    stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+                }
             }
 
         case .point(let p):
@@ -272,7 +286,8 @@ struct SketchRenderer {
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
 
         case .slider(let sg):
-            drawSlider(sg, name: obj.name, style: st, selected: selected || hovered, in: ctx)
+            // 写了标注（LaTeX）就用它，比如变量叫 t、显示成 θ
+            drawSlider(sg, name: obj.label.text.flatMap { $0.isEmpty ? nil : $0 } ?? obj.name, style: st, selected: selected || hovered, in: ctx)
 
         case .text, .undefined:
             break
@@ -582,6 +597,30 @@ struct SketchRenderer {
         ctx.setLineDash(phase: 0, lengths: [])
     }
 
+    /// 斜着的长直线：CoreGraphics 处理一笔时要走遍它的外接矩形（斜线几乎是整个画面），
+    /// 所以按 64 点的方块裁剪、只在直线经过的方块里各画一次（实测快 5–8 倍）。方块的边落在整像素上，接缝看不出来
+    private func tiled(_ a: CGPoint, _ b: CGPoint, width: CGFloat, in ctx: some DrawingSurface, _ draw: () -> Void) {
+        let dx = abs(b.x - a.x), dy = abs(b.y - a.y)
+        guard min(dx, dy) > 96 else { draw(); return }
+        let tile: CGFloat = 64, pad = width / 2 + 2
+        var cells = Set<Int64>()
+        let n = Int((hypot(dx, dy) / (tile / 4)).rounded(.up))
+        for k in 0...n {
+            let t = CGFloat(k) / CGFloat(n)
+            let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+            for ox in [-pad, pad] { for oy in [-pad, pad] {
+                let i = Int64(((p.x + ox) / tile).rounded(.down)), j = Int64(((p.y + oy) / tile).rounded(.down))
+                cells.insert(i << 32 | (j & 0xffff_ffff))
+            } }
+        }
+        for c in cells {
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: CGFloat(c >> 32) * tile, y: CGFloat(Int32(truncatingIfNeeded: c)) * tile, width: tile, height: tile))
+            draw()
+            ctx.restoreGState()
+        }
+    }
+
     static func applyDash(_ dash: DashStyle, width: Double, _ ctx: some DrawingSurface) {
         let w = max(1, width / 1.5)
         switch dash {
@@ -596,6 +635,8 @@ struct SketchRenderer {
     private func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
         func lines(_ ls: [AxesPlan.Line]) {
+            // 画到屏幕时逐条画：整组一起画要处理整个画面的像素（网格慢一倍）
+            if raster { for l in ls { ctx.move(to: l.a); ctx.addLine(to: l.b); ctx.strokePath() }; return }
             for l in ls { ctx.move(to: l.a); ctx.addLine(to: l.b) }
             ctx.strokePath()
         }
@@ -786,6 +827,13 @@ struct SketchRenderer {
     /// 自动避让：安排所有“自动”标签的位置。没有这样的标签时不做任何计算
     static func autoLayout(sketch: Sketch, geometry: [UUID: Geometry], viewport vp: Viewport, context: EvalContext,
                            showHidden: Bool = false) -> [UUID: CGPoint] {
+        var dirs: [UUID: Vec2] = [:]
+        return autoLayout(sketch: sketch, geometry: geometry, viewport: vp, context: context, showHidden: showHidden, previous: nil, directions: &dirs)
+    }
+
+    /// previous：上一帧各标签的方向（拖动、动画时传，标签不碰到东西就不换边）；directions：这一帧用的方向
+    static func autoLayout(sketch: Sketch, geometry: [UUID: Geometry], viewport vp: Viewport, context: EvalContext,
+                           showHidden: Bool, previous: [UUID: Vec2]?, directions: inout [UUID: Vec2]) -> [UUID: CGPoint] {
         func isVertex(_ o: GeoObject) -> Bool { if case .solidVertex = o.definition { return true }; return false }
         let objs = sketch.objects.filter { !$0.hidden || showHidden }
         guard objs.contains(where: { $0.label.auto && $0.label.visible && $0.kind != .text }) else { return [:] }
@@ -872,12 +920,13 @@ struct SketchRenderer {
                     r.direction = Vec2(cos(a.start + a.sweep / 2), sin(a.start + a.sweep / 2))
                     r.gap = 0
                 }
+                r.previous = previous?[o.id]
                 requests.append(r)
             } else if let r = labelRect(o, geometry: geometry, viewport: vp, context: context) {
                 ob.boxes.append(.init(x: r.minX, y: r.minY, w: r.width, h: r.height))
             }
         }
-        return LabelLayout.place(requests, around: ob).mapValues { CGPoint($0) }
+        return LabelLayout.place(requests, around: ob, directions: &directions).mapValues { CGPoint($0) }
     }
 
     static func labelRect(_ obj: GeoObject, geometry: [UUID: Geometry], viewport vp: Viewport,

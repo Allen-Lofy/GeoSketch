@@ -62,6 +62,7 @@ struct AppSettings: Codable, Equatable {
     var toolbarExport = true
     var toolbarHelp = true
     var toolbarInspector = true
+    var toolbarMotion = true
     var showCoordinates = true
     /// 状态栏里输入构造脚本的输入栏
     var showCommandInput = false
@@ -114,6 +115,7 @@ struct AppSettings: Codable, Equatable {
         ("toolbarExport", "顶栏显示导出按钮（true / false）"),
         ("toolbarHelp", "顶栏显示说明按钮（true / false）"),
         ("toolbarInspector", "顶栏显示检查器按钮（true / false）"),
+        ("toolbarMotion", "顶栏显示运动控制台按钮（true / false）"),
         ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
         ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
         ("labelPoints", "新建的点显示标签（true / false）"),

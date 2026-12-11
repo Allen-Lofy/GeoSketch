@@ -66,6 +66,24 @@ extension RGBA {
 
 enum AxesLayout {
     /// 实际使用的刻度间距
+    /// 按 π 标刻度时的间隔：π/2，挤了就 π、2π
+    static func piStep(scale: Double) -> Double {
+        for k in [0.5, 1, 2, 4] where k * .pi * scale >= 44 { return k * .pi }
+        return 8 * .pi
+    }
+
+    /// 第 i 个刻度的写法（LaTeX）：\frac{\pi}{2}、\pi、\frac{3\pi}{2}、2\pi、-\pi……
+    static func piLabel(_ i: Int, step: Double) -> String {
+        // 以 π/2 为单位
+        let halves = Int((Double(i) * step / (.pi / 2)).rounded())
+        let sign = halves < 0 ? "-" : "", n = abs(halves)
+        if n % 2 == 0 {
+            let m = n / 2
+            return sign + (m == 1 ? "\\pi" : "\(m)\\pi")
+        }
+        return sign + (n == 1 ? "\\frac{\\pi}{2}" : "\\frac{\(n)\\pi}{2}")
+    }
+
     static func step(_ spec: AxesSpec, scale: Double) -> Double {
         let auto = niceStep(45 / scale)
         if spec.tickStep > 0 && spec.tickStep * scale >= 12 { return spec.tickStep }

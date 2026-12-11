@@ -74,6 +74,7 @@ extension WebApp {
             return true
         case "native": native = true; uiDirty = true; return true
         case "platform": platform = r.v ?? platform; return true
+        case "giacReady": GiacCAS.shared.ready = true; editor.objectWillChange.send(); uiDirty = true; return true
         default: return nil
         }
     }

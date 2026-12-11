@@ -35,7 +35,9 @@ struct AxesPlan {
             guard j - i < 2000 else { return nil }
             return j >= i ? Array(i...j) : []
         }
-        guard let ix = multiples(step, x0, x1), let iy = multiples(step, y0, y1) else { return nil }
+        // 横轴按 π 标刻度时：间隔取 π/2、π 或 2π 里屏幕上不挤的那个
+        let xStep = spec.xPiTicks ? AxesLayout.piStep(scale: vp.scale) : step
+        guard let ix = multiples(xStep, x0, x1), let iy = multiples(step, y0, y1) else { return nil }
         var plan = AxesPlan()
         let sx0 = vp.toScreen(Vec2(x0, 0)).x, sx1 = vp.toScreen(Vec2(x1, 0)).x
         let sy0 = vp.toScreen(Vec2(0, y0)).y, sy1 = vp.toScreen(Vec2(0, y1)).y
@@ -45,10 +47,10 @@ struct AxesPlan {
             func horizontal(_ y: Double) -> Line { let s = vp.toScreen(Vec2(0, y)).y; return Line(a: CGPoint(x: sx0, y: s), b: CGPoint(x: sx1, y: s)) }
             let minor = step / 5
             if minor * vp.scale >= 9, let mx = multiples(minor, x0, x1), let my = multiples(minor, y0, y1) {
-                plan.minorGrid = mx.filter { $0 % 5 != 0 }.map { vertical(Double($0) * minor) }
+                plan.minorGrid = (spec.xPiTicks ? [] : mx.filter { $0 % 5 != 0 }.map { vertical(Double($0) * minor) })
                     + my.filter { $0 % 5 != 0 }.map { horizontal(Double($0) * minor) }
             }
-            plan.majorGrid = ix.map { vertical(Double($0) * step) } + iy.map { horizontal(Double($0) * step) }
+            plan.majorGrid = ix.map { vertical(Double($0) * xStep) } + iy.map { horizontal(Double($0) * step) }
         }
 
         let showX = spec.showXAxis && o.y >= 0 && o.y <= h && x1 > x0
@@ -66,11 +68,12 @@ struct AxesPlan {
             plan.axes.append(Line(a: CGPoint(x: spec.xFinite ? sx0 : 0, y: o.y), b: CGPoint(x: tip, y: o.y)))
             if spec.showArrows, tipVisible { plan.arrows.append((CGPoint(x: tip, y: o.y), CGPoint(x: 1, y: 0))) }
             for i in ix where i != 0 {
-                let x = vp.toScreen(Vec2(Double(i) * step, 0)).x
+                let x = vp.toScreen(Vec2(Double(i) * xStep, 0)).x
                 guard x < (spec.xFinite ? (spec.showArrows && tipVisible ? tip - 9 : tip + 0.5) : w - 22) else { continue }
                 if spec.showTicks { plan.ticks.append(Line(a: CGPoint(x: x, y: o.y), b: CGPoint(x: x, y: o.y + 4))) }
                 if spec.showNumbers {
-                    text(AxesLayout.format(Double(i) * step), 12, numberColor) { CGPoint(x: x - $0.width / 2, y: o.y - 5 - $0.height) }
+                    let s = spec.xPiTicks ? AxesLayout.piLabel(i, step: xStep) : AxesLayout.format(Double(i) * xStep)
+                    text(s, spec.xPiTicks ? 15 : 12, numberColor) { CGPoint(x: x - $0.width / 2, y: o.y - 5 - $0.height) }   // 分数小一号，字号放大一点
                 }
             }
             if !spec.xLabel.isEmpty, tipVisible {

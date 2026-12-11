@@ -56,6 +56,7 @@ enum HelperTool {
     static func handle(_ req: [String: Any], preferences p: @autoclosure () -> Preferences) throws -> [String: Any] {
         switch req["op"] as? String ?? "" {
         case "render": return try render(req, p())
+        case "video": return try video(req, p())
         case "settings": return settingsDump(p())
         case "settings.set": return try setSettings(req, p())
         case "shortcut.set": return try setShortcut(req, p())
@@ -119,6 +120,44 @@ enum HelperTool {
         default: throw Failure(message: "格式只能是 png、pdf、tikz")
         }
         return out
+    }
+
+    // MARK: - 录 MP4
+
+    static func video(_ req: [String: Any], _ p: Preferences) throws -> [String: Any] {
+        guard let raw = req["sketch"], JSONSerialization.isValidJSONObject(raw),
+              var s = try? JSONDecoder().decode(Sketch.self, from: JSONSerialization.data(withJSONObject: raw)) else { throw Failure(message: "图形数据读不出来") }
+        guard let path = req["output"] as? String else { throw Failure(message: "缺少输出路径") }
+        let w = min(3840, max(100, (req["width"] as? NSNumber)?.doubleValue ?? 800)), h = min(3840, max(100, (req["height"] as? NSNumber)?.doubleValue ?? 560))
+        let size = CGSize(width: w, height: h)
+        s.ensureAxisLines()
+        if req["keepView"] as? Bool != true {
+            let g = Solver.evaluate(s)
+            if let fit = SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 50, including: FigureChecks.framing(s, g)) { s.view = fit }
+        }
+        func ids(_ key: String) -> Set<UUID>? {
+            guard let names = req[key] as? [String] else { return nil }
+            return Set(names.compactMap { n in s.objects.first { $0.name == n }?.id })
+        }
+        var o = AnimationRecorder.Options()
+        o.fps = Int((req["fps"] as? NSNumber)?.doubleValue ?? 30)
+        o.scale = (req["scale"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 2
+        o.seconds = (req["seconds"] as? NSNumber)?.doubleValue
+        o.objects = ids("objects")
+        o.traced = ids("trace") ?? []
+        let objects = o.objects ?? AnimationRecorder.defaultObjects(s)
+        var result: Result<(frames: Int, seconds: Double, pixels: CGSize), Error>?
+        let sketch = s, url = URL(fileURLWithPath: path), opts = o
+        Task { @MainActor in
+            do { result = .success(try await AnimationRecorder.record(sketch, size: size, to: url, options: opts)) } catch { result = .failure(error) }
+        }
+        while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+        switch result! {
+        case .success(let r):
+            return ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
+                    "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
+        case .failure(let e): throw Failure(message: "\(e)")
+        }
     }
 
     // MARK: - 设置

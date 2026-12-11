@@ -47,6 +47,8 @@ enum ActiveSheet: Identifiable {
     case divide(DivideTarget)
     /// 反馈问题（网页版、Windows 版从设置里打开）
     case feedback
+    /// 导出动画（MP4，Mac）
+    case recordVideo
     var id: String {
         switch self {
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
@@ -58,6 +60,7 @@ enum ActiveSheet: Identifiable {
         case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
         case .triangleCenters(let a, let b, let c): return "tc-\(a)-\(b)-\(c)"
         case .feedback: return "feedback"
+        case .recordVideo: return "recordVideo"
         }
     }
 }
@@ -120,10 +123,22 @@ final class EditorModel: ObservableObject {
     @Published private(set) var transformSources: Set<UUID> = []
     /// 正在播放动画的滑块 / 线上的点
     @Published private(set) var animating: Set<UUID> = []
+    /// 用控制条“暂停”的动画：“继续”时接着播
+    @Published private(set) var pausedAnimations: Set<UUID> = []
+    /// 全部动画的速度倍数（控制条上调，×0.25 到 ×4，不存文件）
+    @Published var animationRate: Double = 1
+    /// 画布底部的运动控制台（顶栏按钮、显示菜单、⌥⌘M 打开 / 收起）
+    @Published var showMotionConsole = false
+    /// 正在走动画的一帧：这时画板的变化不刷新面板
+    private var inAnimationFrame = false
+    private var animationStates: [UUID: Animator.State] = [:]
+    /// 开始播放前的画板：停下时记一步撤销“动画”，可以回到播放前
+    private var animationStart: Sketch?
+    /// 画布用屏幕刷新驱动动画（Mac 的 CADisplayLink）时设置：开始 / 停止。没有时用定时器（网页版、测试）
+    var animationClock: ((Bool) -> Void)?
     /// 打开了“追踪”的点
     @Published private(set) var traced: Set<UUID> = []
     private(set) var traces: [UUID: [Vec2]] = [:]
-    private var animationDirection: [UUID: Double] = [:]
     private var animationTimer: Timer?
     private var lastTick = Date()
     @Published var selection: Set<UUID> = []
@@ -159,6 +174,9 @@ final class EditorModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var cachedRevision = -1
     private var cachedSolve = SolveResult(geometry: [:], variables: [:], space: [:])
+    /// cachedSolve 对应的画板：下次求解时没变的轨迹直接沿用（见 PreviousSolve）
+    private var cachedSketch: Sketch?
+    private var previousSolve: PreviousSolve? { cachedSketch.map { PreviousSolve(sketch: $0, result: cachedSolve) } }
     private var coalesceKey: String?
     private var coalesceTime = Date.distantPast
 
@@ -180,10 +198,26 @@ final class EditorModel: ObservableObject {
         case inverse(id: UUID, offset: Vec2, base: Sketch, handles: [UUID])
     }
 
+    /// 画布要重画：画板每次变化都发。面板（属性栏、工具栏……）跟着 objectWillChange 刷新，
+    /// 拖动、动画时最多每 1/15 秒一次：每帧都重建整个界面会让拖动发卡（松手时会再刷新一次）
+    let canvasChanged = ObservableObjectPublisher()
+    private var lastPanelRefresh = Date.distantPast
+
+    private func documentWillChange() {
+        canvasChanged.send()
+        // 动画走一帧时面板不跟着刷新（一直在播，重建面板会让动画周期性地顿一下），暂停、停止时再刷新；
+        // 播放中改设置（速度、方向）照常刷新
+        if inAnimationFrame { return }
+        let now = Date()
+        if case .none = drag {} else if now.timeIntervalSince(lastPanelRefresh) < 1.0 / 15 { return }   // 拖动时限速
+        lastPanelRefresh = now
+        objectWillChange.send()
+    }
+
     init(document: SketchDocument) {
         self.document = document
         document.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in self?.documentWillChange() }
             .store(in: &cancellables)
         // 旧文件里的坐标轴补上可用于作图的轴线（不计入撤销）
         var s = document.sketch
@@ -203,7 +237,8 @@ final class EditorModel: ObservableObject {
 
     var solved: SolveResult {
         if cachedRevision != document.revision {
-            cachedSolve = Solver.solve(document.sketch)
+            cachedSolve = Solver.solve(document.sketch, reusing: previousSolve)
+            cachedSketch = document.sketch
             cachedContext = EvalContext.of(document.sketch, result: cachedSolve)
             cachedRevision = document.revision
         }
@@ -223,7 +258,7 @@ final class EditorModel: ObservableObject {
     /// 连续变化时更新画板：交点跟着上一次的位置走，不会突然换成另一个交点（见 Solver.solve(_:following:)）。
     /// 选定的序号写回定义，存盘、撤销后还是同一个点
     func setSketchContinuously(_ new: Sketch) {
-        guard new.objects.contains(where: { $0.definition.branchGroup != nil }) else {
+        guard new.objects.contains(where: { $0.definition.branchGroup != nil || $0.isLocus }) else {
             document.sketch = new
             return
         }
@@ -232,7 +267,8 @@ final class EditorModel: ObservableObject {
             intersectionMemory = refreshedMemory(intersectionMemory ?? Continuity())
             memoryNeedsRefresh = false
         }
-        let (result, branches, memory) = Solver.solve(s, following: intersectionMemory!)
+        // 轨迹按草稿精度算（松手后在 endContinuousChange 里重算），和它无关的变化直接沿用上次的
+        let (result, branches, memory) = Solver.solve(s, following: intersectionMemory!, reusing: previousSolve, draft: true)
         for (id, k) in branches {
             if let d = s[id]?.definition { s[id]?.definition = d.withBranch(k) }
         }
@@ -240,6 +276,7 @@ final class EditorModel: ObservableObject {
         document.sketch = s
         // 这一帧已经算好了（暂时没有交点的点是未定义，按序号重算会不一样），直接用
         cachedSolve = result
+        cachedSketch = s
         cachedContext = EvalContext.of(s, result: result)
         cachedRevision = document.revision
     }
@@ -251,7 +288,19 @@ final class EditorModel: ObservableObject {
     }
 
     /// 连续变化结束（松手、动画停止）
-    func endContinuousChange() { memoryNeedsRefresh = true }
+    func endContinuousChange() {
+        memoryNeedsRefresh = true
+        cachedLayout = nil        // 拖动时标签沿用了上一帧的方向，停下后按正常规则重排
+        objectWillChange.send()   // 拖动时面板可能少刷新了最后几帧
+        // 拖动时轨迹是草稿：按正常精度重算一次（交点仍跟着这一帧的位置配对）
+        guard !cachedSolve.draftLoci.isEmpty, cachedRevision == document.revision else { return }
+        let r = Solver.solve(sketch, following: intersectionMemory ?? Continuity(), reusing: previousSolve).result
+        cachedSolve = r
+        cachedSketch = sketch
+        cachedContext = EvalContext.of(sketch, result: r)
+        cachedLayout = nil
+        objectWillChange.send()
+    }
 
     /// 用画板现在的位置更新记忆。一组（同两条曲线的交点、过同一点的切线）里有点没有定义时，
     /// 说明正处在合并或消失的状态，这一组保留原来的记忆
@@ -279,10 +328,15 @@ final class EditorModel: ObservableObject {
     }
 
     private var cachedLayout: (revision: Int, size: CGSize, hidden: Bool, value: [UUID: CGPoint])?
+    private var labelDirections: [UUID: Vec2] = [:]
     /// 自动避让后的标签位置
     var labelLayout: [UUID: CGPoint] {
         if let c = cachedLayout, c.revision == document.revision, c.size == viewSize, c.hidden == showHidden { return c.value }
-        let v = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: evalContext, showHidden: showHidden)
+        // 拖动、动画时标签尽量保持上一帧的方向（不碰到东西就不换边）；停下后按正常规则重排，和导出的一致
+        var dirs: [UUID: Vec2] = [:]
+        let v = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: evalContext, showHidden: showHidden,
+                                          previous: changingContinuously ? labelDirections : nil, directions: &dirs)
+        labelDirections = dirs
         cachedLayout = (document.revision, viewSize, showHidden, v)
         return v
     }
@@ -305,6 +359,20 @@ final class EditorModel: ObservableObject {
     // MARK: - 撤销
 
     private func registerUndo(from old: Sketch, action: String) {
+        // 播放动画时做了别的修改：先把到这里为止的动画记成一步，再记这次修改
+        if let start = animationStart, action != Self.animationAction {
+            animationStart = nil
+            if start.objects != old.objects {
+                undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(start, action: Self.animationAction) } }
+            }
+            defer { if !animating.isEmpty { animationStart = document.sketch } }
+            registerUndoNow(from: old, action: action)
+            return
+        }
+        registerUndoNow(from: old, action: action)
+    }
+
+    private func registerUndoNow(from old: Sketch, action: String) {
         coalesceKey = nil
         applyCreationDefaults(since: old)
         guard old.objects != document.sketch.objects || old.background != document.sketch.background else { return }
@@ -313,6 +381,13 @@ final class EditorModel: ObservableObject {
     }
 
     private func restore(_ target: Sketch, action: String) {
+        // 播放中撤销：先停下（不再记“动画”这一步）
+        if !animating.isEmpty || animationStart != nil {
+            animationStart = nil
+            animating = []
+            animationStates = [:]
+            updateTimer()
+        }
         let current = document.sketch
         var s = target
         s.view = current.view   // 撤销不改变视图
@@ -1607,8 +1682,17 @@ final class EditorModel: ObservableObject {
     /// 最近操作过的画板（设置窗口里“反馈问题”附带当前图形用）
     nonisolated(unsafe) static weak var current: EditorModel?
 
+    /// 播放时按下鼠标：动画先停住（拖动的起点就是现在的样子，不会和动画抢），松手后接着播
+    private var heldAnimations: Set<UUID> = []
+
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
         EditorModel.current = self
+        if !animating.isEmpty {
+            heldAnimations = animating
+            animating = []
+            animationTimer?.invalidate(); animationTimer = nil
+            animationClock?(false)
+        }
         if animating.isEmpty { endContinuousChange() }
         FieldCommit.flush()
         mouseScreen = p
@@ -2046,6 +2130,17 @@ final class EditorModel: ObservableObject {
     }
 
     func mouseUp(at p: CGPoint) {
+        defer {
+            if !heldAnimations.isEmpty {
+                let ids = heldAnimations.filter { sketch.contains($0) }
+                heldAnimations = []
+                if !ids.isEmpty {
+                    if animationStart == nil { animationStart = document.sketch }
+                    animating = ids
+                    updateTimer()
+                }
+            }
+        }
         if animating.isEmpty { endContinuousChange() }
         if rotating != nil, case .none = drag { finishDragRotation(); press = nil; return }
         if let id = deselectOnUp, press?.moved == false { selection.remove(id) }
@@ -3131,99 +3226,208 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    static let animationAction = "动画"
+
     func toggleAnimation(_ id: UUID) {
-        if animating.contains(id) { animating.remove(id) } else { animating.insert(id) }
+        if animating.contains(id) {
+            animating.remove(id)
+            animationStates[id] = nil
+            if animating.isEmpty { finishPlayback() }
+        } else {
+            startAnimations([id])
+        }
+    }
+
+    /// 开始播放（已经在播的不受影响）
+    func startAnimations(_ ids: Set<UUID>) {
+        let ids = ids.filter { id in sketch[id].map(canAnimate) ?? false }
+        guard !ids.isEmpty else { return }
+        if animationStart == nil { animationStart = document.sketch }
+        for id in ids where !animating.contains(id) { animationStates[id] = Animator.State() }
+        animating.formUnion(ids)
+        pausedAnimations.subtract(ids)
         updateTimer()
     }
 
-    func stopAllAnimations() {
+    /// 控制条“暂停”：停在现在的位置（记一步撤销），记住哪些在播，“继续”时接着播
+    func pauseAnimations() {
+        guard !animating.isEmpty else { return }
+        pausedAnimations = animating
         animating = []
+        animationStates = [:]
+        finishPlayback()
+    }
+
+    func resumeAnimations() {
+        let ids = pausedAnimations.filter { sketch.contains($0) }
+        pausedAnimations = []
+        startAnimations(ids)
+    }
+
+    /// 全部停止（不再记得暂停的）
+    func stopAllAnimations() {
+        pausedAnimations = []
+        animating = []
+        animationStates = [:]
+        finishPlayback()
+    }
+
+    /// 打开文件时：设了“自动播放”的对象开始动
+    func startAutoplay() {
+        startAnimations(Set(sketch.objects.filter { $0.animation?.autoplay == true }.map(\.id)))
+    }
+
+    /// 单步：暂停时往前走一帧（1/30 秒）
+    func stepAnimations() {
+        let ids = animating.isEmpty ? pausedAnimations : animating
+        guard !ids.isEmpty else { return }
+        let wasPlaying = !animating.isEmpty
+        if !wasPlaying {
+            if animationStart == nil { animationStart = document.sketch }
+            for id in ids where animationStates[id] == nil { animationStates[id] = Animator.State() }
+        }
+        advance(ids, dt: 1.0 / 30)
+        if !wasPlaying {
+            animationStates = [:]
+            finishPlayback()
+            pausedAnimations = ids.filter { sketch.contains($0) }
+        }
+    }
+
+    /// 播放停下：停掉时钟，把这段动画记成一步撤销
+    private func finishPlayback() {
         updateTimer()
+        if let start = animationStart {
+            animationStart = nil
+            if start.objects != document.sketch.objects {
+                undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(start, action: Self.animationAction) } }
+                undoManager?.setActionName(Self.animationAction)
+            }
+        }
     }
 
     private func updateTimer() {
         if animating.isEmpty {
             animationTimer?.invalidate()
             animationTimer = nil
+            animationClock?(false)
             endContinuousChange()
+        } else if let clock = animationClock {
+            lastTick = Date()
+            clock(true)
         } else if animationTimer == nil {
             lastTick = Date()
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
+                MainActor.assumeIsolated { self?.animationFrame() }
             }
             RunLoop.main.add(t, forMode: .common)
             animationTimer = t
         }
     }
 
-    /// 动画一帧：数值在范围内来回往返（圆上的点绕圈）
-    private func tick() {
+    /// 动画的一帧（屏幕刷新或定时器调用）：按实际经过的时间走，一帧算得慢时自动少走几帧
+    func animationFrame() {
+        guard !animating.isEmpty else { animationClock?(false); return }
         let now = Date()
         let dt = min(0.1, now.timeIntervalSince(lastTick))
         lastTick = now
+        advance(animating, dt: dt)
+        if animating.isEmpty { finishPlayback() }
+    }
+
+    /// 录视频时推进一帧（AnimationRecorder）
+    func recordingStep(dt: Double) {
+        guard !animating.isEmpty else { return }
+        advance(animating, dt: dt)
+    }
+
+    /// 让这些对象走 dt 秒。路径上的点按屏幕上的距离匀速（见 Animator）
+    private func advance(_ ids: Set<UUID>, dt: Double) {
+        inAnimationFrame = true
+        defer { inAnimationFrame = false }
         var s = document.sketch
+        let vp = viewport
+        let view = Animator.View(lo: vp.worldMin, hi: vp.worldMax, scale: vp.scale)
         let g = geometry
-        func bounce(_ id: UUID, _ v: Double, _ lo: Double, _ hi: Double, period: Double) -> Double {
-            var dir = animationDirection[id] ?? 1
-            var nv = v + dir * (hi - lo) * dt / period
-            if nv > hi { nv = hi - (nv - hi); dir = -1 }
-            if nv < lo { nv = lo + (lo - nv); dir = 1 }
-            animationDirection[id] = dir
-            return min(max(nv, lo), hi)
-        }
-        for id in animating {
-            guard let o = s[id] else { animating.remove(id); continue }
-            switch o.definition {
-            case .slider(let v, let lo, let hi, let st, let x, let y):
-                s[id]?.definition = .slider(value: bounce(id, v, min(lo, hi), max(lo, hi), period: 4), min: lo, max: hi, step: st, x: x, y: y)
-            case .pointOnCircle(let c, let a):
-                s[id]?.definition = .pointOnCircle(circle: c, angle: (a + dt * 2 * .pi / 6).truncatingRemainder(dividingBy: 2 * .pi))
-            case .pointOnLine(let l, let t):
-                let range: (Double, Double)
-                switch g[l]?.asLine?.kind {
-                case .segment?, .vector?: range = (0, 1)
-                case .ray?: range = (0, 6)
-                default: range = (-4, 4)
-                }
-                s[id]?.definition = .pointOnLine(line: l, t: bounce(id, t, range.0, range.1, period: 3))
-            case .solidEdgePoint(let sid, let i, let j, let t):
-                s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: bounce(id, t, 0, 1, period: 3))
-            case .solidSurfacePoint(let sid, let a, let t):
-                if t <= 0 || t >= 1 {
-                    s[id]?.definition = .solidSurfacePoint(solid: sid, angle: (a + dt * 2 * .pi / 6).truncatingRemainder(dividingBy: 2 * .pi), t: t)
-                } else {
-                    s[id]?.definition = .solidSurfacePoint(solid: sid, angle: a, t: min(0.999, max(0.001, bounce(id, t, 0.001, 0.999, period: 3))))
-                }
-            case .pointOnCurve(let c, let t):
-                var range: (Double, Double) = (-5, 5)
-                var wrap = false
-                switch g[c] {
-                case .function(let f)?:
-                    if f.isGraph {
-                        let vp = viewport
-                        range = (f.tMin ?? vp.worldMin.x, f.tMax ?? vp.worldMax.x)
-                    } else if let v = f.visibleRange(viewport.worldMin, viewport.worldMax) { range = (v.lowerBound, v.upperBound) }
-                case .conic(let k)?:
-                    switch k.kind {
-                    case .ellipse: wrap = true
-                    case .parabola: range = (-4 * max(1, k.a), 4 * max(1, k.a))
-                    case .hyperbola:
-                        let d = k.domains()[(t > .pi / 2 && t < 3 * .pi / 2) ? 1 : 0]
-                        range = (d.lowerBound + 0.25, d.upperBound - 0.25)
-                    }
-                case .arc(let a)?: range = (a.start, a.start + a.sweep)
-                default: break
-                }
-                let nt = wrap ? (t + dt * 2 * .pi / 6).truncatingRemainder(dividingBy: 2 * .pi)
-                              : bounce(id, min(max(t, range.0), range.1), range.0, range.1, period: 4)
-                s[id]?.definition = .pointOnCurve(curve: c, t: nt)
-            default:
-                animating.remove(id)
+        var probe = PositionProbe(sketch: s, result: solved)
+        var finished: [UUID] = []
+        for id in ids {
+            guard let o = s[id], canAnimate(o) else { finished.append(id); continue }
+            let spec = o.animation ?? AnimationSpec()
+            guard let r = Animator.range(o.definition, spec: spec, geometry: g, view: view) else { finished.append(id); continue }
+            var rate: Double?
+            if !Animator.isSlider(o.definition), let t = Animator.parameter(o.definition) {
+                rate = probe.rate(o.definition, at: min(max(t, r.lo), r.hi), span: r.hi - r.lo).map { $0 * vp.scale }
             }
+            let step = Animator.step(o.definition, spec: spec, state: animationStates[id] ?? Animator.State(), range: r,
+                                     rate: rate, dt: dt, multiplier: animationRate)
+            s[id]?.definition = step.definition
+            animationStates[id] = step.state
+            if step.finished { finished.append(id) }
         }
-        if animating.isEmpty { updateTimer() }
+        for id in finished { animating.remove(id); animationStates[id] = nil }
         setSketchContinuously(s)
         recordTraces()
+    }
+
+    /// 动画设置的绑定（属性栏用）
+    func animationBinding<T>(_ id: UUID, _ kp: WritableKeyPath<AnimationSpec, T>, action: String = "动画设置") -> Binding<T> {
+        Binding(
+            get: { [weak self] in (self?.sketch[id]?.animation ?? AnimationSpec())[keyPath: kp] },
+            set: { [weak self] v in
+                self?.edit([id], action: action, coalesce: true) { o in
+                    var a = o.animation ?? AnimationSpec()
+                    a[keyPath: kp] = v
+                    o.animation = a
+                }
+            }
+        )
+    }
+
+    // MARK: 运动控制台
+
+    /// 控制台里列出的对象：加进来的（存在文件里），以及正在播 / 暂停着的
+    var motionObjects: [GeoObject] {
+        sketch.objects.filter { canAnimate($0) && ($0.animation != nil || animating.contains($0.id) || pausedAnimations.contains($0.id)) }
+    }
+
+    /// 所选对象里能动的
+    var animatableSelection: [GeoObject] { selectedObjects.filter(canAnimate) }
+
+    /// 加进运动控制台（并打开它）
+    func addToMotionConsole(_ ids: [UUID]) {
+        let ids = ids.filter { id in sketch[id].map(canAnimate) ?? false }
+        showMotionConsole = true
+        guard ids.contains(where: { sketch[$0]?.animation == nil }) else { return }
+        perform("加入运动控制台") { s in for id in ids where s[id]?.animation == nil { s[id]?.animation = AnimationSpec() } }
+    }
+
+    func removeFromMotionConsole(_ id: UUID) {
+        if animating.contains(id) { toggleAnimation(id) }
+        pausedAnimations.remove(id)
+        perform("移出运动控制台") { $0[id]?.animation = nil }
+    }
+
+    /// 控制台的“全部播放”：有暂停的接着播，否则控制台里的全部开始
+    func playAllMotion() {
+        if !pausedAnimations.isEmpty { resumeAnimations() } else { startAnimations(Set(motionObjects.map(\.id))) }
+    }
+
+    /// 方向的名字（圆上说逆时针 / 顺时针）
+    func directionTitle(_ d: AnimationSpec.Direction, around: Bool) -> String {
+        guard around else { return d.title }
+        switch d {
+        case .bounce: return "来回摆动"
+        case .forward: return "逆时针"
+        case .backward: return "顺时针"
+        }
+    }
+
+    /// 是不是闭合的路径（圆、椭圆……）：方向的说法不同
+    func animatesAround(_ o: GeoObject) -> Bool {
+        let vp = viewport
+        return Animator.range(o.definition, spec: AnimationSpec(), geometry: geometry,
+                              view: Animator.View(lo: vp.worldMin, hi: vp.worldMax, scale: vp.scale))?.closed ?? false
     }
 
     // MARK: - 追踪

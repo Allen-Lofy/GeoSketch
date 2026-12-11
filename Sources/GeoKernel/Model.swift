@@ -39,6 +39,8 @@ public struct GeoObject: Codable, Equatable, Identifiable, Sendable {
     public var hidden: Bool = false
     /// 锁定：不能被拖动
     public var locked: Bool = false
+    /// 动画设置（速度、方向……）。不为 nil 就是加进了运动控制台
+    public var animation: AnimationSpec?
 
     public init(id: UUID = UUID(), name: String, definition: Definition,
                 style: Style? = nil, label: LabelSpec? = nil, hidden: Bool = false, locked: Bool = false) {
@@ -330,6 +332,8 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var xLabel: String = "x"
     public var yLabel: String = "y"
     public var showOrigin: Bool = true
+    /// 横轴按 π 标刻度（π/2、π、3π/2……），三角函数用
+    public var xPiTicks: Bool = false
     public var showXAxis: Bool = true
     public var showYAxis: Bool = true
     /// 有限延伸：轴只画到 [min, max]（数学单位），端点可以拖动；否则一直画到画面边缘

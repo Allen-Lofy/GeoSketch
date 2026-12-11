@@ -5,6 +5,8 @@ import JavaScriptCore
 /// 文件在 Contents/Resources/Giac（源码仓库 Resources/Giac）。在自己的后台队列里加载和计算，启动时预先加载
 final class GiacCAS: @unchecked Sendable {
     static let shared = GiacCAS()
+    /// Mac 版第一次用时同步加载，结果（包括加载失败的 nil）都可以缓存
+    let ready = true
     private let queue = DispatchQueue(label: "giac")
     private var context: JSContext?
     private var failed = false

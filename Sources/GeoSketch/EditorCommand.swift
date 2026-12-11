@@ -4,7 +4,7 @@ import GeoKernel
 /// 菜单命令：菜单、快捷键共用
 enum EditorCommand: String, CaseIterable {
     // 文件
-    case insertImage, exportPDF, exportPNG, exportSVG, copyPDF, copySVG, exportTikZ
+    case insertImage, exportPDF, exportPNG, exportSVG, copyPDF, copySVG, exportTikZ, exportVideo
     // 操作
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
@@ -12,7 +12,7 @@ enum EditorCommand: String, CaseIterable {
     case markCenters, divide, fillHoles, fillCommon, rotate
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
-    case zoomIn, zoomOut, zoomFit, toggleShowHidden, assistant, toggleInspector, help
+    case zoomIn, zoomOut, zoomFit, toggleShowHidden, assistant, toggleInspector, help, motionConsole
 
     enum Group: String, CaseIterable {
         case file = "文件", operate = "操作", view = "显示与帮助"
@@ -20,8 +20,8 @@ enum EditorCommand: String, CaseIterable {
 
     var group: Group {
         switch self {
-        case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ: return .file
-        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help: return .view
+        case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ, .exportVideo: return .file
+        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help, .motionConsole: return .view
         default: return .operate
         }
     }
@@ -35,6 +35,7 @@ enum EditorCommand: String, CaseIterable {
         case .copyPDF: return "拷贝为 PDF"
         case .copySVG: return "拷贝为 SVG"
         case .exportTikZ: return "导出 TikZ…"
+        case .exportVideo: return "导出动画（MP4）…"
         case .hideSelection: return "隐藏 / 显示所选对象"
         case .hideAllPoints: return "隐藏全部点"
         case .showAllHidden: return "取消全部隐藏"
@@ -60,6 +61,7 @@ enum EditorCommand: String, CaseIterable {
         case .assistant: return "AI 助手"
         case .toggleInspector: return "显示 / 隐藏检查器"
         case .help: return "GeoSketch 使用说明"
+        case .motionConsole: return "显示 / 隐藏运动控制台"
         }
     }
 
@@ -78,6 +80,7 @@ enum EditorCommand: String, CaseIterable {
         case .assistant: return KeyCombo("k", .command)
         case .toggleInspector: return KeyCombo("i", [.command, .option])
         case .help: return KeyCombo("/", [.command, .shift])
+        case .motionConsole: return KeyCombo("m", [.command, .option])
         default: return nil
         }
     }
@@ -103,6 +106,7 @@ extension EditorModel {
         case .copyPDF: Exporter.copyToPasteboard(self)
         case .copySVG: Exporter.copySVG(self)
         case .exportTikZ: activeSheet = .tikz
+        case .exportVideo: activeSheet = .recordVideo
         case .hideSelection: hideSelection()
         case .hideAllPoints: hideAllPoints()
         case .showAllHidden: showAllHidden()
@@ -136,6 +140,7 @@ extension EditorModel {
         case .assistant: assistantRequest += 1
         case .toggleInspector: inspectorRequest += 1
         case .help: helpRequest += 1
+        case .motionConsole: showMotionConsole.toggle()
         }
     }
 

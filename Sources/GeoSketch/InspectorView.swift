@@ -436,6 +436,7 @@ private struct AxesSection: View {
             Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
             Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
             Toggle("原点标注", isOn: editor.axesBinding(id, \.showOrigin, fallback: true))
+            Toggle("横轴按 π 标刻度（π/2、π、3π/2…）", isOn: editor.axesBinding(id, \.xPiTicks, fallback: false))
             TextField("刻度间距（0 为自动）", value: editor.axesBinding(id, \.tickStep, fallback: 0),
                       format: .number.precision(.fractionLength(0...4)))
             TextField("x 轴名称（LaTeX）", text: editor.axesBinding(id, \.xLabel, fallback: "x"))
@@ -629,12 +630,39 @@ private struct SliderSection: View {
                     TextField("最大", value: editor.sliderBinding(obj.id, \.max, action: "滑块范围"), format: .number)
                 }
                 TextField("步长（0 为连续）", value: editor.sliderBinding(obj.id, \.step, action: "滑块步长"), format: .number)
-                Button(editor.animating.contains(obj.id) ? "暂停动画" : "播放动画") { editor.toggleAnimation(obj.id) }
+                AnimationControls(editor: editor, obj: obj)
                 Text("在函数、方程、旋转角、位似比里写 \(obj.name)，或在文本里写 {{\(obj.name)}}，都会随滑块变化。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
+}
+
+// MARK: - 动画设置
+
+/// 播放按钮和运动控制台的入口（快慢、方向等都在控制台里设）；滑块另外可以填动画范围
+private struct AnimationControls: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    var body: some View {
+        let playing = editor.animating.contains(obj.id)
+        HStack {
+            Button(playing ? "暂停动画" : "播放动画") { editor.toggleAnimation(obj.id) }
+            Button("运动控制台…") { editor.addToMotionConsole([obj.id]) }
+                .help("加进画布下方的运动控制台，在那里调快慢、方向、只播一次")
+        }
+        if let f = SliderFields(obj.definition) {
+            HStack {
+                Text("动画范围")
+                TextField(format(min(f.min, f.max)), value: editor.animationBinding(obj.id, \.from, action: "动画范围"), format: .number)
+                Text("~")
+                TextField(format(max(f.min, f.max)), value: editor.animationBinding(obj.id, \.to, action: "动画范围"), format: .number)
+            }
+        }
+    }
+
+    private func format(_ v: Double) -> String { AxesLayoutFormat.format(v, decimals: 3) }
 }
 
 // MARK: - 点的动画与追踪
@@ -645,11 +673,7 @@ private struct MotionSection: View {
 
     var body: some View {
         Section("运动") {
-            if editor.canAnimate(obj) {
-                Button(editor.animating.contains(obj.id) ? "暂停动画" : "播放动画（沿所在的线 / 曲线运动）") {
-                    editor.toggleAnimation(obj.id)
-                }
-            }
+            if editor.canAnimate(obj) { AnimationControls(editor: editor, obj: obj) }
             Toggle("追踪（拖动或动画时留下痕迹）", isOn: Binding(
                 get: { editor.traced.contains(obj.id) },
                 set: { _ in editor.toggleTrace(obj.id) }

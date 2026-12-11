@@ -55,6 +55,8 @@ public struct LabelLayout {
         public var clearance = 0.0
         /// 尽量离别的线这么远
         public var margin = 0.0
+        /// 上一帧的方向（拖动、动画时）：不碰到东西就继续用，标签不会每帧换边
+        public var previous: Vec2?
         public init(id: UUID, anchor: Vec2, size: Vec2, gap: Double, direction: Vec2? = nil) {
             self.id = id; self.anchor = anchor; self.size = size; self.gap = gap; self.direction = direction
         }
@@ -107,6 +109,12 @@ public struct LabelLayout {
 
     /// 依次安排；先安排的优先。返回各标签框的左下角
     public static func place(_ requests: [Request], around obstacles: Obstacles) -> [UUID: Vec2] {
+        var dirs: [UUID: Vec2] = [:]
+        return place(requests, around: obstacles, directions: &dirs)
+    }
+
+    /// 同上，另外给出每个标签用的方向（下一帧当作 Request.previous）
+    public static func place(_ requests: [Request], around obstacles: Obstacles, directions: inout [UUID: Vec2]) -> [UUID: Vec2] {
         var placed: [UUID: Vec2] = [:]
         var boxes = obstacles.boxes
         for r in requests {
@@ -114,11 +122,20 @@ public struct LabelLayout {
             let near = obstacles.segments.filter { segmentDistance(r.anchor, $0) < reach }
             let dots = obstacles.dots.filter { $0.center.distance(to: r.anchor) < reach + $0.radius && $0.center.distance(to: r.anchor) > 0.5 }
             let others = boxes.filter { $0.distance(to: r.anchor) < reach }
+            if r.direction == nil, let pd = r.previous {
+                let o = LabelPlacement.boxOrigin(at: r.anchor, dir: pd, size: (r.size.x, r.size.y), gap: r.gap + r.clearance * Self.straightness(pd))
+                if Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor, r.margin) < 0.5 {
+                    placed[r.id] = o
+                    directions[r.id] = pd
+                    boxes.append(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y))
+                    continue
+                }
+            }
             let base = r.direction ?? r.prefer ?? freeDirection(outgoing(from: r.anchor, near))
             let baseAngle = atan2(base.y, base.x)
             let steps = r.direction == nil ? 12 : 3
             let extras: [Double] = r.direction == nil ? [0, 4, 9, 15] : [0, 5, 10, 16, 24, 34]
-            var best: (cost: Double, origin: Vec2)?
+            var best: (cost: Double, origin: Vec2, dir: Vec2)?
             for extra in extras {
                 for k in 0...(2 * steps) {
                     let turn = Double((k + 1) / 2) * (k % 2 == 0 ? -1 : 1) * .pi / 12
@@ -127,12 +144,13 @@ public struct LabelLayout {
                     var cost = abs(turn) / .pi * 6 + extra * 0.4
                     if let b = best, cost >= b.cost { continue }
                     cost += Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor, r.margin)
-                    if best == nil || cost < best!.cost - 1e-9 { best = (cost, o) }
+                    if best == nil || cost < best!.cost - 1e-9 { best = (cost, o, dir) }
                 }
                 if let b = best, b.cost < extra * 0.4 + 0.4 { break }   // 已经没有碰撞，不用再放远
             }
             let o = best!.origin
             placed[r.id] = o
+            directions[r.id] = best!.dir
             boxes.append(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y))
         }
         return placed
