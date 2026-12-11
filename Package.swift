@@ -14,7 +14,9 @@ let package = Package(
         .executableTarget(
             name: "GeoSketch",
             dependencies: ["GeoKernel"],
-            path: "Sources/GeoSketch"
+            path: "Sources/GeoSketch",
+            // 对话里播放录好的动画（AVPlayerView）；不写的话运行时找不到 AVKit 的类
+            linkerSettings: [.linkedFramework("AVKit"), .linkedFramework("AVFoundation")]
         ),
         .executableTarget(name: "GeoSketchMCP", dependencies: ["GeoKernel"], path: "Sources/GeoSketchMCP"),
         .testTarget(name: "GeoKernelTests", dependencies: ["GeoKernel"], path: "Tests/GeoKernelTests"),

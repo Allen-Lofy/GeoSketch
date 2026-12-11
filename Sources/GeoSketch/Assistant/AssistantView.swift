@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import AVKit
 import UniformTypeIdentifiers
 import GeoKernel
 
@@ -216,6 +217,7 @@ private extension Assistant.Item {
     var length: Int {
         switch kind {
         case .user(let t, _), .reply(let t), .step(let t), .error(let t): return t.count
+        case .video: return 0
         }
     }
 }
@@ -241,12 +243,66 @@ private struct ItemView: View {
             Label(t, systemImage: "checkmark").font(.caption).foregroundStyle(.secondary).lineLimit(3).help(t)
         case .error(let t):
             Label(t, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled)
+        case .video(let url):
+            VideoBubble(url: url)
         }
     }
 
     private static func markdown(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
+}
+
+/// 对话里的视频：播放、存储、在访达里显示。
+/// 不用 SwiftUI 的 VideoPlayer：命令行编译的 App 没有自动链接 AVKit，显示它会直接崩溃。这里直接用 AVPlayerView
+private struct VideoBubble: View {
+    let url: URL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PlayerView(url: url)
+                .aspectRatio(aspect, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button("存储视频…") { save() }
+                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            .controlSize(.small)
+        }
+    }
+
+    private var aspect: CGFloat {
+        guard let t = AVURLAsset(url: url).tracks(withMediaType: .video).first else { return 4 / 3 }
+        let s = t.naturalSize
+        return s.height > 0 ? s.width / s.height : 4 / 3
+    }
+
+
+    private func save() {
+        let p = NSSavePanel()
+        p.allowedContentTypes = [.mpeg4Movie]
+        p.nameFieldStringValue = url.lastPathComponent
+        p.canCreateDirectories = true
+        guard p.runModal() == .OK, let dst = p.url else { return }
+        try? FileManager.default.removeItem(at: dst)
+        try? FileManager.default.copyItem(at: url, to: dst)
+    }
+}
+
+/// 系统的播放器（带播放 / 暂停、进度条）
+private struct PlayerView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.controlsStyle = .inline
+        v.player = AVPlayer(url: url)
+        return v
+    }
+    func updateNSView(_ v: AVPlayerView, context: Context) {
+        if (v.player?.currentItem?.asset as? AVURLAsset)?.url != url { v.player = AVPlayer(url: url) }
+    }
+    static func dismantleNSView(_ v: AVPlayerView, coordinator: ()) { v.player?.pause() }
 }
 
 private struct Thumbnail: View {
@@ -381,6 +437,29 @@ struct AssistantPane: View {
                 Toggle("改模板、设置和文件之前先问我", isOn: $store.value.confirms)
             } footer: {
                 Text("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n当前画板上的修改不问，一次提问的修改可以一步撤销。密钥只存在这台 Mac 上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                TextEditor(text: Binding(
+                    get: {
+                        let c = (store.value.customPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        return c.isEmpty ? AssistantCanvas.defaultPrompt : store.value.customPrompt!
+                    },
+                    set: { t in
+                        let v = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                        store.value.customPrompt = v.isEmpty || v == AssistantCanvas.defaultPrompt ? nil : t
+                    }))
+                    .font(.system(.callout, design: .monospaced))
+                    .frame(minHeight: 220)
+                HStack {
+                    Text(store.value.customPrompt == nil ? "现在用的是默认的" : "已经改过").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("恢复默认") { store.value.customPrompt = nil }.disabled(store.value.customPrompt == nil)
+                }
+            } header: {
+                Text("系统提示词")
+            } footer: {
+                Text("告诉 AI 怎么画、怎么回答（例如固定的配色、讲解的详细程度、用英文回答）。构造脚本的语法说明、工具的说明会自动加在后面，不用写；改坏了点“恢复默认”。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

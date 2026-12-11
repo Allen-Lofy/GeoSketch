@@ -206,6 +206,9 @@ final class AssistantCanvas {
                 "expressions": list.merging(["description": "例如 [\"len(A,B)\", \"angle(A,B,C)\", \"area(p)\", \"len3d(A,C_1)\"]"]) { a, _ in a },
             ]),
             tool("canvas_select", "选中当前画板里的对象。", ["names": list]),
+            tool("canvas_record", "把当前画板的动画录成 MP4 视频，在对话里给用户看，用户可以播放、保存。先用 canvas_edit 给要动的点或滑块写好动画属性（anim、animSpeed、animDir、animOnce，见构造脚本说明）。默认录“播放一遍”（每个动画转一圈或走一个来回）。", [
+                "seconds": ["type": "number", "description": "时长（秒）；不给为播放一遍"],
+            ]),
         ]
         if vision { out.append(tool("canvas_look", "看当前画板的图。画完用它检查比例、标签和虚实线。")) }
         if templates {
@@ -215,9 +218,20 @@ final class AssistantCanvas {
         return out
     }
 
-    /// others：除了画板工具以外还有哪些工具，怎么用
-    static func instructions(others: String) -> String {
-        guide.replacingOccurrences(of: "{others}", with: others) + ConstructionScript.reference
+    /// others：除了画板工具以外还有哪些工具，怎么用。custom：用户自己写的提示词（代替默认的那段），
+    /// 工具的说明、构造脚本的完整说明照样接在后面，画图的工具不会因为改了提示词而不能用
+    static func instructions(others: String, custom: String? = nil) -> String {
+        let mine = custom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !mine.isEmpty else { return guide.replacingOccurrences(of: "{others}", with: others) + ConstructionScript.reference }
+        return mine + "\n\n[工具]\n用户说的“图”“画板”都是指当前打开的画板，用 canvas_ 开头的工具操作。" + others
+            + "\n\n下面是构造脚本的完整说明。\n\n" + ConstructionScript.reference
+    }
+
+    /// 默认的提示词（设置里给用户看、改；不含构造脚本的说明）
+    static var defaultPrompt: String {
+        let g = guide.replacingOccurrences(of: "{others}", with: "")
+        let body = g.range(of: "下面是构造脚本的完整说明").map { String(g[..<$0.lowerBound]) } ?? g
+        return body.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static let review = """
@@ -243,6 +257,7 @@ final class AssistantCanvas {
     - 构图像教材：三角形底边水平，顶点偏一侧，不要太钝太扁，也不要接近等腰、直角；梯形、平行四边形底边水平；线不要挤在一起，点不要几乎重合；割线中一条过圆心更清楚，切线的切点画在割线的另一侧。图形宽约 6 到 10，高约 4 到 8。
     - 函数、有方程的圆锥曲线一定先画坐标轴 axes()（它自带原点标记 O，不用另作点 O，除非要连线）。函数只画有代表性的一段（写 xMin、xMax，让图像高度和宽度差不多），圆锥曲线用 conic；要标出函数的关键点时，用虚线段连到坐标轴。
     - 立体图形用 solid，棱和虚实会自动处理，不要再画一遍棱；截面用 section，颜色用 color，填充深浅用 fill。让要看的面朝前，底面顶点不要挡在一条线上。
+    - 动画：线上、圆上、曲线上的点和滑块可以动。给它们写 anim（加进运动控制台），按需要写 animSpeed、animDir=forward（圆上逆时针一直转）、animOnce。要“随角度变化”的图，用滑块当角度（例如 t = slider(0.8, 0, 6.2832, 0, x, y) [label="	heta", animDir=forward, anim]），再用 rotate(E, C, "t*180/pi") 这类构造让图跟着滑块走；只画到当前角度的函数图像可以写成 "sin(x)+0*sqrt(t-x)"。横轴按 π 标刻度写 axes(piTicks=true)。用户要视频时用 canvas_record 录下来。
 
     讲解图（rich）的做法：
     - 把定理涉及的东西画全，一个不漏：主体、定理用到的圆和线、每个关键点、垂足处的直角标记、相等的量（用 marks）。定理里自然相关的图形（例如讲九点圆、欧拉线时的外接圆）也画上，帮助理解。

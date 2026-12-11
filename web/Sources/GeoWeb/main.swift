@@ -20,6 +20,9 @@ final class WebApp {
     /// 从时间轴的开头录
     var videoFromStart = true
     private var video: VideoJob?
+    /// 上一次录的：秒数、像素、动的对象（AI 助手回给模型）
+    struct VideoInfo: Codable { var seconds: Double; var w: Int; var h: Int; var names: String }
+    var lastVideoInfo = VideoInfo(seconds: 0, w: 0, h: 0, names: "")
 
     /// 开始录：按现在的画面（范围、大小）建一个只在内存里走动画的编辑器
     func videoBegin() -> [String: Double]? {
@@ -31,6 +34,7 @@ final class WebApp {
         let (w, h) = AnimationPlayback.pixelSize(size, scale: o.scale)
         video = VideoJob(player: AnimationPlayback.player(s, size: size, ids: ids, options: o), frames: max(1, Int((seconds * Double(fps)).rounded())),
                          fps: fps, w: w, h: h, size: size, background: s.background, name: "")
+        lastVideoInfo = VideoInfo(seconds: Double(video!.frames) / Double(fps), w: w, h: h, names: s.objects.filter { ids.contains($0.id) }.map(\.name).joined(separator: "、"))
         return ["frames": Double(video!.frames), "fps": Double(fps), "w": Double(w), "h": Double(h), "pw": size.width, "ph": size.height]
     }
 
@@ -454,6 +458,13 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         guard let c = app.videoFrame(Int(r.x ?? 0)) else { return reply("") }
         return put(c)
     case "videoEnd": app.videoEnd(); return reply(true)
+    // AI 助手录动画：时长可选，从时间轴的开头录
+    case "videoPrepare":
+        var o = AnimationPlayback.Options()
+        o.seconds = r.x; o.traced = e.traced
+        app.videoOptions = o; app.videoFromStart = true
+        return reply(true)
+    case "videoInfo": return reply(app.lastVideoInfo)
     // 时间轴：网页每帧问一次（控制台打开时），不触发界面重建
     case "timeline":
         let len = e.refreshTimelineLength(), t = e.timelineTime

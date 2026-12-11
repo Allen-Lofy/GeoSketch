@@ -66,3 +66,10 @@ import GeoKernel
         #expect(plan.texts.filter { $0.latex == "2" }.count <= 1)   // 横轴不再标 1、2、3（纵轴照旧可能有一个）
     }
 }
+
+/// 对话里播放视频用 AVPlayerView：AVKit 必须链接进来，否则显示视频时直接崩溃
+struct AVKitLinkTests {
+    @Test func avPlayerViewIsAvailable() {
+        #expect(NSClassFromString("AVPlayerView") != nil)
+    }
+}

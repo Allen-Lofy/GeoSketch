@@ -1,10 +1,25 @@
 // AI 助手（Windows 桌面版）：对话、联网、右侧面板。画板上的工具在内核里（AssistantCanvas，和 Mac 版共用），
 // 这里只管和服务商来回。联网经桌面程序转发（geoNative.http），网页直接请求会被跨域限制挡住
-import { call } from './host.js'
+import { call, hooks } from './host.js'
 import { el, ui } from './ui.js'
+import { recordVideo } from './video.js'
 
 const $ = id => document.getElementById(id)
 let native = null, openSettings = () => {}
+
+// ---------- 录动画（canvas_record）：在网页里编码，视频显示在对话里 ----------
+
+async function recordForChat(args) {
+  activity = '正在录视频…'; draw()
+  call('videoPrepare', args.seconds > 0 ? { x: args.seconds } : {})
+  try {
+    const bytes = await recordVideo(() => true)
+    const n = items.filter(i => i.kind === 'video').length + 1
+    items.push({ kind: 'video', url: URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' })), bytes, name: '动画 ' + n + '.mp4' })
+    const info = call('videoInfo')
+    return { text: `已录好：${info.seconds.toFixed(1)} 秒，${info.w}×${info.h}，动的是 ${info.names}。视频已经显示在对话里，用户可以播放和保存，不用再说文件在哪。` }
+  } catch (e) { return { text: '没有录成：' + (e.message || e), failed: true } }
+}
 
 // ---------- 联网 ----------
 
@@ -207,7 +222,8 @@ async function turn(text, pictures, c, signal) {
           activity = name === 'canvas_edit' ? '正在作图…' : name === 'canvas_look' ? '正在看图…' : activity; draw()
           let args = t.function?.arguments?.trim() || '{}'
           try { JSON.parse(args) } catch { args = null }
-          out = args === null ? { text: '参数不是正确的 JSON', failed: true } : call('aiExec', { v: name, k: args })
+          if (args !== null && name === 'canvas_record') out = await recordForChat(JSON.parse(args))
+          else out = args === null ? { text: '参数不是正确的 JSON', failed: true } : call('aiExec', { v: name, k: args })
           for (const s of out.steps ?? []) items.push({ kind: 'step', text: s })
           ui.changed()
         }
@@ -280,6 +296,11 @@ function draw() {
     const d = el('div', 'ai-' + i.kind)
     if (i.kind === 'user') { for (const b of i.images ?? []) d.append(thumb(b)); if (i.text) d.append(el('p', '', i.text)) }
     else if (i.kind === 'reply') d.append(rich(i.text))
+    else if (i.kind === 'video') {
+      const v = el('video'); v.src = i.url; v.controls = true; v.muted = true; v.loop = true; v.style.cssText = 'width:100%;border-radius:8px;background:#fff'
+      const b = el('button', 'link', '存储视频…'); b.onclick = () => hooks.download(i.name, 'video/mp4', i.bytes)
+      d.append(v, b)
+    }
     else d.append(i.kind === 'step' ? '✓ ' : '⚠ ', i.text)
     L.append(d)
     if (i.undo && !busy && call('aiCanUndo')) { const u = el('button', 'link', '撤销这次修改'); u.onclick = () => { call('aiUndo'); i.undo = false; ui.changed(); draw() }; L.append(u) }

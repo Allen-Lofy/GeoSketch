@@ -154,8 +154,10 @@ enum HelperTool {
         while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
         switch result! {
         case .success(let r):
-            return ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
-                    "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
+            var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
+                                      "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
+            if let sheet = AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) { out["sheet"] = sheet.base64EncodedString() }
+            return out
         case .failure(let e): throw Failure(message: "\(e)")
         }
     }

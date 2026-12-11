@@ -54,7 +54,7 @@ let figureTools: [[String: Any]] = [
         ], "required": ["name"]]],
      ], required: ["objects"]), "annotations": ["destructiveHint": true]],
     ["name": "export_animation", "title": "导出动画（MP4）",
-     "description": "把动画录成 MP4 视频（H.264）。默认让运动控制台里的对象动（没有就是所有能动的），时长为“播放一遍”（每个动画转一圈 / 走一个来回，以最慢的为准，最多 120 秒）。画面自动框住全部图形；.geosketch 文件可以用 keep_view 按文件里保存的视图。",
+     "description": "把动画录成 MP4 视频（H.264），并返回开头、1/3、2/3、结尾四帧的预览图。默认让运动控制台里的对象动（没有就是所有能动的），时长为“播放一遍”（每个动画转一圈 / 走一个来回，以最慢的为准，最多 120 秒）。画面自动框住全部图形；.geosketch 文件可以用 keep_view 按文件里保存的视图。",
      "inputSchema": schema(withSource([
         "output": ["type": "string", "description": "保存到的绝对路径（.mp4）"],
         "overwrite": ["type": "boolean", "description": "文件已存在时覆盖，默认 false"],
@@ -340,7 +340,8 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         let size = (out["size"] as? [Int]).map { "\($0[0])×\($0[1])" } ?? ""
         let secs = (out["seconds"] as? NSNumber)?.doubleValue ?? 0
         let bytes = (try? FileManager.default.attributesOfItem(atPath: dst.path)[.size] as? Int) ?? 0
-        return ToolResult(text: "\(title) 的动画已导出：\(dst.path)（\(String(format: "%.1f", secs)) 秒，\(out["fps"] ?? 30) 帧 / 秒，\(size)，\(bytes / 1024 + 1) KB）。动的对象：\((out["objects"] as? [String] ?? []).joined(separator: "、"))")
+        let sheet = (out["sheet"] as? String).flatMap { Data(base64Encoded: $0) }
+        return ToolResult(text: "\(title) 的动画已导出：\(dst.path)（\(String(format: "%.1f", secs)) 秒，\(out["fps"] ?? 30) 帧 / 秒，\(size)，\(bytes / 1024 + 1) KB）。动的对象：\((out["objects"] as? [String] ?? []).joined(separator: "、"))" + (sheet == nil ? "" : "\n附图是开头、1/3、2/3、结尾四帧（左上、右上、左下、右下），看一下动得对不对。"), png: sheet)
 
     case "read_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")

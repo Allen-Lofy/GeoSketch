@@ -42,7 +42,7 @@ extension WebApp {
                                    provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
                                    steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey)
         case "aiTools": return AssistantCanvas.tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
-        case "aiInstructions": return AssistantCanvas.instructions(others: "list_templates、get_template 可以看模板库。")
+        case "aiInstructions": return AssistantCanvas.instructions(others: "list_templates、get_template 可以看模板库。", custom: aiConfig.customPrompt)
         case "aiBegin":
             a.style = aiConfig.style
             aiAfter = nil
@@ -115,6 +115,16 @@ extension WebApp {
         p.section("")
         p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiConfig; n.style = FigureStyle.allCases[i]; self.aiConfig = n }
         p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
+        p.section("系统提示词")
+        let custom = (c.customPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        p.area(custom.isEmpty ? AssistantCanvas.defaultPrompt : custom, lines: 14) { t in
+            var n = self.aiConfig
+            let v = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            n.customPrompt = v.isEmpty || v == AssistantCanvas.defaultPrompt ? nil : t
+            self.aiConfig = n
+        }
+        p.buttons([("恢复默认", { var n = self.aiConfig; n.customPrompt = nil; self.aiConfig = n })], label: custom.isEmpty ? "现在用的是默认的" : "已经改过")
+        p.caption("告诉 AI 怎么画、怎么回答（例如固定的配色、讲解的详细程度、用英文回答）。构造脚本的语法说明、工具的说明会自动加在后面，不用写；改坏了点“恢复默认”。")
     }
 }
 

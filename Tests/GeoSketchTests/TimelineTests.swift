@@ -63,3 +63,16 @@ import GeoKernel
         e.stopAllAnimations()
     }
 }
+
+/// AI 助手：自己写系统提示词
+@MainActor struct CustomPromptTests {
+    @Test func customPromptReplacesTheGuideButKeepsTheReference() {
+        let d = AssistantCanvas.defaultPrompt
+        #expect(d.hasPrefix("你是 GeoSketch") && !d.contains("{others}") && !d.contains("下面是构造脚本的完整说明"))
+        let def = AssistantCanvas.instructions(others: "X工具", custom: nil)
+        #expect(def.contains("X工具") && def.contains(ConstructionScript.reference))
+        let mine = AssistantCanvas.instructions(others: "X工具", custom: "  用英文回答。  ")
+        #expect(mine.hasPrefix("用英文回答。") && mine.contains("X工具") && mine.contains(ConstructionScript.reference) && !mine.contains("你是 GeoSketch"))
+        #expect(AssistantCanvas.instructions(others: "", custom: "   ") == AssistantCanvas.instructions(others: "", custom: nil))
+    }
+}

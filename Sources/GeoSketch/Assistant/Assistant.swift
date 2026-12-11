@@ -11,6 +11,8 @@ final class Assistant: ObservableObject {
             /// 改了画板、调了工具
             case step(String)
             case error(String)
+            /// 录好的动画（canvas_record）：对话里可以播放、保存
+            case video(URL)
         }
         let id = UUID()
         var kind: Kind
@@ -126,7 +128,7 @@ final class Assistant: ObservableObject {
                 switch $0.kind {
                 case .user(let t, _): return "用户：" + t
                 case .reply(let t): return "助手：" + t
-                case .step, .error: return nil
+                case .step, .error, .video: return nil
                 }
             }.joined(separator: "\n"), [])]
             board.forget()
@@ -139,7 +141,7 @@ final class Assistant: ObservableObject {
             for round in 0..<40 {
                 if round == 39 { throw AIError(message: "步骤太多，先停下了。可以说“继续”") }
                 try Task.checkCancellation()
-                let reply = try await call([["role": "system", "content": Self.instructions]] + messages, tools) { [weak self] t in
+                let reply = try await call([["role": "system", "content": Self.instructions(custom: config.customPrompt)]] + messages, tools) { [weak self] t in
                     await self?.show(t)
                 }
                 if !reply.text.isEmpty { show(reply.text) }
@@ -228,6 +230,7 @@ final class Assistant: ObservableObject {
             activity = "正在作图…"
             while NSEvent.pressedMouseButtons != 0 { try await Task.sleep(nanoseconds: 50_000_000) }   // 正在拖动时不插手
         } else if name == "canvas_look" { activity = "正在看图…" }
+        if name == "canvas_record" { return try await record(args, board.editor) }
         if let r = board.execute(name, args) { return .init(text: r.text, png: r.png, failed: r.failed) }
         guard let mcp, let t = mcpTools.first(where: { $0.name == name }) else { throw AIError(message: "没有工具 \(name)") }
         if !t.readOnly {
@@ -237,6 +240,24 @@ final class Assistant: ObservableObject {
         let r = try await mcp.run(name, args)
         if !t.readOnly { items.append(Item(kind: .step(t.title + (r.failed ? "：没有成功" : "")))) }
         return r
+    }
+
+    /// 录动画：从时间轴的开头录，存到临时文件夹，对话里显示视频；能看图的模型另外拿到几帧截图
+    private func record(_ args: [String: Any], _ editor: EditorModel) async throws -> MCPClient.Result {
+        activity = "正在录视频…"
+        let s = editor.timelineOrigin != nil ? editor.sketchAtTimelineStart : editor.sketch
+        var o = AnimationRecorder.Options()
+        o.seconds = (args["seconds"] as? NSNumber)?.doubleValue
+        o.traced = editor.traced
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GeoSketch 动画", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("动画 \(items.filter { if case .video = $0.kind { return true }; return false }.count + 1).mp4")
+        let size = editor.viewSize.width > 10 ? editor.viewSize : CGSize(width: 800, height: 560)
+        let r = try await AnimationRecorder.record(s, size: size, to: url, options: o)
+        items.append(Item(kind: .video(url)))
+        let names = s.objects.filter { (o.objects ?? AnimationPlayback.defaultObjects(s)).contains($0.id) }.map(\.name)
+        return .init(text: "已录好：\(String(format: "%.1f", r.seconds)) 秒，\(Int(r.pixels.width))×\(Int(r.pixels.height))，动的是 \(names.joined(separator: "、"))。视频已经显示在对话里，用户可以播放和保存，不用再说文件在哪。" + (store.value.entry.vision ? "下一条消息是开头、1/3、2/3、结尾四帧，看一下动得对不对。" : ""),
+                     png: store.value.entry.vision ? AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) : nil)
     }
 
     private func allowed(_ t: MCPClient.Tool, _ args: [String: Any]) async -> Bool {
@@ -249,5 +270,7 @@ final class Assistant: ObservableObject {
         return await withCheckedContinuation { ask = Ask(title: t.title, detail: detail, answer: $0) }
     }
 
-    static let instructions = AssistantCanvas.instructions(others: "其余工具用来看和改模板库、.geosketch 文件、设置、工作区，用户要求时才用；不要用它们去改当前画板对应的文件。")
+    static func instructions(custom: String? = nil) -> String {
+        AssistantCanvas.instructions(others: "其余工具用来看和改模板库、.geosketch 文件、设置、工作区，用户要求时才用；不要用它们去改当前画板对应的文件。", custom: custom)
+    }
 }

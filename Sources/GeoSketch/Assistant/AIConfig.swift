@@ -116,6 +116,8 @@ struct AIConfig: Codable, Equatable {
     var entries: [String: Entry] = [:]
     /// 改模板、设置、文件之前先问（画板上的修改可以撤销，不问）
     var confirms = true
+    /// 自己写的系统提示词（nil 或空为默认）。构造脚本的说明和工具的说明总会接在后面
+    var customPrompt: String?
     private var figureStyle: FigureStyle?
     var style: FigureStyle {
         get { figureStyle ?? .auto }
