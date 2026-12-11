@@ -64,7 +64,7 @@ extension LatexRenderer {
         }
         if !math.isEmpty { out.append(.math(math)) }
         if !text.isEmpty { out.append(.text(text)) }
-        // 去掉只剩空白的公式片段之间多余的空格，避免 SwiftMath 解析空串
+        // 去掉只剩空白的公式片段之间多余的空格，避免排版空串
         return out.filter {
             if case .math(let m) = $0 { return !m.trimmingCharacters(in: .whitespaces).isEmpty }
             return true

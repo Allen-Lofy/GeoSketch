@@ -9,14 +9,11 @@ let package = Package(
         // 模板库的 MCP 服务（stdio）
         .executable(name: "geosketch-mcp", targets: ["GeoSketchMCP"]),
     ],
-    dependencies: [
-        .package(url: "https://github.com/mgriebling/SwiftMath.git", from: "1.4.0")
-    ],
     targets: [
         .target(name: "GeoKernel", path: "Sources/GeoKernel"),
         .executableTarget(
             name: "GeoSketch",
-            dependencies: ["GeoKernel", .product(name: "SwiftMath", package: "SwiftMath")],
+            dependencies: ["GeoKernel"],
             path: "Sources/GeoSketch"
         ),
         .executableTarget(name: "GeoSketchMCP", dependencies: ["GeoKernel"], path: "Sources/GeoSketchMCP"),

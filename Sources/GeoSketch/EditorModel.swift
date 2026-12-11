@@ -45,6 +45,8 @@ enum ActiveSheet: Identifiable {
     case region(upper: UUID, lower: UUID?)
     case triangleCenters(a: UUID, b: UUID, c: UUID)
     case divide(DivideTarget)
+    /// 反馈问题（网页版、Windows 版从设置里打开）
+    case feedback
     var id: String {
         switch self {
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
@@ -55,6 +57,7 @@ enum ActiveSheet: Identifiable {
         case .divide(let t): return "divide-\(t)"
         case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
         case .triangleCenters(let a, let b, let c): return "tc-\(a)-\(b)-\(c)"
+        case .feedback: return "feedback"
         }
     }
 }
@@ -139,7 +142,15 @@ final class EditorModel: ObservableObject {
     private var prefs: AppSettings { settings.value }
 
     let status = StatusModel()
-    var viewSize = CGSize(width: 800, height: 600)
+    var viewSize = CGSize(width: 800, height: 600) {
+        didSet {
+            viewSizeKnown = true
+            if fitWhenSized { fitWhenSized = false; zoomToFitIfOffscreen() }
+        }
+    }
+    /// 画布报告过真实大小（之前的 800 × 600 只是占位）
+    private var viewSizeKnown = false
+    private var fitWhenSized = false
     private(set) var mouseScreen: CGPoint?
     private(set) var marquee: CGRect?
 
@@ -203,24 +214,27 @@ final class EditorModel: ObservableObject {
 
     // MARK: 交点连续
 
-    /// 连续变化（拖动、滑块、动画）期间，交点上一次有定义时的位置；nil 表示不在连续变化中
-    private var intersectionMemory: [UUID: Vec2]?
+    /// 交点、切线的记忆（GeoGebra 把它存在算法对象里，一直保留）。松手后不清掉：
+    /// 在圆内松手、再从对面拖出来，仍按合并前的位置配对
+    private var intersectionMemory: Continuity?
+    /// 两次连续变化之间画板可能被别的操作改过：下次开始时先用现在的位置更新记忆
+    private var memoryNeedsRefresh = true
 
     /// 连续变化时更新画板：交点跟着上一次的位置走，不会突然换成另一个交点（见 Solver.solve(_:following:)）。
     /// 选定的序号写回定义，存盘、撤销后还是同一个点
     func setSketchContinuously(_ new: Sketch) {
-        guard new.objects.contains(where: { if case .intersection = $0.definition { return true }; return false }) else {
+        guard new.objects.contains(where: { $0.definition.branchGroup != nil }) else {
             document.sketch = new
             return
         }
-        var memory = intersectionMemory ?? intersectionPositions()
         var s = new
-        let (result, branches) = Solver.solve(s, following: memory)
-        for (id, k) in branches {
-            if case .intersection(let a, let b, _)? = s[id]?.definition { s[id]?.definition = .intersection(a: a, b: b, branch: k) }
+        if memoryNeedsRefresh || intersectionMemory == nil {
+            intersectionMemory = refreshedMemory(intersectionMemory ?? Continuity())
+            memoryNeedsRefresh = false
         }
-        for o in s.objects {
-            if case .intersection = o.definition, let p = result.geometry[o.id]?.asPoint { memory[o.id] = p }
+        let (result, branches, memory) = Solver.solve(s, following: intersectionMemory!)
+        for (id, k) in branches {
+            if let d = s[id]?.definition { s[id]?.definition = d.withBranch(k) }
         }
         intersectionMemory = memory
         document.sketch = s
@@ -230,13 +244,27 @@ final class EditorModel: ObservableObject {
         cachedRevision = document.revision
     }
 
-    /// 连续变化结束（松手、动画停止）
-    func endContinuousChange() { intersectionMemory = nil }
+    /// 正在拖动或播放动画：这时不调 Giac（每一帧函数都在变），松手后再算精确值
+    var changingContinuously: Bool {
+        if case .none = drag { return !animating.isEmpty }
+        return true
+    }
 
-    private func intersectionPositions() -> [UUID: Vec2] {
-        var m: [UUID: Vec2] = [:]
-        for o in sketch.objects {
-            if case .intersection = o.definition, let p = geometry[o.id]?.asPoint { m[o.id] = p }
+    /// 连续变化结束（松手、动画停止）
+    func endContinuousChange() { memoryNeedsRefresh = true }
+
+    /// 用画板现在的位置更新记忆。一组（同两条曲线的交点、过同一点的切线）里有点没有定义时，
+    /// 说明正处在合并或消失的状态，这一组保留原来的记忆
+    private func refreshedMemory(_ old: Continuity) -> Continuity {
+        var m = old
+        let ids = Set(sketch.objects.map(\.id))
+        m.points = m.points.filter { ids.contains($0.key) }
+        var groups: [String: [GeoObject]] = [:]
+        for o in sketch.objects { if let key = o.definition.branchGroup?.key { groups[key, default: []].append(o) } }
+        for (_, members) in groups {
+            let positions = members.map { geometry[$0.id]?.branchPosition }
+            guard positions.allSatisfy({ $0 != nil }) else { continue }
+            for (o, p) in zip(members, positions) { m.points[o.id] = p }
         }
         return m
     }
@@ -451,8 +479,16 @@ final class EditorModel: ObservableObject {
 
     /// 图形有一部分在画面外时，缩放到全部看得见（打开 GeoGebra 文件时用：窗口大小和原来不一样）
     func zoomToFitIfOffscreen() {
+        // 窗口刚打开时画布还没报告真实大小：等报告了再看
+        guard viewSizeKnown else { fitWhenSized = true; return }
+        // 坐标轴铺满整个画面，算范围时不算它（否则总以为都在画面里）
+        var s = sketch
+        s.objects.removeAll {
+            if case .axisLine = $0.definition { return true }
+            return $0.kind == .axes
+        }
         guard viewSize.width > 10, viewSize.height > 10,
-              let b = SketchRenderer(sketch: sketch, geometry: geometry, viewport: viewport).contentBounds(),
+              let b = SketchRenderer(sketch: s, geometry: geometry, viewport: viewport).contentBounds(),
               !viewport.bounds.contains(b) else { return }
         zoomToFit()
     }
@@ -1568,7 +1604,11 @@ final class EditorModel: ObservableObject {
 
     // MARK: - 鼠标事件（来自画布）
 
+    /// 最近操作过的画板（设置窗口里“反馈问题”附带当前图形用）
+    nonisolated(unsafe) static weak var current: EditorModel?
+
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
+        EditorModel.current = self
         if animating.isEmpty { endContinuousChange() }
         FieldCommit.flush()
         mouseScreen = p
@@ -3320,11 +3360,13 @@ final class EditorModel: ObservableObject {
         let text: String
         /// 非数值的测量结果（例如截面形状）
         var display: String? = nil
+        /// Giac 算出的精确值（LaTeX），优先于从小数猜的
+        var symbolic: String? = nil
 
         /// 精确值（分数、e²、π/4、√2…）的 LaTeX；认不出来、或本来就是整数时为 nil。角度只认分数。
         var exact: String? {
             guard display == nil, value.isFinite, abs(value - value.rounded()) > 1e-9 else { return nil }
-            return ExactValue.latex(value, rationalOnly: unit == "°")
+            return symbolic ?? ExactValue.latex(value, rationalOnly: unit == "°")
         }
     }
 
@@ -3423,8 +3465,16 @@ final class EditorModel: ObservableObject {
                 return AxesLayoutFormat.format(v, decimals: 3)
             }
             let lim = "_{\(limit(sa, a))}^{\(limit(sb, b))}"
-            return [fixed("定积分", r.signed, "\\int\(lim)\(integrand)\\,dx"),
-                    fixed("面积", r.area, "S")]
+            var integral = fixed("定积分", r.signed, "\\int\(lim)\(integrand)\\,dx")
+            // Giac 能精确积出来就用它的结果（Si(π) 这类特殊函数也算）
+            if !changingContinuously, case .function(let su, _, _)? = sketch[u]?.definition {
+                var sl: String?? = .some(nil)
+                if let l { if case .function(let e, _, _)? = sketch[l]?.definition { sl = .some(e) } else { sl = nil } }
+                if let sl, let ex = CASExact.integral(upper: su, lower: sl, a: sa, b: sb, variables: vars, value: r.signed) {
+                    integral = Measurement(title: "定积分", value: r.signed, unit: "", text: "\\int\(lim)\(integrand)\\,dx=" + ex, symbolic: ex)
+                }
+            }
+            return [integral, fixed("面积", r.area, "S")]
         case .ellipse, .hyperbola, .parabola, .conicEquation:
             guard case .conic(let k)? = geometry[obj.id] else { return [] }
             if k.kind == .parabola {
@@ -3477,10 +3527,17 @@ final class EditorModel: ObservableObject {
                       text: "\\angle \(n(a))\(n(v))\(n(c))={{angle(\(n(a)),\(n(v)),\(n(c)))}}^\\circ")].compactMap { $0 }
         default:
             if obj.kind == .point {
-                return [
+                var out = [
                     m("x", "x(\(obj.name))", text: "\(obj.name)\\left({{x(\(obj.name))}},{{y(\(obj.name))}}\\right)"),
                     m("y", "y(\(obj.name))", text: "\(obj.name)\\left({{x(\(obj.name))}},{{y(\(obj.name))}}\\right)"),
                 ].compactMap { $0 }
+                // 函数的零点、极值点：Giac 解出精确值
+                if !changingContinuously, case .functionPoint(let c, let kind, _) = obj.definition, case .function(let src, _, _)? = sketch[c]?.definition,
+                   let p = geometry[obj.id]?.asPoint,
+                   let ex = CASExact.functionPoint(expr: src, variables: solved.variables, kind: kind, near: p.x) {
+                    out = out.map { var m = $0; m.symbolic = m.title == "x" ? ex.x : ex.y; return m }
+                }
+                return out
             }
             return []
         }

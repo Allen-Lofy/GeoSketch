@@ -79,6 +79,7 @@ struct ContentView: View {
                 case .divide(let t): DivideSheet(editor: editor, target: t)
                 case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
                 case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
+                case .feedback: FeedbackSheet(sketch: editor.sketch)
                 }
             }
         }
@@ -128,6 +129,7 @@ struct ContentView: View {
         .focusedSceneObject(editor)
         .onAppear {
             editor.undoManager = undoManager
+            EditorModel.current = editor
             showImportReport()
             // 第一次打开 GeoSketch：右侧显示入门，只这一次
             let d = UserDefaults.standard

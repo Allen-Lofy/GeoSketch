@@ -8,7 +8,7 @@ import GeoKernel
 ///
 /// MathJax 跑在系统自带的 JavaScriptCore 里，不需要浏览器：把公式排成 SVG，再拆成路径交给 Core Graphics 画，
 /// 屏幕、PDF、PNG 都是矢量。组件放在 Contents/Resources/MathJax（开发时在仓库的 Resources/MathJax）。
-/// 加载失败时 `shared` 为 nil，LatexRenderer 退回 SwiftMath。
+/// 加载失败时 `shared` 为 nil，LatexRenderer 直接显示 LaTeX 原文。
 @MainActor
 final class MathJaxEngine {
     static let shared: MathJaxEngine? = MathJaxEngine()

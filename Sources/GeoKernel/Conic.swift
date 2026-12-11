@@ -307,28 +307,41 @@ extension GeoMath {
         }
     }
 
-    /// 数值求交：在 P 的参数上找 F(P(t)) 的变号点，再二分细化。返回按参数排序的交点（最多 8 个，不足补 nil）
+    /// 数值求交：在 P 的参数上找 F(P(t)) 的变号点，再二分细化；不变号的相切点（|F| 的局部极小几乎为 0）
+    /// 用 Brent 法找出来（变号法会漏掉相切，思路来自 GeoGebra 解四次方程能得到重根）。
+    /// 返回按参数排序的交点（最多 8 个，不足补 nil）
     static func numericIntersections(_ p: Param, _ f: Implicit, selfValid: (Vec2) -> Bool = { _ in true }) -> [Vec2?] {
         var found: [Vec2] = []
+        /// q 到 F = 0 的距离（|F| / |∇F|，梯度用差分）
+        func gap(_ q: Vec2) -> Double {
+            let v = f.value(q)
+            guard v.isFinite else { return .infinity }
+            let h = 1e-6 * max(1, abs(q.x), abs(q.y))
+            let gx = (f.value(q + Vec2(h, 0)) - f.value(q - Vec2(h, 0))) / (2 * h)
+            let gy = (f.value(q + Vec2(0, h)) - f.value(q - Vec2(0, h))) / (2 * h)
+            let g = (gx * gx + gy * gy).squareRoot()
+            return g.isFinite && g > 1e-300 ? abs(v) / g : (v == 0 ? 0 : .infinity)
+        }
         for dom in p.domains {
             let n = p.samples
             var prevT = dom.lowerBound
             var prevV: Double? = p.point(prevT).map(f.value)
+            var beforeT = prevT, beforeV: Double? = nil
             for i in 1...n {
                 let t = dom.lowerBound + (dom.upperBound - dom.lowerBound) * Double(i) / Double(n)
                 let v: Double? = p.point(t).map(f.value)
+                // 相切：前一个点的 |F| 比两边都小，三个点同号
+                if let a = beforeV, let m = prevV, let b = v, a.isFinite, m.isFinite, b.isFinite, m != 0,
+                   (a > 0) == (m > 0), (m > 0) == (b > 0), abs(m) < abs(a), abs(m) <= abs(b) {
+                    let tm = FunctionFeatures.brentMinimum({ s in p.point(s).map { abs(f.value($0)) } ?? .infinity }, beforeT, t)
+                    if let q = p.point(tm), gap(q) < 1e-7 * max(1, q.length) { found.append(q) }
+                }
+                beforeT = prevT; beforeV = prevV
                 if let a = prevV, let b = v, a.isFinite, b.isFinite {
                     if a == 0 {
                         if let q = p.point(prevT) { found.append(q) }
-                    } else if a * b < 0 {
-                        // 二分
-                        var lo = prevT, hi = t, flo = a
-                        for _ in 0..<60 {
-                            let mid = (lo + hi) / 2
-                            guard let fm = p.point(mid).map(f.value), fm.isFinite else { break }
-                            if (fm < 0) == (flo < 0) { lo = mid; flo = fm } else { hi = mid }
-                        }
-                        let tm = (lo + hi) / 2
+                    } else if a * b < 0,
+                              let tm = FunctionFeatures.brentRoot({ s in p.point(s).map(f.value) }, prevT, t, a, b) {
                         // 排除渐近线等不连续处：根附近的值应该很小
                         if let q = p.point(tm), abs(f.value(q)) < max(abs(a), abs(b)) {
                             found.append(q)

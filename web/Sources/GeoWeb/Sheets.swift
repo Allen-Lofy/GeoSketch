@@ -119,6 +119,30 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             d.set(chosen.sorted().joined(separator: ","), forKey: "triangleCenterChoice"); d.set(aux ? "1" : "0", forKey: "triangleCenterAux")
             e.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
         })
+    case .feedback:
+        var f = Feedback.Form()
+        let parts = app.platform.split(separator: "|", maxSplits: 1).map(String.init)
+        let version = parts.first ?? "网页版", system = parts.count > 1 ? parts[1] : ""
+        let script = Feedback.script(e.sketch)
+        let note = "（截图已下载成图片，请把它拖到这里上传。）"
+        return SheetModel(s.id, "反馈问题", wide: true, close: close, build: { p in
+            p.caption("会在浏览器里打开 GitHub 的新建 issue 页面，内容已经填好，需要登录 GitHub 后提交。issue 是公开的，所有人都能看到。")
+            p.section("问题描述")
+            p.area(f.text, lines: 5) { f.text = $0 }
+            p.field("联系方式（可选，会公开）", f.contact, live: true, placeholder: "例如邮箱") { f.contact = $0 }
+            p.toggle("附带版本号（\(version)）", f.version) { f.version = $0 }
+            p.toggle("附带系统和浏览器信息", f.system) { f.system = $0 }
+            p.toggle("附带当前图形的构造脚本", f.script, disabled: script == nil) { f.script = $0 }
+            p.toggle("附带当前图形的截图", f.screenshot, disabled: e.sketch.objects.isEmpty) { f.screenshot = $0 }
+            if f.screenshot { p.button("下载截图") { Exporter.exportPNG(e) } }
+            p.section("将要发送的内容")
+            p.code(Feedback.body(f, version: version, system: system, script: script, screenshotNote: note))
+            if f.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                p.caption("先填写问题描述。")
+            } else if let url = Feedback.url(f, version: version, system: system, script: script, screenshotNote: note) {
+                p.link("在 GitHub 上提交", url: url.absoluteString, primary: true)
+            }
+        })
     case .tikz:
         let d = UserDefaults.standard
         var percent = d.string(forKey: "tikzFactor").flatMap(Double.init) ?? 60, doc = d.string(forKey: "tikzDocumentFont") == "1"

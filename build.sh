@@ -16,9 +16,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/GeoSketch" "$APP/Contents/MacOS/GeoSketch"
 # 模板库的 MCP 服务（给 Claude 等 MCP 客户端用，见 README）
 cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
-# SwiftMath 的字体资源包放进 Contents/Resources（.app 根目录不能放文件，否则无法签名）；
-# 启动时由 SwiftMathResources.preload() 引导 SwiftMath 去那里找
-cp -R "$BIN/SwiftMath_SwiftMath.bundle" "$APP/Contents/Resources/"
+# Giac（计算机代数系统，求精确值）：WebAssembly 版，由 JavaScriptCore 运行
+cp -R Resources/Giac "$APP/Contents/Resources/"
 # 公式排版用的 MathJax 组件（见 MathJaxEngine）
 cp -R Resources/MathJax "$APP/Contents/Resources/MathJax"
 

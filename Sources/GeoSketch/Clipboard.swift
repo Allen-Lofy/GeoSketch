@@ -59,6 +59,7 @@ enum Clipboard {
         case .png: e.status.message = "已拷贝\(what)，可粘贴到 Word 等软件"
         case .pdf: e.status.message = "已拷贝\(what)（PDF），可粘贴到 Pages、Keynote、Illustrator 等软件"
         case .svg: e.status.message = "已拷贝\(what)（SVG），可粘贴到 Affinity、Illustrator、Figma、Inkscape；Word 请用 PNG 或 PDF"
+        case .emf: e.status.message = "已拷贝\(what)（EMF 矢量），粘到 Word、WPS 里放大也清楚"
         }
         return true
     }

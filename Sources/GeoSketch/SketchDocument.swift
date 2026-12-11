@@ -80,6 +80,9 @@ extension SketchDocument {
             d.fileType = UTType.geoSketch.identifier
             d.fileURL = nil
             d.displayName = url.deletingPathExtension().lastPathComponent
+            // 算作“有改动、没存盘”：系统会自动备份内容，关闭时也会问要不要存。
+            // 不这样的话，退出再打开时窗口会被恢复出来，里面却是空白的
+            d.updateChangeCount(.changeDone)
         }
     }
 }

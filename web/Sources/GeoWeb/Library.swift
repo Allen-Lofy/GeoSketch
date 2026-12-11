@@ -189,12 +189,18 @@ extension WebApp {
             p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
             p.section("窗口")
             t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
+            p.section("反馈")
+            p.button("反馈问题…") { self.editor.activeSheet = .feedback }
+            p.caption("在 GitHub 上提交问题或建议；发送前会让你看一眼要附带的内容。")
         case 1:
             p.section("新建时显示标签")
             t("点", \.labelPoints); t("线（线段、直线、射线……）", \.labelLines); t("圆", \.labelCircles); t("函数（用方程作标注）", \.labelFunctions); t("角标记（显示度数）", \.labelAngles)
             p.section("")
             t("自动避让图形和其他标签", \.labelAuto)
             p.caption("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。")
+            p.section("")
+            t("函数图像的标注跟着画面移动", \.functionLabelsFollowView)
+            p.caption("关闭（默认）：标注固定在曲线上的一点，缩放、平移时不动，可能移出画面。打开：缩放、平移时标注沿曲线移动，总留在画面右上方。")
         case 2:
             p.section("")
             t("新插入的坐标系有限延伸", \.axesFinite)
@@ -211,8 +217,9 @@ extension WebApp {
             p.section("")
             t("导出和拷贝时带上底色", \.exportBackground)
             p.section("")
-            let formats: [CopyFormat] = [.png, .svg]
+            let formats: [CopyFormat] = native ? [.png, .emf, .svg] : [.png, .svg]
             p.picker("⌘C 拷贝为", formats.map(\.title), formats.firstIndex(of: st.value.copyFormat) ?? 0) { st.value.copyFormat = formats[$0] }
+            if native { p.caption("EMF：矢量，粘到 Word、WPS 里放大也清楚；但从 Word 里再拷回 GeoSketch 时不能编辑，需要那样做的用 PNG。") }
             p.caption("PNG：粘到 Word、WPS、PPT，拷回来还能编辑。SVG：矢量，适合 Illustrator、Affinity、Inkscape，每个对象一组，线条和文字都能接着改；Office 仍会粘成图片。无论选哪种，粘回 GeoSketch 都能编辑。")
             p.caption("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
         case 5:
@@ -279,7 +286,7 @@ extension WebApp {
         switch settingsPage {
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
             r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector)
-        case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto)
+        case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
         case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape)
         case 4: r(\.newBackground); r(\.exportBackground); r(\.copyFormat)

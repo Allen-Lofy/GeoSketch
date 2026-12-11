@@ -62,6 +62,7 @@ enum AppVersion {
 struct SettingsView: View {
     @ObservedObject var nav: SettingsNavigation
     @ObservedObject private var settings = SettingsStore.shared
+    @State private var showFeedback = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,6 +98,7 @@ struct SettingsView: View {
             HStack {
                 Button("导入设置…", action: importFile)
                 Button("导出设置…", action: exportFile)
+                Button("反馈问题…") { showFeedback = true }
                 Spacer()
                 Text("改动立即生效").font(.caption).foregroundStyle(.secondary)
                 if ![.shortcuts, .workspaces, .assistant].contains(nav.pane) {
@@ -106,6 +108,7 @@ struct SettingsView: View {
             .padding(10)
         }
         .frame(minWidth: 720, minHeight: 440)
+        .sheet(isPresented: $showFeedback) { FeedbackSheet(sketch: EditorModel.current?.sketch) }
     }
 
     private var general: some View {
@@ -169,6 +172,12 @@ struct SettingsView: View {
                 Text("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("函数图像的标注跟着画面移动", isOn: $settings.value.functionLabelsFollowView)
+            } footer: {
+                Text("关闭（默认）：标注固定在曲线上的一点，缩放、平移时不动，可能移出画面。打开：缩放、平移时标注沿曲线移动，总留在画面右上方。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -215,7 +224,7 @@ struct SettingsView: View {
             }
             Section {
                 Picker("⌘C 拷贝为", selection: $settings.value.copyFormat) {
-                    ForEach(CopyFormat.allCases) { Text($0.title).tag($0) }
+                    ForEach(CopyFormat.allCases.filter { $0 != .emf }) { Text($0.title).tag($0) }
                 }
             } footer: {
                 Text("PNG：粘到 Word、WPS、PPT，拷回来还能编辑。PDF：矢量，适合 Keynote、Pages；粘到 Affinity、Illustrator 里是散开的路径，没有分组，文字也是轮廓。SVG：最好改，每个对象一组、带名字，点名是文字，适合 Affinity、Illustrator、Figma、Inkscape；但 Word 不认，会粘成一段代码。\n无论选哪种，粘回 GeoSketch 都是可以编辑的图形；文件菜单里也能临时拷贝为 PDF 或 SVG。")
@@ -278,6 +287,7 @@ struct SettingsView: View {
             reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
+            reset(\.functionLabelsFollowView)
         case .axes: reset(\.axesFinite)
         case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape)
         case .canvas: reset(\.newBackground); reset(\.exportBackground); reset(\.copyFormat)

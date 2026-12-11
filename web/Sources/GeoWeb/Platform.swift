@@ -257,9 +257,12 @@ enum Exporter {
         }
         return n > 0 ? Data(takeBytes(n)) : nil
     }
-    /// 拷贝用 2 倍：在 Word 里缩回原大小是 192 ppi，不到它存盘时压缩图片的 220 ppi（压缩会毁掉像素里的数据）
-    static func pngData(_ editor: EditorModel, scale: CGFloat = 2, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
-        record(editor, only: only, opaque: opaque).flatMap { rasterize($0.0, $0.1, scale: scale) }
+    /// 拷贝用 3 倍（288 ppi）：2 倍在高分屏和放大时发糊（用户反馈 WPS 里糊）。图太大时降低倍数，像素总数不超过约 3000 万
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
+        record(editor, only: only, opaque: opaque).flatMap { ctx, size in
+            let area = max(1, size.width * size.height)
+            return rasterize(ctx, size, scale: min(Double(scale), max(1, (30_000_000 / Double(area)).squareRoot())))
+        }
     }
     static func exportPNG(_ e: EditorModel) {
         guard let png = pngData(e, scale: 3) else { e.status.message = "画板是空的，没有可导出的内容"; return }
@@ -290,7 +293,8 @@ enum Exporter {
     static func copySVG(_ e: EditorModel) { _ = Clipboard.copy(e) }
     /// ⌘C 时按设置附带的格式（网页版没有 PDF）
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
-        guard editor.settings.value.copyFormat == .svg, let svg = svgData(editor, only: ids) else { return }
+        // SVG：拷贝成 SVG；EMF：Windows 版用这份 SVG 画出 EMF
+        guard [.svg, .emf].contains(editor.settings.value.copyFormat), let svg = svgData(editor, only: ids) else { return }
         pb.setData(svg, forType: Clipboard.svgType)
     }
     static func addCopyText(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {}

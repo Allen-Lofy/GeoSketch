@@ -73,6 +73,7 @@ extension WebApp {
             uiDirty = true
             return true
         case "native": native = true; uiDirty = true; return true
+        case "platform": platform = r.v ?? platform; return true
         default: return nil
         }
     }

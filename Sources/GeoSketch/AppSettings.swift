@@ -23,13 +23,15 @@ enum SmartKey: String, Codable, CaseIterable, Identifiable {
 
 /// ⌘C 拷贝出去的格式
 enum CopyFormat: String, Codable, CaseIterable, Identifiable {
-    case png, pdf, svg
+    /// emf 只在 Windows 版有
+    case png, pdf, svg, emf
     var id: String { rawValue }
     var title: String {
         switch self {
         case .png: return "PNG 图片"
         case .pdf: return "PDF（矢量）"
         case .svg: return "SVG（矢量）"
+        case .emf: return "EMF（矢量，Word / WPS）"
         }
     }
 }
@@ -71,6 +73,8 @@ struct AppSettings: Codable, Equatable {
     var labelAngles = false
     /// 自动避让图形和其他标签
     var labelAuto = true
+    /// 函数图像的标注跟着画面移动（缩放、平移时总留在画面里）；默认固定在曲线上的一点
+    var functionLabelsFollowView = false
     // 变换
     var rotateKeepsOriginal = true
     var rotateMarksAngle = false
@@ -118,6 +122,7 @@ struct AppSettings: Codable, Equatable {
         ("labelFunctions", "新建的函数显示标签（true / false）"),
         ("labelAngles", "新建的角标记显示度数（true / false）"),
         ("labelAuto", "新建对象的标签自动避让（true / false）"),
+        ("functionLabelsFollowView", "函数图像的标注跟着画面移动、总留在画面里（true / false；默认固定在曲线上）"),
         ("rotateKeepsOriginal", "旋转时保留原图形（true / false）"),
         ("rotateMarksAngle", "旋转后标出旋转角（true / false）"),
         ("solidKeepsShape", "新插入的立体图形保形，拖动只改大小（true / false）"),
@@ -176,6 +181,7 @@ final class SettingsStore: ObservableObject {
 
     @Published var value: AppSettings {
         didSet {
+            SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
             guard value != oldValue else { return }
             defaults.set(try? JSONEncoder().encode(value), forKey: Self.key)
         }
@@ -184,6 +190,7 @@ final class SettingsStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         value = Self.stored(defaults)
+        SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
     }
 
     /// 别的进程改过之后重新读取

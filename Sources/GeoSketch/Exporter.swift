@@ -105,7 +105,7 @@ enum Exporter {
     /// ⌘C 时按设置附带的矢量格式（PNG 由 Clipboard.copy 自己放）
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
         switch editor.settings.value.copyFormat {
-        case .png: break
+        case .png, .emf: break   // EMF 只在 Windows 版有
         case .pdf: if let pdf = pdfData(editor, only: ids) { pb.setData(pdf, forType: .pdf) }
         case .svg:
             // Affinity、Figma 只认纯文本形式的 SVG 源码，Inkscape 等认 SVG 类型，两样都放

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -21,17 +22,23 @@ namespace GeoSketch
         static readonly uint Rtf = Native.RegisterClipboardFormat("Rich Text Format");
         // Illustrator、Affinity、Inkscape、Figma 认的矢量格式
         static readonly uint Svg = Native.RegisterClipboardFormat("image/svg+xml");
-        const uint Dib = 8, DibV5 = 17, UnicodeText = 13;
+        const uint Dib = 8, DibV5 = 17, UnicodeText = 13, EnhMetafile = 14;
 
         /// png：带图形数据和分辨率，原样写。flat：像素里也藏了数据的同一张图，做成位图给只认位图的软件。
-        /// svg：拷贝成 SVG 时才有，这时 png 为空：设计软件只要有图片就粘成图片
-        public static void Write(IntPtr owner, string objects, byte[] png, byte[] flat, string svg = "")
+        /// svg：拷贝成 SVG 时才有，这时 png 为空：设计软件只要有图片就粘成图片。
+        /// emf：拷贝成 EMF 时为 true，svg 是用来画 EMF 的；这时不放 GVML（Word、WPS 见到 GVML 就粘成图片）
+        public static void Write(IntPtr owner, string objects, byte[] png, byte[] flat, string svg = "", bool emf = false)
         {
+            var hemf = IntPtr.Zero;
+            if (emf && !string.IsNullOrEmpty(svg))
+            {
+                try { hemf = EmfRenderer.Create(svg); } catch { hemf = IntPtr.Zero; }   // 画不出来就只给图片
+            }
             var items = new List<KeyValuePair<uint, byte[]>> { new KeyValuePair<uint, byte[]>(Objects, Encoding.UTF8.GetBytes(objects + "\0")) };
-            if (!string.IsNullOrEmpty(svg)) items.Add(new KeyValuePair<uint, byte[]>(Svg, Encoding.UTF8.GetBytes(svg)));
+            if (!string.IsNullOrEmpty(svg) && !emf) items.Add(new KeyValuePair<uint, byte[]>(Svg, Encoding.UTF8.GetBytes(svg)));
             if (png.Length > 0)
             {
-                items.Add(new KeyValuePair<uint, byte[]>(Gvml, Formats.Gvml(png)));
+                if (hemf == IntPtr.Zero) items.Add(new KeyValuePair<uint, byte[]>(Gvml, Formats.Gvml(png)));
                 items.Add(new KeyValuePair<uint, byte[]>(Png, png));
                 items.Add(new KeyValuePair<uint, byte[]>(Dib, ToDib(flat, Formats.PixelsPerMeter(png))));
             }
@@ -39,8 +46,11 @@ namespace GeoSketch
             else if (!string.IsNullOrEmpty(svg)) items.Add(new KeyValuePair<uint, byte[]>(UnicodeText, Encoding.Unicode.GetBytes(svg + "\0")));
             using (Session(owner))
             {
-                if (!Native.EmptyClipboard()) throw new Win32Exception();
-                foreach (var i in items) Put(i.Key, i.Value);
+                if (!Native.EmptyClipboard()) { if (hemf != IntPtr.Zero) Native.DeleteEnhMetaFile(hemf); throw new Win32Exception(); }
+                Put(items[0].Key, items[0].Value);
+                // 矢量排在图片前面：只认第一种格式的软件也拿到矢量。交给剪贴板后句柄归剪贴板
+                if (hemf != IntPtr.Zero && Native.SetClipboardData(EnhMetafile, hemf) == IntPtr.Zero) Native.DeleteEnhMetaFile(hemf);
+                foreach (var i in items.Skip(1)) Put(i.Key, i.Value);
             }
         }
 
@@ -150,6 +160,7 @@ namespace GeoSketch
         [DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint format);
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetClipboardData(uint format, IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterClipboardFormatW")] public static extern uint RegisterClipboardFormat(string name);
+        [DllImport("gdi32.dll")] public static extern bool DeleteEnhMetaFile(IntPtr h);
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int process);
         [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint flags, UIntPtr size);
         [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr h);

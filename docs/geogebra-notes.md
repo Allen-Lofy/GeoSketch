@@ -178,9 +178,37 @@ GeoGebra 还有一套更稳的区间算术画法（`kernel/interval/`）：对�
 | 多项式求根 | `kernel/EquationSolver.java`：先去掉零根和高次的零系数；1 次直接算；2 次用《Numerical Recipes》里不丢精度的写法（一个根用 (−b ± d)/2a，另一个用 2c/(−b ± d)）；3 次、4 次用公式（4 次改自 GSL 的 quartic）；更高次用 Laguerre 法求全部根 | 直线和圆、直线和圆锥曲线是解析解；其他组合（圆和椭圆、两条圆锥曲线、函数和曲线）都走 `Conic.swift` 的 `numericIntersections`：采样找变号再二分 | ① 二次方程改成不丢精度的写法；② 圆锥曲线和圆锥曲线改为解析：化成一元四次方程求根，能正确得到**相切**的交点（变号法会漏掉相切，因为相切时不变号）；③ 函数和直线、函数和函数：变号之外再找 \|差\| 的极小值点，补上相切的交点 |
 | 根的“取整校正” | `DoubleUtil.checkRoot`：算出 0.29999998 这样的根时，试着取整成 0.3、或者化成分母不大于 20 的分数（如 1/3），代回去误差更小就用取整后的值 | 没有 | 零点、极值点、交点、测量值都可以这样校正，显示更干净，也方便我们的“精确值”（`ExactValue`）识别 |
 | 小数清理 | `DoubleUtil.checkDecimalFraction`：滑块等按 1e-5 的格子对齐，消掉 2.8000000001 这种尾巴 | 显示时按位数取整 | 滑块步进、动画取值时也做一次对齐 |
-| 积分 | `kernel/cas/AlgoIntegralDefinite.java`：先试符号积分（Giac）；数值积分用 3 点和 5 点 Gauss–Legendre 比较，差得多就对半分，递归细分，调用次数有上限；手绘函数放宽 | `FunctionFeatures.simpson`：固定 2000 段的 Simpson；中途有一个点没定义就整个失败 | 改成自适应 Gauss–Legendre（或自适应 Simpson），遇到没定义的点就在两侧分开算，并提示“这里不可积” |
+| 积分 | `kernel/cas/AlgoIntegralDefinite.java`：先试符号积分（Giac）；数值积分用 3 点和 5 点 Gauss–Legendre 比较，差得多就对半分，递归细分，调用次数有上限；手绘函数放宽 | 自适应 Simpson（`FunctionFeatures.adaptive`），算不动时退回固定 2000 段；中途有一个点没定义就整个失败 | 已做：可去间断点用两侧的平均。真正的无穷间断仍然算不出 |
 | 极值 | `kernel/optimization/ExtremumFinder.java`：Brent 法（抛物线插值加黄金分割） | 黄金分割 80 次 | 换成 Brent，收敛快得多 |
 | 牛顿法求根 | `AlgoRootNewton.java`：给初值时用牛顿法，失败退回 Brent | 无 | 以后做“在这附近找根”时用 |
+
+### 9. 精确值（√3、π/4、2/3 这类怎么显示）
+
+GeoGebra 分三层，越往上越“真”：
+
+1. **按算式精确计算**（`kernel/arithmetic/Fractions.java`，加上 `kernel/arithmetic/simplifiers/` 里的化简，例如 `RationalizeFractionAlgo` 做分母有理化）：
+   - 对象的值由算式得来时（比如半径写成 `2/3`），顺着表达式树用整数分子、分母做加减乘除和整数次幂，得到的分数本来就是精确的，不是猜出来的；
+   - 根号经化简规则处理，例如 √12 / 2 → √3；
+   - 遇到算不了精确值的运算（sin、ln 等）就放弃，显示小数；
+   - 只在“代数区”对象打开了“符号模式”（`HasSymbolicMode`）时用。
+2. **符号计算**（Giac CAS）：符号模式的对象（`GeoSymbolic`）和 CAS 窗口，用真正的计算机代数系统化简，Distance 就能得到 √13。代价是带一个很大的 C++ 库。
+3. **从小数“猜”精确值**（`kernel/cas/AlgoSurdText.java` 的 SurdText 命令、`AlgoFractionText.java` 的 FractionText 命令）：
+   - 先试分数：分母不超过 1000；
+   - 再试“常数的整系数组合”：x = (a₁√2 + a₂√3 + a₃√5 + a₄√6 + a₅√7 + a₆√10 + a₇π) / b，用整数关系算法 **PSLQ**（Ferguson–Bailey 1992）一次找出所有整数系数，比我们逐个试快得多，也能找多个常数的组合；
+   - 还有二次根式 (A + B√C)/D 等几种形式（`AlgebraicFittingType` 列了 9 种）；
+   - 防误判：系数设了上限（太大就当作“认不出”），找到后再代回去算一遍，和原数相等才用。
+
+**对比我们**（`ExactValue.swift`）：
+
+- 我们只有第 3 层，而且是枚举（分数、a + b·c，c 取 π、√n 等常数，再加 a√b/c）。思路和 GeoGebra 的 SurdText 一样，只是枚举代替了 PSLQ。
+- 猜的前提是数字本身够准（我们要求误差在 1e-10 以内）。零点、交点用 Brent 法以后够准；但极值点的位置只能精确到约 1e-8（函数在极值附近很平，这是原理上的限制），所以 x³ − x 的极值点显示 0.577，认不出 √3/3。
+- GeoGebra 的 `DoubleUtil.checkRoot` 只把根校正成短小数和小分数，不校正根式。
+
+**可以学的**：
+
+- 第 1 层：半径、角度、滑块这类写成算式的值，按算式精确计算（整数分子分母，再加上 √n），不用猜。比较好做，也最可靠。
+- 第 3 层换成 PSLQ：能认出 √2 + √3 这类多个常数的组合，也更快；系数上限和“代回去验算”照学。
+- 极值点：可以先用导数的零点求（我们有符号求导，`Symbolic.derivative`），导数的零点能精确到 1e-15，再交给第 3 层去认。这比“把极值点取整成根式”更稳，不会误判。
 
 ## 四、要不要一开始就照着 GeoGebra 做
 

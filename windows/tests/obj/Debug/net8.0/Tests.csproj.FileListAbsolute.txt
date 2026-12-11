@@ -1,0 +1,15 @@
+/Users/clover/Desktop/code/GeoSketch/windows/tests/bin/Debug/net8.0/Tests
+/Users/clover/Desktop/code/GeoSketch/windows/tests/bin/Debug/net8.0/Tests.deps.json
+/Users/clover/Desktop/code/GeoSketch/windows/tests/bin/Debug/net8.0/Tests.runtimeconfig.json
+/Users/clover/Desktop/code/GeoSketch/windows/tests/bin/Debug/net8.0/Tests.dll
+/Users/clover/Desktop/code/GeoSketch/windows/tests/bin/Debug/net8.0/Tests.pdb
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.GeneratedMSBuildEditorConfig.editorconfig
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.AssemblyInfoInputs.cache
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.AssemblyInfo.cs
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.csproj.CoreCompileInputs.cache
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.sourcelink.json
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.dll
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/refint/Tests.dll
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.pdb
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/Tests.genruntimeconfig.cache
+/Users/clover/Desktop/code/GeoSketch/windows/tests/obj/Debug/net8.0/ref/Tests.dll

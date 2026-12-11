@@ -219,7 +219,9 @@ private final class GGBBuilder {
         if step <= 0 { step = isAngle ? 1 : 0.1 }
         var pos = s.view.center
         if let sl, let x = num(sl["x"]), let y = num(sl["y"]) {
-            pos = (sl["fixed"] == "true" || el.first("absoluteScreenLocation") != nil) ? world(screenX: x, y: y) : Vec2(x, y)
+            // 固定在屏幕上的滑块：x、y 是屏幕像素（GeoGebra 写成 <slider absoluteScreenLocation="true">，旧文件用 fixed）
+            let onScreen = sl["absoluteScreenLocation"] == "true" || sl["fixed"] == "true" || el.first("absoluteScreenLocation") != nil
+            pos = onScreen ? world(screenX: x, y: y) : Vec2(x, y)
         }
         if isAngle { angleSliders.insert(l) }
         let id = put(l, .slider(value: v, min: lo, max: hi, step: step, x: pos.x, y: pos.y))

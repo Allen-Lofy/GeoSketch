@@ -20,6 +20,8 @@ final class WebApp {
     var draft: SketchTemplate?, draftVersion = 0
     var copyText: String?
     // AI 助手（AI.swift）
+    /// 反馈问题里附带的版本、系统（网页告诉我们：版本|浏览器信息）
+    var platform = "网页版|"
     var native = false, aiCanvas: AssistantCanvas?, aiAfter: [GeoObject]?, aiModels: [String] = [], aiCheck = 0, aiNote: (String, Bool)?, aiSteps: [String] = []
     private var subs = Set<AnyCancellable>()
     private var panels: [String: Panel] = [:]
@@ -343,7 +345,8 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         // 拷贝成 SVG 时不给 PNG：Affinity 等只要有图片就粘成图片
         let svgOnly = r.v == "svg" || e.settings.value.copyFormat == .svg
         return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": svgOnly ? "" : pb.data(forType: .png)?.base64EncodedString() ?? "",
-                      "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? ""])
+                      "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? "",
+                      "emf": r.v != "svg" && e.settings.value.copyFormat == .emf ? "1" : ""])
     // 放进画板：x、y 是拖放的位置
     case "objects": let ok = Clipboard.Fragment(text: r.v ?? "").map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
     case "restore": let ok = Clipboard.Fragment(png: Data(base64Encoded: r.v ?? "") ?? Data()).map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)

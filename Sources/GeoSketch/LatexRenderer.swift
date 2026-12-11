@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
-import SwiftMath
 import GeoKernel
 
 /// 排版 LaTeX，并直接画进任意 CGContext（屏幕 / PDF / PNG 都是矢量绘制）。
-/// 公式用 MathJax 排（见 MathJaxEngine，和 Windows 版一致）；MathJax 加载不了时退回 SwiftMath。
+/// 公式用 MathJax 排（见 MathJaxEngine，和 Windows 版一致）；MathJax 加载不了时直接显示 LaTeX 原文。
 /// 数学字体没有中文字形，所以中文片段单独用系统字体排版，再按基线拼接。
 @MainActor
 final class LatexRenderer {
@@ -20,7 +19,6 @@ final class LatexRenderer {
     /// 一段排版结果：数学公式或普通文字
     struct Piece {
         enum Content {
-            case math(MTMathUILabel)
             case mathjax(MathJaxEngine.Formula, size: CGFloat, color: RGBA)
             case text(CTLine)
         }
@@ -95,24 +93,8 @@ final class LatexRenderer {
                 return .failure(NSError(domain: "MathJax", code: 1, userInfo: [NSLocalizedDescriptionKey: message]))
             }
         }
-        let label = MTMathUILabel()
-        label.labelMode = display ? .display : .text
-        label.textAlignment = .left
-        label.displayErrorInline = false
-        label.fontSize = size
-        label.textColor = color.nsColor
-        label.latex = src
-        if let err = label.error { return .failure(err) }
-        let s = label.fittingSize
-        label.frame = CGRect(origin: .zero, size: s)
-        label.layout()
-        // layout() 把公式的基线放在 y = textY 处
-        var baseline: CGFloat = 0
-        if let d = label.displayList {
-            let h = max(d.ascent + d.descent, CGFloat(size) / 2)
-            baseline = (s.height - h) / 2 + d.descent
-        }
-        return .success(Piece(content: .math(label), width: s.width, above: s.height - baseline, below: baseline))
+        // MathJax 加载不了（不应发生）：把 LaTeX 原文当普通文字显示
+        return .success(textPiece(src, size: size, color: color))
     }
 
     private func textPiece(_ s: String, size: Double, color: RGBA) -> Piece {
@@ -126,24 +108,12 @@ final class LatexRenderer {
     func draw(_ item: Item, at origin: CGPoint, in surface: some DrawingSurface) {
         if let svg = surface as? SVGSurface { drawSVG(item, at: origin, in: svg); return }
         guard let ctx = surface.cgContext else { return }
-        // SwiftMath 的分数线、根号线用 NSBezierPath.stroke() 画，画进的是“当前” NSGraphicsContext，
-        // 而不是传入的 ctx。导出 PDF / PNG、缩略图时两者不同，分数线会丢失，所以临时切换当前上下文。
-        let previous = NSGraphicsContext.current
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-        defer { NSGraphicsContext.current = previous }
         ctx.saveGState()
         ctx.textMatrix = .identity
         var x = origin.x
         let baseY = origin.y + item.baseline
         for p in item.pieces {
             switch p.content {
-            case .math(let label):
-                if let display = label.displayList {
-                    ctx.saveGState()
-                    ctx.translateBy(x: x, y: baseY - p.below)
-                    display.draw(ctx)
-                    ctx.restoreGState()
-                }
             case .mathjax(let f, let size, let color):
                 MathJaxEngine.shared?.draw(f, at: CGPoint(x: x, y: baseY), size: size, color: color, in: ctx)
             case .text(let line):
@@ -173,8 +143,6 @@ final class LatexRenderer {
                 if let t = p.plain {
                     svg.text(t.text, font: SVGSurface.textFont, size: CGFloat(t.size), color: t.color.cgColor, at: CGPoint(x: x, y: baseY))
                 }
-            case .math:
-                break                                   // 只有 MathJax 加载失败时才会走到 SwiftMath，SVG 里画不了
             }
             x += p.width
         }

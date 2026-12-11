@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="Tests.cs" />
     <Compile Include="../Formats.cs" />
+    <Compile Include="../SvgScene.cs" />
   </ItemGroup>
 </Project>

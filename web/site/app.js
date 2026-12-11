@@ -157,6 +157,7 @@ $('b-help').onclick = toggleHelp; $('help-close').onclick = () => showTab(lastTa
 // AI 助手：只在桌面版里有（要经桌面程序联网）
 const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
+call('platform', { v: (native ? 'Windows 版 ' + String(native.version || '') : '网页版') + '|' + navigator.userAgent })
 if (native) { call('native'); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */
@@ -395,7 +396,7 @@ async function copy(cut, svg = false) {
     const png = new Blob([bytes(r.png)], { type: 'image/png' })
     if (native) {
       // flat：像素里藏了数据的图，给只认位图的软件
-      await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '' })
+      await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.emf })
       return void (copied = '')
     }
     // Safari 只允许在按键的当下写，所以图片以后再给

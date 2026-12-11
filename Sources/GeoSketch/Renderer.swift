@@ -337,7 +337,9 @@ struct SketchRenderer {
 
     // MARK: 函数 / 角 / 立体 / 等长标记
 
-    /// 在可见范围内采样函数图像，返回若干段折线（屏幕坐标），在间断处断开
+    /// 在可见范围内采样函数图像，返回若干段折线（屏幕坐标），在间断处断开。
+    /// 自适应：先每 4 个屏幕点取一个，再在弯得厉害、线段太长、定义域边界的地方对半细分
+    /// （思路参考 GeoGebra 的 CurveSegmentPlotter：按屏幕上的距离和弯曲程度决定要不要再分）
     static func sample(_ f: FunctionGeom, _ vp: Viewport) -> [[CGPoint]] {
         var runs: [[CGPoint]] = []
         var cur: [CGPoint] = []
@@ -356,40 +358,95 @@ struct SketchRenderer {
             let lo = max(vp.worldMin.x, f.tMin ?? -.infinity)
             let hi = min(vp.worldMax.x, f.tMax ?? .infinity)
             guard hi > lo else { return [] }
-            let n = max(2, Int((hi - lo) * vp.scale / 1.5))
+            let samples = adaptive(lo, hi, steps: max(2, Int((hi - lo) * vp.scale / 4)), visible: vp.bounds, { f.point(at: $0) }, screen: { vp.toScreen($0) })
             var prev: (x: Double, p: Vec2)?
-            for i in 0...n {
-                let x = lo + (hi - lo) * Double(i) / Double(n)
-                let p = f.point(at: x)
-                // 跳跃间断（取整函数、小数部分……）：在跳跃处断开，不画竖线
-                if let a = prev, let p, abs(p.y - a.p.y) * vp.scale > 3,
-                   let (l, r) = jump(f, a.x, x, a.p.y, p.y, vp.scale) {
+            for s in samples {
+                let p = s.p
+                // 细分到头还连不上的地方，才可能是跳跃间断（取整函数、小数部分……）：在跳跃处断开，不画竖线
+                if s.rough, let a = prev, let p, abs(p.y - a.p.y) * vp.scale > 1.5,
+                   let (l, r) = jump(f, a.x, s.t, a.p.y, p.y, vp.scale) {
                     push(l)
                     flush()
                     push(r)
                 }
                 push(p)
-                prev = p.map { (x, $0) }
+                prev = p.map { (s.t, $0) }
             }
         } else if f.isBaseGraph {
             // 变换过的函数图像：按画面里看得见的那段取点
             guard let range = f.visibleRange(vp.worldMin, vp.worldMax) else { return [] }
             let a = range.lowerBound, b = range.upperBound
-            let n = min(6000, max(2, Int((b - a) * vp.scale * (f.map?.scale ?? 1) / 1.5)))
+            let n = min(4000, max(2, Int((b - a) * vp.scale * (f.map?.scale ?? 1) / 4)))
             var last: Vec2?
-            for i in 0...n {
-                let p = f.point(at: a + (b - a) * Double(i) / Double(n))
+            for s in adaptive(a, b, steps: n, visible: vp.bounds, { f.point(at: $0) }, screen: { vp.toScreen($0) }) {
                 // 渐近线：任何方向上的大跳都断开
-                if let l = last, let p, l.distance(to: p) * vp.scale > Double(h) * 1.5 { flush() }
-                push(p)
-                last = p
+                if let l = last, let p = s.p, l.distance(to: p) * vp.scale > Double(h) * 1.5 { flush() }
+                push(s.p)
+                last = s.p
             }
         } else if let a = f.tMin, let b = f.tMax {
-            let n = 800
-            for i in 0...n { push(f.point(at: a + (b - a) * Double(i) / Double(n))) }
+            for s in adaptive(a, b, steps: 400, visible: vp.bounds, { f.point(at: $0) }, screen: { vp.toScreen($0) }) { push(s.p) }
         }
         flush()
         return runs
+    }
+
+    struct CurveSample { var t: Double; var p: Vec2?; var rough: Bool }
+
+    /// 自适应取点：[a, b] 先分成 steps 段，每段在需要时对半细分（最多 maxDepth 层）。
+    /// 需要细分：中点离两端连线超过 0.25 个屏幕点、这一段长过 30 个屏幕点、或者有的点没有定义（找定义域的边界）。
+    /// rough：细分到头还没满足的那一段（可能是跳跃间断或渐近线）
+    /// visible：画面（屏幕坐标）。整段都在画面同一侧外面的不再细分
+    static func adaptive(_ a: Double, _ b: Double, steps: Int, maxDepth: Int = 14, cap: Int = 40_000, visible: CGRect? = nil,
+                         _ point: (Double) -> Vec2?, screen: (Vec2) -> CGPoint) -> [CurveSample] {
+        let box = visible.map { $0.insetBy(dx: -$0.width * 0.25, dy: -$0.height * 0.25) }
+        func outside(_ ps: CGPoint...) -> Bool {
+            guard let box else { return false }
+            return ps.allSatisfy { $0.y < box.minY } || ps.allSatisfy { $0.y > box.maxY }
+                || ps.allSatisfy { $0.x < box.minX } || ps.allSatisfy { $0.x > box.maxX }
+        }
+        func scr(_ p: Vec2?) -> CGPoint? { p.flatMap { $0.isFinite ? screen($0) : nil } }
+        func needsSplit(_ pa: CGPoint?, _ pm: CGPoint?, _ pb: CGPoint?) -> Bool {
+            guard let pa, let pm, let pb else { return !(pa == nil && pm == nil && pb == nil) }
+            if outside(pa, pm, pb) { return false }
+            let dx = pb.x - pa.x, dy = pb.y - pa.y
+            let len2 = dx * dx + dy * dy
+            let mx = pm.x - pa.x, my = pm.y - pa.y
+            // 中点到弦（线段）的距离
+            var dev: Double
+            if len2 < 1e-24 { dev = (mx * mx + my * my).squareRoot() } else {
+                let u = max(0, min(1, (mx * dx + my * dy) / len2))
+                let ex = mx - u * dx, ey = my - u * dy
+                dev = (ex * ex + ey * ey).squareRoot()
+            }
+            if !dev.isFinite { dev = .infinity }
+            // 不分的话，这一段就是一条长为 |pa pb| 的直线
+            return dev > 0.25 || len2 > 30 * 30
+        }
+        var out: [CurveSample] = []
+        out.reserveCapacity(steps * 2)
+        // 返回：结束在 b 的那一小段是否细分到头还没满足
+        func refine(_ ta: Double, _ pa: Vec2?, _ sa: CGPoint?, _ tb: Double, _ pb: Vec2?, _ sb: CGPoint?, _ depth: Int) -> Bool {
+            let tm = (ta + tb) / 2
+            let pm = point(tm), sm = scr(pm)
+            guard needsSplit(sa, sm, sb) else { return false }
+            if depth >= maxDepth || out.count >= cap { return true }
+            let r = refine(ta, pa, sa, tm, pm, sm, depth + 1)
+            out.append(CurveSample(t: tm, p: pm, rough: r))
+            return refine(tm, pm, sm, tb, pb, sb, depth + 1)
+        }
+        let n = max(1, steps)
+        var ta = a, pa = point(a)
+        out.append(CurveSample(t: a, p: pa, rough: false))
+        var sa = scr(pa)
+        for i in 1...n {
+            let tb = a + (b - a) * Double(i) / Double(n)
+            let pb = point(tb), sb = scr(pb)
+            let r = refine(ta, pa, sa, tb, pb, sb, 0)
+            out.append(CurveSample(t: tb, p: pb, rough: r))
+            ta = tb; pa = pb; sa = sb
+        }
+        return out
     }
 
     /// 在 [x0, x1] 里二分找跳跃：区间缩到不足 1e-6 像素时两端的差仍然明显（> 1.5 像素），就是跳跃间断。
@@ -580,6 +637,32 @@ struct SketchRenderer {
     }
 
     /// 标注锚点（屏幕坐标）
+    /// 设置：函数图像的标注跟着画面移动（见 AppSettings.functionLabelsFollowView）
+    nonisolated(unsafe) static var functionLabelsFollowView = false
+
+    /// 函数图像标注的默认位置：和画面无关的固定一点，取曲线上离 (3, 2) 最近的点（右上方，一般函数都经过这一带附近）。
+    /// 缩放、平移时不动；曲线本身变了（滑块、拖动）才跟着变
+    static func fixedFunctionAnchor(_ f: FunctionGeom) -> Vec2? {
+        var lo: Double, hi: Double
+        if f.isBaseGraph {
+            lo = -6; hi = 6
+            if f.isGraph { lo = max(lo, f.tMin ?? lo); hi = min(hi, f.tMax ?? hi) }
+        } else if let a = f.tMin, let b = f.tMax {
+            lo = a; hi = b
+        } else {
+            return nil
+        }
+        guard hi > lo else { return f.point(at: lo) }
+        let target = Vec2(3, 2)
+        var best: (p: Vec2, d: Double)?
+        for i in 0...480 {
+            guard let p = f.point(at: lo + (hi - lo) * Double(i) / 480), p.isFinite else { continue }
+            let d = p.distance(to: target)
+            if best == nil || d < best!.d { best = (p, d) }
+        }
+        return best?.p
+    }
+
     static func labelAnchor(_ geo: Geometry, _ vp: Viewport) -> CGPoint? {
         switch geo {
         case .point(let p), .text(let p):
@@ -597,17 +680,46 @@ struct SketchRenderer {
         case .polygon(let pts):
             guard !pts.isEmpty else { return nil }
             return vp.toScreen(pts.reduce(.zero, +) / Double(pts.count))
+        case .function(let f) where !functionLabelsFollowView:
+            return fixedFunctionAnchor(f).map { vp.toScreen($0) }
         case .function(let f):
-            // 放在可见范围靠右的位置
+            // 放在画面里离右上方一个固定点最近的曲线上的点：缩放、平移时标签沿曲线平滑地走，不会跳，也不会跑出画面
+            let w = vp.size.width, h = vp.size.height
+            let target = CGPoint(x: w * 0.82, y: h * 0.72)   // 屏幕坐标 y 向上
+            func inside(_ p: CGPoint) -> Bool { p.x >= 20 && p.x <= w - 40 && p.y >= 30 && p.y <= h - 30 }
+            var lo: Double, hi: Double
             if f.isGraph {
-                var x = vp.worldMax.x - 190 / vp.scale
-                if let b = f.tMax { x = min(x, b) }
-                if let a = f.tMin { x = max(x, a) }
-                return f.point(at: x).map { vp.toScreen($0) }
+                lo = vp.worldMin.x; hi = vp.worldMax.x
+                if let a = f.tMin { lo = max(lo, a) }
+                if let b = f.tMax { hi = min(hi, b) }
+            } else if let v = f.visibleRange(vp.worldMin, vp.worldMax) {
+                lo = v.lowerBound; hi = v.upperBound
+            } else if let a = f.tMin, let b = f.tMax {
+                lo = a; hi = b
+            } else {
+                return nil
             }
-            guard let v = f.visibleRange(vp.worldMin, vp.worldMax) else { return nil }
-            let a = v.lowerBound, b = v.upperBound
-            return f.point(at: a + (b - a) * 0.8).map { vp.toScreen($0) }
+            guard hi > lo else { return nil }
+            func at(_ t: Double) -> CGPoint? { f.point(at: t).map { vp.toScreen($0) } }
+            func dist(_ p: CGPoint) -> Double { hypot(p.x - target.x, p.y - target.y) }
+            let n = 400
+            var best: (t: Double, d: Double)?
+            for i in 0...n {
+                let t = lo + (hi - lo) * Double(i) / Double(n)
+                guard let p = at(t), inside(p) else { continue }
+                if best == nil || dist(p) < best!.d { best = (t, dist(p)) }
+            }
+            guard var (t, _) = best else { return at(lo + (hi - lo) * 0.8) }
+            // 在相邻两个采样之间细化，移动更平滑
+            var a = max(lo, t - (hi - lo) / Double(n)), b = min(hi, t + (hi - lo) / Double(n))
+            for _ in 0..<30 {
+                let m1 = a + (b - a) / 3, m2 = b - (b - a) / 3
+                let d1 = at(m1).flatMap { inside($0) ? dist($0) : nil } ?? .infinity
+                let d2 = at(m2).flatMap { inside($0) ? dist($0) : nil } ?? .infinity
+                if d1 < d2 { b = m2 } else { a = m1 }
+            }
+            if let p = at((a + b) / 2), inside(p) { t = (a + b) / 2; return p }
+            return at(t)
         case .angle(let a):
             let mid = a.start + a.sweep / 2
             let r = (a.isRight ? a.radius * 0.6 * 1.4 : a.radius) + 6

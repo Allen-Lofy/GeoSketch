@@ -162,7 +162,7 @@ GeoSketch 是自由软件，采用 [GNU AGPL-3.0](LICENSE)，另见[补充说明
 
 ## 开发
 
-用 Swift、SwiftUI 和 AppKit 编写，公式由 [MathJax](https://www.mathjax.org) 排版（[SwiftMath](https://github.com/mgriebling/SwiftMath) 作后备）。只需要 Command Line Tools，不需要 Xcode：
+用 Swift、SwiftUI 和 AppKit 编写，公式由 [MathJax](https://www.mathjax.org) 排版。只需要 Command Line Tools，不需要 Xcode：
 
 ```bash
 ./build.sh                        # 生成 build/GeoSketch.app

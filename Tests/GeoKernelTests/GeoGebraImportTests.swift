@@ -257,4 +257,14 @@ struct GeoGebraImportTests {
             #expect(abs(try ExprParser.parse(ge).evaluate(EvalContext(variables: ["x": x])) - y) < 1e-12)
         }
     }
+
+    @Test func screenPinnedSlidersLandOnScreen() throws {
+        // <slider absoluteScreenLocation="true" x="30" y="74">：屏幕像素，按原文件的视图换成画板坐标
+        let view = #"<euclidianView><size width="800" height="600"/><coordSystem xZero="400" yZero="300" scale="50" yscale="50"/></euclidianView>"#
+        let xml = ggb(#"<element type="numeric" label="k"><value val="1.3"/><slider min="0.5" max="2.5" absoluteScreenLocation="true" width="180" x="30" y="74" fixed="false" horizontal="true"/><show object="true" label="true"/></element>"#, view: view)
+        let (s, _, _) = try load(xml)
+        guard case .slider(_, _, _, _, let x, let y) = obj(s, "k").definition else { Issue.record("k 应该是滑块"); return }
+        #expect(abs(x - (30 - 400) / 50.0) < 1e-9 && abs(y - (300 - 74) / 50.0) < 1e-9)
+        #expect(!obj(s, "k").hidden)
+    }
 }
