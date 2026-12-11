@@ -165,7 +165,7 @@ extension WebApp {
     // MARK: 设置
 
     /// 网页里做不了的命令
-    static let unsupported: Set<EditorCommand> = [.exportPDF, .copyPDF, .copySVG, .exportVideo]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
+    static let unsupported: Set<EditorCommand> = [.exportPDF, .copyPDF, .copySVG]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
     /// 浏览器里还没有 AI 助手（只在 Windows 桌面版里有）
     var unsupported: Set<EditorCommand> { native ? Self.unsupported : Self.unsupported.union([.assistant]) }
 

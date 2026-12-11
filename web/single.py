@@ -5,7 +5,7 @@ read = lambda n: open(os.path.join(d, n), encoding='utf-8').read()
 safe = lambda s: s.replace('</script', '<\\/script').replace('<!--', '<\\!--')
 h = read('index.html')
 js = ''
-for n in ('host.js', 'pixels.js', 'ui.js', 'assistant.js', 'app.js'):
+for n in ('host.js', 'pixels.js', 'ui.js', 'assistant.js', 'video.js', 'app.js'):
     s = re.sub(r'^import .*$', '', read(n), flags=re.M)
     js += re.sub(r'^export ', '', s, flags=re.M) + '\n'
 with tempfile.TemporaryDirectory() as t:

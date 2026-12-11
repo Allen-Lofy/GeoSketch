@@ -12,6 +12,9 @@ struct RecordVideoSheet: View {
     @AppStorage("videoSeconds") private var seconds = 6.0
     @State private var natural: Double?
     @State private var onlyPlaying = false
+    /// 从时间轴的开头录（⏮ 的位置）；关掉就从现在的位置录
+    @State private var fromStart = true
+    private var source: Sketch { fromStart && editor.timelineOrigin != nil ? editor.sketchAtTimelineStart : editor.sketch }
     @State private var progress: Double?
     @State private var cancelled = false
     @State private var error: String?
@@ -46,6 +49,9 @@ struct RecordVideoSheet: View {
                     Text("1 倍（\(pixels(1))）").tag(1.0)
                     Text("2 倍（\(pixels(2))，推荐）").tag(2.0)
                 }
+                if editor.timelineOrigin != nil {
+                    Toggle("从开头录（运动控制台里 ⏮ 的位置）", isOn: $fromStart)
+                }
                 if !editor.animating.isEmpty {
                     Toggle("只录现在正在播的", isOn: $onlyPlaying)
                 }
@@ -73,6 +79,7 @@ struct RecordVideoSheet: View {
         .frame(width: 440)
         .task { await estimate() }
         .onChange(of: onlyPlaying) { _, _ in Task { await estimate() } }
+        .onChange(of: fromStart) { _, _ in Task { await estimate() } }
     }
 
     private func pixels(_ k: Double) -> String {
@@ -85,7 +92,7 @@ struct RecordVideoSheet: View {
         await Task.yield()
         var o = options
         o.seconds = nil
-        natural = AnimationRecorder.naturalDuration(editor.sketch, size: size, options: o)
+        natural = AnimationRecorder.naturalDuration(source, size: size, options: o)
     }
 
     private func record() {
@@ -95,7 +102,7 @@ struct RecordVideoSheet: View {
         panel.nameFieldStringValue = "动画.mp4"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let sketch = editor.sketch, o = options, size = size
+        let sketch = source, o = options, size = size
         progress = 0
         cancelled = false
         Task {

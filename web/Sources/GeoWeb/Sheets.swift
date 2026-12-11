@@ -120,7 +120,39 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             e.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
         })
     case .recordVideo:
-        return SheetModel(s.id, "导出动画（MP4）", close: close, build: { p in p.caption("录制 MP4 目前只有 Mac 版。") })
+        let d = UserDefaults.standard
+        var auto = d.string(forKey: "videoAuto") != "0", seconds = d.string(forKey: "videoSeconds").flatMap(Double.init) ?? 6
+        var fps = d.string(forKey: "videoFPS").flatMap(Int.init) ?? 30, scale = d.string(forKey: "videoScale").flatMap(Double.init) ?? 2
+        var onlyPlaying = false, fromStart = true
+        func source() -> Sketch { fromStart && e.timelineOrigin != nil ? e.sketchAtTimelineStart : e.sketch }
+        func options() -> AnimationPlayback.Options {
+            var o = AnimationPlayback.Options()
+            o.fps = fps; o.scale = scale; o.seconds = auto ? nil : seconds
+            o.objects = onlyPlaying && !e.animating.isEmpty ? e.animating : nil
+            o.traced = e.traced; o.rate = e.animationRate
+            return o
+        }
+        var natural: (key: String, value: Double)?
+        func pixels(_ k: Double) -> String { let p = AnimationPlayback.pixelSize(e.viewSize, scale: k); return "\(p.w)×\(p.h)" }
+        let m = SheetModel(s.id, "导出动画（MP4）", close: close, build: { p in
+            var o = options(); o.seconds = nil
+            let key = "\(fps)-\(onlyPlaying)-\(fromStart)-\(e.document.revision)"
+            if natural?.key != key { natural = (key, AnimationPlayback.naturalDuration(source(), size: e.viewSize, options: o)) }
+            let n = natural!.value
+            p.picker("时长", ["播放一遍（约 \(AxesLayoutFormat.format(n, decimals: 1)) 秒）", "自己定"], auto ? 0 : 1, segmented: true) { auto = $0 == 0; d.set(auto ? "1" : "0", forKey: "videoAuto") }
+            if !auto { p.number("秒数", seconds, 1...30, step: 1, limits: 0.5...AnimationPlayback.maxSeconds, unit: " 秒", decimals: 1) { seconds = $0; d.set("\($0)", forKey: "videoSeconds") } }
+            p.picker("帧率", ["30 帧 / 秒", "60 帧 / 秒"], fps == 60 ? 1 : 0, segmented: true) { fps = $0 == 1 ? 60 : 30; d.set("\(fps)", forKey: "videoFPS") }
+            p.picker("清晰度", ["1 倍（\(pixels(1))）", "2 倍（\(pixels(2))）"], scale >= 2 ? 1 : 0, segmented: true) { scale = $0 == 1 ? 2 : 1; d.set("\(scale)", forKey: "videoScale") }
+            if e.timelineOrigin != nil { p.toggle("从开头录（运动控制台里 ⏮ 的位置）", fromStart) { fromStart = $0 } }
+            if !e.animating.isEmpty { p.toggle("只录现在正在播的", onlyPlaying) { onlyPlaying = $0 } }
+            p.caption("画面就是画布上现在看到的范围；先在运动控制台里设好快慢和方向。打开了“追踪”的点会留下痕迹。录好后保存成 MP4 文件。")
+        }, ok: {
+            app.videoOptions = options()
+            app.videoFromStart = fromStart
+            app.videoRequest += 1
+        })
+        m.okTitle = "录制"
+        return m
     case .feedback:
         var f = Feedback.Form()
         let parts = app.platform.split(separator: "|", maxSplits: 1).map(String.init)

@@ -704,6 +704,15 @@ struct SketchRenderer {
         return best?.p
     }
 
+    /// 圆弧、角标记的标注朝哪边放：角平分线的方向（屏幕坐标 y 向上，和世界坐标同向）
+    static func radialDirection(_ geo: Geometry) -> Vec2? {
+        switch geo {
+        case .arc(let a): let m = a.start + a.sweep / 2; return Vec2(cos(m), sin(m))
+        case .angle(let a): let m = a.start + a.sweep / 2; return Vec2(cos(m), sin(m))
+        default: return nil
+        }
+    }
+
     static func labelAnchor(_ geo: Geometry, _ vp: Viewport) -> CGPoint? {
         switch geo {
         case .point(let p), .text(let p):
@@ -796,6 +805,13 @@ struct SketchRenderer {
         let color = isText ? obj.style.color : (obj.label.color ?? labelDefault)
         let item = LatexRenderer.shared.item(latex, size: obj.label.fontSize, color: color, display: isText)
         if obj.label.auto, let origin = layout[obj.id] { return (item, origin) }
+        // 圆弧、角标记：沿角平分线放在弧的外侧（不然角度过了 90° 标注会压到角里面、绕着乱转）。
+        // 拖过的标注按拖动的距离（offset 和默认值的差）挪
+        if let dir = radialDirection(geo) {
+            let o = LabelPlacement.boxOrigin(at: anchor.vec, dir: dir, size: (item.size.width, item.size.height), gap: { if case .arc = geo { return 4.0 }; return 0 }())
+            let d = obj.label.offset - ConstructionScript.defaultLabel(for: obj.definition).offset
+            return (item, CGPoint(x: o.x + d.x, y: o.y + d.y))
+        }
         return (item, CGPoint(x: anchor.x + obj.label.offset.x, y: anchor.y + obj.label.offset.y))
     }
 
@@ -919,6 +935,10 @@ struct SketchRenderer {
                 if case .angle(let a) = geo {
                     r.direction = Vec2(cos(a.start + a.sweep / 2), sin(a.start + a.sweep / 2))
                     r.gap = 0
+                }
+                if case .arc(let a) = geo {
+                    r.direction = Vec2(cos(a.start + a.sweep / 2), sin(a.start + a.sweep / 2))
+                    r.gap = 4
                 }
                 r.previous = previous?[o.id]
                 requests.append(r)

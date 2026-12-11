@@ -11,6 +11,40 @@ final class WebApp {
     let templates = WebTemplates()
     var canvasDirty = true, uiDirty = true
     var sheet: SheetModel? { didSet { uiDirty = true } }
+
+    // MARK: 录 MP4（WebCodecs 编码，见 site/video.js）
+    struct VideoJob { var player: EditorModel; var frames: Int; var fps: Int; var w: Int; var h: Int; var size: CGSize; var background: RGBA; var name: String }
+    /// 对话框里点了“录制”：加一，网页看到后开始（videoBegin）
+    var videoRequest = 0
+    var videoOptions = AnimationPlayback.Options()
+    /// 从时间轴的开头录
+    var videoFromStart = true
+    private var video: VideoJob?
+
+    /// 开始录：按现在的画面（范围、大小）建一个只在内存里走动画的编辑器
+    func videoBegin() -> [String: Double]? {
+        let s = videoFromStart && editor.timelineOrigin != nil ? editor.sketchAtTimelineStart : editor.sketch, size = editor.viewSize, o = videoOptions
+        let ids = o.objects ?? AnimationPlayback.defaultObjects(s)
+        guard !ids.isEmpty else { return nil }
+        let fps = min(60, max(1, o.fps))
+        let seconds = min(AnimationPlayback.maxSeconds, max(0.1, o.seconds ?? AnimationPlayback.naturalDuration(s, size: size, options: o)))
+        let (w, h) = AnimationPlayback.pixelSize(size, scale: o.scale)
+        video = VideoJob(player: AnimationPlayback.player(s, size: size, ids: ids, options: o), frames: max(1, Int((seconds * Double(fps)).rounded())),
+                         fps: fps, w: w, h: h, size: size, background: s.background, name: "")
+        return ["frames": Double(video!.frames), "fps": Double(fps), "w": Double(w), "h": Double(h), "pw": size.width, "ph": size.height]
+    }
+
+    /// 第 i 帧的绘制指令（i > 0 时先走一帧）。画布坐标：画面大小（点），网页按像素大小缩放
+    func videoFrame(_ i: Int) -> CGContext? {
+        guard let v = video else { return nil }
+        if i > 0 { v.player.recordingStep(dt: 1 / Double(v.fps)) }
+        let c = CGContext()
+        AnimationPlayback.draw(v.player, background: v.background, size: v.size, in: c)
+        return c
+    }
+
+    func videoEnd() { video?.player.stopAllAnimations(); video = nil }
+
     private var sheetCache: SheetModel?
     private(set) var curve: CurveModel?
     var curveModel: CurveModel? { curve }
@@ -74,6 +108,8 @@ final class WebApp {
         var inspector: [Row], templates: [Row]?, settings: [Row]?, settingsPage: Int
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
         var sheet: SheetState?, curve: CurveState?, help: Int
+        /// 录 MP4 的请求（加一时网页开始录）
+        var videoRequest = 0
         var assistant: Int, sideToggle: Int, aiCheck: Int, toolbar: [String: Bool]
         /// 外观：system / light / dark
         var appearance: String
@@ -112,6 +148,7 @@ final class WebApp {
                                "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
         state.paused = !editor.pausedAnimations.isEmpty
+        state.videoRequest = videoRequest
         if editor.showMotionConsole { let p = buildMotion(); panels["m"] = p; state.motion = p.rows } else { panels["m"] = nil }
         state.rate = editor.animationRate
         return state
@@ -145,6 +182,7 @@ final class WebApp {
         head.append(("×" + AxesLayoutFormat.format(e.animationRate, decimals: 2), { e.animationRate = next }))
         let adding = e.animatableSelection.filter { $0.animation == nil }
         if !adding.isEmpty { head.append(("＋ 添加所选", { e.addToMotionConsole(adding.map(\.id)) })) }
+        if !objs.isEmpty { head.append(("录制 MP4", { e.activeSheet = .recordVideo })) }
         head.append(("收起", { e.showMotionConsole = false }))
         p.buttons(head, label: "运动控制台")
         if objs.isEmpty { p.caption("选中线上、圆上、曲线上的点或滑块，点“＋ 添加所选”。") }
@@ -411,6 +449,19 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "import": let ok = Clipboard.importImage(Data(base64Encoded: r.v ?? "") ?? Data(), into: e, at: at(r)); _ = done(); return reply(ok)
     case "docx": return reply((try? Docx.images(Data(base64Encoded: r.v ?? "") ?? Data()))?.map { $0.base64EncodedString() })
     case "take": let t = app.copyText; app.copyText = nil; return reply(t ?? "")
+    case "videoBegin": return reply(app.videoBegin())
+    case "videoFrame":
+        guard let c = app.videoFrame(Int(r.x ?? 0)) else { return reply("") }
+        return put(c)
+    case "videoEnd": app.videoEnd(); return reply(true)
+    // 时间轴：网页每帧问一次（控制台打开时），不触发界面重建
+    case "timeline":
+        let len = e.refreshTimelineLength(), t = e.timelineTime
+        let shown = len > 0 && t > len ? t.truncatingRemainder(dividingBy: len) : t
+        return reply(["t": shown, "len": len])
+    case "seek": e.seekTimeline(r.x ?? 0); app.canvasDirty = true; return reply(true)
+    case "scrub": if r.f == true { e.beginScrub() } else { e.endScrub() }; return done()
+    case "timelineStart": e.setTimelineStart(); return done()
     case "thumb":
         guard let c = app.thumb(r.v ?? "", r.x ?? 240, r.y ?? 160) else { return reply("") }
         return put(c)

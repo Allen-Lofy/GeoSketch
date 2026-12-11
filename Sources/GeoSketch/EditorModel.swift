@@ -132,6 +132,24 @@ final class EditorModel: ObservableObject {
     /// 正在走动画的一帧：这时画板的变化不刷新面板
     private var inAnimationFrame = false
     private var animationStates: [UUID: Animator.State] = [:]
+
+    // MARK: 时间轴（运动控制台上的进度条）
+
+    /// 时间轴的显示：只给控制台的进度条用，播放时最多每秒刷新 15 次，不打扰别的面板
+    final class Timeline: ObservableObject {
+        @Published var time = 0.0
+        @Published var length = 0.0
+    }
+    let timeline = Timeline()
+    /// 时间轴的开头：能动的对象当时的定义（第一次播放时记下，“设为开头”可以改）
+    private(set) var timelineOrigin: [UUID: Definition]?
+    /// 从开头算起经过的时间（按 ×1 的速度算，秒）
+    private(set) var timelineTime = 0.0
+    private var timelinePublished = Date.distantPast
+    private var timelineLengthKey = ""
+    /// 拖进度条时停住的动画
+    private var scrubHeld: Set<UUID> = []
+    private var scrubbing = false
     /// 开始播放前的画板：停下时记一步撤销“动画”，可以回到播放前
     private var animationStart: Sketch?
     /// 画布用屏幕刷新驱动动画（Mac 的 CADisplayLink）时设置：开始 / 停止。没有时用定时器（网页版、测试）
@@ -373,6 +391,12 @@ final class EditorModel: ObservableObject {
     }
 
     private func registerUndoNow(from old: Sketch, action: String) {
+        // 手动改了会动的对象的位置：时间轴从这里重新开始
+        if timelineOrigin != nil, action != Self.animationAction,
+           document.sketch.objects.contains(where: { o in canAnimate(o) && old[o.id].map { $0.definition != o.definition } ?? true }) {
+            timelineOrigin = nil; timelineTime = 0; timeline.time = 0
+            animationStates = animationStates.filter { animating.contains($0.key) }
+        }
         coalesceKey = nil
         applyCreationDefaults(since: old)
         guard old.objects != document.sketch.objects || old.background != document.sketch.background else { return }
@@ -3242,8 +3266,9 @@ final class EditorModel: ObservableObject {
     func startAnimations(_ ids: Set<UUID>) {
         let ids = ids.filter { id in sketch[id].map(canAnimate) ?? false }
         guard !ids.isEmpty else { return }
+        if timelineOrigin == nil { setTimelineStart() }
         if animationStart == nil { animationStart = document.sketch }
-        for id in ids where !animating.contains(id) { animationStates[id] = Animator.State() }
+        for id in ids where !animating.contains(id) && animationStates[id] == nil { animationStates[id] = Animator.State() }
         animating.formUnion(ids)
         pausedAnimations.subtract(ids)
         updateTimer()
@@ -3254,8 +3279,7 @@ final class EditorModel: ObservableObject {
         guard !animating.isEmpty else { return }
         pausedAnimations = animating
         animating = []
-        animationStates = [:]
-        finishPlayback()
+        finishPlayback()   // 每个动画的状态（往返的方向）留着，“继续”时接着走
     }
 
     func resumeAnimations() {
@@ -3270,6 +3294,7 @@ final class EditorModel: ObservableObject {
         animating = []
         animationStates = [:]
         finishPlayback()
+        timeline.time = timelineTime
     }
 
     /// 打开文件时：设了“自动播放”的对象开始动
@@ -3288,7 +3313,6 @@ final class EditorModel: ObservableObject {
         }
         advance(ids, dt: 1.0 / 30)
         if !wasPlaying {
-            animationStates = [:]
             finishPlayback()
             pausedAnimations = ids.filter { sketch.contains($0) }
         }
@@ -3335,6 +3359,92 @@ final class EditorModel: ObservableObject {
         if animating.isEmpty { finishPlayback() }
     }
 
+    /// 现在的位置作为时间轴的开头（第一次播放时自动记）
+    func setTimelineStart() {
+        var o: [UUID: Definition] = [:]
+        for obj in sketch.objects where canAnimate(obj) { o[obj.id] = obj.definition }
+        timelineOrigin = o
+        timelineTime = 0
+        timeline.time = 0
+        // 长度不在这里算：算长度要另开一个编辑器走一遍动画，它开始播放时也会来这里（会无限递归）。由控制台按需算
+        for id in Array(animationStates.keys) where !animating.contains(id) { animationStates[id] = nil }
+    }
+
+    /// 回到开头时的画板（能动的对象换回开头的位置）
+    var sketchAtTimelineStart: Sketch {
+        var s = sketch
+        for (id, d) in timelineOrigin ?? [:] where s.contains(id) { s[id]?.definition = d }
+        return s
+    }
+
+    /// 时间轴的长度：播放一遍（每个动画转一圈或走一个来回，以最慢的为准）。按需算，结果缓存
+    @discardableResult
+    func refreshTimelineLength() -> Double {
+        let ids = Set(motionObjects.map(\.id))
+        let base = sketchAtTimelineStart
+        let key = ids.sorted { $0.uuidString < $1.uuidString }.map { id in
+            "\(id)\(String(describing: base[id]?.definition))\(String(describing: base[id]?.animation))"
+        }.joined() + "\(sketch.view)\(viewSize)"
+        if key != timelineLengthKey {
+            timelineLengthKey = key
+            var o = AnimationPlayback.Options()
+            o.objects = ids
+            let n = ids.isEmpty ? 0 : AnimationPlayback.naturalDuration(base, size: viewSize, options: o)
+            if timeline.length != n { timeline.length = n }
+        }
+        return timeline.length
+    }
+
+    /// 开始拖进度条：在播的先停住
+    func beginScrub() {
+        guard !scrubbing else { return }
+        scrubbing = true
+        scrubHeld = animating
+        if !animating.isEmpty {
+            animating = []
+            animationTimer?.invalidate(); animationTimer = nil
+            animationClock?(false)
+        }
+        if animationStart == nil { animationStart = document.sketch }
+    }
+
+    /// 拖完：在播的接着播，没在播的记一步撤销
+    func endScrub() {
+        guard scrubbing else { return }
+        scrubbing = false
+        let ids = scrubHeld.filter { sketch.contains($0) && animationStates[$0] != nil }
+        scrubHeld = []
+        if ids.isEmpty { finishPlayback() } else { animating = ids; updateTimer() }
+    }
+
+    /// 跳到时间轴上的 t 秒：从开头按 ×1 的速度重新走到 t（每次都一样，和播放时一致）
+    func seekTimeline(_ t: Double) {
+        let standalone = !scrubbing
+        if standalone { beginScrub() }
+        defer { if standalone { endScrub() } }
+        if timelineOrigin == nil { setTimelineStart() }
+        let ids = Set(motionObjects.map(\.id)).union(scrubHeld)
+        let t = max(0, t)
+        var o = AnimationPlayback.Options()
+        o.objects = ids
+        let p = AnimationPlayback.player(sketchAtTimelineStart, size: viewSize, ids: ids, options: o)
+        let dt = 1.0 / 30
+        var x = 0.0
+        while x + dt <= t + 1e-9, !p.animating.isEmpty { p.recordingStep(dt: dt); x += dt }
+        if t - x > 1e-6, !p.animating.isEmpty { p.recordingStep(dt: t - x) }
+        var s = document.sketch
+        for id in ids { if let d = p.sketch[id]?.definition { s[id]?.definition = d } }
+        animationStates = p.playbackStates
+        scrubHeld = scrubHeld.intersection(p.animating)     // 只播一次、已经播完的不再接着播
+        p.stopAllAnimations()
+        timelineTime = t
+        timeline.time = t
+        setSketchContinuously(s)
+    }
+
+    /// 每个动画现在的状态（时间轴跳转时交给真正的画板）
+    var playbackStates: [UUID: Animator.State] { animationStates }
+
     /// 录视频时推进一帧（AnimationRecorder）
     func recordingStep(dt: Double) {
         guard !animating.isEmpty else { return }
@@ -3345,6 +3455,9 @@ final class EditorModel: ObservableObject {
     private func advance(_ ids: Set<UUID>, dt: Double) {
         inAnimationFrame = true
         defer { inAnimationFrame = false }
+        timelineTime += dt * animationRate
+        let now = Date()
+        if now.timeIntervalSince(timelinePublished) > 1.0 / 15 { timelinePublished = now; timeline.time = timelineTime }
         var s = document.sketch
         let vp = viewport
         let view = Animator.View(lo: vp.worldMin, hi: vp.worldMax, scale: vp.scale)

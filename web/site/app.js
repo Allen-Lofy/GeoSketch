@@ -2,6 +2,7 @@ import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.j
 import { hide, find } from './pixels.js'
 import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs } from './ui.js'
 import { setupAssistant, checkModels } from './assistant.js'
+import { recordVideo } from './video.js'
 
 const $ = id => document.getElementById(id)
 const PRE = 'geosketch.'
@@ -13,6 +14,32 @@ hooks.download = (n, t, b) => {
   if (native) return void native.exportFile({ name: n.replace(/^图形\./, docName() + '.'), data: b64(b) }).then(ok => ok && note('已导出')).catch(e => note('没有导出：' + e.message))
   const a = el('a'); a.href = URL.createObjectURL(new Blob([b], { type: t })); a.download = n === '图形.png' ? $('doc-name').value + '.png' : n === '图形.tex' ? $('doc-name').value + '.tex' : n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
 let extraNote = '', noteAt = 0
+// 运动控制台的时间轴：每帧问内核现在的时间；拖动时跳到那一刻
+let tlLen = 0, tlDrag = false
+function timelineTick() {
+  const r = call('timeline'); tlLen = r.len
+  if (!tlDrag) $('tl-bar').value = r.len > 0 ? Math.round(r.t / r.len * 1000) : 0
+  $('tl-time').textContent = (tlDrag ? Number($('tl-bar').value) / 1000 * r.len : r.t).toFixed(1) + ' / ' + r.len.toFixed(1) + ' 秒'
+}
+$('tl-bar').addEventListener('pointerdown', () => { tlDrag = true; call('scrub', { f: true }) })
+$('tl-bar').addEventListener('input', () => { if (!tlDrag) { tlDrag = true; call('scrub', { f: true }) } call('seek', { x: Number($('tl-bar').value) / 1000 * tlLen }); dirty |= 1 })
+$('tl-bar').addEventListener('change', () => { if (tlDrag) { tlDrag = false; call('scrub', { f: false }); ui.changed() } })
+$('tl-start').onclick = () => { call('seek', { x: 0 }); ui.changed() }
+$('tl-origin').onclick = () => { call('timelineStart'); ui.changed() }
+// 录 MP4（对话框里点“录制”后内核把 videoRequest 加一）；Esc 取消
+let lastVideo = null, videoBusy = false, cancelVideo = false
+async function startVideo() {
+  if (videoBusy) return
+  videoBusy = true; cancelVideo = false
+  const esc = e => { if (e.key === 'Escape') cancelVideo = true }
+  addEventListener('keydown', esc)
+  try {
+    const bytes = await recordVideo(p => { note('正在录制 MP4… ' + Math.round(p * 100) + '%（Esc 取消）'); return !cancelVideo })
+    hooks.download(docName() + '.mp4', 'video/mp4', bytes)
+    note('MP4 已录好（' + Math.round(bytes.length / 1024) + ' KB）')
+  } catch (e) { note('没有录成：' + e.message) }
+  finally { videoBusy = false; removeEventListener('keydown', esc); ui.changed() }
+}
 const note = s => { extraNote = s; noteAt = performance.now(); ui.changed() }
 
 // ---------- 启动 ----------
@@ -43,6 +70,7 @@ function draw() {
 let lastUI = 0
 function loop(now) {
   dirty |= X.tick()
+  if (!$('motion').hidden) timelineTick()
   if (dirty & 1) { dirty &= ~1; draw() }
   if (dirty & 2 && now - lastUI > 45) { dirty &= ~2; lastUI = now; refresh() }
   requestAnimationFrame(loop)
@@ -110,7 +138,9 @@ function refresh() {
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
   if (!zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
-  $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; $('anim').hidden = !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = !state.traced
+  $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; if (lastVideo === null) lastVideo = state.videoRequest
+  else if (state.videoRequest > lastVideo) { lastVideo = state.videoRequest; startVideo() }
+  $('anim').hidden = !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = !state.traced
   setCursor(panning ? 'grabbing' : space ? 'grab' : state.cursor)
   if (tab === 'i') renderRows($('p-i'), state.inspector)
   if (tab === 't' && state.templates) renderRows($('p-t'), state.templates)
@@ -260,7 +290,7 @@ zs.oninput = () => { call('zoomTo', { x: toPct(+zs.value) }); ui.changed() }
 zs.ondblclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
 $('zoom').onclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
 const run = v => () => { call('run', { v }); ui.changed() }
-const exportItems = () => [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+const exportItems = () => [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
 
 const menus = {

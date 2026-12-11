@@ -10,6 +10,11 @@ struct MotionConsole: View {
         let objs = editor.motionObjects
         VStack(alignment: .leading, spacing: 6) {
             header(objs)
+            if !objs.isEmpty {
+                TimelineRow(editor: editor, timeline: editor.timeline)
+                    // 速度、方向、哪些对象、画面变了：重新算时间轴的长度
+                    .onChange(of: objs.map { "\($0.id)\(String(describing: $0.animation))" }.joined() + "\(editor.sketch.view)") { _, _ in editor.refreshTimelineLength() }
+            }
             if objs.isEmpty {
                 Text("选中线上、圆上、曲线上的点或滑块，点“添加所选”。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -138,4 +143,42 @@ private struct MotionRow: View {
         return "× " + AxesLayoutFormat.format(v, decimals: 2)
     }
     private func fmt(_ v: Double) -> String { AxesLayoutFormat.format(v, decimals: 3) }
+}
+
+/// 时间轴：回到开头、进度条（拖动跳到任意时刻）、时间、设为开头。
+/// 长度是“播放一遍”；一直循环的动画，进度条走到头从左边重新开始
+private struct TimelineRow: View {
+    let editor: EditorModel
+    @ObservedObject var timeline: EditorModel.Timeline
+    @State private var dragging: Double?
+
+    var body: some View {
+        let length = max(timeline.length, 0.1)
+        let shown = dragging ?? displayed(timeline.time, length)
+        HStack(spacing: 8) {
+            Button { editor.seekTimeline(0) } label: { Image(systemName: "backward.end.fill") }
+                .help("回到开头")
+            Slider(value: Binding(get: { shown }, set: { v in
+                dragging = v
+                editor.seekTimeline(v)
+            }), in: 0...length) { editing in
+                if editing { editor.beginScrub() } else { editor.endScrub(); dragging = nil }
+            }
+            .controlSize(.small)
+            Text(fmt(shown) + " / " + fmt(length) + " 秒")
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(minWidth: 84, alignment: .trailing)
+            Button("设为开头") { editor.setTimelineStart() }
+                .help("把现在的位置当作开头：⏮ 回到这里，录视频从这里开始")
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .onAppear { editor.refreshTimelineLength() }
+    }
+
+    /// 循环的动画走过一遍以后，进度条从头再走
+    private func displayed(_ t: Double, _ length: Double) -> Double {
+        t <= length ? t : t.truncatingRemainder(dividingBy: length)
+    }
+    private func fmt(_ v: Double) -> String { String(format: "%.1f", v) }
 }
