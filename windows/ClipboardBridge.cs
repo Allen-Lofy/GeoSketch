@@ -26,8 +26,9 @@ namespace GeoSketch
 
         /// png：带图形数据和分辨率，原样写。flat：像素里也藏了数据的同一张图，做成位图给只认位图的软件。
         /// svg：拷贝成 SVG 时才有，这时 png 为空：设计软件只要有图片就粘成图片。
-        /// emf：拷贝成 EMF 时为 true，svg 是用来画 EMF 的；这时不放 GVML（Word、WPS 见到 GVML 就粘成图片）
-        public static void Write(IntPtr owner, string objects, byte[] png, byte[] flat, string svg = "", bool emf = false)
+        /// emf：拷贝成 EMF 时为 true，svg 是用来画 EMF 的；画出来了就只放 EMF（Word、WPS 见到 GVML、PNG 就粘成图片）
+        /// 返回 false 表示要的是 EMF 但没画出来（这时按图片拷贝）
+        public static bool Write(IntPtr owner, string objects, byte[] png, byte[] flat, string svg = "", bool emf = false)
         {
             var hemf = IntPtr.Zero;
             if (emf && !string.IsNullOrEmpty(svg))
@@ -36,22 +37,24 @@ namespace GeoSketch
             }
             var items = new List<KeyValuePair<uint, byte[]>> { new KeyValuePair<uint, byte[]>(Objects, Encoding.UTF8.GetBytes(objects + "\0")) };
             if (!string.IsNullOrEmpty(svg) && !emf) items.Add(new KeyValuePair<uint, byte[]>(Svg, Encoding.UTF8.GetBytes(svg)));
-            if (png.Length > 0)
+            // 有 EMF 时不再放 PNG、位图：WPS 不按顺序挑，见到 PNG 就粘成 PNG。只认位图的软件由系统从 EMF 转出
+            if (png.Length > 0 && hemf == IntPtr.Zero)
             {
-                if (hemf == IntPtr.Zero) items.Add(new KeyValuePair<uint, byte[]>(Gvml, Formats.Gvml(png)));
+                items.Add(new KeyValuePair<uint, byte[]>(Gvml, Formats.Gvml(png)));
                 items.Add(new KeyValuePair<uint, byte[]>(Png, png));
                 items.Add(new KeyValuePair<uint, byte[]>(Dib, ToDib(flat, Formats.PixelsPerMeter(png))));
             }
             // 没有图片时（拷贝成 SVG）SVG 源码也作为文字给一份：Affinity、Figma 只认这个
-            else if (!string.IsNullOrEmpty(svg)) items.Add(new KeyValuePair<uint, byte[]>(UnicodeText, Encoding.Unicode.GetBytes(svg + "\0")));
+            else if (png.Length == 0 && !string.IsNullOrEmpty(svg)) items.Add(new KeyValuePair<uint, byte[]>(UnicodeText, Encoding.Unicode.GetBytes(svg + "\0")));
             using (Session(owner))
             {
                 if (!Native.EmptyClipboard()) { if (hemf != IntPtr.Zero) Native.DeleteEnhMetaFile(hemf); throw new Win32Exception(); }
                 Put(items[0].Key, items[0].Value);
-                // 矢量排在图片前面：只认第一种格式的软件也拿到矢量。交给剪贴板后句柄归剪贴板
+                // 交给剪贴板后句柄归剪贴板
                 if (hemf != IntPtr.Zero && Native.SetClipboardData(EnhMetafile, hemf) == IntPtr.Zero) Native.DeleteEnhMetaFile(hemf);
                 foreach (var i in items.Skip(1)) Put(i.Key, i.Value);
             }
+            return !emf || hemf != IntPtr.Zero;
         }
 
         /// 有什么给什么；图片都是 base64

@@ -171,7 +171,7 @@ namespace GeoSketch
             string s(string k) => a.TryGetValue(k, out var v) ? v as string ?? "" : "";
             switch (cmd)
             {
-                case "write": ClipboardBridge.Write(Handle, s("objects"), Convert.FromBase64String(s("png")), Convert.FromBase64String(s("flat")), s("svg"), a.TryGetValue("emf", out var emf) && emf is true); return true;
+                case "write": return ClipboardBridge.Write(Handle, s("objects"), Convert.FromBase64String(s("png")), Convert.FromBase64String(s("flat")), s("svg"), a.TryGetValue("emf", out var emf) && emf is true);
                 case "open": return Open()?.Json;
                 case "save": return Save(s("path"), s("name"), s("text"));
                 case "exportFile": return Export(s("name"), Convert.FromBase64String(s("data")));

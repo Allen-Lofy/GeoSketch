@@ -441,7 +441,8 @@ async function copy(cut, svg = false) {
     const png = new Blob([bytes(r.png)], { type: 'image/png' })
     if (native) {
       // flat：像素里藏了数据的图，给只认位图的软件
-      await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.emf })
+      const ok = await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.emf })
+      if (r.emf && ok === false) note('没能生成 EMF，这次按图片拷贝了')
       return void (copied = '')
     }
     // Safari 只允许在按键的当下写，所以图片以后再给

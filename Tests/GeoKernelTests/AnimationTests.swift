@@ -117,4 +117,55 @@ struct StickyLabelTests {
         let moved = LabelLayout.place([r], around: blocked, directions: &dirs)[id]!
         #expect(moved != sticky)
     }
+
+    /// 换边时绕着点转过去，每帧转的角度有上限，不会一下跳到另一边
+    @Test func labelTurnsSmoothlyWhenBlocked() {
+        let id = UUID(), p = Vec2(200, 200)
+        var ob = LabelLayout.Obstacles(view: .init(x: 0, y: 0, w: 400, h: 400))
+        var r = LabelLayout.Request(id: id, anchor: p, size: Vec2(12, 14), gap: 4)
+        r.frame = Vec2(1, 0)
+        var dirs: [UUID: Vec2] = [:]
+        _ = LabelLayout.place([r], around: ob, directions: &dirs)
+        #expect(LabelLayout.rotate(dirs[id]!, by: r.frame!).dot(Vec2(1, 0)) > 0.99)   // 先在正外侧
+        // 正外侧来了一条线：之后每帧最多转 maxTurn，直到躲开
+        ob.segments = [.init(p + Vec2(4, 0), p + Vec2(80, 0))]
+        var last = LabelLayout.rotate(dirs[id]!, by: r.frame!)
+        for _ in 0..<40 {
+            r.previous = dirs[id]
+            _ = LabelLayout.place([r], around: ob, directions: &dirs)
+            let now = LabelLayout.rotate(dirs[id]!, by: r.frame!)
+            #expect(abs(LabelLayout.angle(from: last, to: now)) <= LabelLayout.maxTurn + 1e-9)
+            last = now
+        }
+        #expect(abs(last.y) > 0.4)   // 最后躲到了线的上方或下方
+    }
+
+    /// 圆上的点转一圈：标签跟着转，一直在圆外，不会转进圆里再弹到另一边
+    @Test func labelFollowsPointAroundCircle() {
+        let id = UUID(), c = Vec2(200, 200), R = 80.0
+        var ob = LabelLayout.Obstacles(view: .init(x: 0, y: 0, w: 400, h: 400))
+        let n = 96
+        for i in 0..<n {
+            let a = Double(i) / Double(n) * 2 * .pi, b = Double(i + 1) / Double(n) * 2 * .pi
+            ob.segments.append(.init(c + Vec2(cos(a), sin(a)) * R, c + Vec2(cos(b), sin(b)) * R))
+        }
+        var dirs: [UUID: Vec2] = [:]
+        var lastAbs: Vec2?
+        for k in 0...144 {
+            let t = Double(k) / 144 * 2 * .pi
+            let p = c + Vec2(cos(t), sin(t)) * R
+            var r = LabelLayout.Request(id: id, anchor: p, size: Vec2(12, 14), gap: 4)
+            r.frame = Vec2(cos(t), sin(t))
+            r.previous = k == 0 ? nil : dirs[id]
+            let o = LabelLayout.place([r], around: ob, directions: &dirs)[id]!
+            let mid = o + Vec2(6, 7)
+            #expect(mid.distance(to: c) > R + 3, "第 \(k) 步标签进了圆里")
+            // 存的是相对法线的方向；换回绝对方向，每步转的角度不超过点转过的角度太多（不跳边）
+            let abs = LabelLayout.rotate(dirs[id]!, by: r.frame!)
+            if let l = lastAbs { #expect(l.dot(abs) > cos(.pi / 6), "第 \(k) 步标签跳了") }
+            lastAbs = abs
+            // 没有别的东西挡着：标签在法线外侧附近（不是斜贴着圆走）
+            if k > 20 { #expect(abs.dot(r.frame!) > cos(.pi / 4), "第 \(k) 步标签偏到圆的切线方向了") }
+        }
+    }
 }

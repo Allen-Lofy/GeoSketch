@@ -941,12 +941,53 @@ struct SketchRenderer {
                     r.gap = 4
                 }
                 r.previous = previous?[o.id]
+                r.frame = pathNormal(o, anchor, sketch: sketch, geometry: geometry, viewport: vp)
                 requests.append(r)
             } else if let r = labelRect(o, geometry: geometry, viewport: vp, context: context) {
                 ob.boxes.append(.init(x: r.minX, y: r.minY, w: r.width, h: r.height))
             }
         }
         return LabelLayout.place(requests, around: ob, directions: &directions).mapValues { CGPoint($0) }
+    }
+
+    /// 圆上、曲线上的点：所在路径在这一点的法线（屏幕坐标，单位向量）。圆、圆弧朝外；其他曲线取切线转 90°。
+    /// 不是“圆上的点”但实际落在某个圆、圆弧上的点（旋转出来的点、交点等）也按那个圆算
+    static func pathNormal(_ o: GeoObject, _ anchor: CGPoint, sketch: Sketch, geometry: [UUID: Geometry], viewport vp: Viewport) -> Vec2? {
+        let curve: UUID, t: Double
+        switch o.definition {
+        case .pointOnCircle(let c, let a): curve = c; t = a
+        case .pointOnCurve(let c, let u): curve = c; t = u
+        case .solidVertex: return nil
+        default:
+            guard case .point(let p)? = geometry[o.id] else { return nil }
+            for c in sketch.objects where !c.hidden && c.id != o.id {
+                let center: Vec2, radius: Double
+                switch geometry[c.id] {
+                case .circle(let ce, let r)?: center = ce; radius = r
+                case .arc(let a)?: center = a.center; radius = a.radius
+                default: continue
+                }
+                // 看起来在圆上就算（离圆周不到 2 像素）：文件里的点常有一点点误差
+                guard radius > 1e-9, abs(p.distance(to: center) - radius) * vp.scale < 2 else { continue }
+                let d = anchor.vec - vp.toScreen(center).vec
+                return d.length > 1e-9 ? d.normalized : nil
+            }
+            return nil
+        }
+        guard let g = geometry[curve], case .point(let p)? = geometry[o.id] else { return nil }
+        let a = anchor.vec
+        switch g {
+        case .circle(let c, _):
+            let d = a - vp.toScreen(c).vec
+            return d.length > 1e-9 ? d.normalized : nil
+        case .arc(let arc):
+            let d = a - vp.toScreen(arc.center).vec
+            return d.length > 1e-9 ? d.normalized : nil
+        default:
+            guard let tan = GeoMath.tangents(of: g, through: p, knownParameter: t).first else { return nil }
+            let d = vp.toScreen(p + tan.direction * (1 / max(vp.scale, 1e-9))).vec - a
+            return d.length > 1e-9 ? Vec2(-d.y, d.x).normalized : nil
+        }
     }
 
     static func labelRect(_ obj: GeoObject, geometry: [UUID: Geometry], viewport vp: Viewport,

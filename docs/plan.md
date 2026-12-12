@@ -117,7 +117,7 @@ Mac 版，分批做，每批做完都能直接试用。状态：✅ 已完成　
 - **面板每帧都重建**：画板一变，整个 SwiftUI 界面（网页版的属性栏）都刷新。拖动、动画时改成最多每秒 15 次，画布照样每帧重画。
 - 还可以做：动态数值标注每帧要重新排版（MathJax，每个约 3 ms）；“数值求交”（直线和函数图像）每次约 0.5 ms，轨迹里会算上百次。
 
-### Windows：拷贝到 WPS 发糊 🚧（已做，等 Windows 上实测）
+### Windows：拷贝到 WPS 发糊 ✅（2026-12-12 在 Windows 上实测通过）
 
 用户反馈（2026-12）：Windows 版拷贝图形，粘到 WPS 里发糊。还没在 Windows 上复现，下面是看代码得出的判断。
 
@@ -138,6 +138,10 @@ Mac 版好在可以选“PDF”，Word / WPS 收到的是矢量；Windows 版没
 3. WPS 默认开着“压缩图片”，粘进来时可能被降采样（Word 默认压到 220 ppi，WPS 的默认值还不知道）。
 
 **已做（2026-12）**：拷贝的 PNG 改为 3 倍（图很大时自动降低，像素总数不超过约 3000 万）；设置 → 画布与导出 → “⌘C 拷贝为”加了“EMF（矢量，Word / WPS）”：把 SVG 画成 EMF+ 双格式放进剪贴板（`windows/SvgScene.cs` 解析、`windows/EmfRenderer.cs` 用 GDI+ 画），这时不放 GVML（Word、WPS 见到它会粘成图片）。EMF 部分只能在 Windows 上实测。
+
+**第一次实测（2026-12-11）**：PNG 不糊；EMF 不行，WPS 粘进去的是 `image1.png`。原因是 EMF 模式下剪贴板里还放了 PNG 和位图，WPS 不按格式顺序挑，见到 PNG 就用 PNG。
+
+**修正后复测通过（2026-12-12，Windows 11 25H2，WPS 12.1.0.29690）**：EMF 模式下剪贴板只放 `GeoSketch Objects` 和 `EnhancedMetafile`（系统自动补出 `MetaFilePict`），没有 PNG、位图；EMF 画不出来时提示并按图片拷贝。WPS 默认 Ctrl+V 粘进去是矢量，存成 docx 后 `word/media/` 里是 `image1.emf`，放大 300% 清楚。改回 PNG 格式后拷贝、在 GeoSketch 里粘贴仍是可编辑的对象。Word 因未激活没测。
 
 **原来的做法记录**：
 

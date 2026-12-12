@@ -57,6 +57,9 @@ public struct LabelLayout {
         public var margin = 0.0
         /// 上一帧的方向（拖动、动画时）：不碰到东西就继续用，标签不会每帧换边
         public var previous: Vec2?
+        /// 点所在路径的法线（圆、曲线上的点）。有它时 previous 和返回的方向都是相对它的：
+        /// 点绕圆走，标签跟着转，一直在圆外同一侧，不会转进圆里再被弹开
+        public var frame: Vec2?
         public init(id: UUID, anchor: Vec2, size: Vec2, gap: Double, direction: Vec2? = nil) {
             self.id = id; self.anchor = anchor; self.size = size; self.gap = gap; self.direction = direction
         }
@@ -122,7 +125,38 @@ public struct LabelLayout {
             let near = obstacles.segments.filter { segmentDistance(r.anchor, $0) < reach }
             let dots = obstacles.dots.filter { $0.center.distance(to: r.anchor) < reach + $0.radius && $0.center.distance(to: r.anchor) > 0.5 }
             let others = boxes.filter { $0.distance(to: r.anchor) < reach }
-            if r.direction == nil, let pd = r.previous {
+            let carried = r.previous.map { pd in r.frame.map { Self.rotate(pd, by: $0) } ?? pd }
+            // 圆上、曲线上的点：目标是法线外侧（被挡住就找附近的空位，两边差不多时选离上一帧近的一边）；
+            // 拖动、动画时每帧只朝目标转一小步，标签绕着点平滑地转，不会一下跳到另一边
+            if r.direction == nil, let f = r.frame, f.length > 1e-9 {
+                let normal = f.normalized, na = atan2(normal.y, normal.x)
+                var best: (cost: Double, dir: Vec2, extra: Double, hit: Double)?
+                for extra in [0.0, 4, 9] {
+                    for k in -24...24 {
+                        let turn = Double(k) * .pi / 24
+                        let dir = Vec2(cos(na + turn), sin(na + turn))
+                        var cost = abs(turn) / .pi * 3 + extra * 0.4
+                        if let c = carried { cost += abs(Self.angle(from: c, to: dir)) / .pi }
+                        if let b = best, cost >= b.cost { continue }
+                        let o = LabelPlacement.boxOrigin(at: r.anchor, dir: dir, size: (r.size.x, r.size.y), gap: r.gap + extra + r.clearance * Self.straightness(dir))
+                        let hit = Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor, r.margin)
+                        cost += hit
+                        if best == nil || cost < best!.cost - 1e-9 { best = (cost, dir, extra, hit) }
+                    }
+                    if let b = best, b.hit < 0.4 { break }   // 找到不碰东西的位置了，不用再放远
+                }
+                var dir = best!.dir
+                if let c = carried {
+                    let a = Self.angle(from: c, to: dir), step = max(-Self.maxTurn, min(Self.maxTurn, a))
+                    dir = Self.rotate(c, by: Vec2(cos(step), sin(step)))
+                }
+                let o = LabelPlacement.boxOrigin(at: r.anchor, dir: dir, size: (r.size.x, r.size.y), gap: r.gap + best!.extra + r.clearance * Self.straightness(dir))
+                placed[r.id] = o
+                directions[r.id] = Self.rotate(dir, by: Vec2(normal.x, -normal.y))
+                boxes.append(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y))
+                continue
+            }
+            if r.direction == nil, let pd = carried {
                 let o = LabelPlacement.boxOrigin(at: r.anchor, dir: pd, size: (r.size.x, r.size.y), gap: r.gap + r.clearance * Self.straightness(pd))
                 if Self.cost(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y), near, dots, others, obstacles.view, r.anchor, r.margin) < 0.5 {
                     placed[r.id] = o
@@ -154,6 +188,19 @@ public struct LabelLayout {
             boxes.append(Box(x: o.x, y: o.y, w: r.size.x, h: r.size.y))
         }
         return placed
+    }
+
+    /// 跟着路径走的标签每帧最多转这么多（弧度）
+    static let maxTurn = 0.09
+    /// 从 a 转到 b 的角度（−π…π）
+    static func angle(from a: Vec2, to b: Vec2) -> Double { atan2(a.cross(b), a.dot(b)) }
+
+    /// 把 d 转过 f 的角度（f 为单位向量）
+    static func rotate(_ d: Vec2, by f: Vec2) -> Vec2 {
+        let l = f.length
+        guard l > 1e-12 else { return d }
+        let c = f.x / l, s = f.y / l
+        return Vec2(d.x * c - d.y * s, d.x * s + d.y * c)
     }
 
     /// 正上下左右为 1，斜 45° 为 0
