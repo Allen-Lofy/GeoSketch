@@ -85,27 +85,35 @@ export function merge(delta, r) {
 }
 
 const usesResponses = new Set()
-async function chat(c, messages, tools, onText, signal) {
+async function chat(c, messages, tools, onProgress, signal) {
   const key = c.baseURL + '|' + c.model
   if (!usesResponses.has(key)) {
-    try { return await completions(c, messages, tools, onText, signal) }
+    try { return await completions(c, messages, tools, onProgress, signal) }
     catch (e) { if (!e.wants) throw e; usesResponses.add(key) }
   }
-  return responses(c, messages, tools, onText, signal)
+  return responses(c, messages, tools, onProgress, signal)
 }
 
-async function completions(c, messages, tools, onText, signal) {
+async function completions(c, messages, tools, onProgress, signal) {
   const body = { model: c.model, messages: messages.map(({ _output, ...m }) => m), stream: true }
   if (tools.length) body.tools = tools
   if (c.effort) body.reasoning_effort = c.effort
   const r = { text: '', reasoning: '', calls: [] }
-  await streamLive(c, 'chat/completions', body, d => { const delta = d.choices?.[0]?.delta; if (!delta) return; const before = r.text; merge(delta, r); if (r.text !== before) onText(r.text) }, signal)
+  await streamLive(c, 'chat/completions', body, d => { const delta = d.choices?.[0]?.delta; if (!delta) return; const before = r.text, thinking = r.reasoning; merge(delta, r); if (r.text !== before || r.reasoning !== thinking) onProgress(r.text, r.reasoning) }, signal)
   r.calls.forEach((x, i) => { if (!x.id) x.id = 'call_' + i + '_' + Date.now() })
   return r
 }
 
+/** Responses 的 reasoning 输出：优先摘要，其次原文 */
+function reasoningOf(output) {
+  const items = output.filter(o => o.type === 'reasoning')
+  const summary = items.flatMap(o => o.summary ?? []).map(p => p.text ?? '').filter(Boolean)
+  if (summary.length) return summary.join('\n\n')
+  return items.flatMap(o => o.content ?? []).map(p => p.text ?? '').filter(Boolean).join('\n\n')
+}
+
 /** OpenAI 的新接口：对话仍按 Chat Completions 的格式存，发送时转换 */
-async function responses(c, messages, tools, onText, signal) {
+async function responses(c, messages, tools, onProgress, signal) {
   const input = messages.flatMap(m => {
     if (m._output) return m._output
     if (m.role === 'tool') return [{ type: 'function_call_output', call_id: m.tool_call_id, output: m.content }]
@@ -120,12 +128,18 @@ async function responses(c, messages, tools, onText, signal) {
   const body = { model: c.model, input, stream: true, store: false, include: ['reasoning.encrypted_content'] }
   if (system) body.instructions = system
   if (tools.length) body.tools = tools.map(t => ({ type: 'function', strict: false, ...t.function }))
-  if (c.effort) body.reasoning = { effort: c.effort }
+  if (c.effort || c.showReasoning) {
+    body.reasoning = {}
+    if (c.effort) body.reasoning.effort = c.effort
+    if (c.showReasoning) body.reasoning.summary = 'auto'
+  }
   const r = { text: '', reasoning: '', calls: [], output: [] }
-  let done = false
+  let done = false, summary = '', thought = ''
   await streamLive(c, 'responses', body, d => {
     switch (d.type) {
-      case 'response.output_text.delta': r.text += d.delta ?? ''; onText(r.text); break
+      case 'response.output_text.delta': r.text += d.delta ?? ''; onProgress(r.text, r.reasoning); break
+      case 'response.reasoning_summary_text.delta': summary += d.delta ?? ''; r.reasoning = summary; onProgress(r.text, r.reasoning); break
+      case 'response.reasoning_text.delta': thought += d.delta ?? ''; if (!summary) r.reasoning = thought; onProgress(r.text, r.reasoning); break
       case 'response.output_item.done': if (d.item) r.output.push(d.item); break
       case 'response.completed': done = true; if (d.response?.output?.length) r.output = d.response.output; break
       case 'response.incomplete': throw new Error('回答太长，被截断了')
@@ -136,6 +150,7 @@ async function responses(c, messages, tools, onText, signal) {
   if (!done) throw new Error('连接中断了，请再试一次')
   const text = r.output.filter(o => o.type === 'message').flatMap(o => o.content ?? []).map(p => p.text ?? p.refusal ?? '').join('')
   if (text) r.text = text
+  r.reasoning = reasoningOf(r.output) || r.reasoning
   r.calls = r.output.filter(o => o.type === 'function_call').map(o => ({ id: o.call_id, type: 'function', function: { name: o.name, arguments: o.arguments } }))
   return r
 }
@@ -195,14 +210,18 @@ async function turn(text, pictures, c, signal) {
   const tools = call('aiTools').map(t => JSON.parse(t)), system = { role: 'system', content: call('aiInstructions') }
   messages.push(user(call('aiBegin', { v: text }), pictures))
   ui.changed()
-  let live = null
-  const show = t => { if (!live) { live = { kind: 'reply', text: t }; items.push(live) } else live.text = t; draw() }
+  let live = null, thinking = null
+  const show = (t, r = '') => {
+    if (r) { if (!thinking) { thinking = { kind: 'reasoning', text: r }; items.push(thinking) } else thinking.text = r }
+    if (t) { if (!live) { live = { kind: 'reply', text: t }; items.push(live) } else live.text = t }
+    draw()
+  }
   try {
     for (let round = 0; ; round++) {
       if (round === 39) throw new Error('步骤太多，先停下了。可以说“继续”')
       const r = await chat(c, [system, ...messages], tools, show, signal)
-      if (r.text) show(r.text)
-      live = null
+      show(r.text, r.reasoning)
+      live = null; thinking = null
       messages.push(assistantMessage(r))
       if (!r.calls.length) {
         // 画了不少东西却没看过：让它看一眼再交
@@ -248,7 +267,11 @@ async function turn(text, pictures, c, signal) {
       if (messages.at(-1)?.role === 'user') { messages.pop(); call('aiForget') }
     }
   }
-  if (call('aiEnd')) items.at(-1).undo = true
+  if (call('aiEnd')) {
+    let u = items.length - 1
+    while (u >= 0 && items[u].kind === 'reasoning') u--
+    if (u >= 0) items[u].undo = true
+  }
   ui.changed()
 }
 
@@ -293,9 +316,16 @@ function draw() {
     L.append(d)
   }
   for (const i of items) {
+    if (i.kind === 'reasoning' && !c.showReasoning) continue
     const d = el('div', 'ai-' + i.kind)
     if (i.kind === 'user') { for (const b of i.images ?? []) d.append(thumb(b)); if (i.text) d.append(el('p', '', i.text)) }
     else if (i.kind === 'reply') d.append(rich(i.text))
+    else if (i.kind === 'reasoning') {
+      const s = el('details'); s.open = !!i.open
+      const sum = el('summary', '', '思考过程'); sum.onclick = () => { i.open = !s.open }
+      s.append(sum, el('div', 'ai-reasoning-text', i.text))
+      d.append(s)
+    }
     else if (i.kind === 'video') {
       const v = el('video'); v.src = i.url; v.controls = true; v.muted = true; v.loop = true; v.style.cssText = 'width:100%;border-radius:8px;background:#fff'
       const b = el('button', 'link', '存储视频…'); b.onclick = () => hooks.download(i.name, 'video/mp4', i.bytes)

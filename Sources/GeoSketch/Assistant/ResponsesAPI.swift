@@ -3,19 +3,32 @@ import Foundation
 /// OpenAI 的 Responses 接口：对话仍按 Chat Completions 的格式存，发送时转换
 enum ResponsesAPI {
     static func chat(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
-                     session: URLSession, onText: @escaping @Sendable (String) async -> Void) async throws -> AIClient.Reply {
+                     session: URLSession, onProgress: @escaping AIClient.Progress) async throws -> AIClient.Reply {
         var body: [String: Any] = ["model": endpoint.model, "input": input(messages), "stream": true,
                                    "store": false, "include": ["reasoning.encrypted_content"]]
         let functions = tools.compactMap { $0["function"] as? [String: Any] }
         if !functions.isEmpty { body["tools"] = functions.map { $0.merging(["type": "function", "strict": false]) { a, _ in a } } }
-        if let e = endpoint.effort, !e.isEmpty { body["reasoning"] = ["effort": e] }
+        var thinking: [String: Any] = [:]
+        if let e = endpoint.effort, !e.isEmpty { thinking["effort"] = e }
+        if endpoint.showReasoning { thinking["summary"] = "auto" }
+        if !thinking.isEmpty { body["reasoning"] = thinking }
         var reply = AIClient.Reply()
         var finished = false
+        // 有的服务商给摘要，有的直接给思考过程；两种都有时优先摘要
+        var summary = "", thought = ""
         try await AIClient.stream(endpoint, "responses", body, session) { d in
             switch d["type"] as? String ?? "" {
             case "response.output_text.delta":
                 reply.text += d["delta"] as? String ?? ""
-                await onText(reply.text)
+                await onProgress(reply.text, reply.reasoning)
+            case "response.reasoning_summary_text.delta":
+                summary += d["delta"] as? String ?? ""
+                reply.reasoning = summary
+                await onProgress(reply.text, reply.reasoning)
+            case "response.reasoning_text.delta":
+                thought += d["delta"] as? String ?? ""
+                if summary.isEmpty { reply.reasoning = thought }
+                await onProgress(reply.text, reply.reasoning)
             case "response.output_item.done":
                 if let i = d["item"] as? [String: Any] { reply.output.append(i) }
             case "response.completed":
@@ -31,6 +44,7 @@ enum ResponsesAPI {
         }
         guard finished else { throw AIError(message: "连接中断了，请再试一次") }
         reply.text = text(reply.output) ?? reply.text
+        if let r = reasoning(reply.output) { reply.reasoning = r }
         reply.calls = reply.output.filter { $0["type"] as? String == "function_call" }.map {
             ["id": $0["call_id"] ?? "", "type": "function", "function": ["name": $0["name"] ?? "", "arguments": $0["arguments"] ?? ""]]
         }
@@ -41,6 +55,15 @@ enum ResponsesAPI {
         let parts = output.filter { $0["type"] as? String == "message" }
             .flatMap { $0["content"] as? [[String: Any]] ?? [] }.compactMap { $0["text"] as? String ?? $0["refusal"] as? String }
         return parts.isEmpty ? nil : parts.joined()
+    }
+
+    /// reasoning 输出里的思考过程：优先摘要，其次原文
+    private static func reasoning(_ output: [[String: Any]]) -> String? {
+        let items = output.filter { $0["type"] as? String == "reasoning" }
+        let summary = items.flatMap { $0["summary"] as? [[String: Any]] ?? [] }.compactMap { $0["text"] as? String }.filter { !$0.isEmpty }
+        if !summary.isEmpty { return summary.joined(separator: "\n\n") }
+        let parts = items.flatMap { $0["content"] as? [[String: Any]] ?? [] }.compactMap { $0["text"] as? String }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
     /// Chat Completions 的对话 → Responses 的 input

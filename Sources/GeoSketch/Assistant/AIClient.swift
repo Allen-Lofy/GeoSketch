@@ -10,6 +10,9 @@ struct AIError: LocalizedError {
 
 /// OpenAI 兼容接口（流式）。一般走 Chat Completions；模型要求新的 Responses 接口时自动换过去（见 ResponsesAPI）
 enum AIClient {
+    /// 回答还在生成时，把目前的正文和思考过程交给界面
+    typealias Progress = @Sendable (_ text: String, _ reasoning: String) async -> Void
+
     /// 模型的一次回答。raw 是要原样放回对话里的内容（思考过程、各家自己的附加字段）
     struct Reply: @unchecked Sendable {
         var text = ""
@@ -32,20 +35,20 @@ enum AIClient {
     private static let usesResponses = OSAllocatedUnfairLock(initialState: Set<String>())
 
     static func chat(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
-                     session: URLSession = .shared, onText: @escaping @Sendable (String) async -> Void) async throws -> Reply {
+                     session: URLSession = .shared, onProgress: @escaping Progress) async throws -> Reply {
         let id = endpoint.baseURL + "|" + endpoint.model
         if !usesResponses.withLock({ $0.contains(id) }) {
             do {
-                return try await completions(endpoint, messages: messages, tools: tools, session: session, onText: onText)
+                return try await completions(endpoint, messages: messages, tools: tools, session: session, onProgress: onProgress)
             } catch let e as AIError where e.wantsResponses {
                 usesResponses.withLock { _ = $0.insert(id) }
             }
         }
-        return try await ResponsesAPI.chat(endpoint, messages: messages, tools: tools, session: session, onText: onText)
+        return try await ResponsesAPI.chat(endpoint, messages: messages, tools: tools, session: session, onProgress: onProgress)
     }
 
     private static func completions(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
-                     session: URLSession = .shared, onText: @escaping @Sendable (String) async -> Void) async throws -> Reply {
+                     session: URLSession = .shared, onProgress: @escaping Progress) async throws -> Reply {
         let plain = messages.map { $0.filter { $0.key != outputKey } }
         var body: [String: Any] = ["model": endpoint.model, "messages": plain, "stream": true]
         if !tools.isEmpty { body["tools"] = tools }
@@ -53,9 +56,9 @@ enum AIClient {
         var reply = Reply()
         try await stream(endpoint, "chat/completions", body, session) { d in
             guard let delta = ((d["choices"] as? [[String: Any]])?.first)?["delta"] as? [String: Any] else { return }
-            let before = reply.text
+            let before = reply.text, thinking = reply.reasoning
             merge(delta, into: &reply)
-            if reply.text != before { await onText(reply.text) }
+            if reply.text != before || reply.reasoning != thinking { await onProgress(reply.text, reply.reasoning) }
         }
         for i in reply.calls.indices where (reply.calls[i]["id"] as? String ?? "").isEmpty { reply.calls[i]["id"] = "call_\(UUID().uuidString.prefix(8))" }
         return reply

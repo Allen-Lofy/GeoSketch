@@ -94,9 +94,11 @@ struct AssistantView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(assistant.items) { item in
-                        ItemView(item: item).frame(maxWidth: .infinity, alignment: item.isUser ? .trailing : .leading)
-                        if assistant.canUndo(item, editor), !assistant.busy {
-                            Button("撤销这次修改") { assistant.undo(item, editor) }.buttonStyle(.link).font(.callout)
+                        if assistant.shows(item) {
+                            ItemView(item: item).frame(maxWidth: .infinity, alignment: item.isUser ? .trailing : .leading)
+                            if assistant.canUndo(item, editor), !assistant.busy {
+                                Button("撤销这次修改") { assistant.undo(item, editor) }.buttonStyle(.link).font(.callout)
+                            }
                         }
                     }
                     if assistant.busy {
@@ -216,7 +218,7 @@ private extension Assistant.Item {
     var isUser: Bool { if case .user = kind { return true }; return false }
     var length: Int {
         switch kind {
-        case .user(let t, _), .reply(let t), .step(let t), .error(let t): return t.count
+        case .user(let t, _), .reply(let t), .step(let t), .error(let t), .reasoning(let t): return t.count
         case .video: return 0
         }
     }
@@ -245,11 +247,41 @@ private struct ItemView: View {
             Label(t, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red).textSelection(.enabled)
         case .video(let url):
             VideoBubble(url: url)
+        case .reasoning(let t):
+            ReasoningView(text: t)
         }
     }
 
     private static func markdown(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+/// 可以展开的思考过程
+private struct ReasoningView: View {
+    let text: String
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0))
+                    Text("思考过程").font(.caption.weight(.medium))
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
+            }
+        }
     }
 }
 
@@ -420,6 +452,7 @@ struct AssistantPane: View {
                     Text("少（快）").tag("low")
                     Text("多（难题更准）").tag("high")
                 }
+                Toggle("在对话里显示思考过程", isOn: $store.value.showReasoning)
                 HStack {
                     Button("检查并取模型列表") { check() }.disabled(loading)
                     if loading { ProgressView().controlSize(.small) }
@@ -427,7 +460,7 @@ struct AssistantPane: View {
                 }
                 Toggle("这个模型能看图", isOn: $store.value.entry.vision)
             } footer: {
-                Text("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。")
+                Text("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

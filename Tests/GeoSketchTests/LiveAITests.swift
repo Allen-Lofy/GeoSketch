@@ -35,6 +35,7 @@ import GeoKernel
             case .step(let t): log.append("步骤：" + t)
             case .error(let t): log.append("出错：" + t)
             case .video(let u): log.append("视频：" + u.path); video = u
+            case .reasoning(let t): log.append("思考：" + t)
             }
         }
         log.append("\n最后的脚本：\n" + ConstructionScript.export(e.sketch.objects))
