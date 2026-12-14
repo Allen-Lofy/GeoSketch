@@ -132,8 +132,10 @@ import GeoKernel
     }
 
     @Test func streamsReasoningAndTextAsTheyArrive() async throws {
+        let st = store()
+        st.value.showReasoning = true
         let e = try editor()
-        let a = Assistant(store: store(), mcp: nil) { _, _, said in
+        let a = Assistant(store: st, mcp: nil) { _, _, said in
             await said("", "先")
             await said("", "先想")
             await said("结", "先想")
@@ -149,6 +151,63 @@ import GeoKernel
             return nil
         }
         #expect(reasoning == ["先想"] && replies == ["结论"])
+    }
+
+    @Test func doesNotUseReasoningWhenOff() async throws {
+        let e = try editor()
+        let a = Assistant(store: store(), mcp: nil) { _, _, said in
+            await said("", "先想一想")
+            await said("想好了", "先想一想")
+            return .init(text: "想好了", reasoning: "先想一想")
+        }
+        a.draft = "画"; a.send(e); try await wait(a)
+        #expect(!a.items.contains { $0.isReasoning })
+        #expect(a.items.contains { item in
+            if case .reply(let t) = item.kind { return t == "想好了" }
+            return false
+        })
+    }
+
+    @Test func throttlesReasoningRefresh() async throws {
+        let st = store()
+        st.value.showReasoning = true
+        let e = try editor()
+        let a = Assistant(store: st, mcp: nil) { _, _, said in
+            await said("", "一")
+            await said("", "一二")
+            await said("", "一二三")
+            return .init(text: "好")
+        }
+        a.reasoningRefreshInterval = 10
+        a.draft = "画"; a.send(e); try await wait(a)
+        let reasoning = a.items.compactMap { item -> String? in
+            if case .reasoning(let t) = item.kind { return t }
+            return nil
+        }
+        #expect(reasoning == ["一"])
+        #expect(a.items.contains { item in
+            if case .reply(let t) = item.kind { return t == "好" }
+            return false
+        })
+    }
+
+    @Test func notesWhenSummaryIsUnavailable() async throws {
+        let st = store()
+        st.value.showReasoning = true
+        let e = try editor()
+        let a = Assistant(store: st, mcp: nil) { _, _, _ in
+            var r = AIClient.Reply(text: "好")
+            r.summaryRejected = true
+            return r
+        }
+        a.draft = "画"; a.send(e); try await wait(a)
+        let note = try #require(a.items.first { item in
+            if case .reasoningNote = item.kind { return true }
+            return false
+        })
+        if case .reasoningNote(let t) = note.kind { #expect(t == "这个账号拿不到思考过程") } else { Issue.record("应该是提示") }
+        st.value.showReasoning = false
+        #expect(!a.shows(note))
     }
 
     @Test func stopping() async throws {
@@ -282,6 +341,30 @@ import GeoKernel
         #expect(((body["tools"] as? [[String: Any]])?.first)?["name"] as? String == "canvas_edit")
     }
 
+    /// summary 被拒：去掉 summary 重试一次，之后不再带
+    @Test func retriesWithoutSummaryWhenRejected() async throws {
+        SummaryServer.bodies = []
+        let c = URLSessionConfiguration.ephemeral
+        c.protocolClasses = [SummaryServer.self]
+        let session = URLSession(configuration: c)
+        let e = AIEndpoint(baseURL: "https://summary-\(UUID().uuidString).invalid/v1", key: "k", model: "m", showReasoning: true)
+        let r = try await ResponsesAPI.chat(e, messages: [["role": "user", "content": "画"]], tools: [], session: session) { _, _ in }
+        #expect(r.text == "好" && r.summaryRejected)
+        #expect(SummaryServer.bodies.count == 2)
+        #expect((SummaryServer.bodies[0]["reasoning"] as? [String: Any])?["summary"] as? String == "auto")
+        #expect((SummaryServer.bodies[1]["reasoning"] as? [String: Any])?["summary"] == nil)
+        let again = try await ResponsesAPI.chat(e, messages: [["role": "user", "content": "画"]], tools: [], session: session) { _, _ in }
+        #expect(again.text == "好" && again.summaryRejected)
+        #expect(SummaryServer.bodies.count == 3)
+        #expect((SummaryServer.bodies[2]["reasoning"] as? [String: Any])?["summary"] == nil)
+        SummaryServer.bodies = []
+        let off = AIEndpoint(baseURL: "https://off-\(UUID().uuidString).invalid/v1", key: "k", model: "m")
+        let plain = try await ResponsesAPI.chat(off, messages: [["role": "user", "content": "画"]], tools: [], session: session) { _, _ in }
+        #expect(plain.text == "好" && !plain.summaryRejected)
+        #expect(SummaryServer.bodies.count == 1)
+        #expect((SummaryServer.bodies[0]["reasoning"] as? [String: Any])?["summary"] == nil)
+    }
+
     /// DeepSeek 的 Responses 接口直接流式给出思考过程
     @Test func readsReasoningTextFromResponses() async throws {
         let c = URLSessionConfiguration.ephemeral
@@ -313,6 +396,38 @@ import GeoKernel
             """
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(text.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    final class SummaryServer: URLProtocol {
+        nonisolated(unsafe) static var bodies: [[String: Any]] = []
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            var data = Data()
+            if let s = request.httpBodyStream {
+                s.open()
+                var buf = [UInt8](repeating: 0, count: 65536)
+                while case let n = s.read(&buf, maxLength: buf.count), n > 0 { data.append(contentsOf: buf[0..<n]) }
+            }
+            let body = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            Self.bodies.append(body)
+            if (body["reasoning"] as? [String: Any])?["summary"] as? String == "auto" {
+                let error = #"{"error":{"message":"Your organization must be verified to generate reasoning summaries.","type":"invalid_request_error","param":"reasoning.summary","code":"unsupported_value"}}"#
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(error.utf8))
+            } else {
+                let text = """
+                data: {"type":"response.output_text.delta","delta":"好"}
+
+                data: {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好"}]}]}}
+
+                """
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(text.utf8))
+            }
             client?.urlProtocolDidFinishLoading(self)
         }
     }

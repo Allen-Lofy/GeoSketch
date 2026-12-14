@@ -1,33 +1,57 @@
 import Foundation
+import os
 
 /// OpenAI 的 Responses 接口：对话仍按 Chat Completions 的格式存，发送时转换
 enum ResponsesAPI {
+    /// 哪些地址和模型不接受 reasoning.summary（组织没认证之类）
+    private static let noSummary = OSAllocatedUnfairLock(initialState: Set<String>())
+
     static func chat(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
                      session: URLSession, onProgress: @escaping AIClient.Progress) async throws -> AIClient.Reply {
+        let id = endpoint.baseURL + "|" + endpoint.model
+        let known = noSummary.withLock { $0.contains(id) }
+        let ask = endpoint.showReasoning && !known
+        do {
+            var reply = try await attempt(endpoint, messages: messages, tools: tools, session: session,
+                                          summary: ask, onProgress: onProgress)
+            if endpoint.showReasoning && known { reply.summaryRejected = true }
+            return reply
+        } catch let e as AIError where ask && e.summaryRejected {
+            noSummary.withLock { _ = $0.insert(id) }
+            var reply = try await attempt(endpoint, messages: messages, tools: tools, session: session,
+                                          summary: false, onProgress: onProgress)
+            reply.summaryRejected = true
+            return reply
+        }
+    }
+
+    private static func attempt(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
+                                session: URLSession, summary: Bool,
+                                onProgress: @escaping AIClient.Progress) async throws -> AIClient.Reply {
         var body: [String: Any] = ["model": endpoint.model, "input": input(messages), "stream": true,
                                    "store": false, "include": ["reasoning.encrypted_content"]]
         let functions = tools.compactMap { $0["function"] as? [String: Any] }
         if !functions.isEmpty { body["tools"] = functions.map { $0.merging(["type": "function", "strict": false]) { a, _ in a } } }
         var thinking: [String: Any] = [:]
         if let e = endpoint.effort, !e.isEmpty { thinking["effort"] = e }
-        if endpoint.showReasoning { thinking["summary"] = "auto" }
+        if summary { thinking["summary"] = "auto" }
         if !thinking.isEmpty { body["reasoning"] = thinking }
         var reply = AIClient.Reply()
         var finished = false
         // 有的服务商给摘要，有的直接给思考过程；两种都有时优先摘要
-        var summary = "", thought = ""
+        var streamedSummary = "", thought = ""
         try await AIClient.stream(endpoint, "responses", body, session) { d in
             switch d["type"] as? String ?? "" {
             case "response.output_text.delta":
                 reply.text += d["delta"] as? String ?? ""
                 await onProgress(reply.text, reply.reasoning)
             case "response.reasoning_summary_text.delta":
-                summary += d["delta"] as? String ?? ""
-                reply.reasoning = summary
+                streamedSummary += d["delta"] as? String ?? ""
+                reply.reasoning = streamedSummary
                 await onProgress(reply.text, reply.reasoning)
             case "response.reasoning_text.delta":
                 thought += d["delta"] as? String ?? ""
-                if summary.isEmpty { reply.reasoning = thought }
+                if streamedSummary.isEmpty { reply.reasoning = thought }
                 await onProgress(reply.text, reply.reasoning)
             case "response.output_item.done":
                 if let i = d["item"] as? [String: Any] { reply.output.append(i) }

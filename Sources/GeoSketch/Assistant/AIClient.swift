@@ -5,6 +5,8 @@ struct AIError: LocalizedError {
     let message: String
     /// 服务商说这个模型要用 /v1/responses
     var wantsResponses = false
+    /// 服务商不接受 reasoning.summary（组织没认证之类）
+    var summaryRejected = false
     var errorDescription: String? { message }
 }
 
@@ -20,6 +22,8 @@ enum AIClient {
         var calls: [[String: Any]] = []
         /// Responses 接口的输出，下一轮原样传回（里面有加密的思考过程）
         var output: [[String: Any]] = []
+        /// 这次回答的 reasoning.summary 被拒了，已经去掉它重试（或者早就知道拿不到）
+        var summaryRejected = false
 
         var message: [String: Any] {
             var m: [String: Any] = ["role": "assistant", "content": text]
@@ -152,7 +156,12 @@ enum AIClient {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let raw = try? JSONSerialization.jsonObject(with: data)
         let d = raw as? [String: Any] ?? (raw as? [[String: Any]])?.first
-        let detail = (d?["error"] as? [String: Any])?["message"] as? String ?? d?["message"] as? String ?? d?["error"] as? String
+        let e = d?["error"] as? [String: Any]
+        let detail = e?["message"] as? String ?? d?["message"] as? String ?? d?["error"] as? String
+        let param = e?["param"] as? String ?? d?["param"] as? String
+        let summaryRejected = param == "reasoning.summary"
+            || detail?.localizedCaseInsensitiveContains("reasoning summar") == true
+            || detail?.contains("推理摘要") == true
         let why: String
         switch code {
         case 401: why = "密钥不对"
@@ -165,6 +174,7 @@ enum AIClient {
         default: why = "请求失败（\(code)）"
         }
         return AIError(message: why + (detail.map { "：" + String($0.prefix(300)) } ?? ""),
-                       wantsResponses: (code == 400 || code == 404) && detail?.contains("/responses") == true)
+                       wantsResponses: (code == 400 || code == 404) && detail?.contains("/responses") == true,
+                       summaryRejected: summaryRejected)
     }
 }

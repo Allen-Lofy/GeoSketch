@@ -218,7 +218,7 @@ private extension Assistant.Item {
     var isUser: Bool { if case .user = kind { return true }; return false }
     var length: Int {
         switch kind {
-        case .user(let t, _), .reply(let t), .step(let t), .error(let t), .reasoning(let t): return t.count
+        case .user(let t, _), .reply(let t), .step(let t), .error(let t), .reasoning(let t), .reasoningNote(let t): return t.count
         case .video: return 0
         }
     }
@@ -249,6 +249,8 @@ private struct ItemView: View {
             VideoBubble(url: url)
         case .reasoning(let t):
             ReasoningView(text: t)
+        case .reasoningNote(let t):
+            Label(t, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }
 

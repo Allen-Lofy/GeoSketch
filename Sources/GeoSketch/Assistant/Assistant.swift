@@ -15,13 +15,20 @@ final class Assistant: ObservableObject {
             case video(URL)
             /// 模型的思考过程（思维链）
             case reasoning(String)
+            /// 拿不到思考过程时的说明
+            case reasoningNote(String)
         }
         let id = UUID()
         var kind: Kind
         /// 这次提问改完之后的画板：画板还是这样时可以整体撤销
         var after: [GeoObject]?
         var isReply: Bool { if case .reply = kind { return true }; return false }
-        var isReasoning: Bool { if case .reasoning = kind { return true }; return false }
+        var isReasoning: Bool {
+            switch kind {
+            case .reasoning, .reasoningNote: return true
+            default: return false
+            }
+        }
     }
 
     /// 改模板、设置、文件之前的询问
@@ -35,6 +42,8 @@ final class Assistant: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var activity = ""
     @Published private(set) var ask: Ask?
+    /// 这次提问已经说过“拿不到思考过程”
+    private var reasoningNoticeShown = false
     /// 还没发出去的内容：切到别的页再回来还在
     @Published var draft = ""
     @Published var images: [Data] = []
@@ -69,6 +78,7 @@ final class Assistant: ObservableObject {
         draft = ""
         images = []
         for i in items.indices { items[i].after = nil }
+        reasoningNoticeShown = false
         items.append(Item(kind: .user(text, images: pictures)))
         busy = true
         activity = "正在思考…"
@@ -134,7 +144,7 @@ final class Assistant: ObservableObject {
                 switch $0.kind {
                 case .user(let t, _): return "用户：" + t
                 case .reply(let t): return "助手：" + t
-                case .step, .error, .video, .reasoning: return nil
+                case .step, .error, .video, .reasoning, .reasoningNote: return nil
                 }
             }.joined(separator: "\n"), [])]
             board.forget()
@@ -150,8 +160,13 @@ final class Assistant: ObservableObject {
                 let reply = try await call([["role": "system", "content": Self.instructions(custom: config.customPrompt)]] + messages, tools) { [weak self] t, r in
                     await self?.show(t, reasoning: r)
                 }
-                show(reply.text, reasoning: reply.reasoning)
-                streaming = nil; reasoningStreaming = nil
+                show(reply.text, reasoning: reply.reasoning, force: true)
+                if reply.summaryRejected, store.value.showReasoning, !reasoningNoticeShown {
+                    let note = Item(kind: .reasoningNote("这个账号拿不到思考过程"))
+                    if let s = streaming, let i = items.firstIndex(where: { $0.id == s }) { items.insert(note, at: i) } else { items.append(note) }
+                    reasoningNoticeShown = true
+                }
+                resetStreaming()
                 messages.append(reply.message)
                 if reply.calls.isEmpty {
                     // 画了不少东西却没看过：让它看一眼再交
@@ -168,7 +183,7 @@ final class Assistant: ObservableObject {
             stopped()
         } catch {
             if Task.isCancelled { stopped() } else {
-                streaming = nil; reasoningStreaming = nil
+                resetStreaming()
                 items.append(Item(kind: .error(error.localizedDescription)))
                 // 没得到回答的这一问留在对话里没有意义，重发时会再带上
                 if messages.last?["role"] as? String == "user" { messages.removeLast(); board.forget() }
@@ -179,16 +194,29 @@ final class Assistant: ObservableObject {
 
     private var streaming: UUID?
     private var reasoningStreaming: UUID?
+    private var reasoningShown = ""
+    private var reasoningUpdatedAt: TimeInterval = 0
+    var reasoningRefreshInterval: TimeInterval = 0.1
 
-    private func show(_ text: String, reasoning: String = "") {
+    private func resetStreaming() {
+        streaming = nil; reasoningStreaming = nil
+        reasoningShown = ""; reasoningUpdatedAt = 0
+    }
+
+    private func show(_ text: String, reasoning: String = "", force: Bool = false) {
         guard busy else { return }
-        if !reasoning.isEmpty {
-            if let i = items.firstIndex(where: { $0.id == reasoningStreaming }) {
-                items[i].kind = .reasoning(reasoning)
-            } else {
-                let item = Item(kind: .reasoning(reasoning))
-                reasoningStreaming = item.id
-                items.append(item)
+        if !reasoning.isEmpty, store.value.showReasoning, reasoning != reasoningShown {
+            let now = ProcessInfo.processInfo.systemUptime
+            if force || reasoningStreaming == nil || now - reasoningUpdatedAt >= reasoningRefreshInterval {
+                if let i = items.firstIndex(where: { $0.id == reasoningStreaming }) {
+                    items[i].kind = .reasoning(reasoning)
+                } else {
+                    let item = Item(kind: .reasoning(reasoning))
+                    reasoningStreaming = item.id
+                    items.append(item)
+                }
+                reasoningShown = reasoning
+                reasoningUpdatedAt = now
             }
         }
         guard !text.isEmpty else { return }
@@ -199,7 +227,7 @@ final class Assistant: ObservableObject {
     }
 
     private func stopped() {
-        streaming = nil; reasoningStreaming = nil
+        resetStreaming()
         items.append(Item(kind: .step("已停止")))
         messages.append(["role": "assistant", "content": "（用户停止了这次回答）"])
     }
