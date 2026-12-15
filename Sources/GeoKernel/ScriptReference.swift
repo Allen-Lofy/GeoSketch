@@ -48,6 +48,8 @@ extension ConstructionScript {
     P = division(A, B, 5, 2)             线段 AB 的 5 等分点中的第 2 个（从 A 数）；圆弧、圆用 curveDivision(k, 5, 2, 起点)
     H = foot(P, A, B)                    P 到直线 AB 的垂足；P、A、B 在同一个立体上时是空间里的垂足
     S = fillDifference(k, poly)          k 里挖掉 poly 剩下的部分（可以挖多个）；fillIntersection(k1, k2) 公共部分
+    S = fillRegion(k, s, 0, 1.9)         填充由 k、s 等线围成、包含点 (0, 1.9) 的那块区域（像油漆桶：边界可以由不同对象的边拼成，
+                                         如弦和弧围成的弓形、直线和抛物线之间）；后面可以写多个点，一起填多块
     C = regularVertex(A, B, 4, 2)        第 2 个顶点（A 为 0、B 为 1）；正方形还需要 D = regularVertex(A, B, 4, 3)
                                          然后 polygon(A, B, C, D) 和各条边的 segment
     a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形

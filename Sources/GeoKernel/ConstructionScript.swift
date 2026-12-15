@@ -113,6 +113,13 @@ public enum ConstructionScript {
         case .divisionPoint(let a, let b, let n, let i): return ("division", [r(a), r(b), "\(n)", "\(i)"])
         case .curveDivision(let c, let n, let i, let f): return ("curveDivision", [r(c), "\(n)", "\(i)"] + (f.map { [r($0)] } ?? []))
         case .fillArea(let op, let s): return (op == .difference ? "fillDifference" : "fillIntersection", s.map(r))
+        case .fillRegion(let c, let seeds, let sides):
+            // 曲线名字，然后每块面里的一个点；sides 记下在每条曲线的哪一侧（拖动后靠它认出原来那一块）
+            var args = c.map(r) + seeds.flatMap { [num($0.x), num($0.y)] }
+            if sides.count == seeds.count, sides.allSatisfy({ $0.count == c.count }) {
+                args.append("sides=" + quote(sides.map { $0.map(String.init).joined(separator: ",") }.joined(separator: ";")))
+            }
+            return ("fillRegion", args)
         case .polygon(let pts): return ("polygon", pts.map(r))
         case .axes(let s):
             let d = AxesSpec()
@@ -638,6 +645,22 @@ public enum ConstructionScript {
                 guard n >= 2, n <= 200, i >= 0, i <= n else { throw fail("curveDivision 的份数应为 2…200，序号 0…n") }
                 return .curveDivision(curve: try a.ref(0, kinds: [.circle, .arc, .line]), n: n, index: i,
                                       from: a.positionalCount > 3 ? try a.ref(3, kinds: [.point]) : nil)
+            case "fillRegion":
+                // fillRegion(曲线…, x1, y1, x2, y2, …)：由这些曲线围成、包含各点的面
+                var curves: [UUID] = [], nums: [Double] = []
+                for (i, t) in a.positional.enumerated() {
+                    if Double(t) != nil || t.hasPrefix("-") || t.first.map({ $0.isNumber }) == true { nums.append(try a.number(i)) }
+                    else { curves.append(try a.ref(i, kinds: [.line, .circle, .conic, .arc, .function, .polygon, .solid])) }
+                }
+                guard !curves.isEmpty, !nums.isEmpty, nums.count % 2 == 0 else { throw fail("fillRegion(曲线…, x, y)：先写围成区域的线，再写区域里一个点的坐标") }
+                let seeds = stride(from: 0, to: nums.count, by: 2).map { Vec2(nums[$0], nums[$0 + 1]) }
+                var sides: [[Int]] = []
+                if let t = a.kw("sides") {
+                    let raw = t.filter { $0 != "\"" && $0 != " " }   // 网页版没有 CharacterSet
+                    sides = raw.split(separator: ";").map { $0.split(separator: ",").compactMap { Int(String($0)) } }
+                    if sides.count != seeds.count || sides.contains(where: { $0.count != curves.count }) { sides = [] }
+                }
+                return .fillRegion(curves: curves, seeds: seeds, sides: sides)
             case "fillDifference", "fillIntersection":
                 guard a.positionalCount >= 2 else { throw fail("\(ctor) 至少需要 2 个封闭图形") }
                 return .fillArea(op: ctor == "fillDifference" ? .difference : .intersection,

@@ -5,7 +5,15 @@ public enum FillOp: String, Codable, Sendable, CaseIterable {
     case difference
     /// 公共部分
     case intersection
-    public var title: String { self == .difference ? "挖空填充" : "公共部分" }
+    /// 填充工具点出来的若干块面（含洞）：按奇偶规则
+    case region
+    public var title: String {
+        switch self {
+        case .difference: return "挖空填充"
+        case .intersection: return "公共部分"
+        case .region: return "填充"
+        }
+    }
 }
 
 /// 由几个封闭图形围出来的填充区域。各图形用折线近似（圆 360 边，面积与圆相等）
@@ -15,6 +23,7 @@ public struct FillGeom: Equatable, Sendable {
     public init(op: FillOp, loops: [[Vec2]]) { self.op = op; self.loops = loops }
 
     public func contains(_ p: Vec2) -> Bool {
+        if op == .region { return loops.reduce(false) { $0 != GeoMath.polygonContains($1, p) } }
         guard let first = loops.first, GeoMath.polygonContains(first, p) else { return false }
         return loops.dropFirst().allSatisfy { GeoMath.polygonContains($0, p) == (op == .intersection) }
     }
@@ -58,7 +67,8 @@ public struct FillGeom: Equatable, Sendable {
                 if a.y != b.y { edges.append(a.y < b.y ? Edge(a: a, b: b, loop: i) : Edge(a: b, b: a, loop: i)) }
             }
         }
-        let lo = first.map(\.y).min()!, hi = first.map(\.y).max()!
+        let span = op == .region ? Array(loops.joined()) : first
+        guard let lo = span.map(\.y).min(), let hi = span.map(\.y).max() else { return 0 }
         var ys = Set(loops.joined().map(\.y).filter { $0 >= lo && $0 <= hi })
         edges.removeAll { $0.b.y <= lo || $0.a.y >= hi }
         for i in edges.indices {
@@ -86,7 +96,8 @@ public struct FillGeom: Equatable, Sendable {
             xs.sort { $0.x < $1.x }
             var inside = Array(repeating: false, count: loops.count)
             for k in xs.indices {
-                if k > 0, inside[0], inside.dropFirst().allSatisfy({ $0 == (op == .intersection) }) { total += (xs[k].x - xs[k - 1].x) * (y1 - y0) }
+                let on = op == .region ? inside.reduce(false) { $0 != $1 } : inside[0] && inside.dropFirst().allSatisfy({ $0 == (op == .intersection) })
+                if k > 0, on { total += (xs[k].x - xs[k - 1].x) * (y1 - y0) }
                 inside[xs[k].loop].toggle()
             }
         }

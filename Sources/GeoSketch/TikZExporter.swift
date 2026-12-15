@@ -235,6 +235,11 @@ struct TikZExporter {
         case .axes:
             if case .axes(let spec) = obj.definition { drawAxes(spec, style: st, out: out) }
 
+        case .fill(let f) where f.op == .region:
+            guard st.fillOpacity > 0 else { break }
+            out.add("% \(obj.name)：填充")
+            out.add("\\fill[even odd rule, \(fillOptions(st.color, opacity: st.fillOpacity, out: out))] " + f.loops.map { worldPolyline($0) + " -- cycle" }.joined(separator: " ") + ";")
+
         case .fill(let f):
             guard st.fillOpacity > 0 else { break }
             // 依次裁剪再填充，任意个图形、相交的也对

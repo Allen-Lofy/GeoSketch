@@ -57,6 +57,19 @@ extension Tool {
             ctx.stroke(c, with: shading, lineWidth: 1.5)
             line(P(0, 0.62), P(1, 0.62), dash: true)
             dot(P(0.5, 0.94)); dot(P(0.215, 0.62)); dot(P(0.785, 0.62))
+        case .fill:
+            // 圆被弦切出的弓形涂上颜色
+            let c = P(0.5, 0.5), r = w * 0.42, y0 = 0.14 * w, a0 = asin(y0 / r)
+            var bow = Path()
+            for k in 0...24 {
+                let t = a0 + (.pi - 2 * a0) * Double(k) / 24
+                let q = CGPoint(x: c.x + r * cos(t), y: c.y + r * sin(t))
+                if k == 0 { bow.move(to: q) } else { bow.addLine(to: q) }
+            }
+            bow.closeSubpath()
+            ctx.fill(bow, with: .color(.primary.opacity(0.35)))
+            circle(c, r)
+            line(CGPoint(x: c.x - r * cos(a0), y: c.y + y0), CGPoint(x: c.x + r * cos(a0), y: c.y + y0))
         case .region:
             var c = Path()
             c.move(to: P(0.08, 0.88)); c.addLine(to: P(0.08, 0.55))

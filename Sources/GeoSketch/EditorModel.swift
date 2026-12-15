@@ -214,7 +214,11 @@ final class EditorModel: ObservableObject {
         case axisEnd(id: UUID, axis: Int, upper: Bool, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
         case inverse(id: UUID, offset: Vec2, base: Sketch, handles: [UUID])
+        /// 按住 ⌘（Windows 上 Ctrl）拖选中线段的端点：延长线段。from 是被拖的端点，other 是另一端；
+        /// made：已经作出的射线（隐藏）、延长线上的点、延长部分（虚线）
+        case extend(from: UUID, other: UUID, style: Style, base: Sketch, made: Extension?)
     }
+    struct Extension: Equatable { var ray: UUID; var point: UUID; var segment: UUID }
 
     /// 画布要重画：画板每次变化都发。面板（属性栏、工具栏……）跟着 objectWillChange 刷新，
     /// 拖动、动画时最多每 1/15 秒一次：每帧都重建整个界面会让拖动发卡（松手时会再刷新一次）
@@ -1243,6 +1247,110 @@ final class EditorModel: ObservableObject {
         if sols.count > 1 { status.message = "作出了 \(sols.count) 条切线" }
     }
 
+    // MARK: 填充工具：点哪块，填哪块
+
+    /// 鼠标下面那块要填的区域（预览）
+    private(set) var fillPreview: [[Vec2]]?
+    private var fillCache: (revision: Int, view: ViewState, size: CGSize, arr: RegionArrangement)?
+
+    /// 当前画面上能围出区域的线：看得见的线、圆、弧、圆锥曲线、函数图像、多边形的边、立体图形的棱；显示着的坐标轴
+    func fillArrangement() -> RegionArrangement {
+        if let c = fillCache, c.revision == document.revision, c.view == sketch.view, c.size == viewSize { return c.arr }
+        let g = geometry, vp = viewport
+        let axesShown = sketch.objects.contains { o in if case .axes = o.definition { return !o.hidden }; return false }
+        var curves: [(UUID, Geometry)] = []
+        for o in sketch.objects {
+            let isAxis: Bool = { if case .axisLine = o.definition { return true }; return false }()
+            guard isAxis ? axesShown : (!o.hidden && o.style.lineWidth > 0), let geo = g[o.id] else { continue }
+            switch o.definition {
+            case .fillArea, .fillRegion, .region: continue
+            default: break
+            }
+            switch geo {
+            case .line, .circle, .polygon, .arc, .conic, .function, .solid: curves.append((o.id, geo))
+            default: break
+            }
+        }
+        let a = vp.worldMin, b = vp.worldMax
+        let lo = Vec2(min(a.x, b.x), min(a.y, b.y)), hi = Vec2(max(a.x, b.x), max(a.y, b.y)), pad = hi - lo
+        let arr = RegionArrangement(curves: curves, lo: lo - pad, hi: hi + pad)
+        fillCache = (document.revision, sketch.view, viewSize, arr)
+        return arr
+    }
+
+    private func updateFillPreview(at p: CGPoint) {
+        let new = tool == .fill ? fillArrangement().face(at: viewport.toWorld(p))?.loops : nil
+        if new != fillPreview {
+            fillPreview = new
+            canvasChanged.send()
+        }
+    }
+
+    /// 已经填过、盖住 w 的填充对象
+    private func fillObject(covering w: Vec2) -> GeoObject? {
+        sketch.objects.last { o in
+            guard case .fillRegion = o.definition, !o.hidden, case .fill(let f)? = geometry[o.id] else { return false }
+            return f.contains(w)
+        }
+    }
+
+    /// 填充对象各块面里的一个点（按它自己的曲线重新找回各块）
+    private func fillPieces(_ obj: GeoObject) -> [(seed: Vec2, inner: Vec2)] {
+        guard case .fillRegion(let curves, let seeds, let sides) = obj.definition else { return [] }
+        let geos = curves.map { ($0, geometry[$0] ?? .undefined) }
+        var (lo, hi) = RegionArrangement.box(for: geos.map(\.1))
+        for s in seeds { lo = Vec2(min(lo.x, s.x), min(lo.y, s.y)); hi = Vec2(max(hi.x, s.x), max(hi.y, s.y)) }
+        let arr = RegionArrangement(curves: geos, lo: lo, hi: hi)
+        return seeds.enumerated().compactMap { i, seed in
+            arr.match(curves: curves, seed: seed, sides: i < sides.count ? sides[i] : []).map { (seed, $0.inner) }
+        }
+    }
+
+    private func fillClick(at p: CGPoint) {
+        let w = viewport.toWorld(p), arr = fillArrangement()
+        guard let face = arr.face(at: w) else {
+            status.message = "这里没有封闭的区域：要由线、圆、曲线完全围起来"
+            return
+        }
+        let order = sketch.objects.map(\.id)
+        let covering = fillObject(covering: face.inner)
+        let target: GeoObject? = selection.count == 1 ? selection.first.flatMap { id in
+            if case .fillRegion? = sketch[id]?.definition { return sketch[id] }
+            return nil
+        } : nil
+        // ⇧ 单击：选中的填充里加入这一块，已经有了就去掉
+        if modifiers.contains(.shift), let t = target, case .fillRegion(let curves, _, _) = t.definition {
+            var pieces = fillPieces(t)
+            if covering?.id == t.id {
+                let outer = face.loops[0]
+                pieces.removeAll { piece in GeoMath.polygonContains(outer, piece.inner) }
+                if pieces.isEmpty {
+                    document.sketch.remove([t.id])
+                    finishSession("去掉填充", created: nil)
+                    status.message = "去掉了最后一块，填充删除了"
+                    return
+                }
+            } else {
+                pieces.append((w, face.inner))
+            }
+            let ids = order.filter { Set(curves).union(face.curves).contains($0) }
+            document.sketch[t.id]?.definition = .fillRegion(curves: ids, seeds: pieces.map(\.seed), sides: pieces.map { arr.sides(of: $0.inner, ids) })
+            finishSession("填充", created: t.id)
+            finishedConstruction = false
+            status.message = "这个填充现在有 \(pieces.count) 块；按住 ⇧ 再单击一块可以加进来或去掉"
+            return
+        }
+        if let c = covering {
+            selection = [c.id]
+            status.message = "这块已经填过了，选中了它。按住 ⇧ 单击别的区域可以加进同一个填充"
+            return
+        }
+        let ids = order.filter { face.curves.contains($0) }
+        create(.fillRegion(curves: ids, seeds: [w], sides: [arr.sides(of: face.inner, ids)]), action: "填充")
+        finishedConstruction = false   // 填充一般要连着点好几块：留在填充工具里
+        status.message = "已填充（面积 \(AxesLayoutFormat.format(face.area, decimals: 3))）。按住 ⇧ 单击别的区域加进同一个填充，再点一次去掉"
+    }
+
     private func create(_ def: Definition, action: String) {
         let id = document.sketch.add(def)
         finishSession(action, created: id)
@@ -1266,6 +1374,9 @@ final class EditorModel: ObservableObject {
         switch tool {
         case .select:
             break
+
+        case .fill:
+            fillClick(at: p)
 
         case .point:
             let id = resolvePoint(at: p)
@@ -1765,6 +1876,13 @@ final class EditorModel: ObservableObject {
         }
 
         let pointHit = hitTest(p, kinds: [.point, .text])
+        // ⌘（Windows 上 Ctrl）拖选中线段的端点：从这一端拖出延长线
+        if command, !shift, let pid = pointHit, let (other, st) = extendableSegment(endpoint: pid) {
+            drag = .extend(from: pid, other: other, style: st, base: sketch, made: nil)
+            let names = [other, pid].compactMap { sketch[$0]?.name }.joined()
+            status.message = "沿 \(names) 的方向拖出延长线，松手完成"
+            return
+        }
         let labelHit = pointHit == nil ? hitLabel(p) : nil
         let objHit = (pointHit == nil && labelHit == nil) ? hitTest(p) : nil
 
@@ -1806,6 +1924,25 @@ final class EditorModel: ObservableObject {
             if !multi { selection = [] }
             drag = .marquee(start: p, base: selection, toggle: command)
         }
+    }
+
+    /// 选中的线段里以 endpoint 为端点的那条：另一端和它的样式
+    private func extendableSegment(endpoint: UUID) -> (UUID, Style)? {
+        for id in selection {
+            guard let o = sketch[id], case .lineThrough(let a, let b, .segment) = o.definition, a == endpoint || b == endpoint else { continue }
+            return (a == endpoint ? b : a, o.style)
+        }
+        return nil
+    }
+
+    /// 延长线段：鼠标在 other → from 方向上的位置（from 处为 1）。靠近 2 时吸到 2（延长的部分和原线段一样长）
+    private func extensionParameter(from: UUID, other: UUID, mouse: Vec2) -> (t: Double, doubled: Bool)? {
+        guard let a = geometry[other]?.asPoint, let b = geometry[from]?.asPoint else { return nil }
+        let d = b - a, l2 = d.lengthSquared
+        guard l2 > 1e-18 else { return nil }
+        let t = (mouse - a).dot(d) / l2, len = l2.squareRoot() * viewport.scale
+        if !snapPaused, abs(t - 2) * len < 8 { return (2, true) }
+        return (t, false)
     }
 
     private func beginObjectDrag(at p: CGPoint, pressed: UUID) {
@@ -1973,6 +2110,33 @@ final class EditorModel: ObservableObject {
             }
             setSketchContinuously(InverseDrag.solve(document.sketch, point: id, to: viewport.toWorld(p) + offset, handles: handles))
             recordTraces()
+
+        case .extend(let from, let other, let st, let base, let made):
+            guard tool == .select, let (t, doubled) = extensionParameter(from: from, other: other, mouse: viewport.toWorld(p)) else { break }
+            // 还没拖过端点：不延长（已经拖出来的收回去）
+            guard t > 1 + 3 / max(1e-9, (geometry[from]?.asPoint).flatMap { b in geometry[other]?.asPoint.map { b.distance(to: $0) } } ?? 1) / viewport.scale else {
+                if made != nil {
+                    setSketchContinuously(base)
+                    drag = .extend(from: from, other: other, style: st, base: base, made: nil)
+                }
+                status.message = "继续往外拖，拖出延长线"
+                break
+            }
+            var s = document.sketch, m = made
+            if m == nil {
+                s = base
+                let ray = s.add(.lineThrough(a: other, b: from, kind: .ray), hidden: true)
+                let pt = s.add(.pointOnLine(line: ray, t: t))
+                var dashed = st
+                dashed.dash = .dashed
+                let seg = s.add(.lineThrough(a: from, b: pt, kind: .segment), style: dashed)
+                m = Extension(ray: ray, point: pt, segment: seg)
+                drag = .extend(from: from, other: other, style: st, base: base, made: m)
+            }
+            s[m!.point]?.definition = .pointOnLine(line: m!.ray, t: t)
+            setSketchContinuously(s)
+            let n = { (id: UUID) in s[id]?.name ?? "" }
+            status.message = "延长 \(n(other))\(n(from)) 至 \(n(m!.point))" + (doubled ? "：\(n(from))\(n(m!.point)) = \(n(other))\(n(from))" : "")
 
         case .label(let id, let start, let startOffset, _):
             let off = startOffset + Vec2(p.x - start.x, p.y - start.y)
@@ -2197,6 +2361,13 @@ final class EditorModel: ObservableObject {
             if document.sketch != base { registerUndo(from: base, action: "改变立体图形") }
         case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
+        case .extend(_, _, _, let base, let made):
+            if let m = made, document.sketch.contains(m.point) {
+                registerUndo(from: base, action: "延长线段")
+                selection = [m.point]
+            } else {
+                status.message = nil
+            }
         default: break
         }
         drag = .none
@@ -2225,6 +2396,7 @@ final class EditorModel: ObservableObject {
             if h == nil && tool == .select { h = hitLabel(p) }
         }
         if h != hover { hover = h }
+        updateFillPreview(at: p)
         refreshSmart()
         if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
     }
@@ -2283,6 +2455,21 @@ final class EditorModel: ObservableObject {
             ctx.setLineWidth(1.8)
             ctx.setLineJoin(.round)
             ctx.addLines(between: pts.map { vp.toScreen($0) })
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        // 填充工具：鼠标下面那块区域
+        if tool == .fill, let loops = fillPreview {
+            let path = CGMutablePath()
+            for l in loops { path.addLines(between: l.map { vp.toScreen($0) }); path.closeSubpath() }
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.setFillColor(SketchRenderer.accent.withAlpha(0.16))
+            ctx.fillPath(using: .evenOdd)
+            ctx.addPath(path)
+            ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.7))
+            ctx.setLineWidth(1.5)
+            ctx.setLineDash(phase: 0, lengths: [5, 3])
             ctx.strokePath()
             ctx.restoreGState()
         }
@@ -3825,7 +4012,7 @@ final class EditorModel: ObservableObject {
                 m("周长", "perimeter(\(c))", text: "C={{perimeter(\(c))}}"),
                 m("面积", "area(\(c))", text: "S={{area(\(c))}}"),
             ].compactMap { $0 }
-        case .fillArea:
+        case .fillArea, .fillRegion:
             return [m("面积", "area(\(obj.name))", text: "S={{area(\(obj.name))}}")].compactMap { $0 }
         case .polygon(let pts):
             let label = pts.map(n).joined()

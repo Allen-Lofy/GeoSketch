@@ -130,6 +130,8 @@ public enum Definition: Codable, Equatable, Sendable {
     case curveDivision(curve: UUID, n: Int, index: Int, from: UUID?)
     /// 几个封闭图形围出的填充区域
     case fillArea(op: FillOp, shapes: [UUID])
+    /// 填充工具：curves 围成的若干块面。seeds 是各块里点过的位置，sides 是那块面在每条曲线的哪一侧（脚本里写的可以为空）
+    case fillRegion(curves: [UUID], seeds: [Vec2], sides: [[Int]])
     /// 三角形的心（外心、内心、重心、垂心）
     case triangleCenter(a: UUID, b: UUID, c: UUID, kind: TriangleCenterKind)
     /// 三角形的内切圆
@@ -185,7 +187,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent: return .line
         case .tangentPoint: return .point
         case .circle, .circle3, .circleRadius, .incircle, .compassCircle: return .circle
-        case .polygon, .region, .fillArea: return .polygon
+        case .polygon, .region, .fillArea, .fillRegion: return .polygon
         case .axes: return .axes
         case .text: return .text
         case .function, .parametric: return .function
@@ -229,6 +231,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .regularVertex(let a, let b, _, _), .divisionPoint(let a, let b, _, _): return [a, b]
         case .curveDivision(let c, _, _, let f): return [c] + (f.map { [$0] } ?? [])
         case .fillArea(_, let s): return s
+        case .fillRegion(let c, _, _): return c
         case .functionPoint(let c, _, _): return [c]
         case .footPoint(let p, let a, let b): return [p, a, b]
         case .triangleCenter(let a, let b, let c, _), .incircle(let a, let b, let c): return [a, b, c]
@@ -281,6 +284,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .divisionPoint(let a, let b, let n, let i): return .divisionPoint(a: r(a), b: r(b), n: n, index: i)
         case .curveDivision(let c, let n, let i, let f): return .curveDivision(curve: r(c), n: n, index: i, from: f.map(r))
         case .fillArea(let op, let s): return .fillArea(op: op, shapes: s.map(r))
+        case .fillRegion(let c, let p, let sd): return .fillRegion(curves: c.map(r), seeds: p, sides: sd)
         case .functionPoint(let c, let k, let i): return .functionPoint(curve: r(c), kind: k, index: i)
         case .triangleCenter(let a, let b, let c, let k): return .triangleCenter(a: r(a), b: r(b), c: r(c), kind: k)
         case .incircle(let a, let b, let c): return .incircle(a: r(a), b: r(b), c: r(c))
@@ -407,7 +411,7 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .red, pointSize: 3.5)
         case .triangleCenter:
             return Style(color: .red, pointSize: 4)
-        case .region, .fillArea:
+        case .region, .fillArea, .fillRegion:
             return Style(color: .blue, lineWidth: 0, fillOpacity: 0.25)
         case .polygon:
             return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)

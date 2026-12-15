@@ -128,7 +128,14 @@ struct SketchRenderer {
                 p.closeSubpath()
                 return p
             }
-            if st.fillOpacity > 0, let first = paths.first {
+            if st.fillOpacity > 0, f.op == .region {
+                // 填充工具：几块面（含洞）按奇偶规则一起填
+                let all = CGMutablePath()
+                for p in paths { all.addPath(p) }
+                ctx.addPath(all)
+                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                ctx.fillPath(using: .evenOdd)
+            } else if st.fillOpacity > 0, let first = paths.first {
                 let all = paths.reduce(viewport.bounds) { $0.union($1.boundingBoxOfPath) }.insetBy(dx: -10, dy: -10)
                 ctx.saveGState()
                 ctx.addPath(first)

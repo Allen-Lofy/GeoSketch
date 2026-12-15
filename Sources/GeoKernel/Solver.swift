@@ -665,6 +665,9 @@ struct SolverContext {
             guard loops.count == shapes.count, loops.count >= 2 else { return .undefined }
             return .fill(FillGeom(op: op, loops: loops))
 
+        case .fillRegion(let curves, let seeds, let sides):
+            return RegionArrangement.fill(curves: curves.map { ($0, g($0)) }, seeds: seeds, sides: sides).map { .fill($0) } ?? .undefined
+
         case .regularVertex(let a, let b, let n, let k):
             guard let pa = pt(a), let pb = pt(b), n >= 3, k >= 0, k < n, pa.distance(to: pb) > geoEpsilon else { return .undefined }
             // 从 A 出发沿边走 k 步，每走一步方向逆时针转外角 2π/n

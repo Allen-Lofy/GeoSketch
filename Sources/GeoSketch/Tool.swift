@@ -7,7 +7,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case triangleCenters, angleWithSize, compass
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
     case translate, rotate, reflect, centralSymmetry, dilate
-    case angleMark, slider, locus
+    case angleMark, fill, slider, locus
     case solid, section, text
 
     var id: String { rawValue }
@@ -18,7 +18,7 @@ enum Tool: String, CaseIterable, Identifiable {
          .triangleCenters, .angleWithSize, .compass],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
         [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
-        [.angleMark, .slider, .locus, .text],
+        [.angleMark, .fill, .slider, .locus, .text],
         [.solid, .section],
     ]
 
@@ -55,6 +55,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .tangent: return "切线"
         case .functionPoints: return "零点与极值点"
         case .region: return "区域（定积分）"
+        case .fill: return "填充（点哪块填哪块）"
         case .translate: return "平移"
         case .rotate: return "旋转"
         case .reflect: return "轴对称"
@@ -84,6 +85,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .text: return "t"
         case .angleMark: return "a"
         case .function: return "f"
+        case .fill: return "b"
         default: return nil
         }
     }
@@ -133,6 +135,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .centralSymmetry: return "选择对称中心"
         case .dilate: return "选择位似中心，然后输入位似比"
         case .angleMark: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)] + "（90° 自动画成直角符号）"
+        case .fill: return "单击由线、圆、曲线围起来的区域，把它填上颜色；按住 ⇧ 单击别的区域加进同一个填充，再点一次去掉"
         case .slider: return "单击放置参数滑块；滑块的名字可以在函数、方程、旋转角中当变量用"
         case .locus: return step == 0 ? "选择要描出轨迹的点（例如中点、交点）" : "选择驱动它运动的点（线上 / 圆上的点）或滑块"
         case .solid: return "单击放置立体图形（底面中心放在单击处）"
@@ -162,7 +165,7 @@ enum Tool: String, CaseIterable, Identifiable {
             return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function]
         case .locus: return [.point, .slider]
         case .section: return [.point]
-        case .text, .function, .solid, .slider: return []
+        case .text, .function, .solid, .slider, .fill: return []
         }
     }
 }

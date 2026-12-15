@@ -355,6 +355,7 @@ extension Sketch {
         case .footPoint(let p, let a, let b): return "\(n(p)) 到 \(n(a))\(n(b)) 的垂足"
         case .divisionPoint(let a, let b, let k, let i): return "\(n(a))\(n(b)) 的 \(k) 等分点（第 \(i) 个）"
         case .curveDivision(let c, let k, let i, _): return "\(n(c)) 的 \(k) 等分点（第 \(i) 个）"
+        case .fillRegion(let c, let seeds, _): return seeds.count > 1 ? "\(c.map(n).joined(separator: "、")) 围成的 \(seeds.count) 块区域" : "\(c.map(n).joined(separator: "、")) 围成的区域"
         case .fillArea(let op, let s): return op == .difference ? "\(s.first.map(shapeName) ?? "") 挖去 \(s.dropFirst().map(shapeName).joined(separator: "、"))" : s.map(shapeName).joined(separator: "、") + " 的公共部分"
         case .regularVertex(let a, let b, let k, _): return "以 \(n(a))\(n(b)) 为边的正\(k)边形的顶点"
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
