@@ -47,7 +47,8 @@ final class AIConfigDraft: SettingsDraftPart {
     private let live: AIConfigStore
     private var base: AIConfig
 
-    init(live: AIConfigStore = .shared) {
+    init(live: AIConfigStore? = nil) {
+        let live = live ?? .shared
         self.live = live
         base = live.value
         store = AIConfigStore(copying: base)

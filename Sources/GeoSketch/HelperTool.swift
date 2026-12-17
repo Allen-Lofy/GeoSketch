@@ -102,7 +102,7 @@ enum HelperTool {
             let scale = min(6, max(0.5, (req["scale"] as? NSNumber)?.doubleValue ?? 2))
             guard var data = Exporter.pngData(e, scale: scale, opaque: req["opaque"] as? Bool ?? false) else { throw Failure(message: "图是空的，没有可画的内容") }
             if req["embed"] as? Bool == true, let t = Clipboard.Fragment(objects: e.sketch.objects).text {
-                data = PNGMetadata.embed(t, keyword: Clipboard.keyword, in: data) ?? data
+                data = PNGMetadata.embed(t, keyword: Clipboard.keyword, in: data)
             }
             out["data"] = data.base64EncodedString()
             if let rep = NSBitmapImageRep(data: data) { out["size"] = [rep.pixelsWide, rep.pixelsHigh] }
@@ -111,7 +111,7 @@ enum HelperTool {
             out["data"] = data.base64EncodedString()
         case "tikz":
             guard let rect = TikZExporter.exportRect(r) else { throw Failure(message: "图是空的，没有可画的内容") }
-            var o = TikZExporter.Options()
+            var o = TikZExporter.Options(settings: e.settings)
             o.factor = min(5, max(0.1, (req["factor"] as? NSNumber)?.doubleValue ?? 0.6))
             o.documentFontSize = req["documentFont"] as? Bool ?? false
             let t = TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()

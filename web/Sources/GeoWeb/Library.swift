@@ -210,6 +210,11 @@ extension WebApp {
             p.section("")
             t("90° 的角自动画直角符号", \.rightAngleSymbol)
             p.caption("关掉后 90° 的角也画成圆弧。单个角标记可以在右侧属性里另外设。")
+            p.section("自定义宏（每行一个 \\newcommand）")
+            p.area(st.value.latexMacros, lines: 4, placeholder: AppSettings.macroExample) { st.value.latexMacros = $0 }
+            p.caption(st.macroSummary)
+            p.section("TikZ 导言区附加内容")
+            p.area(st.value.tikzPreamble, placeholder: AppSettings.preambleExample) { st.value.tikzPreamble = $0 }
         case 2:
             p.section("")
             t("新插入的坐标系有限延伸", \.axesFinite)
@@ -231,6 +236,10 @@ extension WebApp {
             p.picker("粗细", inkWidths.map(\.title), inkWidths.firstIndex(of: st.value.inkWidth) ?? 1, segmented: true) { st.value.inkWidth = inkWidths[$0] }
             p.caption("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
         case 4:
+            let units = LineWidthUnit.allCases
+            p.section("")
+            p.picker("线宽单位", units.map(\.rawValue), units.firstIndex(of: st.value.lineWidthUnit) ?? 0, segmented: true) { st.value.lineWidthUnit = units[$0] }
+            p.caption(LineWidthUnit.hint)
             p.section("新建画板")
             p.color("底色", st.value.newBackground, alpha: false) { st.value.newBackground = $0 }
             p.section("")
@@ -332,10 +341,10 @@ extension WebApp {
         switch settingsPage {
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
             r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarFolded); r(\.visualFormula)
-        case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
+        case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
         case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
-        case 4: r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
+        case 4: r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
         case 5:
             r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
         default: break

@@ -241,6 +241,22 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    private func latexEditor(_ text: Binding<String>, example: String) -> some View {
+        TextEditor(text: text)
+            .font(.system(.body, design: .monospaced))
+            .autocorrectionDisabled()
+            .frame(height: 72)
+            .overlay(alignment: .topLeading) {
+                if text.wrappedValue.isEmpty {
+                    Text(verbatim: example)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
     private var labels: some View {
         Form {
             Section("新建时显示标签") {
@@ -268,6 +284,17 @@ struct SettingsView: View {
                 Text("关掉后 90° 的角也画成圆弧。单个角标记可以在右侧属性里另外设。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            // 自定义宏、导言区是进阶用法，放在这一页最后
+            Section {
+                latexEditor($settings.value.latexMacros, example: AppSettings.macroExample)
+            } header: {
+                Text("自定义宏（每行一个 \\newcommand）")
+            } footer: {
+                Text(settings.macroSummary)
+            }
+            Section("TikZ 导言区附加内容") {
+                latexEditor($settings.value.tikzPreamble, example: AppSettings.preambleExample)
+            }
         }
         .formStyle(.grouped)
     }
@@ -286,9 +313,14 @@ struct SettingsView: View {
 
     private var transform: some View {
         Form {
-            Section("旋转") {
+            Section {
                 Toggle("保留原图形", isOn: $settings.value.rotateKeepsOriginal)
                 Toggle("标出旋转角", isOn: $settings.value.rotateMarksAngle).disabled(!settings.value.rotateKeepsOriginal)
+            } header: {
+                Text("旋转")
+            } footer: {
+                Text("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Picker("延长部分的线型", selection: $settings.value.extensionDash) {
@@ -316,16 +348,19 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
-            Section {} footer: {
-                Text("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
         }
         .formStyle(.grouped)
     }
 
     private var canvas: some View {
         Form {
+            Section {
+                Picker("线宽单位", selection: $settings.value.lineWidthUnit) {
+                    ForEach(LineWidthUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+            } footer: {
+                Text(LineWidthUnit.hint)
+            }
             Section("新建画板") {
                 ColorField("底色", color: $settings.value.newBackground, allowsAlpha: false)
             }
@@ -401,10 +436,10 @@ struct SettingsView: View {
             reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes); reset(\.toolbarFolded); reset(\.visualFormula)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
-            reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol)
+            reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol); reset(\.latexMacros); reset(\.tikzPreamble)
         case .axes: reset(\.axesFinite)
         case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
-        case .canvas: reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
+        case .canvas: reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)

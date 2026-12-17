@@ -64,6 +64,20 @@ public enum Marquee {
             let items = ig.visibleCopies.flatMap(\.items)
             guard !items.isEmpty else { return false }
             return items.allSatisfy { encloses($0.geometry, lo: lo, hi: hi, viewLo: viewLo, viewHi: viewHi) }
+        case .sequence(let seq):
+            let pts: [Vec2]
+            switch seq.plotStyle {
+            case .points, .polyline, .bars:
+                pts = seq.terms.map { Vec2(Double($0.n), $0.value) }
+            case .numberLine:
+                pts = seq.terms.map { Vec2($0.value, 0) }
+            case .cobweb:
+                pts = seq.cobwebPoints
+            }
+            guard !pts.isEmpty else { return false }
+            if pts.allSatisfy(inside) { return true }
+            let vis = pts.filter(visible)
+            return !vis.isEmpty && vis.filter(inside).count * 2 >= vis.count
         case .angle, .axes, .slider, .button, .undefined:
             return false
         }

@@ -83,6 +83,13 @@ extension ConstructionScript {
     p = parabola(F, l)                   焦点 + 准线（直线）
     k = conic(ellipse, "3", "2", "0", "0")   标准方程：类型、a、b、中心 h、k；vertical=true 时焦点在 y 轴
                                          抛物线：conic(parabola, "p", "0", "h", "k") 即 (y−k)² = 2p(x−h)
+    a = sequence("1/n", N=20, style=points)  数列（通项，自变量 n）；N 可写数字、滑块名或表达式（上限 2000），start=1 为起始项号
+                                         画法 style=points|polyline|bars|numberLine|cobweb（点列/折线/竖条/数轴/蛛网图，蛛网图仅一阶递推），sums=true 叠加前 n 项和 Sₙ
+                                         极限带：limit="0", eps="e"（ε–N 演示：带子宽 2ε，自动标出从第 N₀ 项起全部落在带内）
+    b = sequence(recursive="a_n/2+1", first="1", N=15, style=cobweb)
+                                         递推数列 aₙ₊₁ = g(aₙ, aₙ₋₁, …, n)：用 a_n（或 a_{n}、旧写法 a）表示前一项，a_{n-1}、a_{n-2}… 表示更前项（最多 4 阶；单字母对象名如 b 也接受 b_n、b_{n-1}）
+    f = sequence(recursive="a_n+a_{n-1}", first="1, 1", N=15)
+                                         高阶递推的首项用逗号分隔（个数等于阶数，可引用滑块或表达式），从 start 开始依次为 a_start, a_{start+1}, …
 
     ## 变换（像会随原图变化）
     A′ = translate(src, A, B)            按向量 AB 平移
@@ -101,7 +108,8 @@ extension ConstructionScript {
     ang = angleMark(A, V, C)             ∠AVC 的角标记（90° 自动画直角符号）；radius=20 为大小（像素）
     T = text(x, y) [label="\text{文字} \frac{a}{b}"]   文本，内容写在 label 里（LaTeX，中文直接写）
                                          动态数值：label="|AB|={{len(A,B):2}}"，还有 angle(A,B,C)、area(poly)、
-                                         perimeter(…)、radius(c)、slope(l)、x(A)、y(A)、len3d、angle3d
+                                         perimeter(…)、radius(c)、slope(l)、x(A)、y(A)、len3d、angle3d，
+                                         以及数列第 k 项 a(5) 与前 k 项和 S_a(5)（单个数列也可简写 S(5)）
     k = slider(value, min, max, step, x, y)  滑块，名字 k 即变量；x、y 为滑块在画布上的位置
     L = locus(P, D)                      D（线上 / 圆上的点或滑块）运动时 P 的轨迹；samples=300
     ink1 = ink(x1, y1, x2, y2, …)        手写批注（世界坐标点列）；荧光笔加 highlighter=true

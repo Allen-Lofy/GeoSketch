@@ -16,6 +16,8 @@ struct CeTZExporter {
         var size: CGSize
         /// 导出的迭代副本总份数（用于提示代码较长）
         var iterationCopyCount: Int = 0
+        /// 逐点导出的长数列项数（> 50 时用于提示）
+        var longSequenceTerms: Int = 0
     }
 
     let sketch: Sketch
@@ -33,6 +35,7 @@ struct CeTZExporter {
         var lines: [String] = []
         var unknown: [String] = []
         var iterationCopyCount = 0
+        var longSequenceTerms = 0
         func add(_ s: String) { lines.append("  " + s) }
     }
 
@@ -66,7 +69,8 @@ struct CeTZExporter {
         let cm = 2.54 / 72
         return Result(code: code.joined(separator: "\n"), unknownCommands: out.unknown,
                       size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm),
-                      iterationCopyCount: out.iterationCopyCount)
+                      iterationCopyCount: out.iterationCopyCount,
+                      longSequenceTerms: out.longSequenceTerms)
     }
 
     // MARK: - 格式
@@ -397,8 +401,107 @@ struct CeTZExporter {
                 }
             }
 
+        case .sequence(let seq):
+            drawSequence(seq, of: obj, wMin: wMin, wMax: wMax, out: out)
+
         case .text, .undefined:
             break
+        }
+    }
+
+    /// 数列 CeTZ 导出（简单逐点导出）
+    private func drawSequence(_ seq: SequenceGeom, of obj: GeoObject, wMin: Vec2, wMax: Vec2, out: Out) {
+        let st = obj.style, vp = viewport
+        let c = color(st.color)
+        let r = max(1.5, st.pointSize) / vp.scale
+        out.add("// \(obj.name)：数列（\(seq.plotStyle.title)，共 \(seq.terms.count) 项）")
+        if seq.terms.count > SequenceSpec.tikzPointLimit {
+            out.longSequenceTerms = max(out.longSequenceTerms, seq.terms.count)
+            out.add("// 提示：数列共 \(seq.terms.count) 项，已逐点导出，代码可能较长")
+        }
+
+        if let band = seq.limitBand {
+            let fillCol = color(SketchRenderer.sequenceLimitBandFill, alpha: 0.14)
+            let lineCol = color(SketchRenderer.sequenceLimitLineColor)
+            let n0Col = color(SketchRenderer.sequenceN0Color)
+            if seq.plotStyle == .numberLine {
+                let halfH = 28.0 / max(vp.scale, 1e-6)
+                out.add("rect(\(pt(Vec2(band.limit - band.epsilon, -halfH))), \(pt(Vec2(band.limit + band.epsilon, halfH))), fill: \(fillCol), stroke: none)")
+                out.add("line(\(pt(Vec2(band.limit, -halfH * 1.25))), \(pt(Vec2(band.limit, halfH * 1.25))), stroke: (paint: \(lineCol), thickness: \(len(1.2)), dash: \"dashed\"))")
+                if let n0 = band.n0 {
+                    out.add("content(\(pt(Vec2(band.limit, -halfH * 1.45))), text(fill: \(n0Col))[$N_0 = \(n0)$])")
+                }
+            } else {
+                out.add("rect(\(pt(Vec2(wMin.x, band.limit - band.epsilon))), \(pt(Vec2(wMax.x, band.limit + band.epsilon))), fill: \(fillCol), stroke: none)")
+                out.add("line(\(pt(Vec2(wMin.x, band.limit))), \(pt(Vec2(wMax.x, band.limit))), stroke: (paint: \(lineCol), thickness: \(len(1.2)), dash: \"dashed\"))")
+                if seq.plotStyle != .cobweb, let n0 = band.n0 {
+                    out.add("line(\(pt(Vec2(Double(n0), wMin.y))), \(pt(Vec2(Double(n0), wMax.y))), stroke: (paint: \(n0Col), thickness: \(len(1.2)), dash: \"dashed\"))")
+                    out.add("content(\(pt(Vec2(Double(n0), band.limit + band.epsilon))), anchor: \"south-west\", text(fill: \(n0Col))[$N_0 = \(n0)$])")
+                }
+            }
+        }
+
+        switch seq.plotStyle {
+        case .points, .polyline:
+            if seq.plotStyle == .polyline, seq.terms.count >= 2 {
+                var ls = st
+                ls.lineWidth = max(0.8, st.lineWidth * 0.75)
+                out.add(polyline(seq.terms.map { Vec2(Double($0.n), $0.value) }, ls))
+            }
+            for t in seq.terms {
+                out.add("circle(\(pt(Vec2(Double(t.n), t.value))), radius: \(num(r)), fill: \(c), stroke: none)")
+            }
+
+        case .bars:
+            let fillCol = color(st.color, alpha: 0.30)
+            let sw = len(max(0.8, min(1.5, st.lineWidth * 0.8)))
+            for t in seq.terms {
+                let x = Double(t.n)
+                out.add("rect(\(pt(Vec2(x - 0.28, 0))), \(pt(Vec2(x + 0.28, t.value))), fill: \(fillCol), stroke: \(sw) + \(c))")
+            }
+
+        case .numberLine:
+            let hasXAxis = sketch.objects.contains { o in
+                guard !o.hidden, case .axes(let spec) = o.definition else { return false }
+                return spec.showXAxis
+            }
+            if !hasXAxis {
+                out.add("line(\(pt(Vec2(wMin.x, 0))), \(pt(Vec2(wMax.x, 0))), stroke: \(len(1)) + \(color(.gray)))")
+            }
+            for t in seq.terms {
+                out.add("circle(\(pt(Vec2(t.value, 0))), radius: \(num(r)), fill: \(c), stroke: none)")
+            }
+
+        case .cobweb:
+            let diag = LineGeom(p: .zero, q: Vec2(1, 1), kind: .line)
+            if let (a, b) = diag.clipped(to: wMin, wMax) {
+                out.add("line(\(pt(a)), \(pt(b)), stroke: (paint: \(color(.gray)), thickness: \(len(1.1)), dash: \"dashed\"))")
+            }
+            if let fn = seq.cobwebFunc {
+                for run in SketchRenderer.sample(fn, vp) where run.count >= 2 {
+                    out.add(polyline(run.map { vp.toWorld($0) }, st))
+                }
+            }
+            if seq.cobwebPoints.count >= 2 {
+                let cobCol = SketchRenderer.sequenceSecondaryColor(for: st.color)
+                let cobSt = Style(color: cobCol, lineWidth: max(1.1, st.lineWidth * 0.85))
+                out.add(polyline(seq.cobwebPoints, cobSt))
+                out.add("circle(\(pt(seq.cobwebPoints[0])), radius: \(num(max(3.0, st.pointSize) / vp.scale)), fill: \(color(cobCol)), stroke: none)")
+            }
+        }
+
+        if seq.showPartialSums, seq.plotStyle != .cobweb, !seq.terms.isEmpty {
+            let sumCol = SketchRenderer.sequenceSecondaryColor(for: st.color)
+            let sw = len(max(1.3, st.lineWidth * 0.85))
+            if seq.plotStyle == .polyline, seq.terms.count >= 2 {
+                var sls = Style(color: sumCol, lineWidth: max(0.8, st.lineWidth * 0.7))
+                sls.dash = .dashed
+                out.add(polyline(seq.terms.map { Vec2(Double($0.n), $0.partialSum) }, sls))
+            }
+            for t in seq.terms {
+                let p = seq.plotStyle == .numberLine ? Vec2(t.partialSum, 0) : Vec2(Double(t.n), t.partialSum)
+                out.add("circle(\(pt(p)), radius: \(num(r)), fill: white, stroke: \(sw) + \(color(sumCol)))")
+            }
         }
     }
 
@@ -436,7 +539,7 @@ struct CeTZExporter {
     private func content(_ latex: String, at origin: CGPoint, size: CGSize, fontSize: Double, color c: RGBA, out: Out) -> String {
         let center = viewport.toWorld(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2))
         var body = ""
-        for seg in LatexRenderer.segments(latex) {
+        for seg in LatexRenderer.segments(options.macros.expand(latex)) {
             switch seg {
             case .math(let m):
                 let r = LatexToTypst.convert(m)

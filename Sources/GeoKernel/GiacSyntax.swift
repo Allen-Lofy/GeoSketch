@@ -18,11 +18,20 @@ public enum GiacSyntax {
         case .negate(let a):
             return string(a, variables: variables).map { "(-(\($0)))" }
         case .binary(let op, let a, let b):
+            if op == "^", case .call(let f, let args) = a, args.count == 1, !ExprParser.isBuiltinFunction(f) {
+                guard let fs = string(.variable(f), variables: variables),
+                      let u = string(args[0], variables: variables),
+                      let e = string(b, variables: variables) else { return nil }
+                return "((\(fs))*((\(u))^(\(e))))"
+            }
             guard "+-*/^".contains(op), let l = string(a, variables: variables), let r = string(b, variables: variables) else { return nil }
             return "((\(l))\(op)(\(r)))"
         case .call(let f, let args):
             let parts = args.compactMap { string($0, variables: variables) }
             guard parts.count == args.count else { return nil }
+            if parts.count == 1, !ExprParser.isBuiltinFunction(f), let fs = string(.variable(f), variables: variables) {
+                return "((\(fs))*(\(parts[0])))"
+            }
             let one: [String: String] = ["sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc",
                                          "asin": "asin", "acos": "acos", "atan": "atan", "arcsin": "asin", "arccos": "acos", "arctan": "atan",
                                          "sinh": "sinh", "cosh": "cosh", "tanh": "tanh", "sqrt": "sqrt", "abs": "abs",

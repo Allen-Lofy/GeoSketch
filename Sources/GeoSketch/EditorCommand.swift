@@ -198,7 +198,7 @@ extension EditorModel {
     private func labelable(_ o: GeoObject, show: Bool) -> Bool {
         switch o.kind {
         case .text, .axes, .solid, .slider, .image, .ink, .button, .iteration: return false
-        case .point, .line, .circle, .function, .angle: return true
+        case .point, .line, .circle, .function, .sequence, .angle: return true
         case .polygon, .conic, .arc, .locus: return !show || !(o.label.text ?? "").isEmpty
         }
     }

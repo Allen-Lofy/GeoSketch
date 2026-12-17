@@ -49,6 +49,27 @@ enum Appearance: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 图形始终以屏幕点保存，单位只影响输入和显示。
+enum LineWidthUnit: String, Codable, CaseIterable {
+    case pt, mm, px
+
+    private var scale: Double {
+        switch self {
+        case .pt: return 1
+        case .mm: return 25.4 / 72
+        case .px: return 1 / 0.75
+        }
+    }
+
+    func display(_ points: Double) -> Double { points * scale }
+    func points(_ value: Double) -> Double { value / scale }
+    func display(_ range: ClosedRange<Double>) -> ClosedRange<Double> {
+        display(range.lowerBound)...display(range.upperBound)
+    }
+    var decimals: Int { self == .pt ? 2 : 4 }
+    static let hint = "1 pt = 1/72 英寸，1 px = 0.75 pt（96 dpi）"
+}
+
 /// 手写批注模式
 enum InkMode: String, Codable, CaseIterable, Identifiable {
     case pen, highlighter, eraser
@@ -118,6 +139,10 @@ struct AppSettings: Codable, Equatable {
     var showCoordinates = true
     /// 状态栏里输入构造脚本的输入栏
     var showCommandInput = false
+    var latexMacros = ""
+    var tikzPreamble = ""
+    static let macroExample = "\\newcommand{\\R}{\\mathbb{R}}\n\\newcommand{\\vv}[1]{\\overrightarrow{#1}}"
+    static let preambleExample = "\\usepackage{amssymb}\n\\usetikzlibrary{arrows.meta}"
     // 标签：新建对象时
     var labelPoints = true
     var labelLines = false
@@ -140,6 +165,7 @@ struct AppSettings: Codable, Equatable {
     // 坐标系：新插入的坐标系有限延伸
     var axesFinite = false
     // 画布与导出
+    var lineWidthUnit = LineWidthUnit.pt
     var newBackground = RGBA.white
     var exportBackground = true
     /// 导出（PNG/PDF/SVG/TikZ/CeTZ）和 ⌘C 拷贝图片时是否包含操作按钮（默认关）
@@ -190,6 +216,9 @@ struct AppSettings: Codable, Equatable {
         ("visualFormula", "公式输入用可视化编辑（true），或纯 LaTeX 源码（false）"),
         ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
         ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
+        ("latexMacros", "标注用的 LaTeX 自定义宏，每行一个"),
+        ("tikzPreamble", "TikZ 导言区附加内容"),
+        ("lineWidthUnit", "线宽单位（pt / mm / px）"),
         ("labelPoints", "新建的点显示标签（true / false）"),
         ("labelLines", "新建的线显示标签（true / false）"),
         ("labelCircles", "新建的圆显示标签（true / false）"),
@@ -264,8 +293,19 @@ final class SettingsStore: ObservableObject {
     /// 设置窗口里的草稿不是真正在用的设置：不影响画图（见 SettingsSession）
     private let live: Bool
 
+    private(set) var macros = LatexMacros("")
+    var macroSummary: String {
+        let count = "已识别 \(macros.definitions.count) 个宏"
+        let lines = macros.unrecognizedLines.map(String.init).joined(separator: "、")
+        return lines.isEmpty ? count : count + "，未识别第 \(lines) 行"
+    }
+
     @Published var value: AppSettings {
         didSet {
+            if value.latexMacros != oldValue.latexMacros {
+                macros = LatexMacros(value.latexMacros)
+                if live { LatexRenderer.macros = macros }
+            }
             if live {
                 SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
                 SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
@@ -279,7 +319,9 @@ final class SettingsStore: ObservableObject {
         self.defaults = defaults
         self.live = live
         value = Self.stored(defaults)
+        macros = LatexMacros(value.latexMacros)
         if live {
+            LatexRenderer.macros = macros
             SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
             SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
         }

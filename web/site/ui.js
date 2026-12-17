@@ -45,7 +45,7 @@ function mathField(r) {
   if (r.u) m.setAttribute('placeholder', r.u)
   // 要等它放进页面（mount）后才能设置；还没放进去就被换掉的，什么也不做
   const setup = () => {
-    m.macros = { ...m.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
+    m.macros = { ...m.macros, ...r.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
     m.mathVirtualKeyboardPolicy = touch ? 'auto' : 'manual'
     m.smartFence = true
     if (r.on) m.menuItems = []   // 曲线只接受标量表达式，去掉矩阵等排版菜单
@@ -159,6 +159,7 @@ const makers = {
   number(r) {
     const d = el('div', 'row num'), s = el('input'), t = el('input'); s.type = 'range'; s.min = r.lo; s.max = r.hi; s.step = r.st; s.value = r.v; s.dataset.k = r.k + '~'
     s.setAttribute('aria-label', r.s)
+    if (r.u === 'mm' || r.u === 'px') t.style.width = '72px'
     t.type = 'text'; t.value = r.v; t.dataset.k = r.k; t.setAttribute('aria-label', r.s); s.oninput = () => { t.value = +(+s.value).toFixed(4); act(r.k, s.value) }; t.onchange = () => act(r.k, t.value.replace(r.u, ''))
     t.onkeydown = e => { if (e.key === 'Enter') { e.stopPropagation(); t.blur() } }
     d.append(el('span', 'lab', r.s), s, t); if (r.u) d.append(el('span', 'unit', r.u)); return d
@@ -189,7 +190,7 @@ const makers = {
     d.append(el('span', r.u ? 'val dim' : 'val', r.v)); const b = el('button', 'icon', '＋'); b.title = '在画布上添加会实时更新的数值'; b.onclick = () => act(r.k); d.append(b); return d
   },
   item(r) { const d = el('button', r.on ? 'item on' : 'item'); d.append(el('b', '', r.s), el('span', '', r.v)); d.onclick = () => act(r.k); if (r.u) { d.onmouseenter = () => act(r.k + '!hover', true); d.onmouseleave = () => act(r.k + '!hover', false) } return d },
-  area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
+  area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.placeholder = r.u; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
   keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v, o.u); d.append(b) } return d },
   math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(el('span', 'lab', r.s), m); return d },
   piece(r) {

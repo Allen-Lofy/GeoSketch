@@ -54,12 +54,19 @@ struct CompiledExpr: Sendable {
             push(.neg, 0, &d, 0)
             return true
         case .binary(let op, let a, let b):
+            if op == "^", case .call(let f, let args) = a, args.count == 1, !ExprParser.isBuiltinFunction(f) {
+                // a(x-h)^2 里的隐式乘法，按 a * (x-h)^2 编译
+                guard load(f, name, vars, &d), emit(args[0], name, vars, &d), emit(b, name, vars, &d) else { return false }
+                push(.pow, 0, &d, -1)
+                push(.mul, 0, &d, -1)
+                return true
+            }
             let ops: [Character: Op] = ["+": .add, "-": .sub, "*": .mul, "/": .div, "%": .mod, "^": .pow]
             guard let o = ops[op], emit(a, name, vars, &d), emit(b, name, vars, &d) else { return false }
             push(o, 0, &d, -1)
             return true
         case .call(let f, let args):
-            if f == "x" || f == "y" {   // x(x+1) 是乘法
+            if f == "x" || f == "y" || (args.count == 1 && !ExprParser.isBuiltinFunction(f)) {   // x(x+1)、a(x+1) 是乘法（数列不在 vars 中，load 返回 false）
                 guard load(f, name, vars, &d) else { return false }
                 for a in args { guard emit(a, name, vars, &d) else { return false }; push(.mul, 0, &d, -1) }
                 return true

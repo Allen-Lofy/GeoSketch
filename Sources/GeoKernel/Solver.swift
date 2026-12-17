@@ -491,6 +491,10 @@ struct SolverContext {
     var space: [UUID: SpacePoint] = [:]
     var variables: [String: Double]
     let objects: [UUID: GeoObject]
+    /// 按对象名反查 ID（供表达式里引用前面已算出的数列 a(5) / S_a(5) 等）
+    let byName: [String: UUID]
+    /// 默认数列 ID（画板里叫 a 的数列或第一个数列，供 S(k) 简写使用）
+    let defaultSequenceID: UUID?
     /// 连续模式：上一帧的记忆（nil 为普通求解，按定义里的序号）
     var follow: Continuity?
     /// 连续模式下，这一帧没作出来的交点（下一帧的 Continuity.others）
@@ -507,14 +511,29 @@ struct SolverContext {
     init(sketch: Sketch, variables: [String: Double]) {
         self.variables = variables
         objects = Dictionary(sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        byName = Dictionary(sketch.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
+        defaultSequenceID = sketch.objects.first { $0.kind == .sequence && $0.name == "a" }?.id
+            ?? sketch.objects.first { $0.kind == .sequence }?.id
         geometry.reserveCapacity(sketch.objects.count)
+    }
+
+    func evalContext() -> EvalContext {
+        let geom = geometry, names = byName, defSeq = defaultSequenceID, sp = space
+        return EvalContext(
+            variables: variables,
+            object: { name in
+                if name == EvalContext.defaultSequenceKey { return defSeq.flatMap { geom[$0] } }
+                return names[name].flatMap { geom[$0] }
+            },
+            space: { name in names[name].flatMap { sp[$0] } }
+        )
     }
 
     func g(_ id: UUID) -> Geometry { geometry[id] ?? .undefined }
     func pt(_ id: UUID) -> Vec2? { g(id).asPoint }
 
     func number(_ src: String) -> Double? {
-        guard let e = try? DynamicText.cachedParse(src), let v = try? e.evaluate(EvalContext(variables: variables)),
+        guard let e = try? DynamicText.cachedParse(src), let v = try? e.evaluate(evalContext()),
               v.isFinite else { return nil }
         return v
     }
@@ -540,7 +559,7 @@ struct SolverContext {
         if case .functionPoint(let c, let kind, _) = def, case .function(let f) = g(c), features["\(c)\(kind)"] == nil {
             features["\(c)\(kind)"] = FunctionFeatures.points(f, kind)
         }
-        let geo = compute(def)
+        let geo = compute(def, objectName: obj.name)
         geometry[obj.id] = geo
         if geo.isDefined, let sp = spaceOf(def) { space[obj.id] = sp } else { space[obj.id] = nil }
     }
@@ -689,7 +708,9 @@ struct SolverContext {
         case .variable(let n): return from.contains(n) ? .variable(to) : e
         case .negate(let a): return .negate(renaming(a, from, to: to))
         case .binary(let op, let a, let b): return .binary(op, renaming(a, from, to: to), renaming(b, from, to: to))
-        case .call(let f, let args): return .call(f, args.map { renaming($0, from, to: to) })
+        case .call(let f, let args):
+            let nf = (!ExprParser.isBuiltinFunction(f) && from.contains(f)) ? to : f
+            return .call(nf, args.map { renaming($0, from, to: to) })
         }
     }
 
@@ -753,7 +774,7 @@ struct SolverContext {
         }
     }
 
-    func compute(_ def: Definition) -> Geometry {
+    func compute(_ def: Definition, objectName: String = "a") -> Geometry {
         switch def {
         case .freePoint(let x, let y):
             return .point(Vec2(x, y))
@@ -1085,6 +1106,10 @@ struct SolverContext {
 
         case .locus, .iteration:
             return .undefined   // 在 Solver.solve 最后单独计算
+
+        case .sequence(let spec):
+            guard let seq = SequenceSolver.solve(spec, context: evalContext(), name: objectName) else { return .undefined }
+            return .sequence(seq)
 
         case .section(let a, let b, let c):
             guard let (sid, ps) = sameSolid([a, b, c]), let spec = solidSpec(sid),

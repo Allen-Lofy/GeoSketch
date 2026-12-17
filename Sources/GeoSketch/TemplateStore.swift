@@ -116,7 +116,7 @@ final class TemplateStore: ObservableObject {
 
     /// 内置模板恢复默认
     func resetBuiltin(_ t: SketchTemplate) {
-        try? library.delete(t)
+        _ = try? library.delete(t)
         thumbnails = thumbnails.filter { !$0.key.hasPrefix(t.id.uuidString) }
         reload()
     }
@@ -171,7 +171,7 @@ final class TemplateStore: ObservableObject {
     func delete(_ t: SketchTemplate) {
         guard !isBuiltin(t) else { resetBuiltin(t); return }
         // 移到废纸篓（GeoSketch/Trash），可以通过 MCP 的 restore_template 恢复
-        try? library.delete(t)
+        _ = try? library.delete(t)
         if isFavorite(t) { toggleFavorite(t) }
         reload()
     }

@@ -14,6 +14,17 @@ struct TikZExporter {
         var documentFontSize = false
         /// 带上画布底色（白色不画）
         var background = true
+        /// 同一次导出使用同一份宏设置。TikZ 写原文，CeTZ 用解析结果。
+        let tikzPreamble: String
+        let latexMacros: String
+        let macros: LatexMacros
+
+        @MainActor init(settings: SettingsStore? = nil) {
+            let store = settings ?? SettingsStore.shared
+            tikzPreamble = store.value.tikzPreamble
+            latexMacros = store.value.latexMacros
+            macros = store.macros
+        }
     }
 
     struct Result {
@@ -21,12 +32,30 @@ struct TikZExporter {
         var code: String
         /// 导言区需要的内容
         var preamble: [String]
+        var hasCustomPreamble: Bool
+        var documentFontSize: Bool
+
+        /// 普通片段把每行导言区都注释掉，便于直接插入正文。独立文档保留用户原文。
+        func tex(standalone: Bool) -> String {
+            if !standalone {
+                let notes = preamble.map { $0.hasPrefix("%") ? $0 : "% 导言区：" + $0 }
+                return notes.joined(separator: "\n") + "\n" + code + "\n"
+            }
+            var pre = preamble
+            if needsCJK { pre.insert("\\usepackage{ctex}", at: 0) }
+            if !documentFontSize { pre.append("\\usepackage{lmodern}") }
+            return "% 用 \(needsCJK ? "xelatex" : "pdflatex") 编译\n\\documentclass[border=2pt]{standalone}\n"
+                + pre.joined(separator: "\n") + "\n\\begin{document}\n" + code + "\n\\end{document}\n"
+        }
+
         /// 标注里有中文
         var needsCJK: Bool
         /// 图的尺寸（cm）
         var size: CGSize
         /// 导出的迭代副本总份数（用于提示代码较长）
         var iterationCopyCount: Int = 0
+        /// 逐点导出的长数列项数（> 50 且未能改写为 \foreach 时用于提示）
+        var longSequenceTerms: Int = 0
     }
 
     let sketch: Sketch
@@ -59,6 +88,7 @@ struct TikZExporter {
         var needsAmsmath = false
         var needsPatterns = false
         var iterationCopyCount = 0
+        var longSequenceTerms = 0
         func add(_ s: String) { lines.append(s) }
     }
 
@@ -127,15 +157,21 @@ struct TikZExporter {
 
         var pre = ["\\usepackage{tikz}"]
         if out.needsPatterns { pre.append("\\usetikzlibrary{patterns}") }
-        if out.needsAmsmath { pre.append("\\usepackage{amsmath}") }
+        if out.needsAmsmath || options.latexMacros.contains("\\DeclareMathOperator") { pre.append("\\usepackage{amsmath}") }
         if out.needsCJK { pre.append("% 标注含中文：文档需支持中文（例如 \\usepackage{ctex}，或用 ctexart 等文档类）") }
         if !options.documentFontSize {
             pre.append("% 标注用了 \\fontsize 指定字号；pdfLaTeX 下建议加 \\usepackage{lmodern}（任意字号都能缩放）")
         }
+        let additions = [options.tikzPreamble, options.latexMacros].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        for source in additions {
+            pre += source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        }
         let cm = 2.54 / 72
-        return Result(code: code.joined(separator: "\n"), preamble: pre, needsCJK: out.needsCJK,
+        return Result(code: code.joined(separator: "\n"), preamble: pre, hasCustomPreamble: !additions.isEmpty,
+                      documentFontSize: options.documentFontSize, needsCJK: out.needsCJK,
                       size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm),
-                      iterationCopyCount: out.iterationCopyCount)
+                      iterationCopyCount: out.iterationCopyCount,
+                      longSequenceTerms: out.longSequenceTerms)
     }
 
     // MARK: - 格式
@@ -474,6 +510,9 @@ struct TikZExporter {
                 }
             }
 
+        case .sequence(let seq):
+            drawSequence(seq, of: obj, wMin: wMin, wMax: wMax, out: out)
+
         case .text, .undefined:
             break
         }
@@ -558,8 +597,155 @@ struct TikZExporter {
         return true
     }
 
-    /// 把 Expr 转成 PGF/TikZ plot 可求值的数学表达式；不支持的运算返回 nil
-    static func tikzExpr(_ expr: Expr, shift: Double, variables: [String: Double]) -> String? {
+    /// 数列导出：项数 ≤ 50 时逐点写；> 50 时通项尽量用 \foreach，否则逐点并给提示
+    private func drawSequence(_ seq: SequenceGeom, of obj: GeoObject, wMin: Vec2, wMax: Vec2, out: Out) {
+        let st = obj.style
+        let c = color(st.color, out)
+        let r = max(1.5, st.pointSize)
+        out.add("% \(obj.name)：数列（\(seq.plotStyle.title)，共 \(seq.terms.count) 项）")
+
+        // 1. 极限带
+        if let band = seq.limitBand {
+            let fillCol = color(SketchRenderer.sequenceLimitBandFill, out)
+            let lineCol = color(SketchRenderer.sequenceLimitLineColor, out)
+            let n0Col = color(SketchRenderer.sequenceN0Color, out)
+            if seq.plotStyle == .numberLine {
+                let halfH = 28.0 / max(viewport.scale, 1e-6)
+                out.add("\\fill[\(fillCol), fill opacity=0.14] \(pt(Vec2(band.limit - band.epsilon, -halfH))) rectangle \(pt(Vec2(band.limit + band.epsilon, halfH)));")
+                out.add("\\draw[\(lineCol), dashed, line width=\(bp(1.2))] \(pt(Vec2(band.limit, -halfH * 1.25))) -- \(pt(Vec2(band.limit, halfH * 1.25)));")
+                if let n0 = band.n0 {
+                    out.add("\\node[\(n0Col)] at \(pt(Vec2(band.limit, -halfH * 1.45))) {$N_0=\(n0)$};")
+                }
+            } else {
+                out.add("\\fill[\(fillCol), fill opacity=0.14] \(pt(Vec2(wMin.x, band.limit - band.epsilon))) rectangle \(pt(Vec2(wMax.x, band.limit + band.epsilon)));")
+                out.add("\\draw[\(lineCol), dashed, line width=\(bp(1.2))] \(pt(Vec2(wMin.x, band.limit))) -- \(pt(Vec2(wMax.x, band.limit)));")
+                if seq.plotStyle != .cobweb, let n0 = band.n0 {
+                    out.add("\\draw[\(n0Col), dashed, line width=\(bp(1.2))] \(pt(Vec2(Double(n0), wMin.y))) -- \(pt(Vec2(Double(n0), wMax.y)));")
+                    out.add("\\node[\(n0Col), anchor=south west] at \(pt(Vec2(Double(n0), band.limit + band.epsilon))) {$N_0=\(n0)$};")
+                }
+            }
+        }
+
+        let many = seq.terms.count > SequenceSpec.tikzPointLimit
+        let contiguous: Bool = {
+            guard let first = seq.terms.first, let last = seq.terms.last else { return false }
+            return seq.terms.count == last.n - first.n + 1
+        }()
+        let foreachPgf: String? = (many && seq.mode == .explicit && contiguous)
+            ? seq.explicitExpr.flatMap { Self.tikzExpr($0, shift: 0, variables: seq.variables, variable: "n", atom: "\\n") }
+            : nil
+
+        // 2. 主图形
+        switch seq.plotStyle {
+        case .points, .polyline:
+            if let pgf = foreachPgf, let first = seq.terms.first, let last = seq.terms.last {
+                if seq.plotStyle == .polyline {
+                    var ls = st
+                    ls.lineWidth = max(0.8, st.lineWidth * 0.75)
+                    out.add("\\draw[\(strokeOptions(ls, out: out)), domain=\(first.n):\(last.n), samples=\(seq.terms.count)] plot (\\x, {\(Self.tikzExpr(seq.explicitExpr!, shift: 0, variables: seq.variables, variable: "n", atom: "\\x") ?? pgf)});")
+                }
+                out.add("\\foreach \\n in {\(first.n),...,\(last.n)} {")
+                out.add("  \\fill[\(c)] (\\n, {\(pgf)}) circle[radius=\(bp(r))];")
+                out.add("}")
+            } else {
+                if many {
+                    out.longSequenceTerms = max(out.longSequenceTerms, seq.terms.count)
+                    out.add("% 提示：数列共 \(seq.terms.count) 项，未能改写为 \\foreach，已逐点导出，代码可能较长")
+                }
+                if seq.plotStyle == .polyline, seq.terms.count >= 2 {
+                    var ls = st
+                    ls.lineWidth = max(0.8, st.lineWidth * 0.75)
+                    let pts = seq.terms.map { pt(Vec2(Double($0.n), $0.value)) }
+                    out.add("\\draw[\(strokeOptions(ls, out: out))] \(pts.joined(separator: " -- "));")
+                }
+                for t in seq.terms {
+                    out.add("\\fill[\(c)] \(pt(Vec2(Double(t.n), t.value))) circle[radius=\(bp(r))];")
+                }
+            }
+
+        case .bars:
+            let barW = max(0.8, min(1.5, st.lineWidth * 0.8))
+            if let pgf = foreachPgf, let first = seq.terms.first, let last = seq.terms.last {
+                out.add("\\foreach \\n in {\(first.n),...,\(last.n)} {")
+                out.add("  \\filldraw[fill=\(c), fill opacity=0.3, draw=\(c), line width=\(bp(barW))] ({\\n-0.28}, 0) rectangle ({\\n+0.28}, {\(pgf)});")
+                out.add("}")
+            } else {
+                if many {
+                    out.longSequenceTerms = max(out.longSequenceTerms, seq.terms.count)
+                    out.add("% 提示：数列共 \(seq.terms.count) 项，已逐条导出，代码可能较长")
+                }
+                for t in seq.terms {
+                    let x = Double(t.n)
+                    out.add("\\filldraw[fill=\(c), fill opacity=0.3, draw=\(c), line width=\(bp(barW))] \(pt(Vec2(x - 0.28, 0))) rectangle \(pt(Vec2(x + 0.28, t.value)));")
+                }
+            }
+
+        case .numberLine:
+            let hasXAxis = sketch.objects.contains { o in
+                guard !o.hidden, case .axes(let spec) = o.definition else { return false }
+                return spec.showXAxis
+            }
+            if !hasXAxis {
+                out.add("\\draw[\(color(.gray, out)), line width=\(bp(1))] \(pt(Vec2(wMin.x, 0))) -- \(pt(Vec2(wMax.x, 0)));")
+            }
+            if let pgf = foreachPgf, let first = seq.terms.first, let last = seq.terms.last {
+                out.add("\\foreach \\n in {\(first.n),...,\(last.n)} {")
+                out.add("  \\fill[\(c)] ({\(pgf)}, 0) circle[radius=\(bp(r))];")
+                out.add("}")
+            } else {
+                if many {
+                    out.longSequenceTerms = max(out.longSequenceTerms, seq.terms.count)
+                    out.add("% 提示：数列共 \(seq.terms.count) 项，已逐点导出，代码可能较长")
+                }
+                for t in seq.terms {
+                    out.add("\\fill[\(c)] \(pt(Vec2(t.value, 0))) circle[radius=\(bp(r))];")
+                }
+            }
+
+        case .cobweb:
+            let diag = LineGeom(p: .zero, q: Vec2(1, 1), kind: .line)
+            if let (a, b) = diag.clipped(to: wMin, wMax) {
+                out.add("\\draw[\(color(.gray, out)), dashed, line width=\(bp(1.1))] \(pt(a)) -- \(pt(b));")
+            }
+            if let fn = seq.cobwebFunc {
+                for run in SketchRenderer.sample(fn, viewport) where run.count >= 2 {
+                    out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
+                }
+            }
+            if seq.cobwebPoints.count >= 2 {
+                if many {
+                    out.longSequenceTerms = max(out.longSequenceTerms, seq.terms.count)
+                    out.add("% 提示：蛛网图共 \(seq.terms.count) 项，折线顶点较多")
+                }
+                let cobCol = SketchRenderer.sequenceSecondaryColor(for: st.color)
+                let cobSt = Style(color: cobCol, lineWidth: max(1.1, st.lineWidth * 0.85))
+                let pts = seq.cobwebPoints.map(pt)
+                out.add("\\draw[\(strokeOptions(cobSt, out: out))] \(pts.joined(separator: " -- "));")
+                out.add("\\fill[\(color(cobCol, out))] \(pt(seq.cobwebPoints[0])) circle[radius=\(bp(max(3.0, st.pointSize)))];")
+            }
+        }
+
+        // 3. 前 n 项和 Sₙ 空心点
+        if seq.showPartialSums, seq.plotStyle != .cobweb, !seq.terms.isEmpty {
+            let sumCol = color(SketchRenderer.sequenceSecondaryColor(for: st.color), out)
+            let sw = max(1.3, st.lineWidth * 0.85)
+            if many {
+                out.longSequenceTerms = max(out.longSequenceTerms, seq.terms.count)
+                out.add("% 提示：前 n 项和 S_n 共 \(seq.terms.count) 项，已逐点导出")
+            }
+            if seq.plotStyle == .polyline, seq.terms.count >= 2 {
+                let pts = seq.terms.map { pt(Vec2(Double($0.n), $0.partialSum)) }
+                out.add("\\draw[\(sumCol), dashed, line width=\(bp(max(0.8, st.lineWidth * 0.7)))] \(pts.joined(separator: " -- "));")
+            }
+            for t in seq.terms {
+                let p = seq.plotStyle == .numberLine ? Vec2(t.partialSum, 0) : Vec2(Double(t.n), t.partialSum)
+                out.add("\\draw[fill=white, draw=\(sumCol), line width=\(bp(sw))] \(pt(p)) circle[radius=\(bp(r))];")
+            }
+        }
+    }
+
+    /// 把 Expr 转成 PGF/TikZ plot / \foreach 可求值的数学表达式；不支持的运算返回 nil
+    static func tikzExpr(_ expr: Expr, shift: Double, variables: [String: Double], variable: String = "x", atom: String? = nil) -> String? {
         func fmt(_ v: Double) -> String {
             var s = String(format: "%.6f", v)
             if s.contains(".") {
@@ -569,6 +755,7 @@ struct TikZExporter {
             return s == "-0" ? "0" : s
         }
         let xAtom: String = {
+            if let atom { return atom }
             if abs(shift) < 1e-12 { return "\\x" }
             return shift > 0 ? "(\\x-\(fmt(shift)))" : "(\\x+\(fmt(-shift)))"
         }()
@@ -578,16 +765,16 @@ struct TikZExporter {
                 guard v.isFinite else { return nil }
                 return v < 0 ? "(\(fmt(v)))" : fmt(v)
             case .variable(let name):
-                if name == "x" { return xAtom }
+                if name == variable { return xAtom }
                 if name == "pi" { return "pi" }
                 if name == "e" { return "e" }
                 if let v = variables[name], v.isFinite { return v < 0 ? "(\(fmt(v)))" : fmt(v) }
-                // 隐式连乘（例如 ax、kx）
+                // 隐式连乘（例如 ax、kx、an）
                 if name.count > 1 {
                     var factors: [String] = []
                     for ch in name {
                         let s = String(ch)
-                        if s == "x" { factors.append(xAtom) }
+                        if s == variable { factors.append(xAtom) }
                         else if s == "e" { factors.append("e") }
                         else if let v = variables[s], v.isFinite { factors.append(v < 0 ? "(\(fmt(v)))" : fmt(v)) }
                         else { return nil }
@@ -599,6 +786,10 @@ struct TikZExporter {
                 guard let s = convert(a) else { return nil }
                 return "(-\(s))"
             case .binary(let op, let l, let r):
+                if op == "^", case .call(let fn, let args) = l, args.count == 1, !ExprParser.isBuiltinFunction(fn) {
+                    guard let fs = convert(.variable(fn)), let us = convert(args[0]), let rs = convert(r) else { return nil }
+                    return "(\(fs)*((\(us))^(\(rs))))"
+                }
                 guard let ls = convert(l), let rs = convert(r) else { return nil }
                 switch op {
                 case "+", "-": return "(\(ls)\(op)\(rs))"
@@ -647,6 +838,9 @@ struct TikZExporter {
                 case "x" where cs.count == 1:
                     return "(\(xAtom)*(\(cs[0])))"
                 default:
+                    if cs.count == 1, !ExprParser.isBuiltinFunction(fn), let fs = convert(.variable(fn)) {
+                        return "(\(fs)*(\(cs[0])))"
+                    }
                     return nil
                 }
             case .integral:

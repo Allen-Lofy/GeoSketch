@@ -61,7 +61,7 @@ public enum ConstructionScript {
                 lines.append("# 图片 \(o.name)：脚本里写不了图片")
                 continue
             }
-            let (ctor, args) = constructor(o.definition, ref: ref)
+            let (ctor, args) = constructor(o.definition, name: o.name, ref: ref)
             var line = "\(token(alias[o.id]!)) = \(ctor)(\(args.joined(separator: ", ")))"
             var attrs: [String] = []
             if alias[o.id] != o.name { attrs.append("name=\(quote(o.name))") }
@@ -86,7 +86,7 @@ public enum ConstructionScript {
         return lines.joined(separator: "\n")
     }
 
-    static func constructor(_ def: Definition, ref r: (UUID) -> String) -> (String, [String]) {
+    static func constructor(_ def: Definition, name: String = "a", ref r: (UUID) -> String) -> (String, [String]) {
         switch def {
         case .freePoint(let x, let y): return ("point", [num(x), num(y)])
         case .pointOnLine(let l, let t): return ("pointOnLine", [r(l), num(t)])
@@ -253,6 +253,30 @@ public enum ConstructionScript {
             if spec.onlyLast { args.append("onlyLast=true") }
             if spec.showPoints { args.append("showPoints=true") }
             return ("iterate", args)
+        case .sequence(let spec):
+            var args: [String] = []
+            switch spec.mode {
+            case .explicit:
+                args.append(quote(spec.expr))
+            case .recursive:
+                args.append("recursive=\(quote(spec.expr))")
+                args.append("first=\(quote(spec.first))")
+            }
+            if spec.startIndex != 1 { args.append("start=\(spec.startIndex)") }
+            let nTrim = spec.count.trimmingCharacters(in: .whitespacesAndNewlines)
+            if Int(nTrim) != nil || (isIdentifier(nTrim) && !reserved.contains(nTrim)) {
+                args.append("N=\(nTrim)")
+            } else {
+                args.append("N=\(quote(nTrim))")
+            }
+            let st = spec.effectiveStyle(name: name)
+            if st != .points { args.append("style=\(st.rawValue)") }
+            if spec.showPartialSums { args.append("sums=true") }
+            if spec.showLimit {
+                args.append("limit=\(quote(spec.limitExpr))")
+                args.append("eps=\(quote(spec.epsExpr))")
+            }
+            return ("sequence", args)
         }
     }
 
@@ -576,7 +600,7 @@ public enum ConstructionScript {
             for st in statements {
                 line = st.line
                 var args = Args(raw: st.args, line: st.line, names: names, sketch: sketch)
-                let def = try definition(st.ctor, &args)
+                let def = try definition(st.ctor, &args, targetName: st.name)
                 try args.finish(st.ctor)
                 if let n = st.name, let old = names[n] {
                     guard existing.contains(old), let obj = sketch[old] else { throw fail("名字 \(n) 重复了") }
@@ -657,7 +681,7 @@ public enum ConstructionScript {
             }
         }
 
-        func definition(_ ctor: String, _ a: inout Args) throws -> Definition {
+        func definition(_ ctor: String, _ a: inout Args, targetName: String? = nil) throws -> Definition {
             switch ctor {
             case "point": return .freePoint(x: try a.number(0), y: try a.number(1))
             case "pointOnLine": return .pointOnLine(line: try a.ref(0, kinds: [.line]), t: try a.number(1))
@@ -999,6 +1023,106 @@ public enum ConstructionScript {
                 let onlyLast = try a.bool("onlyLast", default: false)
                 let showPoints = try a.bool("showPoints", default: false)
                 return .iteration(IterationSpec(maps: maps, depth: depth, onlyLast: onlyLast, showPoints: showPoints))
+            case "sequence":
+                let mode: SequenceSpec.Mode
+                let expr: String
+                var first = "1"
+                var recursiveOrder = 1
+                let seqName = targetName ?? "a"
+                if let recRaw = a.kw("recursive") {
+                    mode = .recursive
+                    expr = (ConstructionScript.unquote(recRaw) ?? recRaw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !expr.isEmpty else { throw fail("recursive 递推表达式不能为空") }
+                    do {
+                        let parsedRec = try SequenceSpec.preprocessRecursive(expr, name: seqName)
+                        _ = try ExprParser.parse(parsedRec.preprocessed)
+                        recursiveOrder = parsedRec.order
+                    } catch let e as ExprError {
+                        throw fail("递推表达式 \(expr) 有误：\(e.message)")
+                    }
+                    let firstRaw = a.kw("first") ?? "1"
+                    first = (ConstructionScript.unquote(firstRaw) ?? firstRaw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let firstItems = SequenceSpec.splitInitialTerms(first)
+                    guard !firstItems.isEmpty else {
+                        throw fail(SequenceSpec.missingInitialTermsMessage(order: recursiveOrder))
+                    }
+                    for (idx, item) in firstItems.prefix(recursiveOrder).enumerated() where item.isEmpty {
+                        throw fail(recursiveOrder == 1 ? "first 首项表达式不能为空" : "第 \(idx + 1) 个首项不能为空")
+                    }
+                    guard firstItems.count >= recursiveOrder else {
+                        throw fail(SequenceSpec.missingInitialTermsMessage(order: recursiveOrder))
+                    }
+                    for (idx, item) in firstItems.prefix(recursiveOrder).enumerated() {
+                        do {
+                            _ = try ExprParser.parse(item)
+                        } catch let e as ExprError {
+                            throw fail(recursiveOrder == 1 ? "首项表达式 \(item) 有误：\(e.message)" : "第 \(idx + 1) 个首项表达式 \(item) 有误：\(e.message)")
+                        }
+                    }
+                } else {
+                    mode = .explicit
+                    if let kwExpr = a.kw("expr") {
+                        expr = (ConstructionScript.unquote(kwExpr) ?? kwExpr).trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !expr.isEmpty else { throw fail("通项表达式不能为空") }
+                        do { _ = try ExprParser.parse(expr) } catch let e as ExprError { throw fail("通项表达式 \(expr) 有误：\(e.message)") }
+                    } else {
+                        expr = try a.expression(0)
+                    }
+                    if let firstRaw = a.kw("first") {
+                        first = (ConstructionScript.unquote(firstRaw) ?? firstRaw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+                let start = try a.int("start", default: 1)
+                let countRaw = a.kw("N") ?? a.kw("n") ?? a.kw("count") ?? "20"
+                let count = (ConstructionScript.unquote(countRaw) ?? countRaw).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !count.isEmpty else { throw fail("项数 N 不能为空") }
+                do { _ = try ExprParser.parse(count) } catch let e as ExprError { throw fail("项数 N 表达式 \(count) 有误：\(e.message)") }
+
+                let styleRaw = try a.string("style", default: "points")
+                let connect = try a.bool("connect", default: false)
+                let plotStyle: SequenceSpec.PlotStyle
+                switch styleRaw {
+                case "points": plotStyle = connect ? .polyline : .points
+                case "polyline", "line": plotStyle = .polyline
+                case "bars", "bar": plotStyle = .bars
+                case "numberLine", "numberline", "axis": plotStyle = .numberLine
+                case "cobweb":
+                    guard mode == .recursive else { throw fail("蛛网图 style=cobweb 仅适用于递推数列") }
+                    guard recursiveOrder <= 1 else { throw fail("蛛网图 style=cobweb 仅适用于一阶递推数列") }
+                    plotStyle = .cobweb
+                default:
+                    throw fail("style 应为 points（点列）、polyline（折线）、bars（竖条）、numberLine（数轴）或 cobweb（蛛网图）")
+                }
+                let s1 = try a.bool("sums", default: false)
+                let s2 = try a.bool("showSum", default: false)
+                let s3 = try a.bool("partialSums", default: false)
+                let showSums = s1 || s2 || s3
+                let limRaw = a.kw("limit")
+                let epsRaw = a.kw("eps")
+                let explicitShowLimit = a.kw("showLimit") != nil ? (try a.bool("showLimit", default: false)) : nil
+                let showLimit = explicitShowLimit ?? (limRaw != nil)
+                let limitExpr = limRaw.map { (ConstructionScript.unquote($0) ?? $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+                let epsExpr = epsRaw.map { (ConstructionScript.unquote($0) ?? $0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "0.1"
+                if showLimit {
+                    if !limitExpr.isEmpty {
+                        do { _ = try ExprParser.parse(limitExpr) } catch let e as ExprError { throw fail("limit 表达式 \(limitExpr) 有误：\(e.message)") }
+                    }
+                    if !epsExpr.isEmpty {
+                        do { _ = try ExprParser.parse(epsExpr) } catch let e as ExprError { throw fail("eps 表达式 \(epsExpr) 有误：\(e.message)") }
+                    }
+                }
+                return .sequence(SequenceSpec(
+                    mode: mode,
+                    expr: expr,
+                    first: first,
+                    startIndex: start,
+                    count: count,
+                    plotStyle: plotStyle,
+                    showPartialSums: showSums,
+                    showLimit: showLimit,
+                    limitExpr: limitExpr,
+                    epsExpr: epsExpr
+                ))
             case "button":
                 guard a.positionalCount >= 2 else {
                     throw fail("button(\"标题\", toggle|animate|move|series, 目标…) 至少需要标题和动作类型")
@@ -1355,6 +1479,7 @@ extension ObjectKind {
         case .slider: return "滑块"
         case .locus: return "轨迹"
         case .iteration: return "迭代"
+        case .sequence: return "数列"
         }
     }
 }

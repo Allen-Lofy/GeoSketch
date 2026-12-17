@@ -91,7 +91,7 @@ struct SketchRenderer {
         case .image: return -1
         case .axes: return 0
         case .polygon, .angle: return 2
-        case .line, .circle, .function, .solid, .conic, .arc, .locus, .iteration: return 3
+        case .line, .circle, .function, .solid, .conic, .arc, .locus, .iteration, .sequence: return 3
         case .point, .slider: return 4
         case .ink: return 5
         case .button: return 6
@@ -99,77 +99,7 @@ struct SketchRenderer {
         }
     }
 
-    /// 荧光笔默认透明度与线宽倍数
-    static let highlighterAlpha: Double = 0.35
-    static func inkStrokeWidth(_ st: Style, highlighter: Bool) -> Double {
-        highlighter ? st.lineWidth * 3 : st.lineWidth
-    }
-
-    /// 用相邻点中点构造平滑二次贝塞尔路径（屏幕坐标）
-    static func smoothInkPath(_ pts: [CGPoint]) -> CGPath {
-        let path = CGMutablePath()
-        guard let first = pts.first else { return path }
-        path.move(to: first)
-        if pts.count == 2 {
-            path.addLine(to: pts[1])
-        } else if pts.count >= 3 {
-            for i in 1..<(pts.count - 2) {
-                let mid = CGPoint(x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2)
-                path.addQuadCurve(to: mid, control: pts[i])
-            }
-            path.addQuadCurve(to: pts[pts.count - 1], control: pts[pts.count - 2])
-        }
-        return path
-    }
-
-    /// 绘制一笔手写批注（屏幕、导出、书写预览共用）
-    static func drawInk(points: [Vec2], highlighter: Bool, style st: Style, viewport: Viewport,
-                        selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
-        let pts = points.map { viewport.toScreen($0) }
-        guard !pts.isEmpty else { return }
-        let w = CGFloat(inkStrokeWidth(st, highlighter: highlighter))
-        let extra: CGFloat = hovered ? 1 : 0
-        let color = st.color.withAlpha(highlighter ? st.color.a * highlighterAlpha : st.color.a)
-        ctx.saveGState()
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.setLineDash(phase: 0, lengths: [])
-        if pts.count == 1 {
-            let r = max(1, (w + extra) / 2)
-            let p = pts[0]
-            if selected {
-                ctx.setFillColor(Self.accent.withAlpha(0.35))
-                ctx.fillEllipse(in: CGRect(x: p.x - r - 4, y: p.y - r - 4, width: 2 * r + 8, height: 2 * r + 8))
-            }
-            if w > 0 {
-                ctx.setFillColor(color)
-                ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
-            }
-        } else {
-            let path = smoothInkPath(pts)
-            if selected {
-                ctx.addPath(path)
-                ctx.setStrokeColor(Self.accent.withAlpha(0.35))
-                ctx.setLineWidth(w + 7)
-                ctx.strokePath()
-            }
-            if w > 0 {
-                ctx.addPath(path)
-                ctx.setStrokeColor(color)
-                ctx.setLineWidth(w + extra)
-                ctx.strokePath()
-            }
-        }
-        ctx.restoreGState()
-    }
-
     // MARK: 对象
-
-    /// 渲染 / 导出时实际需要绘制的迭代副本（onlyLast 时只保留最后一层）
-    static func renderableCopies(of geo: Geometry) -> [IterationCopy] {
-        guard case .iterationCopies(let ig) = geo else { return [] }
-        return ig.visibleCopies
-    }
 
     private func drawObject(_ obj: GeoObject, in ctx: some DrawingSurface) {
         guard let geo = geometry[obj.id] else { return }
@@ -178,7 +108,7 @@ struct SketchRenderer {
         drawGeometry(geo, of: obj, selected: selected, hovered: hovered, in: ctx)
     }
 
-    private func drawGeometry(_ geo: Geometry, of obj: GeoObject, selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
+    func drawGeometry(_ geo: Geometry, of obj: GeoObject, selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
         let st = obj.style
         let extra: CGFloat = hovered ? 1 : 0
 
@@ -324,28 +254,7 @@ struct SketchRenderer {
                 path.addLines(between: run)
             }
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
-            if case .piecewise(let pw) = f.form, pw.showEndpoints,
-               let range = f.visibleRange(viewport.worldMin, viewport.worldMax) {
-                let r = CGFloat(max(3.5, st.lineWidth * 1.25)) + extra * 0.5
-                let sw = CGFloat(max(1.5, st.lineWidth * 0.85)) + extra * 0.3
-                ctx.saveGState()
-                ctx.setLineDash(phase: 0, lengths: [])
-                for ep in pw.visibleEndpoints(in: range, variables: f.variables, map: f.map) {
-                    let sp = viewport.toScreen(ep.point)
-                    let rect = CGRect(x: sp.x - r, y: sp.y - r, width: 2 * r, height: 2 * r)
-                    if ep.closed {
-                        ctx.setFillColor(st.color.cgColor)
-                        ctx.fillEllipse(in: rect)
-                    } else {
-                        ctx.setFillColor(RGBA.white.cgColor)
-                        ctx.fillEllipse(in: rect)
-                        ctx.setStrokeColor(st.color.cgColor)
-                        ctx.setLineWidth(sw)
-                        ctx.strokeEllipse(in: rect)
-                    }
-                }
-                ctx.restoreGState()
-            }
+            drawPiecewiseEndpoints(f, style: st, extra: extra, in: ctx)
 
         case .angle(let a):
             drawAngle(Self.rightAngleShown(a, st), style: st, selected: selected, extra: extra, in: ctx)
@@ -410,18 +319,10 @@ struct SketchRenderer {
             }
 
         case .iterationCopies:
-            let copies = Self.renderableCopies(of: geo)
-            guard !copies.isEmpty else { break }
-            let byId = Dictionary(sketch.objects.map { ($0.id, ($0, Self.layer(of: $0))) }, uniquingKeysWith: { a, _ in a })
-            // 副本内按原对象图层从底到顶绘制（填充/多边形 → 线/圆/曲线 → 点），避免相互遮挡
-            for layer in 2...4 {
-                for copy in copies {
-                    for item in copy.items {
-                        guard let (srcObj, srcLayer) = byId[item.sourceID], srcLayer == layer else { continue }
-                        drawGeometry(item.geometry, of: srcObj, selected: selected, hovered: hovered, in: ctx)
-                    }
-                }
-            }
+            drawIterationCopies(geo, selected: selected, hovered: hovered, in: ctx)
+
+        case .sequence(let seq):
+            drawSequence(seq, style: st, selected: selected, hovered: hovered, in: ctx)
 
         case .text, .undefined:
             break
@@ -492,101 +393,6 @@ struct SketchRenderer {
         let text = "\(Self.greekName(name))=\(AxesLayoutFormat.format(sg.value, decimals: min(4, decimals)))"
         let item = LatexRenderer.shared.item(text, size: 14, color: Self.labelDefault)
         LatexRenderer.shared.draw(item, at: CGPoint(x: p0.x, y: p0.y + 10), in: ctx)
-    }
-
-    // MARK: 操作按钮
-
-    /// 用圆弧构造真圆角矩形路径（Mac / PDF / PNG / SVG / Web Canvas 全部一致）
-    static func roundedRectPath(_ r: CGRect, radius: CGFloat) -> CGPath {
-        let rad = min(radius, r.width / 2, r.height / 2)
-        let p = CGMutablePath()
-        guard rad > 0.1 else {
-            p.addRect(r)
-            return p
-        }
-        p.move(to: CGPoint(x: r.minX + rad, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - rad, y: r.minY))
-        p.addArc(center: CGPoint(x: r.maxX - rad, y: r.minY + rad), radius: rad, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - rad))
-        p.addArc(center: CGPoint(x: r.maxX - rad, y: r.maxY - rad), radius: rad, startAngle: 0, endAngle: .pi / 2, clockwise: false)
-        p.addLine(to: CGPoint(x: r.minX + rad, y: r.maxY))
-        p.addArc(center: CGPoint(x: r.minX + rad, y: r.maxY - rad), radius: rad, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + rad))
-        p.addArc(center: CGPoint(x: r.minX + rad, y: r.minY + rad), radius: rad, startAngle: .pi, endAngle: 3 * .pi / 2, clockwise: false)
-        p.closeSubpath()
-        return p
-    }
-
-    /// 按钮在屏幕上的矩形（使用屏幕尺寸，不随缩放变大变小；锚点为左上角）
-    static func buttonRect(_ obj: GeoObject, sketch: Sketch, active: Bool, viewport vp: Viewport) -> CGRect {
-        guard case .button(let spec) = obj.definition else { return .zero }
-        let title = spec.displayTitle(in: sketch, active: active)
-        let fontSize = max(9, obj.label.fontSize)
-        let item = LatexRenderer.shared.plain(title, size: fontSize, color: Self.labelDefault)
-        let padX = max(12, CGFloat(fontSize) * 0.8)
-        let padY = max(6, CGFloat(fontSize) * 0.4)
-        let w = max(56, item.size.width + padX * 2)
-        let h = max(28, item.size.height + padY * 2)
-        let tl = vp.toScreen(Vec2(spec.x, spec.y))
-        return CGRect(x: tl.x, y: tl.y - h, width: w, height: h)
-    }
-
-    private static func mix(_ a: RGBA, _ b: RGBA, _ t: Double) -> RGBA {
-        let u = min(1, max(0, t))
-        return RGBA(a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u, a.a + (b.a - a.a) * u)
-    }
-
-    private func drawButton(_ obj: GeoObject, spec: ButtonSpec, selected: Bool, hovered: Bool, pressed: Bool, active: Bool, in ctx: some DrawingSurface) {
-        let enabled = spec.isEnabled(in: sketch)
-        let baseRect = Self.buttonRect(obj, sketch: sketch, active: active, viewport: viewport)
-        let rect = pressed && enabled ? baseRect.offsetBy(dx: 0, dy: -0.5) : baseRect
-        let corner = min(8, rect.height * 0.28)
-        let path = Self.roundedRectPath(rect, radius: corner)
-        let st = obj.style
-
-        let fillColor: RGBA
-        let borderColor: RGBA
-        let textColor: RGBA
-        let borderWidth: CGFloat
-
-        if enabled {
-            let tint: Double = pressed ? 0.20 : (hovered ? (active ? 0.16 : 0.11) : (active ? 0.11 : 0.05))
-            fillColor = Self.mix(.white, st.color, tint)
-            let alpha: Double = pressed ? 0.92 : (hovered ? 0.72 : (active ? 0.65 : 0.40))
-            borderColor = RGBA(st.color.r, st.color.g, st.color.b, st.color.a * alpha)
-            borderWidth = (hovered || pressed || active) ? 1.25 : 1.0
-            let lum = 0.299 * st.color.r + 0.587 * st.color.g + 0.114 * st.color.b
-            textColor = lum > 0.78 ? Self.labelDefault : st.color
-        } else {
-            fillColor = RGBA(0.95, 0.95, 0.96)
-            borderColor = RGBA(0.76, 0.76, 0.80)
-            borderWidth = 1.0
-            textColor = RGBA(0.56, 0.56, 0.60)
-        }
-
-        ctx.saveGState()
-        ctx.setLineDash(phase: 0, lengths: [])
-        if selected {
-            let ring = Self.roundedRectPath(rect.insetBy(dx: -2.5, dy: -2.5), radius: corner + 2)
-            ctx.addPath(ring)
-            ctx.setStrokeColor(Self.accent.withAlpha(0.55))
-            ctx.setLineWidth(2.5)
-            ctx.strokePath()
-        }
-        ctx.addPath(path)
-        ctx.setFillColor(fillColor.cgColor)
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(borderColor.cgColor)
-        ctx.setLineWidth(borderWidth)
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        let title = spec.displayTitle(in: sketch, active: active)
-        let fontSize = max(9, obj.label.fontSize)
-        let item = LatexRenderer.shared.plain(title, size: fontSize, color: textColor)
-        let origin = CGPoint(x: rect.midX - item.size.width / 2, y: rect.midY - item.size.height / 2)
-        LatexRenderer.shared.draw(item, at: origin, in: ctx)
     }
 
     // MARK: 函数 / 角 / 立体 / 等长标记
@@ -952,7 +758,7 @@ struct SketchRenderer {
         ctx.strokePath()
     }
 
-    private func stroke(_ path: CGPath, style st: Style, selected: Bool, extra: CGFloat, in ctx: some DrawingSurface) {
+    func stroke(_ path: CGPath, style st: Style, selected: Bool, extra: CGFloat, in ctx: some DrawingSurface) {
         if selected {
             if st.lineWidth <= 0 {
                 // 无边框的多边形：选中时画一圈高亮
@@ -1184,6 +990,21 @@ struct SketchRenderer {
         case .polyline(let runs):
             guard let run = runs.first, !run.isEmpty else { return nil }
             return vp.toScreen(run[run.count * 3 / 4])
+        case .sequence(let seq):
+            switch seq.plotStyle {
+            case .points, .polyline, .bars:
+                guard !seq.terms.isEmpty else { return nil }
+                let t = seq.terms[seq.terms.count * 3 / 4]
+                return vp.toScreen(Vec2(Double(t.n), t.value))
+            case .numberLine:
+                guard let t = seq.terms.first else { return nil }
+                return vp.toScreen(Vec2(t.value, 0))
+            case .cobweb:
+                if let p = seq.cobwebPoints.dropFirst().first ?? seq.cobwebPoints.first {
+                    return vp.toScreen(p)
+                }
+                return seq.cobwebFunc.flatMap { labelAnchor(.function($0), vp) }
+            }
         case .axes, .solid, .slider, .image, .ink, .button, .iterationCopies, .undefined:
             return nil
         }
@@ -1316,7 +1137,7 @@ struct SketchRenderer {
                 guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: vp) else { break }
                 for l in plan.axes { path([l.a, l.b], weight: 0.5) }
                 for t in plan.texts { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.box.width, h: t.box.height)) }
-            case .text, .image, .fill, .ink, .iterationCopies, .undefined:
+            case .text, .image, .fill, .ink, .iterationCopies, .sequence, .undefined:
                 break
             }
             guard o.kind != .axes, o.kind != .image, o.kind != .ink, o.kind != .button, o.kind != .iteration, o.label.visible || o.kind == .text else { continue }
@@ -1479,6 +1300,52 @@ struct SketchRenderer {
                         addItemBounds(item.geometry, style: srcObj?.style ?? obj.style, add: add)
                     }
                 }
+            case .sequence(let seq):
+                let pad = CGFloat(max(4.0, obj.style.pointSize + 2))
+                switch seq.plotStyle {
+                case .points, .polyline, .bars:
+                    let y0 = viewport.toScreen(Vec2(0, 0)).y
+                    for t in seq.terms {
+                        let sp = viewport.toScreen(Vec2(Double(t.n), t.value))
+                        if viewport.bounds.contains(sp) {
+                            add(CGRect(x: sp.x - pad, y: sp.y - pad, width: 2 * pad, height: 2 * pad))
+                            if seq.plotStyle == .bars {
+                                add(CGRect(x: sp.x - pad, y: min(sp.y, y0), width: 2 * pad, height: abs(sp.y - y0)))
+                            }
+                        }
+                        if seq.showPartialSums {
+                            let ss = viewport.toScreen(Vec2(Double(t.n), t.partialSum))
+                            if viewport.bounds.contains(ss) {
+                                add(CGRect(x: ss.x - pad, y: ss.y - pad, width: 2 * pad, height: 2 * pad))
+                            }
+                        }
+                    }
+                case .numberLine:
+                    for t in seq.terms {
+                        let sp = viewport.toScreen(Vec2(t.value, 0))
+                        if viewport.bounds.contains(sp) {
+                            add(CGRect(x: sp.x - pad, y: sp.y - pad, width: 2 * pad, height: 2 * pad))
+                        }
+                        if seq.showPartialSums {
+                            let ss = viewport.toScreen(Vec2(t.partialSum, 0))
+                            if viewport.bounds.contains(ss) {
+                                add(CGRect(x: ss.x - pad, y: ss.y - pad, width: 2 * pad, height: 2 * pad))
+                            }
+                        }
+                    }
+                case .cobweb:
+                    for w in seq.cobwebPoints {
+                        let sp = viewport.toScreen(w)
+                        if viewport.bounds.contains(sp) {
+                            add(CGRect(x: sp.x - pad, y: sp.y - pad, width: 2 * pad, height: 2 * pad))
+                        }
+                    }
+                    if let fn = seq.cobwebFunc {
+                        for run in Self.sample(fn, viewport) {
+                            for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+                        }
+                    }
+                }
             case .text, .undefined: break
             }
             if let lr = Self.labelRect(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) { add(lr) }
@@ -1578,6 +1445,22 @@ struct SketchRenderer {
                 guard case .axes(let spec) = obj.definition else { break }
                 if spec.xFinite { add(Vec2(spec.xMin, 0)); add(Vec2(spec.xMax, 0)) }
                 if spec.yFinite { add(Vec2(0, spec.yMin)); add(Vec2(0, spec.yMax)) }
+            case .sequence(let seq)?:
+                switch seq.plotStyle {
+                case .points, .polyline, .bars:
+                    for t in seq.terms {
+                        add(Vec2(Double(t.n), t.value))
+                        if seq.plotStyle == .bars { add(Vec2(Double(t.n), 0)) }
+                        if seq.showPartialSums { add(Vec2(Double(t.n), t.partialSum)) }
+                    }
+                case .numberLine:
+                    for t in seq.terms {
+                        add(Vec2(t.value, 0))
+                        if seq.showPartialSums { add(Vec2(t.partialSum, 0)) }
+                    }
+                case .cobweb:
+                    seq.cobwebPoints.forEach(add)
+                }
             default: break
             }
         }

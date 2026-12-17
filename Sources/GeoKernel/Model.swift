@@ -67,7 +67,7 @@ public enum ObjectKind: String, Codable, Sendable {
     case point, line, circle, polygon, axes, text
     case function, angle, solid
     case conic, arc, slider, locus
-    case image, ink, button, iteration
+    case image, ink, button, iteration, sequence
 }
 
 public enum TriangleCenterKind: String, Codable, CaseIterable, Sendable {
@@ -198,6 +198,8 @@ public enum Definition: Codable, Equatable, Sendable {
     case button(ButtonSpec)
     /// 迭代：把一段依赖原象点的构造按对应关系重复若干层
     case iteration(IterationSpec)
+    /// 数列可视化（通项 / 递推、点列 / 折线 / 竖条 / 数轴 / 蛛网图、前 n 项和、极限带）
+    case sequence(SequenceSpec)
 
     public var kind: ObjectKind {
         switch self {
@@ -221,12 +223,13 @@ public enum Definition: Codable, Equatable, Sendable {
         case .ink: return .ink
         case .button: return .button
         case .iteration: return .iteration
+        case .sequence: return .sequence
         }
     }
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink: return []
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink, .sequence: return []
         case .polarPoint(let o, _, _): return o.map { [$0] } ?? []
         case .harmonicPoint(let a, let b, let c), .harmonicLine(let a, let b, let c): return [a, b, c]
         case .curvePiece(let c, let f, let t, _, _): return [c] + [f, t].compactMap { $0 }
@@ -279,7 +282,7 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink: return self
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink, .sequence: return self
         case .polarPoint(let o, let rr, let a): return .polarPoint(origin: o.map(r), r: rr, angle: a)
         case .harmonicPoint(let a, let b, let c): return .harmonicPoint(a: r(a), b: r(b), c: r(c))
         case .harmonicLine(let a, let b, let c): return .harmonicLine(a: r(a), b: r(b), c: r(c))
@@ -710,6 +713,8 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .ink, lineWidth: 1)
         case .iteration:
             return Style(color: .ink, lineWidth: 1.5)
+        case .sequence:
+            return Style(color: .blue, lineWidth: 1.5, pointSize: 3.5)
         default:
             return Style(color: .ink, lineWidth: 1.5)
         }

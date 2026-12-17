@@ -81,7 +81,8 @@ final class LatexRenderer {
         return item
     }
 
-    func item(_ latex: String, size: Double, color: RGBA, display: Bool = false) -> Item {
+    func item(_ source: String, size: Double, color: RGBA, display: Bool = false) -> Item {
+        let latex = Self.macros.expand(source)
         let key = Key(latex: latex, size: size, color: color, display: display)
         if let hit = cache[key] { return hit }
         if cache.count > 3000 { cache.removeAll() }

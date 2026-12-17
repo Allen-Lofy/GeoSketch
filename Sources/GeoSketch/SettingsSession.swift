@@ -23,8 +23,10 @@ final class SettingsSession: ObservableObject {
 
     private let liveSettings: SettingsStore, liveShortcuts: ShortcutStore, liveWorkspaces: WorkspaceStore
 
-    init(settings: SettingsStore = .shared, shortcuts: ShortcutStore = .shared, workspaces: WorkspaceStore = .shared) {
-        liveSettings = settings; liveShortcuts = shortcuts; liveWorkspaces = workspaces
+    init(settings: SettingsStore? = nil, shortcuts: ShortcutStore? = nil, workspaces: WorkspaceStore? = nil) {
+        liveSettings = settings ?? .shared
+        liveShortcuts = shortcuts ?? .shared
+        liveWorkspaces = workspaces ?? .shared
         // 草稿存在一个单独的、用完就清的地方，不碰真正的设置
         let scratch = UserDefaults(suiteName: "GeoSketch.settingsDraft") ?? .standard
         scratch.removePersistentDomain(forName: "GeoSketch.settingsDraft")

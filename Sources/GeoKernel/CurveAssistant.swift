@@ -539,6 +539,13 @@ public enum CurveAssistant {
                    case .variable(let argName) = args[0], existingObjectNames.contains(argName) {
                     return
                 }
+                // 非内置单参数调用：若 fn 不是已有对象或 S_<对象>，视为隐式乘法中的变量检查
+                if !ExprParser.isBuiltinFunction(fn) {
+                    let isSeqSum = fn.hasPrefix("S_") && existingObjectNames.contains(String(fn.dropFirst(2)))
+                    if !existingObjectNames.contains(fn) && !isSeqSum && fn != "S" {
+                        inspectVariable(fn, bound: bound)
+                    }
+                }
                 for arg in args { walk(arg, bound: bound) }
             }
         }

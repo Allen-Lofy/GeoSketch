@@ -1,0 +1,222 @@
+import AppKit
+import SwiftUI
+import Combine
+import UniformTypeIdentifiers
+import GeoKernel
+
+extension EditorModel {
+    // MARK: - 构造预览 / 框选框
+
+    func drawOverlay(in ctx: CGContext) {
+        let vp = viewport
+        // 追踪痕迹
+        for (id, pts) in traces where pts.count >= 2 {
+            let color = sketch[id]?.style.color ?? .blue
+            ctx.saveGState()
+            ctx.setStrokeColor(color.withAlpha(0.55))
+            ctx.setLineWidth(1.8)
+            ctx.setLineJoin(.round)
+            ctx.addLines(between: pts.map { vp.toScreen($0) })
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        // 修剪：鼠标下面要删掉的那段（红色虚线）
+        if tool == .trim, let pts = trimPreview, pts.count >= 2 {
+            ctx.saveGState()
+            ctx.addLines(between: pts.map { vp.toScreen($0) })
+            ctx.setStrokeColor(RGBA(0.9, 0.2, 0.2).withAlpha(0.85))
+            ctx.setLineWidth(3)
+            ctx.setLineCap(.round)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        // 填充工具：鼠标下面那块区域
+        if tool == .fill, let loops = fillPreview {
+            let path = CGMutablePath()
+            for l in loops { path.addLines(between: l.map { vp.toScreen($0) }); path.closeSubpath() }
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.setFillColor(SketchRenderer.accent.withAlpha(0.16))
+            ctx.fillPath(using: .evenOdd)
+            ctx.addPath(path)
+            ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.7))
+            ctx.setLineWidth(1.5)
+            ctx.setLineDash(phase: 0, lengths: [5, 3])
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        if let r = marquee {
+            ctx.setFillColor(SketchRenderer.accent.withAlpha(0.08))
+            ctx.fill(r)
+            ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.6))
+            ctx.setLineWidth(1)
+            ctx.stroke(r)
+        }
+        if guides.x != nil || guides.y != nil {
+            ctx.saveGState()
+            ctx.setStrokeColor(RGBA(0.95, 0.35, 0.55).withAlpha(0.85))
+            ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            if let x = guides.x {
+                let sx = vp.toScreen(Vec2(x, 0)).x
+                ctx.move(to: CGPoint(x: sx, y: 0)); ctx.addLine(to: CGPoint(x: sx, y: vp.size.height))
+            }
+            if let y = guides.y {
+                let sy = vp.toScreen(Vec2(0, y)).y
+                ctx.move(to: CGPoint(x: 0, y: sy)); ctx.addLine(to: CGPoint(x: vp.size.width, y: sy))
+            }
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        for p in axisHandles().map(\.handle.point) + imageCorners().map(\.point) {
+            let r = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+            ctx.setFillColor(.white)
+            ctx.fillEllipse(in: r)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(2)
+            ctx.strokeEllipse(in: r)
+        }
+        for h in visibleSolidHandles() {
+            let p = vp.toScreen(h.at)
+            let r = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
+            ctx.setFillColor(.white)
+            ctx.fill(r)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.stroke(r)
+        }
+        if let (s, ids) = rotationPreview {
+            var only = s
+            for i in only.objects.indices where !ids.contains(only.objects[i].id) { only.objects[i].hidden = true }
+            ctx.saveGState()
+            ctx.setAlpha(0.6)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            SketchRenderer(sketch: only, geometry: Solver.solve(only).geometry, viewport: vp, selection: ids).draw(in: ctx)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
+        if let r = rotating, let c = geometry[r.center]?.asPoint {
+            let q = vp.toScreen(c)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.strokeEllipse(in: CGRect(x: q.x - 9, y: q.y - 9, width: 18, height: 18))
+            if r.start != nil, let m = mouseScreen {
+                ctx.setLineDash(phase: 0, lengths: [4, 3])
+                ctx.move(to: q); ctx.addLine(to: m); ctx.strokePath()
+                ctx.setLineDash(phase: 0, lengths: [])
+            }
+        }
+        // 正在书写的手写批注预览
+        if let stroke = activeInk {
+            SketchRenderer.drawInk(points: stroke.points, highlighter: stroke.highlighter, style: stroke.style,
+                                   viewport: vp, selected: false, hovered: false, in: ctx)
+        }
+        // 橡皮擦光标圆环
+        if tool == .ink, prefs.inkMode == .eraser, showInk, let m = mouseScreen {
+            let r: CGFloat = 9
+            ctx.saveGState()
+            ctx.setStrokeColor(RGBA(0.4, 0.4, 0.45, 0.85).cgColor)
+            ctx.setFillColor(RGBA(1, 1, 1, 0.4).cgColor)
+            ctx.setLineWidth(1.2)
+            let rect = CGRect(x: m.x - r, y: m.y - r, width: 2 * r, height: 2 * r)
+            ctx.fillEllipse(in: rect)
+            ctx.strokeEllipse(in: rect)
+            ctx.restoreGState()
+        }
+        if let r = smart { drawSmart(r, in: ctx) }
+        if tool == .iterate, let draft = iterationDraft { drawIterationOverlay(draft, in: ctx) }
+        guard !pending.isEmpty, let m = mouseScreen else { return }
+        let mw = smart?.point ?? vp.toWorld(m)
+        let g = geometry
+        let pts = pending.compactMap { g[$0]?.asPoint }
+        ctx.saveGState()
+        ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.8))
+        ctx.setLineWidth(1.2)
+        ctx.setLineDash(phase: 0, lengths: [5, 4])
+        func strokeLine(_ l: LineGeom) {
+            if let (a, b) = l.clipped(to: vp.worldMin, vp.worldMax) {
+                ctx.move(to: vp.toScreen(a)); ctx.addLine(to: vp.toScreen(b)); ctx.strokePath()
+            }
+        }
+        switch tool {
+        case .segment, .line, .ray, .vector:
+            if let a = pts.first, a != mw {
+                strokeLine(LineGeom(p: a, q: mw, kind: tool == .ray ? .ray : tool == .line ? .line : .segment))
+            }
+        case .circle:
+            if let c = pts.first {
+                let r = c.distance(to: mw) * vp.scale, sc = vp.toScreen(c)
+                ctx.strokeEllipse(in: CGRect(x: sc.x - r, y: sc.y - r, width: 2 * r, height: 2 * r))
+            }
+        case .circle3:
+            if pts.count == 2, let (c, r) = GeoMath.circumcircle(pts[0], pts[1], mw) {
+                let sr = r * vp.scale, sc = vp.toScreen(c)
+                ctx.strokeEllipse(in: CGRect(x: sc.x - sr, y: sc.y - sr, width: 2 * sr, height: 2 * sr))
+            } else if let a = pts.first {
+                strokeLine(LineGeom(p: a, q: mw, kind: .segment))
+            }
+        case .polygon, .angleBisector, .midpoint, .perpBisector:
+            let all = (pts + [mw]).map { vp.toScreen($0) }
+            ctx.addLines(between: all)
+            ctx.strokePath()
+        case .perpendicular, .parallel:
+            if let lid = pending.first(where: { sketch[$0]?.kind == .line }), let l = g[lid]?.asLine {
+                let d = tool == .perpendicular ? l.direction.normalized.perp : l.direction.normalized
+                strokeLine(LineGeom(p: mw, q: mw + d, kind: .line))
+            }
+        default:
+            break
+        }
+        ctx.restoreGState()
+    }
+
+    /// 智能吸附的预览：相关的线、吸到的位置、提示文字
+    private func drawSmart(_ r: SmartSnap.Result, in ctx: CGContext) {
+        let vp = viewport, color = RGBA(0.95, 0.35, 0.55)
+        ctx.saveGState()
+        ctx.setStrokeColor(color.withAlpha(0.85))
+        ctx.setLineWidth(1.2)
+        ctx.setLineDash(phase: 0, lengths: [5, 4])
+        for l in r.guides {
+            if let (a, b) = l.clipped(to: vp.worldMin, vp.worldMax) { ctx.move(to: vp.toScreen(a)); ctx.addLine(to: vp.toScreen(b)) }
+        }
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        // 三角形的各个心
+        for m in r.markers where m.point != r.point {
+            let q = vp.toScreen(m.point), k: CGFloat = m.label.isEmpty ? 2 : 3.5
+            ctx.setFillColor(m.label.isEmpty ? color.withAlpha(0.45) : CGColor.white)
+            ctx.setLineWidth(1.4)
+            let dot = CGRect(x: q.x - k, y: q.y - k, width: 2 * k, height: 2 * k)
+            ctx.fillEllipse(in: dot)
+            if !m.label.isEmpty {
+                ctx.strokeEllipse(in: dot)
+                NSAttributedString(string: m.label, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color.nsColor])
+                    .draw(at: CGPoint(x: q.x + 5, y: q.y - 14))
+            }
+        }
+        let c = vp.toScreen(r.point)
+        ctx.setFillColor(.white)
+        ctx.fillEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        ctx.setLineWidth(2)
+        ctx.strokeEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        // 圆工具：先画出将要作的圆
+        if makesCircle(r), case .center(let kind, let a, let b, _) = r.recipe, let pa = geometry[a]?.asPoint, let pb = geometry[b]?.asPoint {
+            let R = (kind == .incenter ? LineGeom(p: pa, q: pb, kind: .line).distance(to: r.point) : pa.distance(to: r.point)) * vp.scale
+            ctx.setLineWidth(1.2)
+            ctx.setLineDash(phase: 0, lengths: [5, 4])
+            ctx.strokeEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R))
+        }
+        ctx.restoreGState()
+        let text = NSAttributedString(string: r.hint, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
+        let size = text.size()
+        var box = CGRect(x: c.x + 12, y: c.y + 12, width: size.width + 10, height: size.height + 4)
+        if box.maxX > vp.size.width { box.origin.x = c.x - 12 - box.width }
+        if box.maxY > vp.size.height { box.origin.y = c.y - 12 - box.height }
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil))
+        ctx.setFillColor(color.withAlpha(0.95))
+        ctx.fillPath()
+        text.draw(at: CGPoint(x: box.minX + 5, y: box.minY + 2))
+    }
+}

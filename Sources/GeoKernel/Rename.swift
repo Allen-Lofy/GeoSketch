@@ -10,14 +10,22 @@ extension Sketch {
         let old = me.name
         let other = objects.first { $0.name == newName }
         var map = [old: newName]
-        var calls = Set<String>(me.kind == .function ? [old] : [])
+        var calls = Set<String>(me.kind == .function || me.kind == .sequence ? [old] : [])
         var variables = me.kind == .slider ? [old: newName] : [:]
+        if me.kind == .sequence {
+            map["S_\(old)"] = "S_\(newName)"
+            calls.insert("S_\(old)")
+        }
         if let other {
             self[id]?.name = newName
             let swap = other.kind == me.kind ? old : nextName(for: other.kind)
             self[other.id]?.name = swap
             map[newName] = swap
-            if other.kind == .function { calls.insert(newName) }
+            if other.kind == .function || other.kind == .sequence { calls.insert(newName) }
+            if other.kind == .sequence {
+                map["S_\(newName)"] = "S_\(swap)"
+                calls.insert("S_\(newName)")
+            }
             if other.kind == .slider { variables[newName] = swap }
         } else {
             self[id]?.name = newName
@@ -102,6 +110,13 @@ extension Definition {
         case .iteration(var spec):
             spec.depth = f(spec.depth)
             return .iteration(spec)
+        case .sequence(var spec):
+            spec.expr = f(spec.expr)
+            if !spec.first.isEmpty { spec.first = f(spec.first) }
+            spec.count = f(spec.count)
+            if !spec.limitExpr.isEmpty { spec.limitExpr = f(spec.limitExpr) }
+            if !spec.epsExpr.isEmpty { spec.epsExpr = f(spec.epsExpr) }
+            return .sequence(spec)
         default: return self
         }
     }

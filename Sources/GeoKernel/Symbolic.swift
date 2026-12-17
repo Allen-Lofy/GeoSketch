@@ -104,7 +104,8 @@ public enum Symbolic {
         case .variable(let n): return n == v
         case .negate(let a): return depends(a, v)
         case .binary(_, let l, let r): return depends(l, v) || depends(r, v)
-        case .call(_, let args): return args.contains { depends($0, v) }
+        case .call(let f, let args):
+            return (!ExprParser.isBuiltinFunction(f) && f == v) || args.contains { depends($0, v) }
         }
     }
 
@@ -136,6 +137,9 @@ public enum Symbolic {
                 // a mod b = a − b·⌊a/b⌋（几乎处处）
                 return sub(dl, mul(dr, call("floor", div(l, r))))
             case "^":
+                if case .call(let f, let args) = l, args.count == 1, !ExprParser.isBuiltinFunction(f) {
+                    return try d(mul(.variable(f), pow(args[0], r)), v)
+                }
                 if !depends(r, v) {
                     // (u^n)' = n·u^(n−1)·u'
                     return mul(mul(r, pow(l, sub(r, n(1)))), dl)
@@ -188,6 +192,9 @@ public enum Symbolic {
             case "frac":
                 try one(); return du
             default:
+                if args.count == 1, !ExprParser.isBuiltinFunction(f) {
+                    return try d(mul(.variable(f), u), v)
+                }
                 break
             }
             throw DerivativeError(description: "无法求导：\(f)")
@@ -221,6 +228,9 @@ public enum Symbolic {
             default: return .binary(op, simp(l), simp(r))
             }
         case .call(let f, let args):
+            if args.count == 1, !ExprParser.isBuiltinFunction(f) {
+                return product(mul(.variable(f), args[0]))
+            }
             return special(f, args.map(simp))
         }
     }

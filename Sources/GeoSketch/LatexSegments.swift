@@ -2,6 +2,9 @@ import Foundation
 import GeoKernel
 
 extension LatexRenderer {
+    /// 只随已保存的设置更新。先展开，再按中文切分；TikZ 直接调用 segments 保留宏名。
+    static var macros = LatexMacros("")
+
     enum Segment: Equatable {
         case math(String)
         case text(String)

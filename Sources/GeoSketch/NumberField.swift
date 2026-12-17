@@ -14,6 +14,8 @@ struct NumberField: View {
     var limits: ClosedRange<Double>? = nil
     var unit: String = ""
     var decimals: Int = 2
+    /// 单位换算的步长可能是无限小数，保留换算精度。
+    var preservePrecision = false
 
     @State private var text = ""
     @State private var token = UUID()
@@ -35,7 +37,7 @@ struct NumberField: View {
                 .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
-                .frame(width: 54)
+                .frame(width: preservePrecision ? 68 : 54)
                 .focused($focused)
                 .onSubmit { commit(); FieldCommit.begin(token, commit) }   // 回车后还在输入框里
             if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
@@ -66,7 +68,7 @@ struct NumberField: View {
     private func set(_ v: Double) {
         let c = min(max(v, allowed.lowerBound), allowed.upperBound)
         // 去掉浮点误差，例如 0.30000000000000004
-        let clean = (c * 1e6).rounded() / 1e6
+        let clean = preservePrecision ? c : (c * 1e6).rounded() / 1e6
         value = clean
         if !focused { text = format(clean) }
     }
@@ -74,6 +76,8 @@ struct NumberField: View {
     private func commit() {
         FieldCommit.end(token)
         let t = text.trimmingCharacters(in: .whitespaces)
+        // 换算后的显示值可能已经舍入，只看一眼再离开不能改变实际线宽。
+        if preservePrecision && t == format(value) { text = t; return }
         if let e = try? ExprParser.parse(t), let v = try? e.evaluate(EvalContext()), v.isFinite {
             set(v)
         }

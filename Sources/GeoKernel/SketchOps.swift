@@ -96,6 +96,9 @@ extension Sketch {
             return first { r in ["locus\(r + 1)"] }
         case .iteration:
             return first { r in ["iter\(r + 1)"] }
+        case .sequence:
+            let seqs = ["a", "b", "c", "u", "v", "d", "w"]
+            return first { r in seqs.map { r == 0 ? $0 : "\($0)_\(r)" } }
         case .slider:
             let vars = ["a", "b", "k", "m", "n", "p", "q", "r", "s", "u", "v", "w"]
             return first { r in vars.map { r == 0 ? $0 : "\($0)_\(r)" } }
@@ -168,7 +171,7 @@ extension Sketch {
     public static func isTransformable(_ o: GeoObject) -> Bool {
         switch o.kind {
         case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function: return true
-        case .axes, .text, .slider, .image, .ink, .button, .iteration: return false
+        case .axes, .text, .slider, .image, .ink, .button, .iteration, .sequence: return false
         }
     }
 
@@ -415,6 +418,14 @@ extension Sketch {
         case .iteration(let spec):
             let d = MathText.plain(spec.depth)
             return spec.maps.count > 1 ? "迭代（深度 \(d)，\(spec.maps.count) 组对应）" : "迭代（深度 \(d)）"
+        case .sequence(let spec):
+            let styleTitle = spec.effectiveStyle.title
+            switch spec.mode {
+            case .explicit:
+                return "数列 aₙ = \(MathText.plain(spec.expr))（\(styleTitle)）"
+            case .recursive:
+                return "递推数列 aₙ₊₁ = \(MathText.plain(spec.expr))（\(styleTitle)）"
+            }
         case .solidEdgePoint(let s, _, _, _): return "\(n(s)) 棱上的点"
         case .solidSurfacePoint(let s, _, let t):
             if t <= 0 { return "\(n(s)) 下底面圆周上的点" }

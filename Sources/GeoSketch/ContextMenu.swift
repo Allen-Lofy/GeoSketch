@@ -115,14 +115,18 @@ extension EditorModel {
             let b = styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false, coalesce: false)
             m.append(.submenu("颜色", NamedColors.all.map { name, c in .item(name, checked: b.wrappedValue == c, swatch: c) { b.wrappedValue = c } }))
         }
-        if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .conic, .arc, .locus, .solid, .angle, .ink]) {
-            m.append(style("粗细", \.lineWidth, 1.5, stroke: true, [0.5, 1, 1.5, 2, 2.5, 3, 4].map { (AxesLayoutFormat.format($0), $0) }))
+        if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .sequence, .conic, .arc, .locus, .solid, .angle, .ink]) {
+            let unit = settings.value.lineWidthUnit
+            let widths = [0.5, 1, 1.5, 2, 2.5, 3, 4].map { (AxesLayoutFormat.format(unit.display($0), decimals: unit.decimals), $0) }
+            m.append(style("粗细（\(unit.rawValue)）", \.lineWidth, 1.5, stroke: true, widths))
         }
         if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .conic, .arc, .locus, .solid, .angle]) {
             m.append(style("线型", \.dash, .solid, stroke: true, [("实线", .solid), ("虚线", .dashed), ("点线", .dotted)]))
         }
-        if kinds.contains(.point) {
+        if kinds.contains(.point) || kinds.contains(.sequence) {
             m.append(style("点大小", \.pointSize, 4, stroke: false, [2, 3, 4, 5, 6, 8].map { (AxesLayoutFormat.format($0), $0) }))
+        }
+        if kinds.contains(.point) {
             m.append(style("圆点", \.showDot, true, stroke: false, [("显示", true), ("不画（仍可拖动）", false)]))
         }
         // 填充：深浅、样式，以及几个图形之间的挖空 / 公共部分

@@ -639,6 +639,8 @@ public enum Geometry: Equatable, Sendable {
     case button(ButtonGeom)
     /// 迭代生成的全部副本几何
     case iterationCopies(IterationGeom)
+    /// 数列求解出的几何与数值结果
+    case sequence(SequenceGeom)
     case undefined
 
     public var asPoint: Vec2? {

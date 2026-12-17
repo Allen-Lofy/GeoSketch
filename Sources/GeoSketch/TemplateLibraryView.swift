@@ -168,7 +168,7 @@ struct TemplateLibraryView: View {
                 Button("新建分类…") { nameText = ""; naming = .newCategory(t) }
             }
         }
-        Button("复制") { try? store.duplicate(t) }
+        Button("复制") { _ = try? store.duplicate(t) }
         if !builtin {
             Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([store.url(for: t)]) }
             Divider()

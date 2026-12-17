@@ -68,6 +68,7 @@ struct CandidateControls: View {
 /// 组件在 Contents/Resources/MathLive（开发时在仓库的 Resources/MathLive）
 struct VisualMathField: NSViewRepresentable {
     @Binding var text: String
+    @ObservedObject private var settings = SettingsStore.shared
     /// 曲线方程：输出交给表达式解析器
     var expression = false
     var fontSize: CGFloat = 18
@@ -110,7 +111,7 @@ struct VisualMathField: NSViewRepresentable {
         let c = context.coordinator
         c.parent = self
         guard c.ready else { return }
-        if text != c.value { c.value = text; c.push() }
+        if text != c.value || c.macroSource != settings.value.latexMacros { c.value = text; c.push() }
         if fontSize != c.shownSize { c.shownSize = fontSize; c.js("geo.size(\(fontSize))") }
     }
 
@@ -133,7 +134,17 @@ struct VisualMathField: NSViewRepresentable {
             let d = (try? JSONEncoder().encode([s])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\"]"
             return String(d.dropFirst().dropLast())
         }
-        func push() { js("geo.set(\(Self.quote(MathFieldLatex.toField(value))))") }
+        var macroSource: String?
+        func push() {
+            let settings = parent.settings
+            let text = Self.quote(MathFieldLatex.toField(value))
+            if macroSource != settings.value.latexMacros, let data = try? JSONEncoder().encode(settings.macros.mathLive) {
+                macroSource = settings.value.latexMacros
+                js("geo.set(\(text), \(String(decoding: data, as: UTF8.self)))")
+            } else {
+                js("geo.set(\(text))")
+            }
+        }
 
         func perform(_ script: String) {
             if let w = web { w.window?.makeFirstResponder(w) }

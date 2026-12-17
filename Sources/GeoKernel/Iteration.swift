@@ -153,7 +153,7 @@ extension Sketch {
         guard !sourceSet.isEmpty else { return [] }
         let desc = descendants(of: sourceSet)
         let iterDesc = descendants(of: [iterID]).union([iterID])
-        let excludedKinds: Set<ObjectKind> = [.axes, .button, .ink, .text, .image, .slider, .locus, .iteration]
+        let excludedKinds: Set<ObjectKind> = [.axes, .button, .ink, .text, .image, .slider, .locus, .iteration, .sequence]
         return objects.filter { obj in
             desc.contains(obj.id)
                 && !sourceSet.contains(obj.id)

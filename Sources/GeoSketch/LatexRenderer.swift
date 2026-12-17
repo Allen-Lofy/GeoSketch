@@ -63,7 +63,8 @@ final class LatexRenderer {
         return item
     }
 
-    func item(_ latex: String, size: Double, color: RGBA, display: Bool = false) -> Item {
+    func item(_ source: String, size: Double, color: RGBA, display: Bool = false) -> Item {
+        let latex = Self.macros.expand(source)
         let key = Key(latex: latex, size: size, color: color, display: display)
         if let hit = cache[key] { return hit }
         if cache.count > 3000 { cache.removeAll() }
@@ -170,6 +171,7 @@ final class LatexRenderer {
 
 /// SwiftUI 里的 LaTeX 预览（和画布使用同一套渲染，支持中文）
 struct LatexView: NSViewRepresentable {
+    @ObservedObject private var settings = SettingsStore.shared
     var latex: String
     var fontSize: CGFloat = 20
     var color: NSColor = .black

@@ -3,6 +3,14 @@ import AppKit
 import SwiftUI
 import GeoKernel
 
+private extension Panel {
+    func lineWidth(_ editor: EditorModel, axes: Bool = false) {
+        let field = editor.lineWidthField(axes: axes)
+        number("线宽", field.value, field.range, step: field.step, limits: field.limits,
+               unit: field.unit.rawValue, decimals: field.unit.decimals)
+    }
+}
+
 @MainActor
 func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     let p = Panel("i" + e.tool.rawValue + e.selection.map(\.uuidString).sorted().joined().hashKey)
@@ -76,6 +84,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             p.field("方向（°）", a, live: true) { e.editPolarPoint(o.id, r: nil, angle: $0) }
             p.caption("从 \(origin.flatMap { e.sketch[$0]?.name } ?? "原点") 出发；方向从 x 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
         case .conicEquation: p.button("编辑方程…") { e.curveInput = CurveInput(editing: o.id) }
+        case .sequence: p.button("编辑数列…") { e.curveInput = CurveInput(editing: o.id) }
         default: break
         }
         if o.kind == .text { p.button("编辑 LaTeX 文本…") { e.editRequest = LabelEditRequest(target: .object(o.id)) } }
@@ -84,6 +93,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         if o.kind == .slider { slider(p, e, o) }
         if o.kind == .button { button(p, e, o) }
         if o.kind == .iteration { iteration(p, e, o) }
+        if o.kind == .sequence { sequence(p, e, o) }
         if o.kind == .point {
             p.section("运动")
             if e.canAnimate(o) { animation(p, e, o) }
@@ -154,8 +164,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.section("样式")
     let c = e.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
     p.color(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", c.wrappedValue) { c.wrappedValue = $0 }
-    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus, .ink]) {
-        p.number("线宽", e.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true), 0...6, step: 0.25, limits: 0...20)
+    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .sequence, .solid, .angle, .conic, .arc, .locus, .ink]) {
+        p.lineWidth(e)
     }
     if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
         p.picker("线型", [("实线", DashStyle.solid), ("虚线", .dashed), ("点线", .dotted)], e.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false), segmented: true)
@@ -169,6 +179,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     if kinds.contains(.point) {
         p.toggle("显示圆点", e.binding(\.style.showDot, fallback: true, action: "显示圆点", coalesce: false), tip: "关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
         if objs.allSatisfy({ $0.style.showDot }) { p.number("点大小", e.binding(\.style.pointSize, fallback: 4, action: "点大小"), 1.5...9, step: 0.5, limits: 0.5...30) }
+    } else if kinds.contains(.sequence) {
+        p.number("点大小", e.binding(\.style.pointSize, fallback: 3.5, action: "点大小"), 1.5...9, step: 0.5, limits: 0.5...30)
     }
     if !kinds.isDisjoint(with: [.circle, .polygon, .angle, .conic, .arc]) {
         p.number("填充", e.binding(\.style.fillOpacity, fallback: 0, action: "填充"), 0...1, step: 0.05)
@@ -212,7 +224,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.formula("y 轴名称", yl.wrappedValue, placeholder: "LaTeX") { yl.wrappedValue = $0 }
     p.section("样式")
     p.color("颜色", e.sketch[id]?.style.color ?? .gray) { c in e.edit([id], action: "颜色", coalesce: true) { $0.style.color = c } }
-    p.number("线宽", e.binding(\.style.lineWidth, fallback: 1, action: "线宽"), 0.5...4, step: 0.25, limits: 0.25...20)
+    p.lineWidth(e, axes: true)
 }
 
 @MainActor private func angle(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
@@ -403,6 +415,82 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             p.text("对应", label)
         }
     }
+}
+
+@MainActor private func sequence(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    guard case .sequence(let spec) = o.definition else { return }
+    let seq: SequenceGeom? = {
+        if case .sequence(let g)? = e.geometry[o.id] { return g }
+        return nil
+    }()
+    func evaluates(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, let ex = try? ExprParser.parse(t),
+              let v = try? ex.evaluate(e.evalContext), v.isFinite else { return false }
+        return true
+    }
+    let order = spec.recursiveOrder(name: o.name)
+    let styles = SequenceSpec.PlotStyle.available(for: spec.mode, order: order)
+    let effStyle = spec.effectiveStyle(name: o.name)
+    let sym = SequenceSpec.baseSymbol(o.name)
+    p.section("数列")
+    p.picker("画法", styles.map(\.title), styles.firstIndex(of: effStyle) ?? 0, segmented: true) { i in
+        e.editSequence(o.id, action: "数列画法") { $0.plotStyle = styles[i] }
+    }
+    p.field("项数 N", spec.count, live: true, placeholder: "数字或滑块名") { text in
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard evaluates(t) else { return }
+        e.editSequence(o.id, action: "数列项数", coalesce: true) { $0.count = t }
+    }
+    let sliders = e.solved.variables.keys.sorted().prefix(4)
+    if !sliders.isEmpty {
+        p.buttons(sliders.map { name in
+            (name, { e.editSequence(o.id, action: "数列项数") { $0.count = name } })
+        }, label: "滑块")
+    }
+    if effStyle != .cobweb {
+        p.toggle("显示前 n 项和 Sₙ", spec.showPartialSums) { v in
+            e.editSequence(o.id, action: "显示前 n 项和") { $0.showPartialSums = v }
+        }
+    }
+    p.toggle("极限带", spec.showLimit) { v in
+        e.editSequence(o.id, action: "极限带") { s in
+            s.showLimit = v
+            if v && s.limitExpr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { s.limitExpr = "0" }
+            if v && s.epsExpr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { s.epsExpr = "0.1" }
+        }
+    }
+    if spec.showLimit {
+        p.fields([
+            ("极限 L", spec.limitExpr, { text in
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard evaluates(t) else { return }
+                e.editSequence(o.id, action: "极限值 L", coalesce: true) { $0.limitExpr = t }
+            }),
+            ("ε", spec.epsExpr, { text in
+                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let ex = try? ExprParser.parse(t),
+                      let v = try? ex.evaluate(e.evalContext), v.isFinite, v > 0 else { return }
+                e.editSequence(o.id, action: "容差 ε", coalesce: true) { $0.epsExpr = t }
+            }),
+        ])
+    }
+    if let seq {
+        let items = seq.previewItems(limit: 5, decimals: 4)
+        for item in items {
+            let val = (spec.showPartialSums && effStyle != .cobweb)
+                ? "\(item.value)（S=\(item.sum)）"
+                : item.value
+            p.text("\(sym)\(SequenceSpec.subscriptDigits(item.n))", val)
+        }
+        if let band = seq.limitBand {
+            p.text("N₀", band.n0.map { "第 \($0) 项起落入带内" } ?? "前 N 项里还没有全部落进带子")
+        }
+        if let notice = seq.truncationNotice { p.warn(notice) }
+    } else {
+        p.warn("当前数列定义无效或无法求值。")
+    }
+    p.caption("在文本标注中可写 {{\(o.name)(5)}} 取第 5 项，写 {{S_\(o.name)(5)}} 取前 5 项和。")
 }
 
 @MainActor private func solid(_ p: Panel, _ e: EditorModel, _ id: UUID) {

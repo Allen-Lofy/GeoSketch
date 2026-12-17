@@ -27,8 +27,12 @@ enum TextbookStyle {
             case .polygon:
                 if o.style.color == base.color { s.objects[i].style.color = .blue; s.objects[i].style.lineWidth = 0 }
             case .axes(var a):
-                // 具体函数要看得出数值，圆锥曲线的示意图不要刻度
-                if a.showNumbers, !s.objects.contains(where: { if case .function = $0.definition { return true }; return false }) { a.showNumbers = false; a.showTicks = false }
+                // 具体函数/数列要看得出数值，圆锥曲线的示意图不要刻度
+                if a.showNumbers, !s.objects.contains(where: {
+                    if case .function = $0.definition { return true }
+                    if case .sequence = $0.definition { return true }
+                    return false
+                }) { a.showNumbers = false; a.showTicks = false }
                 s.objects[i].definition = .axes(a)
             default: break
             }
@@ -109,6 +113,22 @@ enum TextbookStyle {
             case .function(let f)?:
                 guard let x0 = f.tMin, let x1 = f.tMax, x1 > x0 else { return }
                 for j in 0...160 { if let p = f.point(at: x0 + (x1 - x0) * Double(j) / 160), abs(p.y) < 8 { add(p) } }
+            case .sequence(let seq)?:
+                switch seq.plotStyle {
+                case .points, .polyline, .bars:
+                    for t in seq.terms {
+                        add(Vec2(Double(t.n), t.value))
+                        if seq.plotStyle == .bars { add(Vec2(Double(t.n), 0)) }
+                        if seq.showPartialSums { add(Vec2(Double(t.n), t.partialSum)) }
+                    }
+                case .numberLine:
+                    for t in seq.terms {
+                        add(Vec2(t.value, 0))
+                        if seq.showPartialSums { add(Vec2(t.partialSum, 0)) }
+                    }
+                case .cobweb:
+                    seq.cobwebPoints.forEach(add)
+                }
             default: break
             }
         }

@@ -169,8 +169,8 @@ enum VideoTool {
 
     // MARK: - 字幕、小标题、光标
 
-    nonisolated(unsafe) static let accent = CGColor(srgbRed: 0.18, green: 0.45, blue: 0.95, alpha: 1)
-    nonisolated(unsafe) static let ink = CGColor(srgbRed: 0.13, green: 0.15, blue: 0.2, alpha: 1)
+    nonisolated static let accent = CGColor(srgbRed: 0.18, green: 0.45, blue: 0.95, alpha: 1)
+    nonisolated static let ink = CGColor(srgbRed: 0.13, green: 0.15, blue: 0.2, alpha: 1)
 
     nonisolated static func font(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
         let name: String

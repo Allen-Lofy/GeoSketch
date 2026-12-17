@@ -17,6 +17,7 @@ struct Row: Codable {
     var d = false
     var on = false
     var tip = ""
+    var macros: [String: LatexMacros.Definition]? = nil
 }
 
 @MainActor
@@ -58,7 +59,7 @@ final class Panel {
     /// 打开网页的链接（由系统浏览器打开）；primary 为醒目的按钮样式
     func link(_ s: String, url: String, primary: Bool = false) { rows.append(Row(t: "link", s: s, v: url, on: primary)) }
     func warn(_ s: String) { rows.append(Row(t: "warn", s: s)) }
-    func latex(_ s: String) { rows.append(Row(t: "latex", v: s)) }
+    func latex(_ s: String) { rows.append(Row(t: "latex", v: s, macros: LatexRenderer.macros.mathLive)) }
     func button(_ s: String, danger: Bool = false, disabled: Bool = false, tip: String = "", _ f: @escaping () -> Void) {
         rows.append(Row(t: "button", k: key(s) { _ in f() }, s: s, d: disabled, on: danger, tip: tip))
     }
@@ -118,14 +119,14 @@ final class Panel {
         rows.append(Row(t: "item", k: k, s: s, v: v, u: hover == nil ? "" : "hover", on: on))
     }
     /// 多行输入；插入模板的符号键
-    func area(_ v: String, lines: Int = 3, _ f: @escaping (String) -> Void) { rows.append(Row(t: "area", k: key("area", f), v: v, lo: Double(lines))) }
+    func area(_ v: String, lines: Int = 3, placeholder: String = "", _ f: @escaping (String) -> Void) { rows.append(Row(t: "area", k: key("area", f), v: v, lo: Double(lines), u: placeholder)) }
     func keys(_ list: [(String, String, String)], target: String) {
         rows.append(Row(t: "keys", o: list.map { Row(t: "key", s: $0.0, v: $0.1, u: MathFieldLatex.template($0.1), tip: $0.2) }, u: target))
     }
     /// 可视化公式输入框（MathLive）：v 是框里的写法，回调收到存的写法。expression 为曲线方程；size 是字号（像素）
     func math(_ s: String, _ v: String, expression: Bool = false, size: Double = 18, placeholder: String = "", _ f: @escaping (String) -> Void) {
         rows.append(Row(t: "math", k: key("math" + s) { f(MathFieldLatex.fromField($0, expression: expression)) }, s: s,
-                        v: MathFieldLatex.toField(v), lo: size, u: placeholder, on: expression))
+                        v: MathFieldLatex.toField(v), lo: size, u: placeholder, on: expression, macros: LatexRenderer.macros.mathLive))
     }
     /// 公式输入：按设置用可视化编辑或普通输入框
     func formula(_ s: String, _ v: String, expression: Bool = false, size: Double = 16, placeholder: String = "", _ f: @escaping (String) -> Void) {
@@ -139,7 +140,7 @@ final class Panel {
         let visual = SettingsStore.shared.value.visualFormula
         let exprRow: Row = visual
             ? Row(t: "math", k: key("pExpr:\(id)") { onExpr(MathFieldLatex.fromField($0, expression: true)) }, s: "表达式",
-                  v: MathFieldLatex.toField(expr), lo: 15, on: true)
+                  v: MathFieldLatex.toField(expr), lo: 15, on: true, macros: LatexRenderer.macros.mathLive)
             : Row(t: "field", k: key("pExpr:\(id)", onExpr), s: "表达式", v: expr, on: true)
         let interval = intervalControls(id, lo, hi, loClosed, hiClosed, onLo, onHi, onToggleLo, onToggleHi)
         let delBtn = Row(t: "button", k: key("pDel:\(id)") { _ in onDelete() }, s: "✕", d: !canDelete, tip: "删除这一段")

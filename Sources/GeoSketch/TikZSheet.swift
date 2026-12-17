@@ -16,7 +16,7 @@ struct TikZSheet: View {
         let includeButtons = editor.settings.value.exportButtons
         let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
         guard let rect = TikZExporter.exportRect(r) else { return nil }
-        var opt = TikZExporter.Options()
+        var opt = TikZExporter.Options(settings: editor.settings)
         opt.factor = percent / 100
         opt.documentFontSize = documentFont
         opt.background = editor.settings.value.exportBackground
@@ -27,7 +27,7 @@ struct TikZSheet: View {
         let includeButtons = editor.settings.value.exportButtons
         let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
         guard let rect = TikZExporter.exportRect(r) else { return nil }
-        var opt = TikZExporter.Options()
+        var opt = TikZExporter.Options(settings: editor.settings)
         opt.factor = percent / 100
         opt.documentFontSize = documentFont
         opt.background = editor.settings.value.exportBackground
@@ -63,6 +63,10 @@ struct TikZSheet: View {
                 }
                 if res.iterationCopyCount >= IterationSpec.exportWarnCopies {
                     Text("包含 \(res.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                if res.longSequenceTerms > SequenceSpec.tikzPointLimit {
+                    Text("包含 \(res.longSequenceTerms) 项逐点数列，导出的代码可能较长，可适当减小项数或导出 PDF / SVG。")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 ScrollView {
@@ -104,12 +108,21 @@ struct TikZSheet: View {
                     Text("包含 \(res.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
+                if res.longSequenceTerms > SequenceSpec.tikzPointLimit {
+                    Text("包含 \(res.longSequenceTerms) 项逐点数列，导出的代码可能较长，可适当减小项数或导出 PDF / SVG。")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
 
                 GroupBox("导言区（只需添加一次）") {
-                    Text(res.preamble.joined(separator: "\n"))
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if res.hasCustomPreamble {
+                        Text("导言区已包含你的自定义宏和附加内容").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ScrollView {
+                        Text(verbatim: res.preamble.joined(separator: "\n"))
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(height: res.hasCustomPreamble ? 110 : 70)
                 }
                 ScrollView {
                     Text(res.code)
@@ -133,7 +146,7 @@ struct TikZSheet: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(res.code, forType: .string)
                         copied = true
-                        editor.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（导言区需要 \\usepackage{tikz}）"
+                        editor.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（请一并添加导言区内容）"
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { dismiss() }
                     }
                     .keyboardShortcut(.defaultAction)
@@ -168,16 +181,7 @@ struct TikZSheet: View {
         panel.nameFieldStringValue = standalone ? "图形-standalone.tex" : "图形.tex"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        var text = res.code
-        if standalone {
-            var pre = res.preamble.filter { !$0.hasPrefix("%") }
-            if res.needsCJK { pre.insert("\\usepackage{ctex}", at: 0) }
-            if !documentFont { pre.append("\\usepackage{lmodern}") }
-            text = "% 用 \(res.needsCJK ? "xelatex" : "pdflatex") 编译\n\\documentclass[border=2pt]{standalone}\n"
-                + pre.joined(separator: "\n") + "\n\\begin{document}\n" + res.code + "\n\\end{document}\n"
-        } else {
-            text = res.preamble.map { $0.hasPrefix("%") ? $0 : "% 导言区：" + $0 }.joined(separator: "\n") + "\n" + text + "\n"
-        }
+        let text = res.tex(standalone: standalone)
         do {
             try text.write(to: url, atomically: true, encoding: .utf8)
             editor.status.message = "已导出到 \(url.lastPathComponent)"

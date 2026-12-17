@@ -36,6 +36,11 @@ public enum ExprParser {
         "rho", "sigma", "tau", "varepsilon", "epsilon",
     ]
 
+    /// 是否为内置数学函数或几何度量函数
+    public static func isBuiltinFunction(_ name: String) -> Bool {
+        mathFunctions.contains(name) || otherFunctions.contains(name)
+    }
+
     enum Token: Equatable {
         case num(Double), ident(String), op(Character), lparen, rparen, comma, bar
         case integral(Expr, Expr)
@@ -345,18 +350,34 @@ public enum ExprParser {
                 let base = try primary()
                 return .call("log", [base, try argument()])
             case .ident(let name):
-                if case .lparen? = peek, ExprParser.mathFunctions.contains(name) || ExprParser.otherFunctions.contains(name) {
-                    pos += 1
-                    var args: [Expr] = []
-                    if case .rparen? = peek { pos += 1 } else {
-                        while true {
-                            args.append(try expression())
-                            guard let t2 = next() else { throw ExprError("缺少右括号") }
-                            if t2 == .rparen { break }
-                            guard t2 == .comma else { throw ExprError("参数之间应该用逗号分隔") }
+                if case .lparen? = peek {
+                    if ExprParser.isBuiltinFunction(name) {
+                        pos += 1
+                        var args: [Expr] = []
+                        if case .rparen? = peek { pos += 1 } else {
+                            while true {
+                                args.append(try expression())
+                                guard let t2 = next() else { throw ExprError("缺少右括号") }
+                                if t2 == .rparen { break }
+                                guard t2 == .comma else { throw ExprError("参数之间应该用逗号分隔") }
+                            }
+                        }
+                        return .call(name, args)
+                    } else {
+                        // 单参数调用如 a(5)、b(k)、S_a(5)、S(5)：求值时若是数列则取项/前 n 项和，否则退回隐式乘法
+                        let saved = pos
+                        pos += 1
+                        if case .rparen? = peek {
+                            pos = saved
+                        } else {
+                            let arg = try expression()
+                            if case .rparen? = peek {
+                                pos += 1
+                                return .call(name, [arg])
+                            }
+                            pos = saved
                         }
                     }
-                    return .call(name, args)
                 }
                 if ExprParser.mathFunctions.contains(name), case .op("^")? = peek {
                     // \sin^2 x = (sin x)²
@@ -451,10 +472,18 @@ public struct EvalContext {
         self.space = space
     }
 
+    /// 内部查找键：默认数列（画板上叫 a 的数列或第一个数列，供 S(k) 简写使用）
+    public static let defaultSequenceKey = "\0seq"
+
     public static func of(_ sketch: Sketch, geometry: [UUID: Geometry], space: [UUID: SpacePoint] = [:]) -> EvalContext {
         let byName = Dictionary(sketch.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
+        let defaultSeq = sketch.objects.first { $0.kind == .sequence && $0.name == "a" }?.id
+            ?? sketch.objects.first { $0.kind == .sequence }?.id
         return EvalContext(variables: Solver.variables(of: sketch),
-                           object: { name in byName[name].flatMap { geometry[$0] } },
+                           object: { name in
+                               if name == defaultSequenceKey { return defaultSeq.flatMap { geometry[$0] } }
+                               return byName[name].flatMap { geometry[$0] }
+                           },
                            space: { name in byName[name].flatMap { space[$0] } })
     }
 
@@ -486,6 +515,14 @@ extension Expr {
         case .negate(let e):
             return -(try e.evaluate(ctx))
         case .binary(let op, let l, let r):
+            // a(x-h)^2：当 a 是普通变量而非数列时，乘方优先级高于隐式乘法，按 a * (x-h)^2 求值
+            if op == "^", case .call(let fn, let args) = l, args.count == 1,
+               !ExprParser.isBuiltinFunction(fn), Self.resolveSequenceCall(fn, ctx) == nil {
+                let coeff = try Self.lookup(fn, ctx)
+                let base = try args[0].evaluate(ctx)
+                let exp = try r.evaluate(ctx)
+                return coeff * Self.power(base, exp)
+            }
             let a = try l.evaluate(ctx), b = try r.evaluate(ctx)
             switch op {
             case "+": return a + b
@@ -671,8 +708,38 @@ extension Expr {
             return d.y / d.x
 
         default:
+            if args.count == 1 {
+                // 数列求项 / 求前 n 项和：a(5)、b(5)、S_a(5)、S(5)
+                if let (seq, isSum) = resolveSequenceCall(name, ctx) {
+                    let k = try num(0)
+                    guard k.isFinite, abs(k - k.rounded()) < 1e-6 else { return .nan }
+                    let idx = Int(k.rounded())
+                    return (isSum ? seq.partialSum(at: idx) : seq.term(at: idx)) ?? .nan
+                }
+                // 普通变量与括号的隐式乘法：a(x+1)、k(n-1)
+                let v = try lookup(name, ctx)
+                return v * (try num(0))
+            }
             throw ExprError("未知函数“\(name)”")
         }
+    }
+
+    /// 识别数列调用：a(k) 取第 k 项；S_a(k) / S(k) 取前 k 项和
+    static func resolveSequenceCall(_ name: String, _ ctx: EvalContext) -> (SequenceGeom, isSum: Bool)? {
+        if case .sequence(let seq)? = ctx.object(name) {
+            return (seq, false)
+        }
+        if name.hasPrefix("S_"), name.count > 2 {
+            let base = String(name.dropFirst(2))
+            if case .sequence(let seq)? = ctx.object(base) {
+                return (seq, true)
+            }
+        }
+        if name == "S", ctx.variables["S"] == nil,
+           case .sequence(let seq)? = ctx.object(EvalContext.defaultSequenceKey) {
+            return (seq, true)
+        }
+        return nil
     }
 
     static func shoelace(_ pts: [Vec2]) -> Double {
@@ -692,7 +759,12 @@ extension Expr {
         case .integral(let v, let a, let b, let f):
             return a.variableNames.union(b.variableNames).union(f.variableNames.subtracting([v]))
         case .binary(_, let l, let r): return l.variableNames.union(r.variableNames)
-        case .call(_, let args): return args.reduce(into: Set<String>()) { $0.formUnion($1.variableNames) }
+        case .call(let fn, let args):
+            var set = args.reduce(into: Set<String>()) { $0.formUnion($1.variableNames) }
+            if !ExprParser.isBuiltinFunction(fn) {
+                set.formUnion(Expr.variable(fn).variableNames)
+            }
+            return set
         }
     }
 }
@@ -785,7 +857,9 @@ extension Expr {
                     break
                 }
                 var base = l.latexString(parentPrec: 5)
-                if case .call(let f, _) = l, f != "abs" { base = "\\left(" + l.latexString(parentPrec: 0) + "\\right)" }
+                if case .call(let f, _) = l, f != "abs", ExprParser.isBuiltinFunction(f) {
+                    base = "\\left(" + l.latexString(parentPrec: 0) + "\\right)"
+                }
                 s = base + "^{" + r.latexString(parentPrec: 0) + "}"
             }
         case .call(let name, let args):
@@ -816,7 +890,11 @@ extension Expr {
             case "sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "ln", "log", "min", "max":
                 s = "\\" + name + Self.fnArg(args)
             default:
-                s = "\\mathrm{" + name + "}\\left(" + inner + "\\right)"
+                if !ExprParser.isBuiltinFunction(name) {
+                    s = Expr.variable(name).latexString(parentPrec: 9) + "\\left(" + inner + "\\right)"
+                } else {
+                    s = "\\mathrm{" + name + "}\\left(" + inner + "\\right)"
+                }
             }
         }
         return precedence < parentPrec ? "\\left(" + s + "\\right)" : s

@@ -25,7 +25,9 @@ MathfieldElement.soundsDirectory = null
 MathfieldElement.fontsDirectory = null
 const mf = document.getElementById('m')
 const post = o => window.webkit?.messageHandlers?.geo?.postMessage(o)
-mf.macros = { ...mf.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
+const builtinMacros = mf.macros
+const dynamicMacro = { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false }
+mf.macros = { ...builtinMacros, dyn: dynamicMacro }
 mf.mathVirtualKeyboardPolicy = 'manual'
 mf.smartFence = true
 mf.menuItems = []
@@ -71,7 +73,14 @@ mf.addEventListener('keydown', e => {
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); post({ t: 'cancel' }) }
 }, true)
 window.geo = {
-  set(v) { if (mf.getValue('latex') !== v) mf.setValue(v, { silenceNotifications: true }) },
+  set(v, macros) {
+    if (macros) {
+      mf.macros = { ...builtinMacros, ...macros, dyn: dynamicMacro }
+      // 宏定义变了，即使原文相同也需要重新解析。
+      mf.setValue('', { silenceNotifications: true })
+    }
+    if (mf.getValue('latex') !== v) mf.setValue(v, { silenceNotifications: true })
+  },
   step(direction) { mf.focus(); step(direction) },
   useExample(v) {
     if (mf.mode !== 'latex' || mf.getValue('latex').trim()) return

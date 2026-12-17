@@ -274,7 +274,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             let includeButtons = e.settings.value.exportButtons
             let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, showInk: e.showInk, showButtons: includeButtons)
             guard let rect = TikZExporter.exportRect(r) else { return nil }
-            var o = TikZExporter.Options()
+            var o = TikZExporter.Options(settings: e.settings)
             o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
             return CeTZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o, showInk: e.showInk, showButtons: includeButtons).export()
         }
@@ -282,7 +282,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             let includeButtons = e.settings.value.exportButtons
             let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, showInk: e.showInk, showButtons: includeButtons)
             guard let rect = TikZExporter.exportRect(r) else { return nil }
-            var o = TikZExporter.Options()
+            var o = TikZExporter.Options(settings: e.settings)
             o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
             return TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o, showInk: e.showInk, showButtons: includeButtons).export()
         }
@@ -295,6 +295,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
                 p.toggle("标注字号跟随文档正文（不随大小缩放）", doc) { doc = $0; d.set($0 ? "1" : "0", forKey: "tikzDocumentFont") }
                 if !c.unknownCommands.isEmpty { p.warn("这些 LaTeX 命令没有对应的 Typst 写法，按原样留下了，可能要手改：" + c.unknownCommands.map { "\\" + $0 }.joined(separator: "、")) }
                 if c.iterationCopyCount >= IterationSpec.exportWarnCopies { p.warn("包含 \(c.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。") }
+                if c.longSequenceTerms > SequenceSpec.tikzPointLimit { p.warn("包含 \(c.longSequenceTerms) 项逐点数列，导出的代码可能较长，可适当减小项数或导出 PDF / SVG。") }
                 p.section("代码")
                 p.code(c.code)
                 p.buttons([("存储 .typ", { app.download("图形.typ", "text/plain", Data(("#set page(width: auto, height: auto, margin: 4pt)\n" + c.code + "\n").utf8)) })])
@@ -305,20 +306,20 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             p.caption("约 " + AxesLayoutFormat.format(r.size.width, decimals: 1) + " × " + AxesLayoutFormat.format(r.size.height, decimals: 1) + " cm。线宽、点的大小、标注字号和图形一起等比缩放；60% 时标注约为五号字。")
             p.toggle("标注字号跟随文档正文（不随大小缩放）", doc) { doc = $0; d.set($0 ? "1" : "0", forKey: "tikzDocumentFont") }
             if r.iterationCopyCount >= IterationSpec.exportWarnCopies { p.warn("包含 \(r.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。") }
+            if r.longSequenceTerms > SequenceSpec.tikzPointLimit { p.warn("包含 \(r.longSequenceTerms) 项逐点数列，导出的代码可能较长，可适当减小项数或导出 PDF / SVG。") }
             p.section("导言区（只需添加一次）")
+            if r.hasCustomPreamble { p.caption("导言区已包含你的自定义宏和附加内容") }
             p.code(r.preamble.joined(separator: "\n"))
             p.section("代码")
             p.code(r.code)
-            p.buttons([("存储为独立文档", {   // 带 documentclass，可以直接编译成图片
-                var pre = r.preamble.filter { !$0.hasPrefix("%") }
-                if r.needsCJK { pre.insert("\\usepackage{ctex}", at: 0) }
-                if !doc { pre.append("\\usepackage{lmodern}") }
-                let t = "% 用 \(r.needsCJK ? "xelatex" : "pdflatex") 编译\n\\documentclass[border=2pt]{standalone}\n" + pre.joined(separator: "\n") + "\n\\begin{document}\n" + r.code + "\n\\end{document}\n"
-                app.download("图形-standalone.tex", "text/plain", Data(t.utf8))
-            }), ("存储 .tex", { app.download("图形.tex", "text/plain", Data((r.preamble.map { $0.hasPrefix("%") ? $0 : "% 导言区：" + $0 }.joined(separator: "\n") + "\n" + r.code + "\n").utf8)) })])
+            p.buttons([("存储为独立文档", {
+                app.download("图形-standalone.tex", "text/plain", Data(r.tex(standalone: true).utf8))
+            }), ("存储 .tex", {
+                app.download("图形.tex", "text/plain", Data(r.tex(standalone: false).utf8))
+            })])
         }, enabled: { result() != nil }, ok: {
             if cetz, let c = cetzResult() { app.copyText = c.code; e.status.message = "CeTZ 代码已拷贝，粘贴到 Typst 文档即可"; return }
-            if let r = result() { app.copyText = r.code; e.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（导言区需要 \\usepackage{tikz}）" }
+            if let r = result() { app.copyText = r.code; e.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（请一并添加导言区内容）" }
         })
         m.okTitle = "拷贝代码"
         return m
@@ -355,7 +356,7 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
 
 @MainActor
 final class CurveModel {
-    enum Mode: Int { case graph, parametric, polar, conic, piecewise }
+    enum Mode: Int { case graph, parametric, polar, conic, piecewise, sequence }
     struct PieceDraft {
         var id = UUID().uuidString
         var expr: String
@@ -382,6 +383,12 @@ final class CurveModel {
         didSet { period.suggest(pieces.map(\.piece)) }
     }
     var period = PeriodDraft(), showEndpoints = true
+    var seqMode: SequenceSpec.Mode = .explicit
+    var seqExplicitExpr = "1/n", seqRecursiveExpr = "a_n/2+1"
+    var seqFirst = "1", seqStartText = "1", seqCount = "20"
+    var seqStyle: SequenceSpec.PlotStyle = .points
+    var seqShowSums = false, seqShowLimit = false
+    var seqLimit = "0", seqEps = "0.1"
     private var cachedProps: (key: String, value: CurveProperties?)?
 
     init(_ e: EditorModel, _ input: CurveInput) {
@@ -399,6 +406,18 @@ final class CurveModel {
                 mode = .piecewise
                 pieces = spec.pieces.isEmpty ? PiecewiseSpec.defaultPieces.map(PieceDraft.init) : spec.pieces.map(PieceDraft.init)
                 period = PeriodDraft(spec); showEndpoints = spec.showEndpoints
+            case .sequence(let spec):
+                mode = .sequence
+                seqMode = spec.mode
+                if spec.mode == .explicit { seqExplicitExpr = spec.expr } else { seqRecursiveExpr = spec.expr }
+                seqFirst = spec.first
+                seqStartText = "\(spec.startIndex)"
+                seqCount = spec.count
+                seqStyle = spec.effectiveStyle(name: o.name)
+                seqShowSums = spec.showPartialSums
+                seqShowLimit = spec.showLimit
+                seqLimit = spec.limitExpr
+                seqEps = spec.epsExpr
             default: break
             }
         }
@@ -435,6 +454,9 @@ final class CurveModel {
                 }
             case .piecewise:
                 _ = try PiecewiseGeom(spec: currentPiecewiseSpec, variables: vars, validatingInput: true)
+            case .sequence:
+                guard parsedSeqStart != nil else { return "起始项号应为整数" }
+                if let msg = SequenceSolver.validate(currentSequenceSpec, context: e.evalContext, name: currentSequenceName) { return msg }
             }
             return nil
         } catch let x as ExprError { return x.message } catch { return "\(error)" }
@@ -460,7 +482,41 @@ final class CurveModel {
             return "\\frac{\(shifted(u, cu))}{\(squared(a))}\(kind == .ellipse ? "+" : "-")\\frac{\(shifted(w, cw))}{\(squared(b))}=1"
         case .piecewise:
             return currentPiecewiseSpec.previewLatex()
+        case .sequence:
+            return currentSequenceSpec.previewLatex(name: currentSequenceName)
         }
+    }
+    private var currentSequenceName: String {
+        editing.flatMap { e.sketch[$0]?.name } ?? "a"
+    }
+    private var seqOrder: Int {
+        guard seqMode == .recursive else { return 1 }
+        return (try? SequenceSpec.preprocessRecursive(
+            seqRecursiveExpr,
+            name: currentSequenceName,
+            existingVariables: Set(vars.keys)
+        ).order) ?? 1
+    }
+    private var parsedSeqStart: Int? {
+        let s = seqStartText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, let v = Int(s), abs(v) <= 10000 else { return nil }
+        return v
+    }
+    private var currentSequenceSpec: SequenceSpec {
+        let styles = SequenceSpec.PlotStyle.available(for: seqMode, order: seqOrder)
+        let effStyle: SequenceSpec.PlotStyle = (seqStyle == .cobweb && !styles.contains(.cobweb)) ? .points : seqStyle
+        return SequenceSpec(
+            mode: seqMode,
+            expr: seqMode == .explicit ? seqExplicitExpr : seqRecursiveExpr,
+            first: seqFirst,
+            startIndex: parsedSeqStart ?? 1,
+            count: seqCount,
+            plotStyle: effStyle,
+            showPartialSums: seqShowSums,
+            showLimit: seqShowLimit,
+            limitExpr: seqLimit,
+            epsExpr: seqEps
+        )
     }
     private var currentPiecewiseSpec: PiecewiseSpec {
         period.spec(pieces.map(\.piece), showEndpoints: showEndpoints)
@@ -473,6 +529,7 @@ final class CurveModel {
         case .polar: return .polarCurve(expr: r, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
         case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
         case .piecewise: return .piecewise(currentPiecewiseSpec)
+        case .sequence: return .sequence(currentSequenceSpec)
         }
     }
     func push() { e.curvePreview = definition }
@@ -486,7 +543,7 @@ final class CurveModel {
         case .graph: return .graph
         case .parametric: return .parametric
         case .polar: return .polar
-        case .conic, .piecewise: return nil
+        case .conic, .piecewise, .sequence: return nil
         }
     }
     private var currentExpressions: [String] {
@@ -496,6 +553,11 @@ final class CurveModel {
         case .polar: return [r, lo, hi]
         case .conic: return kind == .parabola ? [a, h, k] : [a, b, h, k]
         case .piecewise: return pieces.flatMap { [$0.expr, $0.lo, $0.hi] } + period.expressions
+        case .sequence:
+            var list = [seqMode == .explicit ? seqExplicitExpr : seqRecursiveExpr, seqCount]
+            if seqMode == .recursive { list.append(seqFirst) }
+            if seqShowLimit { list += [seqLimit, seqEps] }
+            return list
         }
     }
     private var independentVariables: Set<String> {
@@ -504,14 +566,24 @@ final class CurveModel {
         case .parametric: return ["t"]
         case .polar: return ["theta", "θ", "t"]
         case .conic: return []
+        case .sequence: return seqMode == .explicit ? ["n"] : ["n", "a"]
         }
     }
     private var missingParameters: [String] {
-        CurveAssistant.missingParameters(
+        let existingVars = Set(vars.keys)
+        let existingObjs = Set(e.sketch.objects.map(\.name))
+        if mode == .sequence {
+            return currentSequenceSpec.missingParameters(
+                name: currentSequenceName,
+                existingVariables: existingVars,
+                existingObjectNames: existingObjs
+            )
+        }
+        return CurveAssistant.missingParameters(
             expressions: currentExpressions,
             independentVariables: independentVariables,
-            existingVariables: Set(vars.keys),
-            existingObjectNames: Set(e.sketch.objects.map(\.name))
+            existingVariables: existingVars,
+            existingObjectNames: existingObjs
         )
     }
     private func applyPreset(_ preset: CurvePreset) {
@@ -548,8 +620,8 @@ final class CurveModel {
     func build() -> Panel {
         let p = Panel("c" + id.uuidString)
         p.section("")
-        p.text(editing == nil ? "新建曲线" : "编辑曲线", "")
-        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线", "分段"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
+        p.text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"), "")
+        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
         func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push() } }
         let range: [(String, () -> Void)]
         switch mode {
@@ -601,6 +673,64 @@ final class CurveModel {
                          onEndpoints: { self.showEndpoints = $0; self.push() })
             if let hint { p.periodHint(hint.text, warning: !hint.fits) }
             range = []
+        case .sequence:
+            let sym = SequenceSpec.baseSymbol(currentSequenceName)
+            let order = seqOrder
+            let startIdx = parsedSeqStart ?? 1
+            // 第一行：[通项 | 递推]、项数 N、起点
+            p.picker("方式", SequenceSpec.Mode.allCases.map(\.title), SequenceSpec.Mode.allCases.firstIndex(of: seqMode) ?? 0, segmented: true) { i in
+                self.seqMode = SequenceSpec.Mode.allCases[i]
+                if self.seqMode == .explicit && self.seqStyle == .cobweb { self.seqStyle = .points }
+                self.push()
+            }
+            p.fields([
+                ("项数 N =", seqCount, { self.seqCount = $0; self.push() }),
+                ("起点", seqStartText, { self.seqStartText = $0; self.push() }),
+            ])
+            // 第二行：主表达式
+            if seqMode == .explicit {
+                f("\(sym)ₙ =", seqExplicitExpr) { self.seqExplicitExpr = $0 }
+            } else {
+                f("\(sym)ₙ₊₁ =", seqRecursiveExpr) {
+                    self.seqRecursiveExpr = $0
+                    if self.seqOrder > 1 && self.seqStyle == .cobweb { self.seqStyle = .points }
+                }
+            }
+            // 递推时第三行：首项与阶数提示
+            if seqMode == .recursive {
+                p.field(
+                    SequenceSpec.initialTermsLabel(symbol: sym, start: startIdx, order: order),
+                    seqFirst,
+                    live: true,
+                    placeholder: SequenceSpec.initialTermsPlaceholder(order: order)
+                ) { self.seqFirst = $0; self.push() }
+                p.caption(SequenceSpec.orderHint(order: order))
+            }
+            // 画法行
+            let styles = SequenceSpec.PlotStyle.available(for: seqMode, order: order)
+            let effStyle: SequenceSpec.PlotStyle = (seqStyle == .cobweb && !styles.contains(.cobweb)) ? .points : seqStyle
+            let styleIdx = styles.firstIndex(of: effStyle) ?? 0
+            p.picker("画法", styles.map(\.title), styleIdx, segmented: true) { i in
+                self.seqStyle = styles[i]; self.push()
+            }
+            if effStyle != .cobweb {
+                p.toggle("前 n 项和 Sₙ", seqShowSums) { self.seqShowSums = $0; self.push() }
+            }
+            p.toggle("极限带", seqShowLimit) { on in
+                // 打开时 L 还是默认的 0：按最后几项估一个极限填进去
+                if on, self.seqLimit.trimmingCharacters(in: .whitespaces).isEmpty || self.seqLimit == "0",
+                   let est = SequenceSolver.estimatedLimit(self.currentSequenceSpec, context: self.e.evalContext, name: self.currentSequenceName) {
+                    self.seqLimit = est
+                }
+                self.seqShowLimit = on; self.push()
+            }
+            // 极限带参数与 ε–N 说明
+            if seqShowLimit {
+                p.fields([("L =", seqLimit, { self.seqLimit = $0; self.push() }),
+                          ("ε =", seqEps, { self.seqEps = $0; self.push() })])
+                p.caption("ε–N 演示：带子宽 2ε，从第 N₀ 项起全部落在带内；把 ε 拖小，N₀ 变大")
+            }
+            range = []
         }
         if !range.isEmpty {
             p.fields([(mode == .graph ? "x 从" : (mode == .polar ? "θ 从" : "t 从"), lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
@@ -633,8 +763,20 @@ final class CurveModel {
                 p.text("极值", props.extremaText)
                 p.text("y 轴交点", props.yInterceptText)
             }
+            if mode == .sequence, error == nil, let seq = SequenceSolver.solve(currentSequenceSpec, context: e.evalContext, name: currentSequenceName) {
+                let sym = SequenceSpec.baseSymbol(currentSequenceName)
+                let items = seq.previewItems(limit: 5, decimals: 4)
+                if !items.isEmpty {
+                    let summary = items.map { "\(sym)\(SequenceSpec.subscriptDigits($0.n))=\($0.value)" }.joined(separator: "，")
+                    p.text("前几项", summary)
+                }
+                if let band = seq.limitBand {
+                    p.text("极限带 N₀", band.n0.map { "N₀ = \($0)" } ?? "前 N 项里还没有全部落进带子")
+                }
+                if let notice = seq.truncationNotice { p.warn(notice) }
+            }
         } else {
-            p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar ? "θ" : "x")).flatMap { $0 } + sliderKeys, target: "focus")
+            p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar ? "θ" : (mode == .sequence ? "n" : "x"))).flatMap { $0 } + sliderKeys, target: "focus")
         }
         return p
     }
