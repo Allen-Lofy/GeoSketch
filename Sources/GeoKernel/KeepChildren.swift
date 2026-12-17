@@ -30,6 +30,15 @@ extension Sketch {
         }
         for o in all {
             if gone.contains(o.id) { continue }
+            if o.kind == .button {
+                var kept = o
+                if case .button(var spec) = kept.definition {
+                    spec.removeTargets(gone)
+                    kept.definition = .button(spec)
+                }
+                result.append(kept)
+                continue
+            }
             let lost = o.parents.filter(gone.contains)
             if lost.isEmpty { result.append(o); continue }
             var kept = o
@@ -37,6 +46,9 @@ extension Sketch {
             case (.point, .point(let p)?):
                 kept.definition = .freePoint(x: p.x, y: p.y)
             case (.line, _) where isAxisLine(o), (.angle, _) where lost.contains(where: { g[$0]?.asPoint == nil }):
+                gone.insert(o.id)
+                continue
+            case (.iteration, _):
                 gone.insert(o.id)
                 continue
             default:

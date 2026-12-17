@@ -25,6 +25,8 @@ struct TikZExporter {
         var needsCJK: Bool
         /// 图的尺寸（cm）
         var size: CGSize
+        /// 导出的迭代副本总份数（用于提示代码较长）
+        var iterationCopyCount: Int = 0
     }
 
     let sketch: Sketch
@@ -33,8 +35,12 @@ struct TikZExporter {
     /// 导出范围（屏幕坐标）
     let rect: CGRect
     var options = Options()
+    /// 是否包含手写批注（跟随视图菜单开关）
+    var showInk = true
+    /// 是否包含操作按钮（默认关，跟随“导出时包含按钮”设置）
+    var showButtons = false
 
-    private var renderer: SketchRenderer { SketchRenderer(sketch: sketch, geometry: geometry, viewport: viewport) }
+    private var renderer: SketchRenderer { SketchRenderer(sketch: sketch, geometry: geometry, viewport: viewport, showInk: showInk, showButtons: showButtons) }
 
     /// 与 PDF 导出相同的裁剪范围
     static func exportRect(_ r: SketchRenderer) -> CGRect? {
@@ -52,6 +58,7 @@ struct TikZExporter {
         var needsCJK = false
         var needsAmsmath = false
         var needsPatterns = false
+        var iterationCopyCount = 0
         func add(_ s: String) { lines.append(s) }
     }
 
@@ -86,9 +93,9 @@ struct TikZExporter {
             out.add("% 底色")
             out.add("\\fill[\(fillOptions(Style(color: bg, fillOpacity: 1), out: out))] \(pt(wMin)) rectangle \(pt(wMax));")
         }
-        let objs = sketch.objects.filter { !$0.hidden }
-        for layer in -1..<4 {
-            for obj in objs where SketchRenderer.layer(of: obj.kind) == layer {
+        let objs = sketch.objects.filter { !$0.hidden && ($0.kind != .ink || showInk) && ($0.kind != .button || showButtons) }
+        for layer in SketchRenderer.layerRange {
+            for obj in objs where SketchRenderer.layer(of: obj) == layer {
                 drawObject(obj, out: out, coord: coordName, wMin: wMin, wMax: wMax)
             }
         }
@@ -127,7 +134,8 @@ struct TikZExporter {
         }
         let cm = 2.54 / 72
         return Result(code: code.joined(separator: "\n"), preamble: pre, needsCJK: out.needsCJK,
-                      size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm))
+                      size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm),
+                      iterationCopyCount: out.iterationCopyCount)
     }
 
     // MARK: - 格式
@@ -245,6 +253,10 @@ struct TikZExporter {
 
     private func drawObject(_ obj: GeoObject, out: Out, coord: [UUID: String], wMin: Vec2, wMax: Vec2) {
         guard let geo = geometry[obj.id] else { return }
+        drawGeometry(geo, of: obj, out: out, coord: coord, wMin: wMin, wMax: wMax, isCopy: false)
+    }
+
+    private func drawGeometry(_ geo: Geometry, of obj: GeoObject, out: Out, coord: [UUID: String], wMin: Vec2, wMax: Vec2, isCopy: Bool) {
         let st = obj.style
         let vp = viewport
         func ref(_ id: UUID, _ fallback: Vec2) -> String { coord[id].map { "(\($0))" } ?? pt(fallback) }
@@ -265,7 +277,7 @@ struct TikZExporter {
             guard st.fillOpacity > 0 else { break }
             // 依次裁剪再填充，任意个图形、相交的也对
             var ids: [UUID?] = f.loops.map { _ in nil }
-            if case .fillArea(_, let shapes) = obj.definition, shapes.count == f.loops.count { ids = shapes }
+            if !isCopy, case .fillArea(_, let shapes) = obj.definition, shapes.count == f.loops.count { ids = shapes }
             let frame = "\(pt(wMin)) rectangle \(pt(wMax))"
             func path(_ i: Int) -> String {
                 switch ids[i].flatMap({ geometry[$0] }) {
@@ -341,10 +353,14 @@ struct TikZExporter {
 
         case .function(let fg):
             guard st.lineWidth > 0 else { return }
-            let runs = SketchRenderer.sample(fg, vp)
             out.add("% \(obj.name)" + functionComment(obj))
-            for run in runs where run.count >= 2 {
-                out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
+            if case .piecewise(let pw) = fg.form {
+                drawPiecewise(fg, pw: pw, style: st, wMin: wMin, wMax: wMax, out: out)
+            } else {
+                let runs = SketchRenderer.sample(fg, vp)
+                for run in runs where run.count >= 2 {
+                    out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
+                }
             }
 
         case .angle(let a):
@@ -400,6 +416,64 @@ struct TikZExporter {
         case .slider(let sg):
             drawSlider(sg, name: obj.name, style: st, out: out)
 
+        case .ink(let pts):
+            guard !pts.isEmpty, st.lineWidth > 0 else { return }
+            let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
+            var s = st
+            s.lineWidth = SketchRenderer.inkStrokeWidth(st, highlighter: hl)
+            s.dash = .solid
+            if hl { s.color.a *= SketchRenderer.highlighterAlpha }
+            out.add("% \(obj.name)")
+            if pts.count == 1 {
+                let op = s.color.a < 1 ? ", fill opacity=\(num(s.color.a, 3))" : ""
+                out.add("\\fill[\(color(s.color, out))\(op)] \(pt(pts[0])) circle[radius=\(bp(s.lineWidth / 2))];")
+            } else {
+                var coords = ""
+                for (i, p) in pts.enumerated() {
+                    if i > 0 { coords += (i % 6 == 0) ? "\n    " : " " }
+                    coords += pt(p)
+                }
+                out.add("\\draw[\(strokeOptions(s, out: out))] plot[smooth] coordinates {\(coords)};")
+            }
+
+        case .button:
+            guard case .button(let spec) = obj.definition else { break }
+            let enabled = spec.isEnabled(in: sketch)
+            let rect = SketchRenderer.buttonRect(obj, sketch: sketch, active: false, viewport: vp)
+            let corner = min(8.0, Double(rect.height) * 0.28)
+            let p0 = vp.toWorld(CGPoint(x: rect.minX, y: rect.minY))
+            let p1 = vp.toWorld(CGPoint(x: rect.maxX, y: rect.maxY))
+            let mid = vp.toWorld(CGPoint(x: rect.midX, y: rect.midY))
+            let fillCol: RGBA = enabled ? RGBA(1 + (st.color.r - 1) * 0.05, 1 + (st.color.g - 1) * 0.05, 1 + (st.color.b - 1) * 0.05) : RGBA(0.95, 0.95, 0.96)
+            let borderCol: RGBA = enabled ? RGBA(st.color.r, st.color.g, st.color.b, st.color.a * 0.45) : RGBA(0.76, 0.76, 0.80)
+            let textCol: RGBA = enabled ? st.color : RGBA(0.56, 0.56, 0.60)
+            let title = spec.displayTitle(in: sketch, active: false)
+            if title.contains(where: { LatexRenderer.isCJK($0) }) { out.needsCJK = true }
+            let escaped = title.replacingOccurrences(of: "\\", with: "\\textbackslash ")
+                .replacingOccurrences(of: "{", with: "\\{").replacingOccurrences(of: "}", with: "\\}")
+                .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+                .replacingOccurrences(of: "#", with: "\\#").replacingOccurrences(of: "&", with: "\\&")
+            out.add("% 操作按钮 \(obj.name)")
+            out.add("\\draw[rounded corners=\(bp(corner)), fill=\(color(fillCol, out)), draw=\(color(borderCol, out)), line width=\(bp(1))] \(pt(p0)) rectangle \(pt(p1));")
+            let fs = max(9, obj.label.fontSize) * options.factor
+            let fontCmd = options.documentFontSize ? "" : "\\fontsize{\(num(fs, 2))}{\(num(fs * 1.2, 2))}\\selectfont "
+            out.add("\\node[text=\(color(textCol, out))] at \(pt(mid)) {\(fontCmd)\(escaped)};")
+
+        case .iterationCopies(let ig):
+            let copies = ig.visibleCopies
+            guard !copies.isEmpty else { break }
+            out.iterationCopyCount += copies.count
+            out.add("% \(obj.name)（迭代，\(copies.count) 份）")
+            let byId = Dictionary(sketch.objects.map { ($0.id, ($0, SketchRenderer.layer(of: $0))) }, uniquingKeysWith: { a, _ in a })
+            for layer in 2...4 {
+                for copy in copies {
+                    for item in copy.items {
+                        guard let (srcObj, srcLayer) = byId[item.sourceID], srcLayer == layer else { continue }
+                        drawGeometry(item.geometry, of: srcObj, out: out, coord: [:], wMin: wMin, wMax: wMax, isCopy: true)
+                    }
+                }
+            }
+
         case .text, .undefined:
             break
         }
@@ -408,10 +482,178 @@ struct TikZExporter {
     private func functionComment(_ obj: GeoObject) -> String {
         switch obj.definition {
         case .function(let e, _, _): return "：y = \(e)"
+        case .piecewise(let spec):
+            let p = spec.periodInterval
+            return p.isEmpty ? "：分段函数（\(spec.pieces.count) 段）" : "：分段函数（\(spec.pieces.count) 段，周期区间 \(p)）"
         case .parametric(let x, let y, _, _): return "：x = \(x), y = \(y)"
         case .polarCurve(let e, _, _): return "：r = \(e)"
         default: return ""
         }
+    }
+
+    /// 分段函数导出：每段尽量用 \draw[..., domain=a:b, samples=N] plot (\x, {...});；
+    /// 遇不支持 PGF 的表达式或段内间断时回退为采样折线；最后画实心 / 空心端点。
+    private func drawPiecewise(_ fg: FunctionGeom, pw: PiecewiseGeom, style st: Style, wMin: Vec2, wMax: Vec2, out: Out) {
+        let vp = viewport
+        guard let range = fg.visibleRange(wMin, wMax) else { return }
+        if fg.isGraph {
+            let segs = pw.visibleSegments(in: range)
+            let h = vp.size.height
+            for seg in segs {
+                let a = max(seg.lo ?? range.lowerBound, range.lowerBound)
+                let b = min(seg.hi ?? range.upperBound, range.upperBound)
+                guard b > a + 1e-12 else { continue }
+                if let pgf = Self.tikzExpr(seg.expr, shift: seg.shift, variables: fg.variables),
+                   Self.isCleanOnSegment(fg, seg, a: a, b: b, viewport: vp) {
+                    let samples = max(25, min(120, Int(((b - a) * vp.scale / 3).rounded(.up))))
+                    out.add("\\draw[\(strokeOptions(st, out: out)), domain=\(num(a)):\(num(b)), samples=\(samples)] plot (\\x, {\(pgf)});")
+                } else {
+                    // 回退：按本段单独采样输出折线
+                    let eval: (Double) -> Vec2? = { fg.piecewiseSegmentPoint(seg, at: $0) }
+                    let steps = min(2000, max(2, Int((b - a) * vp.scale / 4)))
+                    var cur: [CGPoint] = []
+                    func flush() {
+                        if cur.count >= 2 { out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(cur));") }
+                        cur = []
+                    }
+                    for s in SketchRenderer.adaptive(a, b, steps: steps, visible: vp.bounds, eval, screen: { vp.toScreen($0) }) {
+                        guard let p = s.p else { flush(); continue }
+                        let sp = vp.toScreen(p)
+                        if let last = cur.last, abs(sp.y - last.y) > h * 1.5 { flush() }
+                        cur.append(sp)
+                    }
+                    flush()
+                }
+            }
+        } else {
+            for run in SketchRenderer.sample(fg, vp) where run.count >= 2 {
+                out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
+            }
+        }
+        if pw.showEndpoints {
+            let r = max(3.5, st.lineWidth * 1.25)
+            let w = max(1.5, st.lineWidth * 0.85)
+            let c = color(st.color, out)
+            for ep in pw.visibleEndpoints(in: range, variables: fg.variables, map: fg.map) {
+                if ep.closed {
+                    out.add("\\fill[\(c)] \(pt(ep.point)) circle[radius=\(bp(r))];")
+                } else {
+                    out.add("\\draw[fill=white, draw=\(c), line width=\(bp(w))] \(pt(ep.point)) circle[radius=\(bp(r))];")
+                }
+            }
+        }
+    }
+
+    /// 检查段内是否处处有限且无渐近线/大跳跃（确保 TikZ plot 不会除零或拉出竖线）
+    private static func isCleanOnSegment(_ fg: FunctionGeom, _ seg: PiecewiseGeom.Segment, a: Double, b: Double, viewport vp: Viewport) -> Bool {
+        let n = 48
+        var prevY: Double?
+        let maxJump = Double(vp.size.height) * 1.5 / max(vp.scale, 1e-6)
+        for i in 0...n {
+            let x = a + (b - a) * Double(i) / Double(n)
+            guard let p = fg.piecewiseSegmentPoint(seg, at: x), abs(p.y) < 1e4 else { return false }
+            if let py = prevY, abs(p.y - py) > maxJump { return false }
+            prevY = p.y
+        }
+        return true
+    }
+
+    /// 把 Expr 转成 PGF/TikZ plot 可求值的数学表达式；不支持的运算返回 nil
+    static func tikzExpr(_ expr: Expr, shift: Double, variables: [String: Double]) -> String? {
+        func fmt(_ v: Double) -> String {
+            var s = String(format: "%.6f", v)
+            if s.contains(".") {
+                while s.hasSuffix("0") { s.removeLast() }
+                if s.hasSuffix(".") { s.removeLast() }
+            }
+            return s == "-0" ? "0" : s
+        }
+        let xAtom: String = {
+            if abs(shift) < 1e-12 { return "\\x" }
+            return shift > 0 ? "(\\x-\(fmt(shift)))" : "(\\x+\(fmt(-shift)))"
+        }()
+        func convert(_ e: Expr) -> String? {
+            switch e {
+            case .number(let v):
+                guard v.isFinite else { return nil }
+                return v < 0 ? "(\(fmt(v)))" : fmt(v)
+            case .variable(let name):
+                if name == "x" { return xAtom }
+                if name == "pi" { return "pi" }
+                if name == "e" { return "e" }
+                if let v = variables[name], v.isFinite { return v < 0 ? "(\(fmt(v)))" : fmt(v) }
+                // 隐式连乘（例如 ax、kx）
+                if name.count > 1 {
+                    var factors: [String] = []
+                    for ch in name {
+                        let s = String(ch)
+                        if s == "x" { factors.append(xAtom) }
+                        else if s == "e" { factors.append("e") }
+                        else if let v = variables[s], v.isFinite { factors.append(v < 0 ? "(\(fmt(v)))" : fmt(v)) }
+                        else { return nil }
+                    }
+                    return "(" + factors.joined(separator: "*") + ")"
+                }
+                return nil
+            case .negate(let a):
+                guard let s = convert(a) else { return nil }
+                return "(-\(s))"
+            case .binary(let op, let l, let r):
+                guard let ls = convert(l), let rs = convert(r) else { return nil }
+                switch op {
+                case "+", "-": return "(\(ls)\(op)\(rs))"
+                case "*": return "(\(ls)*\(rs))"
+                case "/": return "(\(ls)/\(rs))"
+                case "^": return "((\(ls))^(\(rs)))"
+                case "%": return "mod(\(ls),\(rs))"
+                default: return nil
+                }
+            case .call(let fn, let args):
+                let cs = args.compactMap(convert)
+                guard cs.count == args.count else { return nil }
+                switch fn {
+                case "sin", "cos", "tan":
+                    guard cs.count == 1 else { return nil }
+                    return "\(fn)((\(cs[0])) r)"
+                case "cot":
+                    guard cs.count == 1 else { return nil }
+                    return "cot((\(cs[0])) r)"
+                case "sec":
+                    guard cs.count == 1 else { return nil }
+                    return "(1/cos((\(cs[0])) r))"
+                case "csc":
+                    guard cs.count == 1 else { return nil }
+                    return "(1/sin((\(cs[0])) r))"
+                case "asin", "arcsin":
+                    guard cs.count == 1 else { return nil }
+                    return "(asin(\(cs[0]))*pi/180)"
+                case "acos", "arccos":
+                    guard cs.count == 1 else { return nil }
+                    return "(acos(\(cs[0]))*pi/180)"
+                case "atan", "arctan":
+                    guard cs.count == 1 else { return nil }
+                    return "(atan(\(cs[0]))*pi/180)"
+                case "sinh", "cosh", "tanh", "sqrt", "abs", "exp", "ln", "floor", "ceil", "round":
+                    guard cs.count == 1 else { return nil }
+                    return "\(fn)(\(cs[0]))"
+                case "lg" where cs.count == 1, "log" where cs.count == 1:
+                    return "log10(\(cs[0]))"
+                case "log" where cs.count == 2:
+                    return "(ln(\(cs[1]))/ln(\(cs[0])))"
+                case "mod" where cs.count == 2:
+                    return "mod(\(cs[0]),\(cs[1]))"
+                case "min" where cs.count == 2, "max" where cs.count == 2:
+                    return "\(fn)(\(cs[0]),\(cs[1]))"
+                case "x" where cs.count == 1:
+                    return "(\(xAtom)*(\(cs[0])))"
+                default:
+                    return nil
+                }
+            case .integral:
+                return nil
+            }
+        }
+        return convert(expr)
     }
 
     private func drawTicks(_ l: LineGeom, count: Int, style st: Style, out: Out) {
@@ -574,7 +816,7 @@ struct TikZExporter {
 
     /// 标注的 LaTeX：公式部分放进 $…$，中文部分作为正文（与画布的中英混排规则一致）
     private func texContent(_ latex: String, display: Bool, out: Out) -> String {
-        if latex.contains("\\text") || latex.contains("\\operatorname") || latex.contains("\\dfrac") || latex.contains("\\tfrac") {
+        if latex.contains("\\text") || latex.contains("\\operatorname") || latex.contains("\\dfrac") || latex.contains("\\tfrac") || latex.contains("\\begin{cases}") || latex.contains("\\begin{gathered}") {
             out.needsAmsmath = true
         }
         var s = ""

@@ -12,7 +12,8 @@ enum Exporter {
         if let only {
             for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true }
         }
-        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport)
+        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
+                               showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         guard let content = r.contentBounds() else { return nil }
         var rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds)
         rect = rect.integral
@@ -44,7 +45,7 @@ enum Exporter {
         let svg = SVGSurface(size: rect.size)
         svg.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: svg)
-        let ids = only ?? Set(editor.sketch.objects.filter { !$0.hidden }.map(\.id))
+        let ids = only ?? Set(editor.sketch.objects.filter { !$0.hidden && ($0.kind != .ink || editor.showInk) }.map(\.id))
         let meta = Clipboard.Fragment(objects: editor.sketch.extract(ids)).text
         return Data(svg.document(background: background(editor)?.cgColor, metadata: meta).utf8)
     }

@@ -45,6 +45,8 @@ enum ActiveSheet: Identifiable {
     case region(upper: UUID, lower: UUID?)
     case triangleCenters(a: UUID, b: UUID, c: UUID)
     case divide(DivideTarget)
+    /// 新建迭代参数弹窗
+    case iteration
     /// 反馈问题（网页版、Windows 版从设置里打开）
     case feedback
     /// 导出动画（MP4，Mac）
@@ -57,6 +59,7 @@ enum ActiveSheet: Identifiable {
         case .tikz: return "tikz"
         case .valuePrompt(let v): return "prompt-\(v)"
         case .divide(let t): return "divide-\(t)"
+        case .iteration: return "iteration"
         case .region(let u, let l): return "region-\(u)-\(l?.uuidString ?? "x")"
         case .triangleCenters(let a, let b, let c): return "tc-\(a)-\(b)-\(c)"
         case .feedback: return "feedback"
@@ -117,6 +120,10 @@ final class EditorModel: ObservableObject {
             if tool.isTransform {
                 transformSources = Set(selectedObjects.filter(Sketch.isTransformable).map(\.id))
             }
+            // 切到手写批注工具时取消对象选择，让右侧属性栏直接显示笔的设置
+            if tool == .ink && !selection.isEmpty {
+                selection = []
+            }
         }
     }
     /// 变换工具要作用的对象
@@ -159,7 +166,45 @@ final class EditorModel: ObservableObject {
     private(set) var traces: [UUID: [Vec2]] = [:]
     private var animationTimer: Timer?
     private var lastTick = Date()
-    @Published var selection: Set<UUID> = []
+    @Published var selection: Set<UUID> = [] {
+        didSet { syncSelectionOrder() }
+    }
+    /// 所选对象的先后顺序（右键“移动 A 到 B”“合成系列按钮”按此顺序）
+    private(set) var selectionOrder: [UUID] = []
+    /// 当前被鼠标按下的操作按钮（绘制按下反馈用）
+    @Published private(set) var pressedButton: UUID? = nil
+
+    /// 按钮触发的自由点平滑移动（运行时状态，不存文件）
+    struct ActiveMove {
+        var buttonID: UUID
+        var pointID: UUID
+        var from: Vec2
+        var to: Vec2
+        var duration: Double
+        var elapsed: Double = 0
+        var returning: Bool
+        var returnToOrigin: Bool
+        /// 单独执行时记移动前快照；由系列按钮统一记撤销时为 nil
+        var undoBase: Sketch?
+    }
+
+    /// 正在执行的系列按钮状态（运行时状态，不存文件）
+    struct ActiveSeries {
+        var rootButtonID: UUID
+        var queue: [UUID]
+        var waitingMoveButtons: Set<UUID> = []
+        var waitingAnimTargets: Set<UUID> = []
+        var undoBase: Sketch?
+        var didUndoableChange = false
+        var executedOrder: [UUID] = []
+    }
+
+    private(set) var activeMoves: [ActiveMove] = []
+    /// 开启“再点一次回到原位”的移动按钮记录的原位置
+    private(set) var moveOrigins: [UUID: Vec2] = [:]
+    private(set) var activeSeries: [ActiveSeries] = []
+    /// 最近一次系列按钮实际触发的子按钮顺序（按执行先后，供测试和调试查看）
+    private(set) var lastSeriesExecuted: [UUID] = []
     @Published var hover: UUID?
     @Published var editRequest: LabelEditRequest?
     @Published var activeSheet: ActiveSheet?
@@ -167,8 +212,46 @@ final class EditorModel: ObservableObject {
     @Published var curveInput: CurveInput?
     @Published var curvePreview: Definition?
     @Published var showHidden = false
+    /// 是否显示手写批注（关掉时不画、也不能选中，导出跟随此开关）
+    @Published var showInk = true
+    /// 正在拖动书写的一笔（松手时化简并写入画板）
+    struct ActiveInk {
+        var points: [Vec2]
+        var highlighter: Bool
+        var style: Style
+    }
+    private(set) var activeInk: ActiveInk?
     /// 当前构造中已选的输入
     @Published private(set) var pending: [UUID] = []
+
+    /// 迭代工具创建过程中的草稿状态
+    struct IterationDraft: Equatable {
+        enum Phase: Equatable {
+            /// ① 依次点选原象点
+            case pickingSources
+            /// ② 依次点选每个原象点的象点
+            case pickingTargets
+            /// ③ 弹窗确认参数（可点“再加一组对应”回到 pickingTargets）
+            case configuring
+        }
+        var phase: Phase = .pickingSources
+        /// 有序的原象点（不重复）
+        var sources: [UUID] = []
+        /// 已配好的各组象点（每组长度与 sources 相同）
+        var completedTargetGroups: [[UUID]] = []
+        /// 正在配的这一组已选的象点
+        var currentTargets: [UUID] = []
+        /// 弹窗里保留的深度与只显示最后一层开关
+        var depth: String = "3"
+        var onlyLast: Bool = false
+
+        var maps: [[IterationPair]] {
+            completedTargetGroups.map { targets in
+                zip(sources, targets).map { IterationPair(source: $0, target: $1) }
+            }
+        }
+    }
+    @Published var iterationDraft: IterationDraft?
 
     /// 偏好设置（测试时可以换成独立的一份）
     var settings = SettingsStore.shared
@@ -217,6 +300,12 @@ final class EditorModel: ObservableObject {
         /// 按住 ⌘（Windows 上 Ctrl）拖选中线段的端点：延长线段。from 是被拖的端点，other 是另一端；
         /// made：已经作出的射线（隐藏）、延长线上的点、延长部分（虚线）
         case extend(from: UUID, other: UUID, style: Style, base: Sketch, made: Extension?)
+        /// 手写批注：拖动书写一笔
+        case inkDraw
+        /// 手写批注：橡皮擦拖动删除（一次拖动算一步撤销）
+        case inkErase(last: CGPoint, base: Sketch, erased: Int)
+        /// 按下操作按钮：轻点松手执行动作，拖动超过阈值挪位置
+        case buttonPress(id: UUID, startScreen: CGPoint, startWorld: Vec2, base: Sketch, dragging: Bool)
     }
     struct Extension: Equatable { var ray: UUID; var point: UUID; var segment: UUID }
 
@@ -280,7 +369,7 @@ final class EditorModel: ObservableObject {
     /// 连续变化时更新画板：交点跟着上一次的位置走，不会突然换成另一个交点（见 Solver.solve(_:following:)）。
     /// 选定的序号写回定义，存盘、撤销后还是同一个点
     func setSketchContinuously(_ new: Sketch) {
-        guard new.objects.contains(where: { $0.definition.branchGroup != nil || $0.isLocus }) else {
+        guard new.objects.contains(where: { $0.definition.branchGroup != nil || $0.isLocus || $0.isIteration }) else {
             document.sketch = new
             return
         }
@@ -305,7 +394,7 @@ final class EditorModel: ObservableObject {
 
     /// 正在拖动或播放动画：这时不调 Giac（每一帧函数都在变），松手后再算精确值
     var changingContinuously: Bool {
-        if case .none = drag { return !animating.isEmpty }
+        if case .none = drag { return !animating.isEmpty || !activeMoves.isEmpty }
         return true
     }
 
@@ -314,8 +403,8 @@ final class EditorModel: ObservableObject {
         memoryNeedsRefresh = true
         cachedLayout = nil        // 拖动时标签沿用了上一帧的方向，停下后按正常规则重排
         objectWillChange.send()   // 拖动时面板可能少刷新了最后几帧
-        // 拖动时轨迹是草稿：按正常精度重算一次（交点仍跟着这一帧的位置配对）
-        guard !cachedSolve.draftLoci.isEmpty, cachedRevision == document.revision else { return }
+        // 拖动时轨迹 / 迭代可能是草稿：按正常精度补全一次（交点仍跟着这一帧的位置配对）
+        guard !cachedSolve.draftLoci.isEmpty || !cachedSolve.draftIterations.isEmpty, cachedRevision == document.revision else { return }
         let r = Solver.solve(sketch, following: intersectionMemory ?? Continuity(), reusing: previousSolve).result
         cachedSolve = r
         cachedSketch = sketch
@@ -367,8 +456,42 @@ final class EditorModel: ObservableObject {
 
     var selectedObjects: [GeoObject] { sketch.objects.filter { selection.contains($0.id) } }
 
+    /// 按选中先后顺序排列的所选对象
+    var orderedSelectedObjects: [GeoObject] {
+        var out: [GeoObject] = []
+        var seen = Set<UUID>()
+        for id in selectionOrder where selection.contains(id) {
+            if let o = sketch[id] { out.append(o); seen.insert(id) }
+        }
+        for o in sketch.objects where selection.contains(o.id) && !seen.contains(o.id) {
+            out.append(o)
+        }
+        return out
+    }
+
+    private func syncSelectionOrder() {
+        selectionOrder.removeAll { !selection.contains($0) }
+        let existing = Set(selectionOrder)
+        for o in sketch.objects where selection.contains(o.id) && !existing.contains(o.id) {
+            selectionOrder.append(o.id)
+        }
+    }
+
     var hint: String {
         if rotating != nil { return "在画布上按住拖动来旋转，松手确定；Esc 取消" }
+        if tool == .ink {
+            switch prefs.inkMode {
+            case .eraser:
+                return showInk ? "按住拖动擦除手写批注（拖过整笔删除）" : "手写批注已隐藏，请在“显示”菜单中打开“显示手写批注”"
+            case .highlighter:
+                return "按住拖动用荧光笔标注；右侧属性栏可切换模式、颜色和粗细"
+            case .pen:
+                return "按住拖动手写批注；右侧属性栏可切换模式、颜色和粗细"
+            }
+        }
+        if tool == .iterate {
+            return iterationHint
+        }
         if tool == .select, let s = deformableSolid {
             if sketch[s]?.locked == true { return "这个立体图形已锁定" }
             if case .solid(let spec)? = sketch[s]?.definition {
@@ -410,12 +533,16 @@ final class EditorModel: ObservableObject {
 
     private func restore(_ target: Sketch, action: String) {
         // 播放中撤销：先停下（不再记“动画”这一步）
-        if !animating.isEmpty || animationStart != nil {
+        if !animating.isEmpty || animationStart != nil || !activeMoves.isEmpty || !activeSeries.isEmpty {
             animationStart = nil
             animating = []
             animationStates = [:]
+            activeMoves = []
+            activeSeries = []
+            pressedButton = nil
             updateTimer()
         }
+        moveOrigins = [:]
         let current = document.sketch
         var s = target
         s.view = current.view   // 撤销不改变视图
@@ -452,7 +579,7 @@ final class EditorModel: ObservableObject {
             case .angle:
                 if prefs.labelAngles, let t = angleValueLabel(o.id) { o.label.text = t; o.label.visible = true }
             case .function, .conic, .arc, .locus, .polygon: break
-            case .text, .axes, .solid, .slider, .image: continue
+            case .text, .axes, .solid, .slider, .image, .ink, .button, .iteration: continue
             }
             o.label.auto = prefs.labelAuto
             if o != s.objects[i] { s.objects[i] = o; changed = true }
@@ -597,7 +724,7 @@ final class EditorModel: ObservableObject {
     }
 
     func zoomToFit() {
-        if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60) {
+        if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60, showInk: showInk) {
             document.sketch.view = v
         } else {
             document.sketch.view = ViewState()
@@ -612,6 +739,7 @@ final class EditorModel: ObservableObject {
         let g = geometry
         var best: (id: UUID, priority: Int, dist: Double)?
         for obj in sketch.objects.reversed() where !obj.hidden || showHidden {
+            if obj.kind == .ink && !showInk { continue }
             if let kinds, !kinds.contains(obj.kind) { continue }
             // 选择工具点坐标轴时选中坐标轴本身；作图工具才把坐标轴当作直线
             if case .axisLine = obj.definition, kinds == nil || !isUsableAxisLine(obj) { continue }
@@ -697,6 +825,18 @@ final class EditorModel: ObservableObject {
             case .image(let a, let b):
                 let w = vp.toWorld(p)
                 if includeLockedImages || !obj.locked, w.x >= a.x, w.x <= b.x, w.y >= a.y, w.y <= b.y { cand = (4, 0) }
+            case .ink(let pts):
+                let highlighter: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
+                let w = SketchRenderer.inkStrokeWidth(obj.style, highlighter: highlighter)
+                let tol = max(6.0, w / 2 + 3.0)
+                if let d = Self.inkScreenDistance(pts, to: p, vp), d <= tol {
+                    cand = (highlighter ? 2 : 1, d)
+                }
+            case .button:
+                let r = SketchRenderer.buttonRect(obj, sketch: sketch, active: activeButtons.contains(obj.id), viewport: vp)
+                if r.contains(p) { cand = (-1, 0) }
+            case .iterationCopies(let ig):
+                cand = hitIteration(ig, to: p, vp: vp)
             case .undefined:
                 break
             }
@@ -998,6 +1138,7 @@ final class EditorModel: ObservableObject {
     /// 右键单击：退回作图的上一步，那一步新建的点也一起去掉。没有正在作的图时返回 false
     @discardableResult
     func stepBack() -> Bool {
+        if tool == .iterate, stepBackIteration() { return true }
         guard !pending.isEmpty || (tool.isTransform && !transformSources.isEmpty) else { return false }
         var done = false
         // 中途用过 ⌘Z 的话，有的步骤已经不起作用了，跳过
@@ -1029,7 +1170,10 @@ final class EditorModel: ObservableObject {
         sessionStart = nil
         pending = []
         transformSources = []
+        iterationDraft = nil
+        if case .iteration = activeSheet { activeSheet = nil }
         marquee = nil
+        activeInk = nil
     }
 
     // MARK: - 智能吸附
@@ -1739,7 +1883,7 @@ final class EditorModel: ObservableObject {
         }
         if createTriangleCircle(at: p) { return }
         switch tool {
-        case .select:
+        case .select, .ink:
             break
 
         case .trim:
@@ -2029,6 +2173,10 @@ final class EditorModel: ObservableObject {
             }
             create(.locus(tracer: pending[0], driver: d, samples: 300), action: "轨迹")
 
+        case .iterate:
+            sessionStart = nil
+            handleIterationClick(at: p)
+
         case .section:
             var id = hitTest(p, kinds: [.point])
             if id == nil, let (sid, i, j, t) = solidEdgeNear(p) {
@@ -2215,6 +2363,20 @@ final class EditorModel: ObservableObject {
 
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
         EditorModel.current = self
+        // 选择工具普通单击按钮时直接响应按钮，不打断正在播放的动画（否则动画按钮无法判断“正在播放 → 停止”）
+        if !panning, rotating == nil, tool == .select, !shift, !command,
+           let bid = hitTest(p, kinds: [.button]) {
+            FieldCommit.flush()
+            mouseScreen = p
+            press = (p, multi: false, moved: false)
+            deselectOnUp = nil
+            selectOnlyOnUp = nil
+            status.message = nil
+            pressedButton = bid
+            drag = .buttonPress(id: bid, startScreen: p, startWorld: viewport.toWorld(p), base: sketch, dragging: false)
+            canvasChanged.send()
+            return
+        }
         if !animating.isEmpty {
             heldAnimations = animating
             animating = []
@@ -2237,6 +2399,28 @@ final class EditorModel: ObservableObject {
         // 作图工具的单击不会拖动对象；清掉可能残留的拖动状态（例如上一次按下后弹出了窗口，没收到松开），
         // 否则随后的微小移动会把画板还原成那次拖动开始时的样子
         drag = .none
+        if tool == .ink {
+            if prefs.inkMode == .eraser {
+                guard showInk else {
+                    status.message = "手写批注已隐藏，先在“显示”菜单中打开“显示手写批注”"
+                    return
+                }
+                let base = sketch
+                let count = eraseInk(from: p, to: p)
+                drag = .inkErase(last: p, base: base, erased: count)
+                return
+            }
+            if !showInk {
+                showInk = true
+                status.message = "已重新显示手写批注"
+            }
+            let hl = prefs.inkMode == .highlighter
+            activeInk = ActiveInk(points: [viewport.toWorld(p)], highlighter: hl,
+                                  style: Style(color: prefs.currentInkColor, lineWidth: prefs.inkWidth.lineWidth))
+            drag = .inkDraw
+            canvasChanged.send()
+            return
+        }
         guard tool == .select else {
             finishedConstruction = false
             toolClick(at: p)
@@ -2268,7 +2452,7 @@ final class EditorModel: ObservableObject {
             return
         }
 
-        let pointHit = hitTest(p, kinds: [.point, .text])
+        let pointHit = hitTest(p, kinds: [.point, .text, .button])
         // ⌘（Windows 上 Ctrl）拖选中线段的端点：从这一端拖出延长线
         if command, !shift, let pid = pointHit, let (other, st) = extendableSegment(endpoint: pid) {
             drag = .extend(from: pid, other: other, style: st, base: sketch, made: nil)
@@ -2290,9 +2474,14 @@ final class EditorModel: ObservableObject {
         // 两次点在不同的地方不算双击
         let near = lastClick.map { $0.distance(to: p) < 6 } ?? true
         lastClick = p
-        if clickCount == 2, near, !multi, let id = pointHit ?? labelHit ?? objHit, sketch[id]?.kind != .axes {
+        if clickCount == 2, near, !multi, let id = pointHit ?? labelHit ?? objHit, ![.axes, .image, .ink, .button].contains(sketch[id]?.kind) {
             selection = [id]
-            editRequest = LabelEditRequest(target: .object(id))
+            // 双击分段函数曲线本身（而非其标注）直接打开曲线编辑面板
+            if pointHit == nil, labelHit == nil, case .piecewise? = sketch[id]?.definition {
+                curveInput = CurveInput(editing: id)
+            } else {
+                editRequest = LabelEditRequest(target: .object(id))
+            }
             drag = .none
             return
         }
@@ -2577,6 +2766,52 @@ final class EditorModel: ObservableObject {
             let rect = CGRect(from: start, to: p)
             marquee = rect
             selection = toggle ? base.symmetricDifference(objects(in: rect)) : base.union(objects(in: rect))
+
+        case .inkDraw:
+            guard var stroke = activeInk else { break }
+            let w = viewport.toWorld(p)
+            if stroke.points.last.map({ viewport.toScreen($0).distance(to: p) >= 0.5 }) ?? true {
+                stroke.points.append(w)
+                activeInk = stroke
+                canvasChanged.send()
+            }
+
+        case .inkErase(let last, let base, var erased):
+            erased += eraseInk(from: last, to: p)
+            drag = .inkErase(last: p, base: base, erased: erased)
+            canvasChanged.send()   // 没擦到东西时也要重画，橡皮擦的圆环才会跟着鼠标走
+
+        case .buttonPress(let id, let startScreen, let startWorld, let base, var dragging):
+            guard let obj = sketch[id], case .button = obj.definition else {
+                pressedButton = nil
+                drag = .none
+                return
+            }
+            if !dragging {
+                if startScreen.distance(to: p) >= 4 {
+                    if !obj.locked {
+                        dragging = true
+                        pressedButton = nil
+                        drag = .buttonPress(id: id, startScreen: startScreen, startWorld: startWorld, base: base, dragging: true)
+                    } else {
+                        let rect = SketchRenderer.buttonRect(obj, sketch: sketch, active: activeButtons.contains(id), viewport: viewport)
+                        pressedButton = rect.insetBy(dx: -4, dy: -4).contains(p) ? id : nil
+                        canvasChanged.send()
+                        return
+                    }
+                } else {
+                    let rect = SketchRenderer.buttonRect(obj, sketch: sketch, active: activeButtons.contains(id), viewport: viewport)
+                    let nextPressed = rect.insetBy(dx: -4, dy: -4).contains(p) ? id : nil
+                    if nextPressed != pressedButton { pressedButton = nextPressed; canvasChanged.send() }
+                    return
+                }
+            }
+            if dragging, let baseDef = base[id]?.definition {
+                let d = viewport.toWorld(p) - startWorld
+                var s = document.sketch
+                s[id]?.definition = baseDef.translated(by: d)
+                document.sketch = s
+            }
         }
     }
 
@@ -2799,6 +3034,38 @@ final class EditorModel: ObservableObject {
             } else {
                 status.message = nil
             }
+        case .inkDraw:
+            if var stroke = activeInk {
+                activeInk = nil
+                let w = viewport.toWorld(p)
+                if stroke.points.last.map({ viewport.toScreen($0).distance(to: p) >= 0.5 }) ?? true {
+                    stroke.points.append(w)
+                }
+                let tol = 0.6 / max(viewport.scale, 1e-9)
+                var pts = InkSpec.simplify(stroke.points, tolerance: tol)
+                if pts.count == 2, pts[0].distance(to: pts[1]) <= tol {
+                    pts = [pts[0]]
+                }
+                if !pts.isEmpty {
+                    let spec = InkSpec(points: pts, highlighter: stroke.highlighter)
+                    perform(stroke.highlighter ? "荧光笔批注" : "手写批注") {
+                        $0.add(.ink(spec), style: stroke.style, label: LabelSpec(visible: false))
+                    }
+                }
+            }
+        case .inkErase(_, let base, let erased):
+            if erased > 0 { registerUndo(from: base, action: "擦除手写批注") }
+        case .buttonPress(let id, _, _, let base, let dragging):
+            pressedButton = nil
+            if dragging {
+                registerUndo(from: base, action: "移动按钮")
+            } else if let obj = sketch[id] {
+                let rect = SketchRenderer.buttonRect(obj, sketch: sketch, active: activeButtons.contains(id), viewport: viewport)
+                if rect.insetBy(dx: -4, dy: -4).contains(p) {
+                    drag = .none
+                    triggerButton(id)
+                }
+            }
         default: break
         }
         drag = .none
@@ -2831,6 +3098,7 @@ final class EditorModel: ObservableObject {
         updateTrimPreview(at: p)
         refreshSmart()
         if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
+        if tool == .ink && prefs.inkMode == .eraser { canvasChanged.send() }
     }
 
     /// 框选：框内的点 / 文本，所有父对象都被选中的对象，以及整个落在框里的图形。
@@ -2842,6 +3110,7 @@ final class EditorModel: ObservableObject {
         var result = Set<UUID>()
         for obj in sketch.objects where !obj.hidden || showHidden {
             if case .axisLine = obj.definition { continue }
+            if obj.kind == .ink && !showInk { continue }
             guard let geo = g[obj.id] else { continue }
             if case .axes = geo {
                 if case .axes(let spec) = obj.definition, let plan = AxesPlan.make(spec, style: obj.style, viewport: vp),
@@ -2851,6 +3120,11 @@ final class EditorModel: ObservableObject {
             if case .slider(let sg) = geo {
                 let (p0, len) = SketchRenderer.sliderTrack(sg, vp)
                 if rect.contains(p0), rect.contains(CGPoint(x: p0.x + len, y: p0.y)) { result.insert(obj.id) }
+                continue
+            }
+            if case .button = geo {
+                let r = SketchRenderer.buttonRect(obj, sketch: sketch, active: activeButtons.contains(obj.id), viewport: vp)
+                if rect.contains(r) { result.insert(obj.id) }
                 continue
             }
             let byParents = !obj.parents.isEmpty && obj.kind != .point && obj.parents.allSatisfy(result.contains)
@@ -2986,7 +3260,25 @@ final class EditorModel: ObservableObject {
                 ctx.setLineDash(phase: 0, lengths: [])
             }
         }
+        // 正在书写的手写批注预览
+        if let stroke = activeInk {
+            SketchRenderer.drawInk(points: stroke.points, highlighter: stroke.highlighter, style: stroke.style,
+                                   viewport: vp, selected: false, hovered: false, in: ctx)
+        }
+        // 橡皮擦光标圆环
+        if tool == .ink, prefs.inkMode == .eraser, showInk, let m = mouseScreen {
+            let r: CGFloat = 9
+            ctx.saveGState()
+            ctx.setStrokeColor(RGBA(0.4, 0.4, 0.45, 0.85).cgColor)
+            ctx.setFillColor(RGBA(1, 1, 1, 0.4).cgColor)
+            ctx.setLineWidth(1.2)
+            let rect = CGRect(x: m.x - r, y: m.y - r, width: 2 * r, height: 2 * r)
+            ctx.fillEllipse(in: rect)
+            ctx.strokeEllipse(in: rect)
+            ctx.restoreGState()
+        }
         if let r = smart { drawSmart(r, in: ctx) }
+        if tool == .iterate, let draft = iterationDraft { drawIterationOverlay(draft, in: ctx) }
         guard !pending.isEmpty, let m = mouseScreen else { return }
         let mw = smart?.point ?? vp.toWorld(m)
         let g = geometry
@@ -3099,6 +3391,10 @@ final class EditorModel: ObservableObject {
     /// 画布上需要高亮的对象：所选对象、构造中的输入、所选多边形的边
     var highlighted: Set<UUID> {
         var h = selection.union(pending).union(transformSources)
+        if let d = iterationDraft {
+            h.formUnion(d.sources)
+            h.formUnion(d.currentTargets)
+        }
         if let a = attach { h.formUnion(a.target.curves) }
         if let m = smart { h.formUnion(m.sources) }
         for o in selectedObjects where o.kind == .polygon { h.formUnion(edges(ofPolygon: o.id)) }
@@ -3152,7 +3448,7 @@ final class EditorModel: ObservableObject {
             let g = geometry
             var kept = 0
             perform("删除") { s in
-                let n = s.descendants(of: ids).count
+                let n = s.descendants(of: ids).filter { s[$0]?.kind != .button }.count
                 let gone = s.removeKeepingChildren(ids, geometry: g)
                 kept = n - gone.subtracting(ids).count
             }
@@ -3161,13 +3457,91 @@ final class EditorModel: ObservableObject {
             perform("删除") { $0.remove(ids) }
         }
         selection = []
+        pruneButtonRuntimeState()
     }
 
     func selectAll() {
         selection = Set(sketch.objects.filter {
             if case .axisLine = $0.definition { return false }
+            if $0.kind == .ink && !showInk { return false }
             return !$0.hidden   // 坐标轴也选上
         }.map(\.id))
+    }
+
+    // MARK: - 手写批注
+
+    var hasInk: Bool { sketch.objects.contains { $0.kind == .ink } }
+
+    func toggleShowInk() {
+        showInk.toggle()
+        if !showInk {
+            selection = selection.filter { sketch[$0]?.kind != .ink }
+            if let h = hover, sketch[h]?.kind == .ink { hover = nil }
+        }
+    }
+
+    func clearAllInk() {
+        let ids = Set(sketch.objects.filter { $0.kind == .ink }.map(\.id))
+        guard !ids.isEmpty else { status.message = "没有可清除的手写批注"; return }
+        perform("清除所有手写批注") { $0.remove(ids) }
+        selection.subtract(ids)
+        status.message = "已清除全部手写批注（\(ids.count) 笔），⌘Z 撤销"
+    }
+
+    /// 橡皮擦拖过屏幕线段 a→b 时删除碰到的笔迹（整笔删除），返回本次删掉的笔数
+    @discardableResult
+    private func eraseInk(from a: CGPoint, to b: CGPoint) -> Int {
+        let vp = viewport, g = geometry
+        let sa = a.vec, sb = b.vec
+        var hitIDs = Set<UUID>()
+        for obj in sketch.objects where obj.kind == .ink && !obj.locked && (!obj.hidden || showHidden) {
+            guard case .ink(let pts)? = g[obj.id], !pts.isEmpty else { continue }
+            let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
+            let tol = max(8.0, SketchRenderer.inkStrokeWidth(obj.style, highlighter: hl) / 2 + 4.0)
+            if Self.inkIntersectsSegment(pts, a: sa, b: sb, tolerance: tol, vp: vp) {
+                hitIDs.insert(obj.id)
+            }
+        }
+        guard !hitIDs.isEmpty else { return 0 }
+        var s = document.sketch
+        s.remove(hitIDs)
+        document.sketch = s
+        selection.subtract(hitIDs)
+        return hitIDs.count
+    }
+
+    /// 屏幕点 p 到笔迹点列的最小距离（屏幕点）
+    static func inkScreenDistance(_ pts: [Vec2], to p: CGPoint, _ vp: Viewport) -> Double? {
+        guard !pts.isEmpty else { return nil }
+        let sp = pts.map { vp.toScreen($0).vec }
+        if sp.count == 1 { return sp[0].distance(to: p.vec) }
+        var dmin = Double.infinity
+        for i in 1..<sp.count {
+            let e = LineGeom(p: sp[i - 1], q: sp[i], kind: .segment)
+            dmin = min(dmin, e.distance(to: p.vec))
+        }
+        return dmin
+    }
+
+    /// 笔迹与屏幕线段 a–b 的距离是否在容差内
+    static func inkIntersectsSegment(_ pts: [Vec2], a: Vec2, b: Vec2, tolerance: Double, vp: Viewport) -> Bool {
+        let sp = pts.map { vp.toScreen($0).vec }
+        if sp.count == 1 {
+            let d = a.distance(to: b) < 1e-9 ? sp[0].distance(to: a) : LineGeom(p: a, q: b, kind: .segment).distance(to: sp[0])
+            return d <= tolerance
+        }
+        for i in 1..<sp.count {
+            if segmentDistance(a, b, sp[i - 1], sp[i]) <= tolerance { return true }
+        }
+        return false
+    }
+
+    /// 两条平面线段 ab 与 cd 之间的最短距离
+    static func segmentDistance(_ a: Vec2, _ b: Vec2, _ c: Vec2, _ d: Vec2) -> Double {
+        let ab = LineGeom(p: a, q: b, kind: .segment)
+        let cd = LineGeom(p: c, q: d, kind: .segment)
+        if GeoMath.lineLine(ab, cd) != nil { return 0 }
+        return min(ab.distance(to: c), ab.distance(to: d), cd.distance(to: a), cd.distance(to: b))
     }
 
     func nudge(by d: CGSize) {
@@ -3975,14 +4349,95 @@ final class EditorModel: ObservableObject {
         return nil
     }
 
+    @discardableResult
+    private func addSliderObject(to s: inout Sketch, at w: Vec2, name: String, min lo: Double, max hi: Double, step: Double, value: Double) -> UUID {
+        s.add(.slider(value: value, min: lo, max: hi, step: step, x: w.x, y: w.y), name: name,
+              label: LabelSpec(visible: false))
+    }
+
     func insertSlider(at w: Vec2, name: String, min lo: Double, max hi: Double, step: Double, value: Double) {
         var newId: UUID?
         perform("参数滑块") { s in
-            newId = s.add(.slider(value: value, min: lo, max: hi, step: step, x: w.x, y: w.y), name: name,
-                          label: LabelSpec(visible: false))
+            newId = addSliderObject(to: &s, at: w, name: name, min: lo, max: hi, step: step, value: value)
         }
         if let newId { selection = [newId] }
         tool = .select
+    }
+
+    /// 为曲线表达式中缺少的参数批量创建滑块（范围 -5~5，初值 1，排布在画布可见区域左上角一列且避开已有滑块）。
+    /// 整个创建过程合并为一次可撤销操作，且不切换工具以免关闭曲线输入面板。
+    @discardableResult
+    func insertParameterSliders(_ names: [String], expressions: [String] = [], min lo: Double = -5, max hi: Double = 5, step: Double = 0.1, value: Double = 1) -> [UUID] {
+        var valid: [String] = []
+        var seen: Set<String> = []
+        for name in names {
+            guard !seen.contains(name), sliderNameProblem(name) == nil else { continue }
+            seen.insert(name)
+            valid.append(name)
+        }
+        guard !valid.isEmpty else { return [] }
+        let positions = nextSliderPositions(count: valid.count)
+        var created: [UUID] = []
+        let action = valid.count == 1 ? "参数滑块 \(valid[0])" : "参数滑块（\(valid.count) 个）"
+        perform(action) { s in
+            for (name, pos) in zip(valid, positions) {
+                let v = value == 1 ? CurveAssistant.suggestedValue(for: name, in: expressions) : value
+                created.append(addSliderObject(to: &s, at: pos, name: name, min: lo, max: hi, step: step, value: v))
+            }
+        }
+        return created
+    }
+
+    /// 在画布可见区域左上角一列寻找不与已有滑块重叠的位置（世界坐标）
+    func nextSliderPositions(count: Int) -> [Vec2] {
+        guard count > 0 else { return [] }
+        let vp = viewport
+        let width = max(vp.size.width, 320)
+        let height = max(vp.size.height, 240)
+        let trackWidth = CGFloat(SliderGeom.screenLength)
+        func sliderRect(at p: CGPoint) -> CGRect {
+            CGRect(x: p.x - 10, y: p.y - 14, width: trackWidth + 20, height: 44)
+        }
+        var occupied: [CGRect] = sketch.objects.compactMap { obj in
+            guard case .slider(_, _, _, _, let px, let py) = obj.definition else { return nil }
+            return sliderRect(at: vp.toScreen(Vec2(px, py)))
+        }
+        let leftMargin: CGFloat = 24
+        let topMargin: CGFloat = 48
+        let bottomMargin: CGFloat = 32
+        let rowPitch: CGFloat = 46
+        let colPitch: CGFloat = trackWidth + 36
+        let maxRows = max(1, Int((height - topMargin - bottomMargin) / rowPitch) + 1)
+
+        var result: [Vec2] = []
+        var slot = 0
+        for _ in 0..<count {
+            var chosen = CGPoint(x: leftMargin, y: height - topMargin)
+            var found = false
+            while slot < 200 {
+                let col = slot / maxRows
+                let row = slot % maxRows
+                let candidate = CGPoint(
+                    x: min(leftMargin + CGFloat(col) * colPitch, max(leftMargin, width - trackWidth - 16)),
+                    y: height - topMargin - CGFloat(row) * rowPitch
+                )
+                let rect = sliderRect(at: candidate)
+                slot += 1
+                if !occupied.contains(where: { $0.intersects(rect) }) {
+                    chosen = candidate
+                    occupied.append(rect)
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                let fallback = CGPoint(x: leftMargin, y: max(bottomMargin, height - topMargin - CGFloat(result.count) * rowPitch))
+                occupied.append(sliderRect(at: fallback))
+                chosen = fallback
+            }
+            result.append(vp.toWorld(chosen))
+        }
+        return result
     }
 
     func defaultSliderName() -> String { sketch.nextName(for: .slider) }
@@ -4066,6 +4521,8 @@ final class EditorModel: ObservableObject {
         pausedAnimations = []
         animating = []
         animationStates = [:]
+        activeMoves = []
+        activeSeries = []
         finishPlayback()
         timeline.time = timelineTime
     }
@@ -4103,8 +4560,10 @@ final class EditorModel: ObservableObject {
         }
     }
 
+    private var hasRunningPlayback: Bool { !animating.isEmpty || !activeMoves.isEmpty }
+
     private func updateTimer() {
-        if animating.isEmpty {
+        if !hasRunningPlayback {
             animationTimer?.invalidate()
             animationTimer = nil
             animationClock?(false)
@@ -4124,12 +4583,11 @@ final class EditorModel: ObservableObject {
 
     /// 动画的一帧（屏幕刷新或定时器调用）：按实际经过的时间走，一帧算得慢时自动少走几帧
     func animationFrame() {
-        guard !animating.isEmpty else { animationClock?(false); return }
+        guard hasRunningPlayback else { animationClock?(false); return }
         let now = Date()
         let dt = min(0.1, now.timeIntervalSince(lastTick))
         lastTick = now
-        advance(animating, dt: dt)
-        if animating.isEmpty { finishPlayback() }
+        advancePlayback(dt: dt)
     }
 
     /// 现在的位置作为时间轴的开头（第一次播放时自动记）
@@ -4220,8 +4678,8 @@ final class EditorModel: ObservableObject {
 
     /// 录视频时推进一帧（AnimationRecorder）
     func recordingStep(dt: Double) {
-        guard !animating.isEmpty else { return }
-        advance(animating, dt: dt)
+        guard hasRunningPlayback else { return }
+        advancePlayback(dt: dt)
     }
 
     /// 让这些对象走 dt 秒。路径上的点按屏幕上的距离匀速（见 Animator）
@@ -4739,6 +5197,843 @@ final class EditorModel: ObservableObject {
                 }
             }
         )
+    }
+
+    // MARK: - 操作按钮
+
+    /// 当前处于激活态的按钮（动画播放中 / 移动已到位待复原 / 系列执行中）
+    var activeButtons: Set<UUID> {
+        var result = Set<UUID>()
+        let playing = animating.union(heldAnimations)
+        let runningSeries = Set(activeSeries.map(\.rootButtonID))
+        for o in sketch.objects {
+            guard case .button(let spec) = o.definition else { continue }
+            switch spec.action {
+            case .toggle:
+                break
+            case .animate(let targets):
+                if targets.contains(where: playing.contains) { result.insert(o.id) }
+            case .move(_, _, _, let returnToOrigin):
+                if returnToOrigin, moveOrigins[o.id] != nil { result.insert(o.id) }
+            case .series:
+                if runningSeries.contains(o.id) { result.insert(o.id) }
+            }
+        }
+        return result
+    }
+
+    /// 删除对象后清理失效的按钮运行时状态
+    func pruneButtonRuntimeState() {
+        activeMoves.removeAll { !sketch.contains($0.buttonID) || !sketch.contains($0.pointID) }
+        moveOrigins = moveOrigins.filter { sketch.contains($0.key) }
+        activeSeries.removeAll { !sketch.contains($0.rootButtonID) }
+        if let p = pressedButton, !sketch.contains(p) { pressedButton = nil }
+        updateTimer()
+    }
+
+    /// 修改按钮参数（属性栏用）
+    func editButton(_ id: UUID, action: String = "修改按钮", coalesce: Bool = false, _ body: (inout ButtonSpec) -> Void) {
+        edit([id], action: action, coalesce: coalesce) { obj in
+            guard case .button(var spec) = obj.definition else { return }
+            body(&spec)
+            obj.definition = .button(spec)
+        }
+    }
+
+    /// 从按钮的目标列表中移除指定目标
+    func removeButtonTarget(_ buttonID: UUID, targetID: UUID) {
+        editButton(buttonID, action: "移除按钮目标", coalesce: false) { spec in
+            spec.removeTargets([targetID])
+        }
+    }
+
+    /// 执行一次操作按钮点击
+    func triggerButton(_ id: UUID) {
+        guard let obj = sketch[id], case .button(let spec) = obj.definition else { return }
+        guard spec.isEnabled(in: sketch) else {
+            status.message = "这个按钮的目标已全部删除"
+            return
+        }
+        switch spec.action {
+        case .toggle(let targets):
+            let existing = targets.filter { sketch.contains($0) }
+            guard !existing.isEmpty else { return }
+            let willShow = existing.allSatisfy { sketch[$0]?.hidden == true }
+            perform(willShow ? "显示对象" : "隐藏对象") { s in
+                for t in existing { s[t]?.hidden = !willShow }
+            }
+            objectWillChange.send()
+
+        case .animate(let targets):
+            let valid = Set(targets.filter { tid in sketch[tid].map(canAnimate) ?? false })
+            guard !valid.isEmpty else { return }
+            if !animating.isDisjoint(with: valid) || !heldAnimations.isDisjoint(with: valid) {
+                stopButtonAnimations(valid)
+            } else {
+                startButtonAnimations(valid)
+            }
+            objectWillChange.send()
+
+        case .move:
+            // 如果这个按钮正在移动中，再点一次停止
+            if let idx = activeMoves.firstIndex(where: { $0.buttonID == id }) {
+                let m = activeMoves.remove(at: idx)
+                if let base = m.undoBase { registerUndo(from: base, action: "移动") }
+                updateTimer()
+                objectWillChange.send()
+                return
+            }
+            _ = startMoveButton(id, recordUndo: true)
+
+        case .series(let buttons, let simultaneous):
+            // 如果该系列正在运行中，再点一次停止
+            if let idx = activeSeries.firstIndex(where: { $0.rootButtonID == id }) {
+                stopSeries(at: idx)
+                return
+            }
+            runSeriesButton(id, buttons: buttons, simultaneous: simultaneous)
+        }
+    }
+
+    /// 按钮触发的动画开始：复用 Animator / AnimationSpec，但不进撤销栈
+    private func startButtonAnimations(_ ids: Set<UUID>) {
+        let valid = ids.filter { id in sketch[id].map(canAnimate) ?? false }
+        guard !valid.isEmpty else { return }
+        if timelineOrigin == nil { setTimelineStart() }
+        for id in valid where !animating.contains(id) && animationStates[id] == nil {
+            animationStates[id] = Animator.State()
+        }
+        animating.formUnion(valid)
+        pausedAnimations.subtract(valid)
+        updateTimer()
+    }
+
+    /// 按钮触发的动画停止：不进撤销栈
+    private func stopButtonAnimations(_ ids: Set<UUID>) {
+        animating.subtract(ids)
+        heldAnimations.subtract(ids)
+        pausedAnimations.subtract(ids)
+        for id in ids { animationStates[id] = nil }
+        updateTimer()
+    }
+
+    /// 启动单个移动按钮；返回是否进入异步移动过程（false 表示瞬间完成或无效）
+    @discardableResult
+    private func startMoveButton(_ id: UUID, recordUndo: Bool) -> (startedAsync: Bool, changedSync: Bool) {
+        guard let obj = sketch[id], case .button(let spec) = obj.definition,
+              case .move(let pID?, let tID?, let duration, let returnToOrigin) = spec.action,
+              case .freePoint(let px, let py)? = sketch[pID]?.definition,
+              let targetPos = geometry[tID]?.asPoint else {
+            return (false, false)
+        }
+        let from = Vec2(px, py)
+        let returning: Bool
+        let to: Vec2
+        if returnToOrigin, let origin = moveOrigins[id] {
+            returning = true
+            to = origin
+        } else {
+            returning = false
+            to = targetPos
+        }
+        // 先取消同一点上残留的移动，避免互相覆盖
+        activeMoves.removeAll { $0.pointID == pID }
+        if duration <= 1e-6 {
+            let base = document.sketch
+            var s = base
+            s[pID]?.definition = .freePoint(x: to.x, y: to.y)
+            document.sketch = s
+            moveOrigins[id] = returning ? nil : (returnToOrigin ? from : nil)
+            if recordUndo { registerUndo(from: base, action: "移动") }
+            objectWillChange.send()
+            return (false, s != base)
+        }
+        let move = ActiveMove(buttonID: id, pointID: pID, from: from, to: to,
+                              duration: duration, elapsed: 0, returning: returning,
+                              returnToOrigin: returnToOrigin, undoBase: recordUndo ? document.sketch : nil)
+        activeMoves.append(move)
+        updateTimer()
+        objectWillChange.send()
+        return (true, false)
+    }
+
+    /// 把系列按钮展开成按顺序排列的叶子按钮列表（防止循环引用死循环）
+    private func flattenSeries(_ rootID: UUID, buttons: [UUID], visited: inout Set<UUID>) -> [UUID] {
+        var out: [UUID] = []
+        visited.insert(rootID)
+        for bid in buttons {
+            guard !visited.contains(bid), let o = sketch[bid], case .button(let spec) = o.definition else { continue }
+            if case .series(let sub, _) = spec.action {
+                out += flattenSeries(bid, buttons: sub, visited: &visited)
+            } else {
+                out.append(bid)
+            }
+        }
+        return out
+    }
+
+    private func runSeriesButton(_ id: UUID, buttons: [UUID], simultaneous: Bool) {
+        var visited = Set<UUID>()
+        let flat = flattenSeries(id, buttons: buttons, visited: &visited)
+        guard !flat.isEmpty else { return }
+        lastSeriesExecuted = []
+        let base = document.sketch
+
+        if simultaneous {
+            var waitingMoves = Set<UUID>()
+            var waitingAnims = Set<UUID>()
+            var didUndoable = false
+            var executed: [UUID] = []
+            for bid in flat {
+                guard let o = sketch[bid], case .button(let spec) = o.definition, spec.isEnabled(in: sketch) else { continue }
+                executed.append(bid)
+                switch spec.action {
+                case .toggle(let targets):
+                    let existing = targets.filter { sketch.contains($0) }
+                    if !existing.isEmpty {
+                        let willShow = existing.allSatisfy { sketch[$0]?.hidden == true }
+                        var s = document.sketch
+                        for t in existing { s[t]?.hidden = !willShow }
+                        if s != document.sketch { document.sketch = s; didUndoable = true }
+                    }
+                case .animate(let targets):
+                    let valid = Set(targets.filter { tid in sketch[tid].map(canAnimate) ?? false })
+                    if !valid.isEmpty {
+                        if !animating.isDisjoint(with: valid) {
+                            stopButtonAnimations(valid)
+                        } else {
+                            startButtonAnimations(valid)
+                            waitingAnims.formUnion(valid)
+                        }
+                    }
+                case .move:
+                    let r = startMoveButton(bid, recordUndo: false)
+                    if r.startedAsync { waitingMoves.insert(bid); didUndoable = true }
+                    else if r.changedSync { didUndoable = true }
+                case .series:
+                    break
+                }
+            }
+            lastSeriesExecuted = executed
+            if waitingMoves.isEmpty && waitingAnims.isEmpty {
+                if didUndoable { registerUndo(from: base, action: "系列按钮") }
+                objectWillChange.send()
+            } else {
+                activeSeries.append(ActiveSeries(rootButtonID: id, queue: [],
+                                                 waitingMoveButtons: waitingMoves,
+                                                 waitingAnimTargets: waitingAnims,
+                                                 undoBase: didUndoable ? base : nil,
+                                                 didUndoableChange: didUndoable,
+                                                 executedOrder: executed))
+                objectWillChange.send()
+            }
+            return
+        }
+
+        // 依次执行
+        let series = ActiveSeries(rootButtonID: id, queue: flat, undoBase: base)
+        activeSeries.append(series)
+        pumpSeries()
+        objectWillChange.send()
+    }
+
+    private func stopSeries(at index: Int) {
+        let s = activeSeries.remove(at: index)
+        if !s.waitingMoveButtons.isEmpty {
+            activeMoves.removeAll { s.waitingMoveButtons.contains($0.buttonID) }
+        }
+        if !s.waitingAnimTargets.isEmpty {
+            stopButtonAnimations(s.waitingAnimTargets)
+        }
+        if s.didUndoableChange, let base = s.undoBase {
+            registerUndo(from: base, action: "系列按钮")
+        }
+        updateTimer()
+        objectWillChange.send()
+    }
+
+    /// 推进所有正在运行的系列按钮（同步步骤立刻连跑，遇到异步移动/动画则等待其完成）
+    private func pumpSeries() {
+        var i = 0
+        while i < activeSeries.count {
+            // 先检查等待中的移动和动画是否都已结束
+            let runningMoveButtons = Set(activeMoves.map(\.buttonID))
+            activeSeries[i].waitingMoveButtons.formIntersection(runningMoveButtons)
+            activeSeries[i].waitingAnimTargets.formIntersection(animating)
+
+            if !activeSeries[i].waitingMoveButtons.isEmpty || !activeSeries[i].waitingAnimTargets.isEmpty {
+                i += 1
+                continue
+            }
+
+            // 当前等待已完成，继续取出后续步骤执行
+            var waiting = false
+            while !activeSeries[i].queue.isEmpty {
+                let bid = activeSeries[i].queue.removeFirst()
+                guard let o = sketch[bid], case .button(let spec) = o.definition, spec.isEnabled(in: sketch) else { continue }
+                activeSeries[i].executedOrder.append(bid)
+                lastSeriesExecuted = activeSeries[i].executedOrder
+                switch spec.action {
+                case .toggle(let targets):
+                    let existing = targets.filter { sketch.contains($0) }
+                    if !existing.isEmpty {
+                        let willShow = existing.allSatisfy { sketch[$0]?.hidden == true }
+                        var s = document.sketch
+                        for t in existing { s[t]?.hidden = !willShow }
+                        if s != document.sketch {
+                            document.sketch = s
+                            activeSeries[i].didUndoableChange = true
+                        }
+                    }
+                case .animate(let targets):
+                    let valid = Set(targets.filter { tid in sketch[tid].map(canAnimate) ?? false })
+                    if !valid.isEmpty {
+                        if !animating.isDisjoint(with: valid) {
+                            stopButtonAnimations(valid)
+                        } else {
+                            startButtonAnimations(valid)
+                            activeSeries[i].waitingAnimTargets = valid
+                            waiting = true
+                        }
+                    }
+                case .move:
+                    let r = startMoveButton(bid, recordUndo: false)
+                    if r.startedAsync {
+                        activeSeries[i].waitingMoveButtons = [bid]
+                        activeSeries[i].didUndoableChange = true
+                        waiting = true
+                    } else if r.changedSync {
+                        activeSeries[i].didUndoableChange = true
+                    }
+                case .series:
+                    break
+                }
+                if waiting { break }
+            }
+
+            if !waiting && activeSeries[i].queue.isEmpty {
+                let done = activeSeries.remove(at: i)
+                lastSeriesExecuted = done.executedOrder
+                if done.didUndoableChange, let base = done.undoBase {
+                    registerUndo(from: base, action: "系列按钮")
+                }
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    /// 统一推进一帧（路径/滑块动画 + 按钮平滑移动 + 系列队列），屏幕刷新和测试共用
+    func advancePlayback(dt: Double) {
+        let dt = max(0, dt)
+        if !animating.isEmpty {
+            advance(animating, dt: dt)
+            if animating.isEmpty && animationStart != nil {
+                finishPlayback()
+            }
+        }
+        if !activeMoves.isEmpty {
+            inAnimationFrame = true
+            var s = document.sketch
+            var completed: [ActiveMove] = []
+            var remaining: [ActiveMove] = []
+            for var m in activeMoves {
+                guard s.contains(m.pointID) else { continue }
+                m.elapsed += dt
+                let finished = m.duration <= 0 || m.elapsed + 1e-9 >= m.duration
+                let raw = finished ? 1.0 : min(1.0, m.elapsed / m.duration)
+                // smoothstep 缓动：起止柔和，结束时精确落到终点
+                let u = finished ? 1.0 : raw * raw * (3 - 2 * raw)
+                let pos = finished ? m.to : Vec2.lerp(m.from, m.to, u)
+                s[m.pointID]?.definition = .freePoint(x: pos.x, y: pos.y)
+                if finished {
+                    completed.append(m)
+                } else {
+                    remaining.append(m)
+                }
+            }
+            activeMoves = remaining
+            setSketchContinuously(s)
+            recordTraces()
+            inAnimationFrame = false
+
+            for m in completed {
+                moveOrigins[m.buttonID] = m.returning ? nil : (m.returnToOrigin ? m.from : nil)
+                if let base = m.undoBase {
+                    registerUndo(from: base, action: "移动")
+                }
+            }
+            if !completed.isEmpty {
+                objectWillChange.send()
+            }
+        }
+        if !activeSeries.isEmpty {
+            pumpSeries()
+        }
+        if !hasRunningPlayback {
+            updateTimer()
+            objectWillChange.send()
+        }
+    }
+
+    /// 为所选对象在画布可见区域左上方创建操作按钮
+    @discardableResult
+    func addButton(action: ButtonAction, title: String = "") -> UUID {
+        let pos = suggestedButtonPosition(for: selection, action: action, title: title)
+        let spec = ButtonSpec(x: pos.x, y: pos.y, title: title, action: action)
+        var newID = UUID()
+        perform("添加按钮") { s in
+            newID = s.add(.button(spec), label: LabelSpec(visible: false))
+        }
+        let selectKey = SmartKey.pcKeyboard ? "Ctrl" : "⌘"
+        status.message = "已添加操作按钮：单击执行，拖动挪位置，\(selectKey) 单击或框选可选中编辑"
+        return newID
+    }
+
+    /// 新按钮默认放在所选对象包围盒的左上方、画布可见处，尽量避免与已有按钮重叠
+    func suggestedButtonPosition(for ids: Set<UUID>, action: ButtonAction, title: String) -> Vec2 {
+        let vp = viewport
+        let tempSpec = ButtonSpec(x: 0, y: 0, title: title, action: action)
+        let tempObj = GeoObject(name: "", definition: .button(tempSpec), label: LabelSpec(visible: false))
+        let estRect = SketchRenderer.buttonRect(tempObj, sketch: sketch, active: false, viewport: vp)
+        let bw = estRect.width, bh = estRect.height
+        let margin: CGFloat = 16
+
+        // 计算所选对象的屏幕包围盒
+        var sub = sketch
+        for i in sub.objects.indices where !ids.contains(sub.objects[i].id) {
+            sub.objects[i].hidden = true
+        }
+        let renderer = SketchRenderer(sketch: sub, geometry: geometry, viewport: vp, showHidden: false, showInk: showInk, showButtons: true)
+        var sx: CGFloat = margin
+        var sy: CGFloat = max(bh + margin, vp.size.height - margin)
+        if let box = renderer.contentBounds() {
+            sx = box.minX
+            sy = box.maxY + bh + 14
+        }
+        // 夹紧在画布可见区域内（屏幕坐标 y 向上，sy 是按钮上边缘）
+        let maxX = max(margin, vp.size.width - bw - margin)
+        let minY = min(vp.size.height - margin, bh + margin)
+        let maxY = max(minY, vp.size.height - margin)
+        sx = min(max(sx, margin), maxX)
+        sy = min(max(sy, minY), maxY)
+
+        // 避开已有按钮的完全重叠
+        let existingRects = sketch.objects.filter { $0.kind == .button && !$0.hidden }.map {
+            SketchRenderer.buttonRect($0, sketch: sketch, active: activeButtons.contains($0.id), viewport: vp)
+        }
+        for _ in 0..<12 {
+            let cand = CGRect(x: sx, y: sy - bh, width: bw, height: bh)
+            guard existingRects.contains(where: { $0.intersects(cand) }) else { break }
+            if sy - (bh + 8) >= minY {
+                sy -= bh + 8
+            } else if sx + bw + 8 <= maxX {
+                sx += bw + 8
+                sy = maxY
+            } else {
+                break
+            }
+        }
+        return vp.toWorld(CGPoint(x: sx, y: sy))
+    }
+
+    /// 恰好选中两个点且第一个是自由点时，返回 (自由点, 目标点)
+    var moveButtonPair: (from: GeoObject, to: GeoObject)? {
+        let objs = orderedSelectedObjects
+        guard objs.count == 2, objs[0].kind == .point, objs[1].kind == .point,
+              case .freePoint = objs[0].definition else { return nil }
+        return (objs[0], objs[1])
+    }
+
+    // MARK: - 迭代工具与编辑
+
+    /// 状态栏是否应显示“下一步”按钮（选原象点阶段且已选至少一个点）
+    var canAdvanceIteration: Bool {
+        tool == .iterate && iterationDraft?.phase == .pickingSources && !(iterationDraft?.sources.isEmpty ?? true)
+    }
+
+    /// 迭代工具当前状态栏提示
+    private var iterationHint: String {
+        guard let draft = iterationDraft else {
+            return "依次选择原象点，选完按回车或点“下一步”"
+        }
+        func name(_ id: UUID) -> String { sketch[id]?.name ?? "?" }
+        switch draft.phase {
+        case .pickingSources:
+            if draft.sources.isEmpty {
+                return "依次选择原象点，选完按回车或点“下一步”"
+            }
+            let list = draft.sources.map(name).joined(separator: "、")
+            return "已选原象点：\(list)（继续选，或按回车 / 点“下一步”）"
+        case .pickingTargets:
+            let idx = draft.currentTargets.count
+            guard idx < draft.sources.count else { return "配对完成" }
+            let srcName = name(draft.sources[idx])
+            let groupPrefix = draft.completedTargetGroups.isEmpty ? "" : "第 \(draft.completedTargetGroups.count + 1) 组："
+            return "\(groupPrefix)\(srcName) 的象点是？（\(idx + 1)/\(draft.sources.count)）"
+        case .configuring:
+            return "在弹窗里设置深度并点击“完成”，或点“再加一组对应”"
+        }
+    }
+
+    /// 从已选中的点直接进入迭代（右键菜单“迭代…”用）
+    func startIteration(sources: [UUID]) {
+        let valid = sources.filter { sketch[$0]?.kind == .point }
+        guard !valid.isEmpty else { return }
+        tool = .iterate
+        var draft = IterationDraft()
+        draft.sources = valid
+        draft.phase = .pickingTargets
+        iterationDraft = draft
+        pending = valid
+        selection = []
+        status.message = nil
+        canvasChanged.send()
+    }
+
+    /// 迭代工具画布单击处理
+    private func handleIterationClick(at p: CGPoint) {
+        if var d = iterationDraft {
+            // 清理已被删掉的点
+            d.sources = d.sources.filter { sketch[$0]?.kind == .point }
+            if d.sources.isEmpty { iterationDraft = nil } else { iterationDraft = d }
+        }
+        var draft = iterationDraft ?? IterationDraft()
+        switch draft.phase {
+        case .pickingSources:
+            guard let id = hitTest(p, kinds: [.point]) else {
+                status.message = "请单击画布上已有的点作为原象点"
+                return
+            }
+            if draft.sources.contains(id) {
+                status.message = "\(sketch[id]?.name ?? "该点") 已选为原象点"
+                return
+            }
+            draft.sources.append(id)
+            iterationDraft = draft
+            pending = draft.sources
+            status.message = nil
+            canvasChanged.send()
+
+        case .pickingTargets:
+            let idx = draft.currentTargets.count
+            guard idx < draft.sources.count else { return }
+            let srcName = sketch[draft.sources[idx]]?.name ?? "?"
+            guard let id = hitTest(p, kinds: [.point]) else {
+                status.message = "请单击一个点作为 \(srcName) 的象点"
+                return
+            }
+            draft.currentTargets.append(id)
+            status.message = nil
+            if draft.currentTargets.count == draft.sources.count {
+                draft.completedTargetGroups.append(draft.currentTargets)
+                draft.currentTargets = []
+                draft.phase = .configuring
+                iterationDraft = draft
+                pending = draft.sources
+                activeSheet = .iteration
+            } else {
+                iterationDraft = draft
+                pending = draft.sources
+            }
+            canvasChanged.send()
+
+        case .configuring:
+            activeSheet = .iteration
+        }
+    }
+
+    /// 选完原象点：按回车或点“下一步”进入象点配对
+    @discardableResult
+    func confirmIterationSources() -> Bool {
+        guard tool == .iterate, var draft = iterationDraft, draft.phase == .pickingSources else { return false }
+        draft.sources = draft.sources.filter { sketch[$0]?.kind == .point }
+        guard !draft.sources.isEmpty else {
+            status.message = "请先选择至少一个原象点"
+            return false
+        }
+        draft.phase = .pickingTargets
+        draft.currentTargets = []
+        iterationDraft = draft
+        pending = draft.sources
+        status.message = nil
+        canvasChanged.send()
+        return true
+    }
+
+    /// 弹窗中点“再加一组对应”：回到象点配对阶段，为同一组原象点配下一组象点
+    func addIterationGroup(depth: String, onlyLast: Bool) {
+        guard var draft = iterationDraft else { return }
+        draft.depth = depth
+        draft.onlyLast = onlyLast
+        draft.currentTargets = []
+        draft.phase = .pickingTargets
+        iterationDraft = draft
+        activeSheet = nil
+        status.message = nil
+        canvasChanged.send()
+    }
+
+    /// 在创建弹窗中删掉已配好的某一组对应
+    func removeIterationDraftGroup(at index: Int) {
+        guard var draft = iterationDraft, draft.completedTargetGroups.count > 1,
+              draft.completedTargetGroups.indices.contains(index) else { return }
+        draft.completedTargetGroups.remove(at: index)
+        iterationDraft = draft
+        canvasChanged.send()
+    }
+
+    /// 弹窗中点“完成”：创建迭代对象
+    func commitIterationDraft(depth: String, onlyLast: Bool) {
+        guard let draft = iterationDraft, !draft.completedTargetGroups.isEmpty else {
+            cancelIterationDraft()
+            return
+        }
+        let cleaned = depth.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spec = IterationSpec(maps: draft.maps, depth: cleaned.isEmpty ? "3" : cleaned, onlyLast: onlyLast)
+        activeSheet = nil
+        iterationDraft = nil
+        pending = []
+        var createdID: UUID?
+        perform("迭代") { s in
+            createdID = s.add(.iteration(spec), label: LabelSpec(visible: false))
+        }
+        if let createdID {
+            selection = [createdID]
+            if case .iterationCopies(let ig)? = geometry[createdID], let notice = ig.truncationNotice {
+                status.message = notice
+            } else {
+                status.message = "已创建迭代"
+            }
+        }
+        if prefs.returnToSelect { tool = .select }
+        canvasChanged.send()
+    }
+
+    /// 取消当前迭代创建流程
+    func cancelIterationDraft() {
+        iterationDraft = nil
+        pending = []
+        if case .iteration = activeSheet { activeSheet = nil }
+        status.message = nil
+        canvasChanged.send()
+    }
+
+    /// 迭代工具右键退回一步
+    private func stepBackIteration() -> Bool {
+        guard var draft = iterationDraft else { return false }
+        switch draft.phase {
+        case .pickingSources:
+            guard !draft.sources.isEmpty else { iterationDraft = nil; pending = []; return false }
+            draft.sources.removeLast()
+            if draft.sources.isEmpty {
+                iterationDraft = nil
+                pending = []
+            } else {
+                iterationDraft = draft
+                pending = draft.sources
+            }
+            status.message = "已退回上一步"
+            canvasChanged.send()
+            return true
+        case .pickingTargets:
+            if !draft.currentTargets.isEmpty {
+                draft.currentTargets.removeLast()
+                iterationDraft = draft
+            } else if !draft.completedTargetGroups.isEmpty {
+                draft.currentTargets = draft.completedTargetGroups.removeLast()
+                if !draft.currentTargets.isEmpty { draft.currentTargets.removeLast() }
+                iterationDraft = draft
+            } else {
+                draft.phase = .pickingSources
+                iterationDraft = draft
+            }
+            status.message = "已退回上一步"
+            canvasChanged.send()
+            return true
+        case .configuring:
+            activeSheet = nil
+            if !draft.completedTargetGroups.isEmpty {
+                draft.currentTargets = draft.completedTargetGroups.removeLast()
+                if !draft.currentTargets.isEmpty { draft.currentTargets.removeLast() }
+            }
+            draft.phase = .pickingTargets
+            iterationDraft = draft
+            status.message = "已退回上一步"
+            canvasChanged.send()
+            return true
+        }
+    }
+
+    /// 校验迭代深度表达式（支持数字、滑块名和表达式，须 >= 0）
+    func iterationDepthError(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return "请输入深度（数字或滑块名）" }
+        guard let e = try? ExprParser.parse(t) else { return "表达式不正确" }
+        guard let v = try? e.evaluate(EvalContext(variables: solved.variables)), v.isFinite else {
+            return "无法计算（滑块名字写对了吗？）"
+        }
+        guard v >= -1e-9 else { return "深度不能为负数" }
+        return nil
+    }
+
+    /// 把一组对应格式化成“A→E, B→F …”
+    func iterationMapSummary(_ pairs: [IterationPair]) -> String {
+        pairs.map { "\(sketch[$0.source]?.name ?? "?")→\(sketch[$0.target]?.name ?? "?")" }.joined(separator: ", ")
+    }
+
+    /// 修改已有迭代对象并记撤销（若触发截断则在状态栏提示）
+    func editIteration(_ id: UUID, action: String, coalesce: Bool = false, _ body: (inout IterationSpec) -> Void) {
+        edit([id], action: action, coalesce: coalesce) { obj in
+            guard case .iteration(var spec) = obj.definition else { return }
+            body(&spec)
+            obj.definition = .iteration(spec)
+        }
+        if case .iterationCopies(let ig)? = geometry[id], let notice = ig.truncationNotice {
+            status.message = notice
+        }
+    }
+
+    /// 绘制迭代工具配对时的虚线小箭头与高亮圈
+    private func drawIterationOverlay(_ draft: IterationDraft, in ctx: CGContext) {
+        let vp = viewport
+        let g = geometry
+        ctx.saveGState()
+
+        func drawArrow(from a: Vec2, to b: Vec2, alpha: Double) {
+            let sa = vp.toScreen(a), sb = vp.toScreen(b)
+            let dx = sb.x - sa.x, dy = sb.y - sa.y
+            let dist = hypot(dx, dy)
+            ctx.setStrokeColor(SketchRenderer.accent.withAlpha(alpha))
+            ctx.setFillColor(SketchRenderer.accent.withAlpha(alpha))
+            if dist < 4 {
+                // 原象与象点重合（如谢尔宾斯基里的 A→A）：画一个虚线圆环标记自映射
+                ctx.setLineWidth(1.5)
+                ctx.setLineDash(phase: 0, lengths: [3, 2.5])
+                ctx.strokeEllipse(in: CGRect(x: sa.x - 10, y: sa.y - 10, width: 20, height: 20))
+                return
+            }
+            let ux = dx / dist, uy = dy / dist
+            let start = CGPoint(x: sa.x + ux * 6, y: sa.y + uy * 6)
+            let tip = CGPoint(x: sb.x - ux * 6, y: sb.y - uy * 6)
+            let arrowLen: CGFloat = min(9, max(5, dist * 0.25))
+            let half: CGFloat = arrowLen * 0.45
+            let base = CGPoint(x: tip.x - ux * arrowLen, y: tip.y - uy * arrowLen)
+            let nx = -uy, ny = ux
+            // 虚线箭杆
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            ctx.move(to: start)
+            ctx.addLine(to: base)
+            ctx.strokePath()
+            // 实心小箭头
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.addLines(between: [
+                tip,
+                CGPoint(x: base.x + nx * half, y: base.y + ny * half),
+                CGPoint(x: base.x - nx * half, y: base.y - ny * half),
+            ])
+            ctx.closePath()
+            ctx.fillPath()
+        }
+
+        // 已配好的历史对应组（略淡）
+        for group in draft.completedTargetGroups {
+            for (s, t) in zip(draft.sources, group) {
+                if let pa = g[s]?.asPoint, let pb = g[t]?.asPoint {
+                    drawArrow(from: pa, to: pb, alpha: 0.45)
+                }
+            }
+        }
+        // 当前正在配的这一组（醒目）
+        for (s, t) in zip(draft.sources, draft.currentTargets) {
+            if let pa = g[s]?.asPoint, let pb = g[t]?.asPoint {
+                drawArrow(from: pa, to: pb, alpha: 0.92)
+            }
+        }
+        // 标出当前正在寻找象点的原象点，以及指向鼠标的淡虚线
+        if draft.phase == .pickingTargets, draft.currentTargets.count < draft.sources.count,
+           let cur = g[draft.sources[draft.currentTargets.count]]?.asPoint {
+            let sc = vp.toScreen(cur)
+            ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.95))
+            ctx.setLineWidth(2)
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.strokeEllipse(in: CGRect(x: sc.x - 10, y: sc.y - 10, width: 20, height: 20))
+            if let m = mouseScreen {
+                ctx.setStrokeColor(SketchRenderer.accent.withAlpha(0.45))
+                ctx.setLineWidth(1.2)
+                ctx.setLineDash(phase: 0, lengths: [4, 4])
+                ctx.move(to: sc)
+                ctx.addLine(to: m)
+                ctx.strokePath()
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    /// 命中检测：点在迭代副本的任一笔上即可选中该迭代对象（优先级略低于原图控制点）
+    private func hitIteration(_ ig: IterationGeom, to p: CGPoint, vp: Viewport) -> (Int, Double)? {
+        let copies = ig.visibleCopies
+        guard !copies.isEmpty else { return nil }
+        let byId = Dictionary(sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var best: (Int, Double)?
+        func consider(_ pr: Int, _ dist: Double) {
+            if best == nil || pr < best!.0 || (pr == best!.0 && dist < best!.1) {
+                best = (pr, dist)
+            }
+        }
+        for copy in copies {
+            for item in copy.items {
+                let st = byId[item.sourceID]?.style ?? Style(color: .ink)
+                switch item.geometry {
+                case .point(let w):
+                    guard st.showDot else { continue }
+                    let d = Double(vp.toScreen(w).distance(to: p))
+                    if d <= st.pointSize + 5 { consider(1, d) }
+                case .line(let l):
+                    let d = vp.toScreen(l).distance(to: p.vec)
+                    if d <= 6 { consider(1, d) }
+                case .circle(let c, let r):
+                    let d = abs(Double(vp.toScreen(c).distance(to: p)) - r * vp.scale)
+                    if d <= 6 { consider(1, d) }
+                case .polygon(let pts):
+                    let sp = pts.map { vp.toScreen($0).vec }
+                    var dmin = Double.infinity
+                    for i in sp.indices {
+                        let e = LineGeom(p: sp[i], q: sp[(i + 1) % sp.count], kind: .segment)
+                        dmin = min(dmin, e.distance(to: p.vec))
+                    }
+                    if dmin <= 6 { consider(1, dmin) }
+                    else if GeoMath.polygonContains(sp, p.vec) { consider(2, 0.5) }
+                case .fill(let f):
+                    if f.contains(vp.toWorld(p)) { consider(2, 1.5) }
+                case .function(let f):
+                    if let d = functionDistance(f, to: p, vp), d <= 6 { consider(1, d) }
+                case .conic, .arc, .polyline:
+                    if let d = curveScreenDistance(item.geometry, to: p, vp), d <= 6 { consider(1, d) }
+                    else if case .arc(let a) = item.geometry, a.sector, a.contains(point: vp.toWorld(p)),
+                            vp.toWorld(p).distance(to: a.center) <= a.radius {
+                        consider(2, 0.5)
+                    }
+                case .angle(let a):
+                    let c = vp.toScreen(a.vertex)
+                    let d = Double(c.distance(to: p))
+                    if d <= a.radius + 4 && d > 3 { consider(2, d) }
+                case .solid(let sg):
+                    var dmin = Double.infinity
+                    for seg in sg.segments {
+                        let e = LineGeom(p: vp.toScreen(seg.a).vec, q: vp.toScreen(seg.b).vec, kind: .segment)
+                        dmin = min(dmin, e.distance(to: p.vec))
+                    }
+                    if dmin <= 6 { consider(1, dmin) }
+                default:
+                    break
+                }
+                if let b = best, b.0 == 1, b.1 < 1.0 { return b }
+            }
+        }
+        return best
     }
 }
 

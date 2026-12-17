@@ -9,10 +9,10 @@ enum EditorCommand: String, CaseIterable {
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
     case toggleLock
-    case markCenters, divide, fillHoles, fillCommon, rotate
+    case markCenters, divide, fillHoles, fillCommon, rotate, clearInk
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
-    case zoomIn, zoomOut, zoomFit, toggleShowHidden, assistant, toggleInspector, help, motionConsole, toggleAxes
+    case zoomIn, zoomOut, zoomFit, toggleShowHidden, toggleShowInk, assistant, toggleInspector, help, motionConsole, toggleAxes
 
     enum Group: String, CaseIterable {
         case file = "文件", operate = "操作", view = "显示与帮助"
@@ -21,7 +21,7 @@ enum EditorCommand: String, CaseIterable {
     var group: Group {
         switch self {
         case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ, .exportVideo: return .file
-        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
+        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .toggleShowInk, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
         default: return .operate
         }
     }
@@ -49,6 +49,7 @@ enum EditorCommand: String, CaseIterable {
         case .fillHoles: return "挖空填充"
         case .fillCommon: return "填充公共部分"
         case .rotate: return "旋转所选…"
+        case .clearInk: return "清除所有手写批注"
         case .selectParents: return "选择父对象"
         case .selectChildren: return "选择子对象"
         case .selectSameKind: return "选择同类对象"
@@ -58,6 +59,7 @@ enum EditorCommand: String, CaseIterable {
         case .zoomOut: return "缩小"
         case .zoomFit: return "显示全部"
         case .toggleShowHidden: return "显示 / 不显示隐藏对象"
+        case .toggleShowInk: return "显示 / 隐藏手写批注"
         case .assistant: return "AI 助手"
         case .toggleInspector: return "显示 / 隐藏检查器"
         case .help: return "GeoSketch 使用说明"
@@ -125,6 +127,7 @@ extension EditorModel {
         case .rotate:
             guard !selection.isEmpty else { return needSelection() }
             tool = .rotate
+        case .clearInk: clearAllInk()
         case .selectParents: selectRelatives(parents: true)
         case .selectChildren: selectRelatives(parents: false)
         case .selectSameKind:
@@ -139,6 +142,7 @@ extension EditorModel {
         case .zoomOut: zoomStep(false)
         case .zoomFit: zoomToFit()
         case .toggleShowHidden: showHidden.toggle()
+        case .toggleShowInk: toggleShowInk()
         case .assistant: assistantRequest += 1
         case .toggleInspector: inspectorRequest += 1
         case .help: helpRequest += 1
@@ -149,6 +153,7 @@ extension EditorModel {
     /// 批量命令会作用到的对象：看得见的，不含坐标轴内部的轴线
     func isListed(_ o: GeoObject) -> Bool {
         if case .axisLine = o.definition { return false }
+        if o.kind == .ink && !showInk { return false }
         return !o.hidden || showHidden
     }
 
@@ -192,7 +197,7 @@ extension EditorModel {
     /// 能显示标签的对象。多边形、圆弧这类对象的名字（poly1、arc1）没有意义，只有写了文字才显示
     private func labelable(_ o: GeoObject, show: Bool) -> Bool {
         switch o.kind {
-        case .text, .axes, .solid, .slider, .image: return false
+        case .text, .axes, .solid, .slider, .image, .ink, .button, .iteration: return false
         case .point, .line, .circle, .function, .angle: return true
         case .polygon, .conic, .arc, .locus: return !show || !(o.label.text ?? "").isEmpty
         }

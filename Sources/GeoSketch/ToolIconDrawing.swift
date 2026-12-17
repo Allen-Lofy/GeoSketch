@@ -227,6 +227,14 @@ extension Tool {
             var t2 = Path(); t2.addLines([P(0.25, 0.95), P(0.95, 0.95), P(0.6, 0.25)]); t2.closeSubpath()
             ctx.stroke(t2, with: shading, lineWidth: 1.4)
             dot(P(0.05, 0.4), 2); line(P(0.05, 0.4), P(0.6, 0.25), dash: true)
+        case .iterate:
+            // 逐层内接正方形：直观表现迭代
+            var s1 = Path(); s1.addLines([P(0.10, 0.10), P(0.90, 0.10), P(0.90, 0.90), P(0.10, 0.90)]); s1.closeSubpath()
+            ctx.stroke(s1, with: shading, lineWidth: 1.4)
+            var s2 = Path(); s2.addLines([P(0.50, 0.10), P(0.90, 0.50), P(0.50, 0.90), P(0.10, 0.50)]); s2.closeSubpath()
+            ctx.stroke(s2, with: shading, lineWidth: 1.2)
+            var s3 = Path(); s3.addLines([P(0.30, 0.30), P(0.70, 0.30), P(0.70, 0.70), P(0.30, 0.70)]); s3.closeSubpath()
+            ctx.stroke(s3, with: shading, lineWidth: 1.0)
         case .slider:
             line(P(0.05, 0.6), P(0.95, 0.6))
             ctx.fill(Path(ellipseIn: CGRect(x: 0.5 * w, y: 0.6 * h - 4.5, width: 9, height: 9)), with: shading)
@@ -248,6 +256,18 @@ extension Tool {
             var sec = Path(); sec.addLines([d, b, sh(c)]); sec.closeSubpath()
             ctx.fill(sec, with: .color(.red.opacity(0.35)))
             ctx.stroke(sec, with: .color(.red), lineWidth: 1.3)
+        case .ink:
+            // 斜放的笔身 + 下方一小段手写波浪
+            var pen = Path()
+            pen.addLines([P(0.22, 0.72), P(0.70, 0.14), P(0.86, 0.28), P(0.38, 0.86), P(0.16, 0.90)])
+            pen.closeSubpath()
+            ctx.stroke(pen, with: shading, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            line(P(0.61, 0.25), P(0.77, 0.39))
+            var wave = Path()
+            wave.move(to: P(0.46, 0.88))
+            wave.addQuadCurve(to: P(0.70, 0.88), control: P(0.58, 0.72))
+            wave.addQuadCurve(to: P(0.94, 0.86), control: P(0.82, 1.00))
+            ctx.stroke(wave, with: shading, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
         case .select, .text:
             break
         }

@@ -494,3 +494,132 @@ struct TriangleCenterSheet: View {
         .frame(width: 440)
     }
 }
+
+/// 新建迭代：设置深度、只显示最后一层、查看/管理对应组，或再加一组对应
+struct IterationSheet: View {
+    @ObservedObject var editor: EditorModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var depthText = "3"
+    @State private var onlyLast = false
+
+    private var depthError: String? { editor.iterationDepthError(depthText) }
+    private var sliders: [String] { editor.solved.variables.keys.sorted() }
+
+    private var integerDepth: Int? {
+        Int(depthText.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func stepDepth(_ delta: Int) {
+        let base: Int
+        if let n = integerDepth {
+            base = n
+        } else if let e = try? ExprParser.parse(depthText),
+                  let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite {
+            base = Int(floor(v + 1e-9))
+        } else {
+            base = 3
+        }
+        depthText = "\(min(IterationSpec.maxDepth, max(0, base + delta)))"
+    }
+
+    var body: some View {
+        let groups = editor.iterationDraft?.maps ?? []
+        VStack(alignment: .leading, spacing: 12) {
+            Text("新建迭代").font(.headline)
+
+            if !groups.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("已配好的对应（\(groups.count) 组）").font(.subheadline).foregroundStyle(.secondary)
+                    ForEach(Array(groups.enumerated()), id: \.offset) { idx, pairs in
+                        HStack {
+                            if groups.count > 1 {
+                                Text("\(idx + 1).").foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            Text(editor.iterationMapSummary(pairs))
+                                .font(.system(.body, design: .monospaced))
+                                .lineLimit(2)
+                            Spacer()
+                            if groups.count > 1 {
+                                Button {
+                                    editor.removeIterationDraftGroup(at: idx)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("删除这一组对应")
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+
+            HStack(spacing: 8) {
+                Text("深度")
+                TextField("数字或滑块名", text: $depthText)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(width: 90)
+                Button("−") { stepDepth(-1) }
+                    .controlSize(.small)
+                    .disabled((integerDepth ?? 1) <= 0 && integerDepth != nil)
+                Button("+") { stepDepth(1) }
+                    .controlSize(.small)
+                    .disabled((integerDepth ?? 0) >= IterationSpec.maxDepth && integerDepth != nil)
+                Spacer()
+            }
+            if let err = depthError {
+                Text(err).font(.caption).foregroundStyle(.red)
+            }
+            if !sliders.isEmpty {
+                HStack(spacing: 6) {
+                    Text("引用滑块：").font(.caption).foregroundStyle(.secondary)
+                    ForEach(sliders.prefix(6), id: \.self) { name in
+                        Button(name) { depthText = name }.controlSize(.small)
+                    }
+                }
+            }
+
+            Toggle("只显示最后一层", isOn: $onlyLast)
+                .toggleStyle(.checkbox)
+
+            Text("深度可填整数（0～\(IterationSpec.maxDepth)）或滑块名；多组对应可画出分形（如谢尔宾斯基三角形）。总份数上限 \(IterationSpec.maxCopies) 份。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Button("再加一组对应") {
+                    editor.addIterationGroup(depth: depthText, onlyLast: onlyLast)
+                    dismiss()
+                }
+                .help("回到画布，为同一组原象点再配一组象点")
+                Spacer()
+                Button("取消", role: .cancel) {
+                    editor.cancelIterationDraft()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("完成") {
+                    editor.commitIterationDraft(depth: depthText, onlyLast: onlyLast)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(depthError != nil || groups.isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 420)
+        .onAppear {
+            if let d = editor.iterationDraft {
+                depthText = d.depth
+                onlyLast = d.onlyLast
+            }
+        }
+        .onDisappear {
+            if editor.iterationDraft?.phase == .configuring {
+                editor.cancelIterationDraft()
+            }
+        }
+    }
+}

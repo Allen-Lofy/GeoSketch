@@ -23,7 +23,7 @@ public enum ConstructionScript {
 
     public static func defaultLabel(for def: Definition) -> LabelSpec {
         switch def {
-        case .solid, .axes, .slider, .axisLine, .image: return LabelSpec(visible: false)
+        case .solid, .axes, .slider, .axisLine, .image, .ink, .button, .iteration: return LabelSpec(visible: false)
         case .solidVertex: return LabelSpec(offset: .zero, auto: true)
         case .angleMark: return LabelSpec(visible: false, offset: .zero, fontSize: 14)
         case .text: return LabelSpec(offset: .zero)
@@ -142,12 +142,50 @@ public enum ConstructionScript {
             return ("axes", kw)
         case .axisLine(let a, let axis): return (axis == 0 ? "xAxis" : "yAxis", [r(a)])
         case .image: return ("image", [])   // 不会用到：导出时写成注释
+        case .ink(let s):
+            var args = s.points.flatMap { [num($0.x), num($0.y)] }
+            if s.highlighter { args.append("highlighter=true") }
+            return ("ink", args)
+        case .button(let s):
+            var args: [String] = [quote(s.title)]
+            switch s.action {
+            case .toggle(let targets):
+                args.append("toggle")
+                args += targets.map(r)
+            case .animate(let targets):
+                args.append("animate")
+                args += targets.map(r)
+            case .move(let p, let t, let d, let ret):
+                args.append("move")
+                args.append(p.map(r) ?? "none")
+                args.append(t.map(r) ?? "none")
+                if abs(d - 1.0) > 1e-12 { args.append("duration=\(num(d))") }
+                if !ret { args.append("return=false") }
+            case .series(let buttons, let sim):
+                args.append("series")
+                args += buttons.map(r)
+                if sim { args.append("simultaneous=true") }
+            }
+            if !s.altTitle.isEmpty { args.append("alt=\(quote(s.altTitle))") }
+            if s.x != 0 { args.append("x=\(num(s.x))") }
+            if s.y != 0 { args.append("y=\(num(s.y))") }
+            return ("button", args)
         case .text(let x, let y): return ("text", [num(x), num(y)])
         case .function(let e, let lo, let hi):
             var a = [quote(e)]
             if let lo { a.append("xMin=\(num(lo))") }
             if let hi { a.append("xMax=\(num(hi))") }
             return ("function", a)
+        case .piecewise(let spec):
+            var a: [String] = []
+            for p in spec.pieces {
+                let brackets = (p.loClosed ? "[" : "(") + (p.hiClosed ? "]" : ")")
+                a += [quote(p.expr), quote(p.lo), quote(p.hi), quote(brackets)]
+            }
+            if spec.hasPeriodInput { a.append("period=\(spec.periodInterval)") }
+            if !spec.rangeLo.isEmpty || !spec.rangeHi.isEmpty { a.append("range=[\(spec.rangeLo),\(spec.rangeHi)]") }
+            if !spec.showEndpoints { a.append("endpoints=false") }
+            return ("piecewise", a)
         case .parametric(let x, let y, let lo, let hi): return ("parametric", [quote(x), quote(y), num(lo), num(hi)])
         case .polarCurve(let e, let lo, let hi): return ("polar", [quote(e)] + (lo == 0 && abs(hi - 2 * .pi) < 1e-12 ? [] : [num(lo), num(hi)]))
         case .polarPoint(let o, let rr, let a): return ("polarPoint", (o.map { [r($0)] } ?? []) + [quote(rr), quote(a)])
@@ -198,6 +236,23 @@ public enum ConstructionScript {
         case .slider(let v, let lo, let hi, let st, let x, let y):
             return ("slider", [num(v), num(lo), num(hi), num(st), num(x), num(y)])
         case .locus(let t, let d, let n): return ("locus", [r(t), r(d)] + (n == 300 ? [] : ["samples=\(n)"]))
+        case .iteration(let spec):
+            var args = spec.maps.map { group in
+                let lhs = group.map { r($0.source) }.joined(separator: ", ")
+                let rhs = group.map { r($0.target) }.joined(separator: ", ")
+                return "[\(lhs)] -> [\(rhs)]"
+            }
+            let d = spec.depth.trimmingCharacters(in: .whitespacesAndNewlines)
+            let depthArg: String
+            if Int(d) != nil || (isIdentifier(d) && !reserved.contains(d)) {
+                depthArg = "depth=\(d)"
+            } else {
+                depthArg = "depth=\(quote(d))"
+            }
+            args.append(depthArg)
+            if spec.onlyLast { args.append("onlyLast=true") }
+            if spec.showPoints { args.append("showPoints=true") }
+            return ("iterate", args)
         }
     }
 
@@ -734,8 +789,87 @@ public enum ConstructionScript {
                 return .axes(s)
             case "xAxis", "yAxis": return .axisLine(axes: try a.ref(0, kinds: [.axes]), axis: ctor == "xAxis" ? 0 : 1)
             case "text": return .text(x: try a.number(0), y: try a.number(1))
+            case "ink":
+                guard a.positionalCount >= 2, a.positionalCount % 2 == 0 else {
+                    throw fail("ink(x1, y1, x2, y2, …) 需要至少一对坐标（偶数个数字）")
+                }
+                var pts: [Vec2] = []
+                pts.reserveCapacity(a.positionalCount / 2)
+                for i in stride(from: 0, to: a.positionalCount, by: 2) {
+                    pts.append(Vec2(try a.number(i), try a.number(i + 1)))
+                }
+                return .ink(InkSpec(points: pts, highlighter: try a.bool("highlighter", default: false)))
             case "function":
                 return .function(expr: try a.expression(0), xMin: try a.optionalNumber("xMin"), xMax: try a.optionalNumber("xMax"))
+            case "piecewise":
+                guard a.positionalCount >= 4, a.positionalCount % 4 == 0 else {
+                    throw fail("piecewise 每段需要 4 个参数：表达式、左端点、右端点、开闭标记（\"[]\" / \"[)\" / \"(]\" / \"()\"）")
+                }
+                var pieces: [PiecewisePiece] = []
+                for idx in stride(from: 0, to: a.positionalCount, by: 4) {
+                    let expr = try a.expression(idx)
+                    let loRaw = a.pos(idx + 1) ?? ""
+                    let lo = ConstructionScript.unquote(loRaw) ?? loRaw
+                    if !lo.trimmingCharacters(in: .whitespaces).isEmpty {
+                        do { _ = try ExprParser.parse(lo) } catch let e as ExprError { throw fail("左端点 \(lo) 有误：\(e.message)") }
+                    }
+                    let hiRaw = a.pos(idx + 2) ?? ""
+                    let hi = ConstructionScript.unquote(hiRaw) ?? hiRaw
+                    if !hi.trimmingCharacters(in: .whitespaces).isEmpty {
+                        do { _ = try ExprParser.parse(hi) } catch let e as ExprError { throw fail("右端点 \(hi) 有误：\(e.message)") }
+                    }
+                    let brRaw = a.pos(idx + 3) ?? ""
+                    let br = ConstructionScript.unquote(brRaw) ?? brRaw
+                    let loClosed: Bool, hiClosed: Bool
+                    switch br {
+                    case "[]": (loClosed, hiClosed) = (true, true)
+                    case "[)": (loClosed, hiClosed) = (true, false)
+                    case "(]": (loClosed, hiClosed) = (false, true)
+                    case "()": (loClosed, hiClosed) = (false, false)
+                    default: throw fail("第 \(idx / 4 + 1) 段的开闭标记 \(br) 有误，应为 \"[]\"、\"[)\"、\"(]\" 或 \"()\"")
+                    }
+                    pieces.append(PiecewisePiece(expr: expr, lo: lo, hi: hi, loClosed: loClosed, hiClosed: hiClosed))
+                }
+                // 复用参数分割器，min(a,b) 等表达式内部的逗号不分割区间。
+                func interval(_ raw: String, range: Bool) throws -> (String, String)? {
+                    guard let l = raw.first, let h = raw.last, "[(".contains(l), "])".contains(h) else { return nil }
+                    var body = raw.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
+                    if range {
+                        guard l == "[", h == "]" else { throw fail("延拓范围应写成 [下限,上限]") }
+                        if body.first == "," { body = "\"\"" + body }
+                        if body.last == "," { body += "\"\"" }
+                    }
+                    if !body.contains(",") { return nil }
+                    let parts = try ConstructionScript.splitArgs(body, line: line)
+                    guard parts.count == 2 else { return nil }
+                    let ends = parts.map { ConstructionScript.unquote($0.text) ?? $0.text }
+                    for end in ends where !range || !end.isEmpty {
+                        do { _ = try ExprParser.parse(end) } catch { throw fail("区间端点 \(end) 有误") }
+                    }
+                    return (ends[0], ends[1])
+                }
+                let period = try a.string("period", default: "").trimmingCharacters(in: .whitespaces)
+                let extStr = try a.string("extend", default: PeriodicExtend.both.rawValue)
+                guard let ext = PeriodicExtend(rawValue: extStr) else { throw fail("extend 应为 both 或 right") }
+                let show = try a.bool("endpoints", default: true)
+                var spec: PiecewiseSpec
+                if let (lo, hi) = try interval(period, range: false) {
+                    spec = PiecewiseSpec(pieces: pieces, periodLo: lo, periodHi: hi,
+                                         periodLoClosed: period.first == "[", periodHiClosed: period.last == "]",
+                                         rangeLo: ext == .right ? lo : "", showEndpoints: show)
+                } else {
+                    if !period.isEmpty {
+                        do { _ = try ExprParser.parse(period) } catch { throw fail("周期区间 \(period) 有误") }
+                    }
+                    spec = PiecewiseSpec(pieces: pieces, period: period, extend: ext, showEndpoints: show)
+                }
+                if let raw = a.kw("range") {
+                    guard let bounds = try interval(ConstructionScript.unquote(raw) ?? raw, range: true) else {
+                        throw fail("延拓范围应写成 [下限,上限]")
+                    }
+                    (spec.rangeLo, spec.rangeHi) = bounds
+                }
+                return .piecewise(spec)
             case "parametric":
                 return .parametric(x: try a.expression(0), y: try a.expression(1), tMin: try a.number(2), tMax: try a.number(3))
             case "angleMark":
@@ -830,6 +964,79 @@ public enum ConstructionScript {
             case "locus":
                 return .locus(tracer: try a.ref(0, kinds: [.point]), driver: try a.ref(1, kinds: [.point, .slider]),
                               samples: try a.int("samples", default: 300))
+            case "iterate":
+                guard a.positionalCount >= 1 else {
+                    throw fail("iterate 需要至少一组对应，例如 iterate([A,B,C,D] -> [E,F,G,H], depth=4)")
+                }
+                var maps: [[IterationPair]] = []
+                for i in 0..<a.positionalCount {
+                    guard let raw = a.pos(i) else { continue }
+                    let parts: (String, String)
+                    if let arrow = raw.range(of: "->") {
+                        parts = (String(raw[..<arrow.lowerBound]), String(raw[arrow.upperBound...]))
+                    } else if let arrow = raw.range(of: "→") {
+                        parts = (String(raw[..<arrow.lowerBound]), String(raw[arrow.upperBound...]))
+                    } else {
+                        throw fail("第 \(i + 1) 组对应格式有误，应写成 [原象点…] -> [象点…]")
+                    }
+                    let lhs = try a.pointList(parts.0)
+                    let rhs = try a.pointList(parts.1)
+                    guard !lhs.isEmpty, lhs.count == rhs.count else {
+                        throw fail("第 \(i + 1) 组对应的原象点与象点数量必须一致且非空")
+                    }
+                    guard Set(lhs).count == lhs.count else {
+                        throw fail("第 \(i + 1) 组对应的原象点不能重复")
+                    }
+                    if let first = maps.first, first.map(\.source) != lhs {
+                        throw fail("多组对应的原象点必须完全相同")
+                    }
+                    maps.append(zip(lhs, rhs).map { IterationPair(source: $0, target: $1) })
+                }
+                let depthRaw = a.kw("depth") ?? "3"
+                let depth = (ConstructionScript.unquote(depthRaw) ?? depthRaw).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !depth.isEmpty else { throw fail("depth 不能为空") }
+                do { _ = try ExprParser.parse(depth) } catch let e as ExprError { throw fail("depth 表达式 \(depth) 有误：\(e.message)") }
+                let onlyLast = try a.bool("onlyLast", default: false)
+                let showPoints = try a.bool("showPoints", default: false)
+                return .iteration(IterationSpec(maps: maps, depth: depth, onlyLast: onlyLast, showPoints: showPoints))
+            case "button":
+                guard a.positionalCount >= 2 else {
+                    throw fail("button(\"标题\", toggle|animate|move|series, 目标…) 至少需要标题和动作类型")
+                }
+                let titleRaw = a.pos(0) ?? ""
+                let title = ConstructionScript.unquote(titleRaw) ?? titleRaw
+                let kindName = try a.word(1)
+                let altTitle = try a.string("alt", default: "")
+                let x = try a.number("x", default: 0)
+                let y = try a.number("y", default: 0)
+                let action: ButtonAction
+                switch kindName {
+                case "toggle":
+                    let targets = try (2..<a.positionalCount).map { try a.ref($0) }
+                    action = .toggle(targets: targets)
+                case "animate":
+                    let targets = try (2..<a.positionalCount).map { try a.ref($0, kinds: [.point, .slider]) }
+                    action = .animate(targets: targets)
+                case "move":
+                    guard a.positionalCount <= 4 else { throw fail("move 按钮最多两个点参数（自由点和目标点）") }
+                    func optPoint(_ idx: Int) throws -> UUID? {
+                        guard let raw = a.pos(idx) else { return nil }
+                        if raw == "none" { return nil }
+                        return try a.ref(idx, kinds: [.point])
+                    }
+                    let p = try optPoint(2)
+                    let t = try optPoint(3)
+                    let duration = max(0, try a.number("duration", default: 1.0))
+                    let ret = try a.bool("return", default: true)
+                    action = .move(point: p, target: t, duration: duration, returnToOrigin: ret)
+                case "series":
+                    let buttons = try (2..<a.positionalCount).map { try a.ref($0, kinds: [.button]) }
+                    let sim = try a.bool("simultaneous", default: false)
+                    action = .series(buttons: buttons, simultaneous: sim)
+                default:
+                    throw fail("按钮动作应为 toggle（显示/隐藏）、animate（动画）、move（移动）或 series（系列）")
+                }
+                return .button(ButtonSpec(x: x, y: y, title: title, altTitle: altTitle, action: action))
             default:
                 throw fail("不认识的构造 \(ctor)。可用的构造见 script_reference")
             }
@@ -986,7 +1193,13 @@ public enum ConstructionScript {
 
         mutating func ref(_ i: Int, kinds: Set<ObjectKind>? = nil) throws -> UUID {
             guard let t = pos(i) else { throw fail("缺少第 \(i + 1) 个参数（对象名字）") }
-            let name = t.hasPrefix("`") && t.hasSuffix("`") && t.count >= 2 ? String(t.dropFirst().dropLast()) : t
+            return try refText(t, kinds: kinds)
+        }
+
+        func refText(_ t: String, kinds: Set<ObjectKind>? = nil) throws -> UUID {
+            let trimmed = t.trimmingCharacters(in: .whitespaces)
+            let name = trimmed.hasPrefix("`") && trimmed.hasSuffix("`") && trimmed.count >= 2
+                ? String(trimmed.dropFirst().dropLast()) : trimmed
             guard let id = names[name] else {
                 throw fail("找不到对象 \(name)（对象要先定义、后使用；立体顶点、x轴/y轴 写在立体 / 坐标轴之后才能引用）")
             }
@@ -994,6 +1207,41 @@ public enum ConstructionScript {
                 throw fail("\(name) 是\(k.chineseName)，这里需要\(kinds.map(\.chineseName).sorted().joined(separator: "或"))")
             }
             return id
+        }
+
+        /// 解析 [A, B, C] 或单点 A 为点 UUID 列表（支持反引号名字）
+        func pointList(_ raw: String) throws -> [UUID] {
+            var body = raw.trimmingCharacters(in: .whitespaces)
+            if body.hasPrefix("[") || body.hasSuffix("]") {
+                guard body.hasPrefix("[") && body.hasSuffix("]") else {
+                    throw fail("点列表方括号不配对：\(raw)")
+                }
+                body = String(body.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+            }
+            guard !body.isEmpty else { return [] }
+            var items: [String] = []
+            var cur = ""
+            var inTick = false
+            for ch in body {
+                if inTick {
+                    if ch == "`" { inTick = false }
+                    cur.append(ch)
+                } else if ch == "`" {
+                    inTick = true
+                    cur.append(ch)
+                } else if ch == "," {
+                    items.append(cur)
+                    cur = ""
+                } else {
+                    cur.append(ch)
+                }
+            }
+            items.append(cur)
+            return try items.map { item in
+                let trimmed = item.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { throw fail("点列表里多了逗号：\(raw)") }
+                return try refText(trimmed, kinds: [.point])
+            }
         }
 
         func numberValue(_ t: String) throws -> Double {
@@ -1096,6 +1344,8 @@ extension ObjectKind {
         case .polygon: return "多边形"
         case .axes: return "坐标轴"
         case .image: return "图片"
+        case .ink: return "笔迹"
+        case .button: return "操作按钮"
         case .text: return "文本"
         case .function: return "函数图像 / 参数曲线"
         case .angle: return "角标记"
@@ -1104,6 +1354,7 @@ extension ObjectKind {
         case .arc: return "圆弧"
         case .slider: return "滑块"
         case .locus: return "轨迹"
+        case .iteration: return "迭代"
         }
     }
 }

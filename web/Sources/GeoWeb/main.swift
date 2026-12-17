@@ -123,6 +123,10 @@ final class WebApp {
         var sections: [PaletteSection] = [], folded = false
         var inspector: [Row], templates: [Row]?, settings: [Row]?, settingsPage: Int
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
+        /// 是否显示手写批注、画板上是否有手写批注
+        var showInk = true, hasInk = false
+        /// 迭代工具选完原象点后，状态栏显示“下一步”按钮
+        var iterNext = false
         var sheet: SheetState?, curve: CurveState?, help: Int
         /// 录 MP4 的请求（加一时网页开始录）
         var videoRequest = 0
@@ -170,6 +174,9 @@ final class WebApp {
         state.videoRequest = videoRequest
         if editor.showMotionConsole { let p = buildMotion(); panels["m"] = p; state.motion = p.rows } else { panels["m"] = nil }
         state.rate = editor.animationRate
+        state.showInk = editor.showInk
+        state.hasInk = editor.hasInk
+        state.iterNext = editor.canAdvanceIteration
         return state
     }
     private var banner: (String?, String) {
@@ -179,7 +186,7 @@ final class WebApp {
     }
     private var cursor: String {
         switch editor.tool {
-        case .select: if let h = editor.hover, let o = editor.sketch[h], o.kind != .axes, !o.locked { return "pointer" }; return "default"
+        case .select: if let h = editor.hover, let o = editor.sketch[h], o.kind == .button || (o.kind != .axes && !o.locked) { return "pointer" }; return "default"
         case .text: return "text"
         default: return "crosshair"
         }
@@ -234,7 +241,12 @@ final class WebApp {
         canvasDirty = true; uiDirty = true
     }
     func sheetOK() { guard let m = currentSheet, m.enabled(), let f = m.ok else { return }; m.close(); sheetCache = nil; f(); canvasDirty = true; uiDirty = true }
-    func sheetCancel() { currentSheet?.close(); sheetCache = nil; uiDirty = true }
+    func sheetCancel() {
+        let wasIter: Bool = { if case .iteration = editor.activeSheet { return true }; return false }()
+        currentSheet?.close(); sheetCache = nil
+        if wasIter { editor.cancelIterationDraft() }
+        uiDirty = true
+    }
 
     // MARK: 菜单
 
@@ -360,7 +372,9 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
         c.fill(CGRect(origin: .zero, size: e.viewSize))
         let d = e.display
         SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: e.viewport, selection: d.preview.map { e.highlighted.union([$0]) } ?? e.highlighted,
-                       hover: e.hover, showHidden: e.showHidden, layout: d.preview == nil ? e.labelLayout : nil).draw(in: c)
+                       hover: e.hover, showHidden: e.showHidden, showInk: e.showInk,
+                       pressedButton: e.pressedButton, activeButtons: e.activeButtons,
+                       layout: d.preview == nil ? e.labelLayout : nil).draw(in: c)
         e.drawOverlay(in: c)
         CGContext.current = nil
         return put(c)
@@ -416,10 +430,13 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "hideTool": if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
-    case "transforms": return reply(Tool.allCases.filter(\.isTransform).map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
+    case "transforms": return reply(Tool.allCases.filter { $0.isTransform || $0 == .iterate }.map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
     case "delete": e.deleteSelection(); return done()
+    case "return", "iterNext":
+        _ = e.confirmIterationSources()
+        return done()
     case "escape":
-        if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
+        if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
         return done()
     case "nudge": e.nudge(by: CGSize(width: r.x ?? 0, height: r.y ?? 0)); return done()
     case "undo": FieldCommit.flush(); app.undo.undo(); return done()

@@ -202,6 +202,14 @@ public enum LatexToTypst {
                 // 定界符直接写；\left. 这种不要
                 if (name == "left" || name == "right"), case .char(".")? = peek() { _ = next() }
                 return ""
+            case "begin":
+                let env = rawGroup()
+                return environment(env)
+            case "end":
+                _ = rawGroup()
+                return ""
+            case "\\":
+                return "\\"
             case "lim" where peek() == .sub:
                 return "lim"
             default:
@@ -214,6 +222,65 @@ public enum LatexToTypst {
                 }
                 if !unknown.contains(name) { unknown.append(name) }
                 return name
+            }
+        }
+
+        /// \begin{cases}...\end{cases}、\begin{gathered}...\end{gathered} 等常见环境
+        mutating func environment(_ name: String) -> String {
+            var rows: [[String]] = [[]]
+            var cur = ""
+            func flushCell() {
+                let t = cur.trimmingCharacters(in: .whitespaces)
+                rows[rows.count - 1].append(t)
+                cur = ""
+            }
+            while let t = peek() {
+                if case .cmd("end") = t {
+                    _ = next()
+                    _ = rawGroup()
+                    break
+                }
+                if case .cmd("\\") = t {
+                    _ = next()
+                    flushCell()
+                    rows.append([])
+                    continue
+                }
+                if case .char("&") = t {
+                    _ = next()
+                    flushCell()
+                    continue
+                }
+                // 逐个收集原子（连续字母同样按 sequence 规则拆开）
+                var chunk = ""
+                if case .char(let c) = t, c.isASCII, c.isLetter {
+                    _ = next()
+                    chunk = String(c)
+                } else if let a = atom() {
+                    chunk = a
+                }
+                if !chunk.isEmpty {
+                    if let a = cur.last, let b = chunk.first, !chunk.hasPrefix("^"), !chunk.hasPrefix("_"), !chunk.hasPrefix("'") {
+                        let word: (Character) -> Bool = { $0.isLetter || $0 == "\"" }
+                        let needs = ((a.isLetter || a.isNumber || a == ")" || a == "\"") && word(b)) || (a.isLetter && b.isNumber)
+                        cur += (needs ? " " : "") + chunk
+                    } else {
+                        cur += chunk
+                    }
+                }
+            }
+            flushCell()
+            let nonEmpty = rows.filter { row in row.contains { !$0.isEmpty } }
+            switch name {
+            case "cases":
+                let items = nonEmpty.map { $0.filter { !$0.isEmpty }.joined(separator: " ") }
+                return "cases(" + items.joined(separator: ", ") + ")"
+            case "gathered", "aligned", "matrix":
+                let items = nonEmpty.map { $0.filter { !$0.isEmpty }.joined(separator: " & ") }
+                return items.joined(separator: " \\ ")
+            default:
+                if !unknown.contains(name) { unknown.append(name) }
+                return nonEmpty.map { $0.joined(separator: " ") }.joined(separator: " \\ ")
             }
         }
 

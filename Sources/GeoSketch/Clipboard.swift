@@ -34,7 +34,7 @@ enum Clipboard {
     /// 要拷贝的对象：所选的（多边形带上它的边）；没有选中就是整个画板
     static func sourceIDs(_ e: EditorModel) -> Set<UUID> {
         var ids = e.selection
-        if ids.isEmpty { return Set(e.sketch.objects.filter { !$0.hidden }.map(\.id)) }
+        if ids.isEmpty { return Set(e.sketch.objects.filter { !$0.hidden && ($0.kind != .ink || e.showInk) }.map(\.id)) }
         for o in e.selectedObjects where e.hasOwnEdges(o) { ids.formUnion(e.edges(ofPolygon: o.id)) }
         return ids
     }

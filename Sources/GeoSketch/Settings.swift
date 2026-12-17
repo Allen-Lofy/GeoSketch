@@ -305,6 +305,17 @@ struct SettingsView: View {
             Section("立体图形") {
                 Toggle("新插入的立体图形保形（拖动只改大小）", isOn: $settings.value.solidKeepsShape)
             }
+            Section("手写批注") {
+                Picker("模式", selection: $settings.value.inkMode) {
+                    ForEach(InkMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                ColorField(settings.value.inkMode == .highlighter ? "荧光笔颜色" : "钢笔颜色", color: $settings.value.currentInkColor, allowsAlpha: false)
+                Picker("粗细", selection: $settings.value.inkWidth) {
+                    ForEach(InkWidth.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
             Section {} footer: {
                 Text("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -320,8 +331,9 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("导出和拷贝时带上底色", isOn: $settings.value.exportBackground)
+                Toggle("导出时包含按钮", isOn: $settings.value.exportButtons)
             } footer: {
-                Text("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
+                Text("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。操作按钮默认不出现在导出和拷贝的图片里。当前画板的底色在属性栏里改（不选中任何对象时）。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -391,8 +403,8 @@ struct SettingsView: View {
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
             reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol)
         case .axes: reset(\.axesFinite)
-        case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash)
-        case .canvas: reset(\.newBackground); reset(\.exportBackground); reset(\.copyFormat)
+        case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
+        case .canvas: reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)

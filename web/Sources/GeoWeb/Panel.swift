@@ -102,6 +102,12 @@ final class Panel {
             if let h = p.first, let r = RGBA(hex: String(h), alpha: p.count > 1 ? Double(p[1]) ?? 1 : c.a) { f(r) }
         }, s: s, v: "#" + c.hex, o: NamedColors.presets.map { Row(t: "option", v: "#" + $0.hex) }, lo: c.a, on: alpha))
     }
+    /// 一行快速选色的圆形色块（手写批注用）
+    func swatches(_ list: [(name: String, color: RGBA)], selected: RGBA, _ f: @escaping (RGBA) -> Void) {
+        rows.append(Row(t: "swatches", k: key("swatches") { x in
+            if let i = Int(x), list.indices.contains(i) { f(list[i].color) }
+        }, v: "#" + selected.hex, o: list.map { Row(t: "option", s: $0.name, v: "#" + $0.color.hex) }))
+    }
     func measure(_ s: String, tex: String?, _ v: String, _ f: @escaping () -> Void) {
         rows.append(Row(t: "measure", k: key(s) { _ in f() }, s: s, v: v, u: tex ?? ""))
     }
@@ -126,6 +132,46 @@ final class Panel {
         if SettingsStore.shared.value.visualFormula { math(s, v, expression: expression, size: size, placeholder: placeholder, f) }
         else { field(s, v, live: true, placeholder: placeholder, f) }
     }
+    /// 分段函数的一段：表达式（可视化或源码）+ 左括号切换 + 左端点 + 右端点 + 右括号切换 + 删除
+    func piece(id: String, expr: String, lo: String, hi: String, loClosed: Bool, hiClosed: Bool, canDelete: Bool,
+               onExpr: @escaping (String) -> Void, onLo: @escaping (String) -> Void, onHi: @escaping (String) -> Void,
+               onToggleLo: @escaping () -> Void, onToggleHi: @escaping () -> Void, onDelete: @escaping () -> Void) {
+        let visual = SettingsStore.shared.value.visualFormula
+        let exprRow: Row = visual
+            ? Row(t: "math", k: key("pExpr:\(id)") { onExpr(MathFieldLatex.fromField($0, expression: true)) }, s: "表达式",
+                  v: MathFieldLatex.toField(expr), lo: 15, on: true)
+            : Row(t: "field", k: key("pExpr:\(id)", onExpr), s: "表达式", v: expr, on: true)
+        let interval = intervalControls(id, lo, hi, loClosed, hiClosed, onLo, onHi, onToggleLo, onToggleHi)
+        let delBtn = Row(t: "button", k: key("pDel:\(id)") { _ in onDelete() }, s: "✕", d: !canDelete, tip: "删除这一段")
+        rows.append(Row(t: "piece", k: "piece:\(id)", o: [exprRow] + interval + [delBtn]))
+    }
+
+    private func intervalControls(_ id: String, _ lo: String, _ hi: String, _ loClosed: Bool, _ hiClosed: Bool,
+                                  _ onLo: @escaping (String) -> Void, _ onHi: @escaping (String) -> Void,
+                                  _ onToggleLo: @escaping () -> Void, _ onToggleHi: @escaping () -> Void) -> [Row] {
+        [
+            Row(t: "button", k: key("pLoBr:\(id)") { _ in onToggleLo() }, s: loClosed ? "[" : "(", tip: "切换左端点闭/开区间"),
+            Row(t: "field", k: key("pLo:\(id)", onLo), s: "左端点", v: lo, u: id == "period" ? "左端" : "-∞", on: true),
+            Row(t: "field", k: key("pHi:\(id)", onHi), s: "右端点", v: hi, u: id == "period" ? "右端" : "+∞", on: true),
+            Row(t: "button", k: key("pHiBr:\(id)") { _ in onToggleHi() }, s: hiClosed ? "]" : ")", tip: "切换右端点闭/开区间")
+        ]
+    }
+
+    func periodRows(_ p: PeriodDraft, length: String?, endpoints: Bool,
+                    onLo: @escaping (String) -> Void, onHi: @escaping (String) -> Void,
+                    onToggleLo: @escaping () -> Void, onToggleHi: @escaping () -> Void,
+                    onRangeLo: @escaping (String) -> Void, onRangeHi: @escaping (String) -> Void,
+                    onEndpoints: @escaping (Bool) -> Void) {
+        let interval = intervalControls("period", p.lo, p.hi, p.loClosed, p.hiClosed, onLo, onHi, onToggleLo, onToggleHi)
+        rows.append(Row(t: "period", s: "周期区间", v: length.map { "T = \($0)" } ?? "留空不延拓", o: interval))
+        rows.append(Row(t: "periodRange", o: [
+            Row(t: "field", k: key("rangeLo", onRangeLo), s: "延拓范围 从", v: p.rangeLo, u: "不限", on: true),
+            Row(t: "field", k: key("rangeHi", onRangeHi), s: "到", v: p.rangeHi, u: "不限", on: true),
+            Row(t: "toggle", k: key("endpoints") { onEndpoints($0 == "true") }, s: "端点画实心/空心点", on: endpoints)
+        ]))
+    }
+
+    func periodHint(_ text: String, warning: Bool) { rows.append(Row(t: "periodHint", s: text, on: warning)) }
     func code(_ s: String) { rows.append(Row(t: "code", v: s)) }
     /// 菜单项
     struct Item {

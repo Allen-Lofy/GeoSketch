@@ -223,12 +223,19 @@ extension WebApp {
             p.caption("按住 Ctrl（Mac 上 ⌘）拖线段的端点往外拉时，延长出来的那段的线型。已经画好的在右侧属性里改。")
             p.section("立体图形")
             t("新插入的立体图形保形（拖动只改大小）", \.solidKeepsShape)
+            p.section("手写批注")
+            let inkModes = InkMode.allCases
+            p.picker("模式", inkModes.map(\.title), inkModes.firstIndex(of: st.value.inkMode) ?? 0, segmented: true) { st.value.inkMode = inkModes[$0] }
+            p.color(st.value.inkMode == .highlighter ? "荧光笔颜色" : "钢笔颜色", st.value.currentInkColor, alpha: false) { st.value.currentInkColor = $0 }
+            let inkWidths = InkWidth.allCases
+            p.picker("粗细", inkWidths.map(\.title), inkWidths.firstIndex(of: st.value.inkWidth) ?? 1, segmented: true) { st.value.inkWidth = inkWidths[$0] }
             p.caption("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
         case 4:
             p.section("新建画板")
             p.color("底色", st.value.newBackground, alpha: false) { st.value.newBackground = $0 }
             p.section("")
             t("导出和拷贝时带上底色", \.exportBackground)
+            t("导出时包含按钮", \.exportButtons)
             p.section("")
             let formats: [CopyFormat] = native ? [.png, .emf, .svg] : [.png, .svg]
             p.picker("⌘C 拷贝为", formats.map(\.title), formats.firstIndex(of: st.value.copyFormat) ?? 0) { st.value.copyFormat = formats[$0] }
@@ -327,8 +334,8 @@ extension WebApp {
             r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarFolded); r(\.visualFormula)
         case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
-        case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash)
-        case 4: r(\.newBackground); r(\.exportBackground); r(\.copyFormat)
+        case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
+        case 4: r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
         case 5:
             r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
         default: break

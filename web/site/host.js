@@ -139,6 +139,7 @@ export function paint(ctx0, ops, strings, dpr) {
     case 26: { c.save(); c.transform(ops[i], ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4], ops[i + 5]); c.arc(ops[i + 6], ops[i + 7], ops[i + 8], ops[i + 9], ops[i + 10], ops[i + 11] === 1); c.restore(); i += 12; break }
     case 27: c.roundRect(ops[i], ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4]); i += 5; break
     case 28: c.transform(ops[i], ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4], ops[i + 5]); i += 6; break
+    case 29: c.quadraticCurveTo(ops[i], ops[i + 1], ops[i + 2], ops[i + 3]); i += 4; break
     default: return
   }
 }

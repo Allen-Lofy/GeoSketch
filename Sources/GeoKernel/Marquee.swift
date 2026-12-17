@@ -58,7 +58,13 @@ public enum Marquee {
             return !pts.isEmpty && pts.allSatisfy(inside)
         case .image(let a, let b):
             return inside(a) && inside(b)
-        case .angle, .axes, .slider, .undefined:
+        case .ink(let pts):
+            return !pts.isEmpty && pts.allSatisfy(inside)
+        case .iterationCopies(let ig):
+            let items = ig.visibleCopies.flatMap(\.items)
+            guard !items.isEmpty else { return false }
+            return items.allSatisfy { encloses($0.geometry, lo: lo, hi: hi, viewLo: viewLo, viewHi: viewHi) }
+        case .angle, .axes, .slider, .button, .undefined:
             return false
         }
     }

@@ -74,6 +74,9 @@ struct PropertiesView: View {
         let objs = editor.selectedObjects
         Form {
             if objs.isEmpty {
+                if editor.tool == .ink {
+                    InkToolSection(editor: editor)
+                }
                 BackgroundSection(editor: editor)
                 emptyState
             } else {
@@ -82,6 +85,8 @@ struct PropertiesView: View {
                     if obj.kind == .solid { SolidSection(editor: editor, id: obj.id) }
                     if obj.kind == .angle { AngleSection(editor: editor, obj: obj) }
                     if obj.kind == .slider { SliderSection(editor: editor, obj: obj) }
+                    if obj.kind == .button { ButtonSection(editor: editor, obj: obj) }
+                    if obj.kind == .iteration { IterationSection(editor: editor, obj: obj) }
                     if obj.kind == .point { MotionSection(editor: editor, obj: obj) }
                     ExtraDefinitionSection(editor: editor, obj: obj)
                     if obj.kind == .image { ImageSection(editor: editor, id: obj.id) }
@@ -93,10 +98,10 @@ struct PropertiesView: View {
                 if let axes = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
                     AxesSection(editor: editor, id: axes.id)
                 } else {
-                    if objs.contains(where: { ![.text, .axes, .solid, .slider, .image].contains($0.kind) }) {
+                    if objs.contains(where: { ![.text, .axes, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
                         LabelSection(editor: editor, objs: objs)
                     }
-                    if objs.contains(where: { $0.kind != .image }) { StyleSection(editor: editor, objs: objs) }
+                    if objs.contains(where: { $0.kind != .image && $0.kind != .iteration }) { StyleSection(editor: editor, objs: objs) }
                 }
                 RelativesSection(editor: editor)
                 Section {
@@ -174,7 +179,7 @@ private struct ObjectSection: View {
             case .function:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
                 DerivativeRow(editor: editor, obj: obj)
-            case .parametric, .polarCurve:
+            case .parametric, .polarCurve, .piecewise:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
             case .polarPoint(let o, let r, let a):
                 LabeledContent("长度") {
@@ -320,9 +325,11 @@ private struct StyleSection: View {
         Section("样式") {
             let color = editor.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
             ColorField(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", color: color)
-            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle]) {
+            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus, .ink]) {
                 NumberField(title: "线宽", value: editor.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true),
                             range: 0...6, step: 0.25, limits: 0...20)
+            }
+            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
                 Picker("线型", selection: editor.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false)) {
                     Text("实线").tag(DashStyle.solid)
                     Text("虚线").tag(DashStyle.dashed)
@@ -421,6 +428,48 @@ private struct RelativesSection: View {
                 if objs.count > 1 {
                     Button("全部选中") { editor.run(title == "父对象" ? EditorCommand.selectParents : .selectChildren) }
                 }
+            }
+        }
+    }
+}
+
+private struct InkToolSection: View {
+    @ObservedObject var editor: EditorModel
+    @ObservedObject private var settings = SettingsStore.shared
+
+    var body: some View {
+        Section("笔") {
+            Picker("模式", selection: $settings.value.inkMode) {
+                ForEach(InkMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if settings.value.inkMode != .eraser {
+                HStack(spacing: 6) {
+                    ForEach(InkColors.presets, id: \.name) { item in
+                        let active = settings.value.currentInkColor == item.color
+                        Button { settings.value.currentInkColor = item.color } label: {
+                            Circle()
+                                .fill(Color(nsColor: item.color.nsColor))
+                                .frame(width: 20, height: 20)
+                                .overlay(Circle().strokeBorder(active ? Color.accentColor : Color.primary.opacity(0.25), lineWidth: active ? 2.5 : 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help(item.name)
+                    }
+                    Spacer(minLength: 0)
+                }
+                ColorField("颜色", color: $settings.value.currentInkColor, allowsAlpha: false)
+                Picker("粗细", selection: $settings.value.inkWidth) {
+                    ForEach(InkWidth.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } else {
+                Text("拖过笔迹即可整笔删除；一次拖动算一步撤销。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if editor.hasInk {
+                Toggle("显示手写批注", isOn: Binding(get: { editor.showInk }, set: { _ in editor.toggleShowInk() }))
+                Button("清除所有手写批注", role: .destructive) { editor.clearAllInk() }
             }
         }
     }
@@ -744,6 +793,317 @@ private struct MotionSection: View {
     }
 }
 
+// MARK: - 操作按钮
+
+private struct ButtonSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    private func titleBinding(_ alt: Bool) -> Binding<String> {
+        Binding(
+            get: {
+                guard case .button(let s)? = editor.sketch[obj.id]?.definition else { return "" }
+                return alt ? s.altTitle : s.title
+            },
+            set: { v in
+                editor.editButton(obj.id, action: "按钮标题", coalesce: true) { s in
+                    if alt { s.altTitle = v } else { s.title = v }
+                }
+            }
+        )
+    }
+
+    var body: some View {
+        if case .button(let spec) = obj.definition {
+            let enabled = spec.isEnabled(in: editor.sketch)
+            Section("操作按钮") {
+                LabeledContent("动作", value: spec.action.kindTitle)
+                Text(spec.action.summary)
+                    .font(.caption).foregroundStyle(.secondary)
+
+                switch spec.action {
+                case .toggle:
+                    LabeledContent("标题") {
+                        TextField("留空用默认，如“辅助线”", text: titleBinding(false))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("隐藏时标题") {
+                        TextField("可选（留空自动加前缀）", text: titleBinding(true))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    Text("只填标题（如“辅助线”）会自动加“显示 / 隐藏”前缀；两个都填则分别显示。")
+                        .font(.caption).foregroundStyle(.secondary)
+
+                case .animate:
+                    LabeledContent("标题") {
+                        TextField("留空用默认（开始）", text: titleBinding(false))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("播放中标题") {
+                        TextField("可选（留空自动变“停止”）", text: titleBinding(true))
+                            .multilineTextAlignment(.trailing)
+                    }
+
+                case .move(_, _, let duration, let returnToOrigin):
+                    LabeledContent("标题") {
+                        TextField("留空用默认", text: titleBinding(false))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    if returnToOrigin {
+                        LabeledContent("复原时标题") {
+                            TextField("可选", text: titleBinding(true))
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    NumberField(title: "移动时长", value: Binding(
+                        get: {
+                            if case .button(let s)? = editor.sketch[obj.id]?.definition,
+                               case .move(_, _, let d, _) = s.action { return d }
+                            return duration
+                        },
+                        set: { v in
+                            editor.editButton(obj.id, action: "移动时长", coalesce: true) { s in
+                                if case .move(let p, let t, _, let ret) = s.action {
+                                    s.action = .move(point: p, target: t, duration: max(0, v), returnToOrigin: ret)
+                                }
+                            }
+                        }
+                    ), range: 0.1...5, step: 0.1, limits: 0...30, unit: " 秒", decimals: 1)
+                    Toggle("再点一次回到原位", isOn: Binding(
+                        get: { returnToOrigin },
+                        set: { v in
+                            editor.editButton(obj.id, action: "回到原位", coalesce: false) { s in
+                                if case .move(let p, let t, let d, _) = s.action {
+                                    s.action = .move(point: p, target: t, duration: d, returnToOrigin: v)
+                                }
+                            }
+                        }
+                    ))
+
+                case .series(_, let simultaneous):
+                    LabeledContent("标题") {
+                        TextField("留空用默认（系列演示）", text: titleBinding(false))
+                            .multilineTextAlignment(.trailing)
+                    }
+                    Picker("执行方式", selection: Binding(
+                        get: { simultaneous },
+                        set: { v in
+                            editor.editButton(obj.id, action: "系列执行方式", coalesce: false) { s in
+                                if case .series(let bs, _) = s.action {
+                                    s.action = .series(buttons: bs, simultaneous: v)
+                                }
+                            }
+                        }
+                    )) {
+                        Text("依次").tag(false)
+                        Text("同时").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                NumberField(title: "字号", value: editor.binding(\.label.fontSize, fallback: 16, action: "按钮字号"),
+                            range: 10...36, step: 1, limits: 9...72, decimals: 0)
+
+                Button("点击测试") { editor.triggerButton(obj.id) }
+                    .disabled(!enabled)
+            }
+
+            Section("目标") {
+                switch spec.action {
+                case .toggle(let targets), .animate(let targets):
+                    targetList(targets, numbered: false)
+                case .series(let buttons, _):
+                    targetList(buttons, numbered: true)
+                case .move(let p, let t, _, _):
+                    moveTargetRow("移动的点", id: p)
+                    moveTargetRow("目标点", id: t)
+                    if !enabled {
+                        Text("目标缺失或起点不是自由点，按钮已失效（显示为灰色）。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func targetList(_ ids: [UUID], numbered: Bool) -> some View {
+        let valid = ids.compactMap { editor.sketch[$0] }
+        if valid.isEmpty {
+            Text("没有目标，按钮已失效（显示为灰色）。")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            ForEach(Array(valid.enumerated()), id: \.element.id) { idx, target in
+                HStack {
+                    if numbered {
+                        Text("\(idx + 1).").foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Text(target.name).fontWeight(.medium)
+                    Text(editor.sketch.describe(target)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Button {
+                        editor.removeButtonTarget(obj.id, targetID: target.id)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("从目标列表移除")
+                }
+                .contentShape(Rectangle())
+                .onHover { on in
+                    if on { editor.hover = target.id } else if editor.hover == target.id { editor.hover = nil }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func moveTargetRow(_ label: String, id: UUID?) -> some View {
+        if let id, let target = editor.sketch[id] {
+            HStack {
+                Text(label).foregroundStyle(.secondary)
+                Spacer()
+                Text(target.name).fontWeight(.medium)
+                Button {
+                    editor.removeButtonTarget(obj.id, targetID: id)
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("移除")
+            }
+            .onHover { on in
+                if on { editor.hover = id } else if editor.hover == id { editor.hover = nil }
+            }
+        } else {
+            LabeledContent(label, value: "已删除")
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - 迭代
+
+private struct IterationSection: View {
+    @ObservedObject var editor: EditorModel
+    let obj: GeoObject
+
+    private func integerDepth(_ s: String) -> Int? {
+        Int(s.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func stepDepth(_ current: String, delta: Int) {
+        let base: Int
+        if let n = integerDepth(current) {
+            base = n
+        } else if let e = try? ExprParser.parse(current),
+                  let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite {
+            base = Int(floor(v + 1e-9))
+        } else {
+            base = 3
+        }
+        let next = min(IterationSpec.maxDepth, max(0, base + delta))
+        editor.editIteration(obj.id, action: "迭代深度", coalesce: true) { $0.depth = "\(next)" }
+    }
+
+    var body: some View {
+        if case .iteration(let spec) = obj.definition {
+            let ig: IterationGeom? = {
+                if case .iterationCopies(let g)? = editor.geometry[obj.id] { return g }
+                return nil
+            }()
+            let sliders = editor.solved.variables.keys.sorted()
+
+            Section("迭代") {
+                HStack(spacing: 6) {
+                    Text("深度")
+                    LiveField(value: spec.depth) { text in
+                        guard editor.iterationDepthError(text) == nil else { return }
+                        editor.editIteration(obj.id, action: "迭代深度", coalesce: true) {
+                            $0.depth = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    }
+                    .id("iter-depth-\(obj.id)")
+                    Button("−") { stepDepth(spec.depth, delta: -1) }
+                        .controlSize(.small)
+                        .disabled((integerDepth(spec.depth) ?? 1) <= 0 && integerDepth(spec.depth) != nil)
+                    Button("+") { stepDepth(spec.depth, delta: 1) }
+                        .controlSize(.small)
+                        .disabled((integerDepth(spec.depth) ?? 0) >= IterationSpec.maxDepth && integerDepth(spec.depth) != nil)
+                }
+
+                if !sliders.isEmpty {
+                    HStack(spacing: 4) {
+                        Text("滑块").font(.caption).foregroundStyle(.secondary)
+                        ForEach(sliders.prefix(5), id: \.self) { name in
+                            Button(name) {
+                                editor.editIteration(obj.id, action: "迭代深度") { $0.depth = name }
+                            }
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+
+                Toggle("只显示最后一层", isOn: Binding(
+                    get: { spec.onlyLast },
+                    set: { v in editor.editIteration(obj.id, action: "只显示最后一层") { $0.onlyLast = v } }
+                ))
+                Toggle("副本里也画点", isOn: Binding(
+                    get: { spec.showPoints },
+                    set: { v in editor.editIteration(obj.id, action: "副本里也画点") { $0.showPoints = v } }
+                ))
+
+                if let ig {
+                    let countText = spec.onlyLast
+                        ? "\(ig.visibleCopies.count) 份（第 \(ig.actualDepth) 层）"
+                        : "\(ig.copies.count) 份（\(ig.actualDepth) 层）"
+                    LabeledContent("当前份数", value: countText)
+                    if let notice = ig.truncationNotice {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                } else {
+                    Text("当前深度或对应关系无效。")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                Text("深度可填数字（0～\(IterationSpec.maxDepth)）或滑块名字，拖动滑块时层数自动更新。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("对应（\(spec.maps.count) 组）") {
+                ForEach(Array(spec.maps.enumerated()), id: \.offset) { idx, group in
+                    HStack {
+                        if spec.maps.count > 1 {
+                            Text("\(idx + 1).").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        Text(editor.iterationMapSummary(group))
+                            .font(.system(.callout, design: .monospaced))
+                            .lineLimit(2)
+                        Spacer()
+                        if spec.maps.count > 1 {
+                            Button {
+                                editor.editIteration(obj.id, action: "删除迭代对应") { s in
+                                    if s.maps.count > 1, s.maps.indices.contains(idx) {
+                                        s.maps.remove(at: idx)
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("删除这一组对应")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - 其他构造的参数
 
 private struct ExtraDefinitionSection: View {
@@ -796,6 +1156,14 @@ private struct ExtraDefinitionSection: View {
                 }
                 .id(obj.id)
                 Text("可以写表达式或滑块名字，输入后立即生效。").font(.caption).foregroundStyle(.secondary)
+            }
+        case .ink(let spec):
+            Section("笔迹") {
+                Toggle("荧光笔（半透明、加粗）", isOn: Binding(get: { spec.highlighter }, set: { v in
+                    editor.edit([obj.id], action: "笔迹类型", coalesce: false) { o in
+                        if case .ink(var s) = o.definition { s.highlighter = v; o.definition = .ink(s) }
+                    }
+                }))
             }
         case .lineThrough(_, _, .segment):
             if let c = editor.fixedLengthCircle(of: obj), case .circleRadius(_, let r)? = editor.sketch[c]?.definition {

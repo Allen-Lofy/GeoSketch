@@ -78,7 +78,8 @@ enum AnimationPlayback {
         // 白色以外的底色照画；白色也画成白色（视频没有透明）
         ctx.setFillColor(background.a < 0.01 ? CGColor.white : background.cgColor)
         ctx.fill(CGRect(origin: .zero, size: size))
-        let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, layout: e.labelLayout)
+        let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport,
+                               showInk: e.showInk, showButtons: e.settings.value.exportButtons, layout: e.labelLayout)
         r.draw(in: ctx)
         e.drawOverlay(in: ctx)
     }

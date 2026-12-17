@@ -13,24 +13,26 @@ struct TikZSheet: View {
     @State private var copied = false
 
     private var cetz: CeTZExporter.Result? {
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport)
+        let includeButtons = editor.settings.value.exportButtons
+        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
         guard let rect = TikZExporter.exportRect(r) else { return nil }
         var opt = TikZExporter.Options()
         opt.factor = percent / 100
         opt.documentFontSize = documentFont
         opt.background = editor.settings.value.exportBackground
-        return CeTZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, rect: rect, options: opt).export()
+        return CeTZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, rect: rect, options: opt, showInk: editor.showInk, showButtons: includeButtons).export()
     }
 
     private var result: TikZExporter.Result? {
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport)
+        let includeButtons = editor.settings.value.exportButtons
+        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
         guard let rect = TikZExporter.exportRect(r) else { return nil }
         var opt = TikZExporter.Options()
         opt.factor = percent / 100
         opt.documentFontSize = documentFont
         opt.background = editor.settings.value.exportBackground
         return TikZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport,
-                            rect: rect, options: opt).export()
+                            rect: rect, options: opt, showInk: editor.showInk, showButtons: includeButtons).export()
     }
 
     var body: some View {
@@ -57,6 +59,10 @@ struct TikZSheet: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if !res.unknownCommands.isEmpty {
                     Text("这些 LaTeX 命令没有对应的 Typst 写法，按原样留下了，可能要手改：" + res.unknownCommands.map { "\\" + $0 }.joined(separator: "、"))
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                if res.iterationCopyCount >= IterationSpec.exportWarnCopies {
+                    Text("包含 \(res.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 ScrollView {
@@ -94,6 +100,10 @@ struct TikZSheet: View {
                 Toggle("标注字号跟随文档正文（不随大小缩放）", isOn: $documentFont)
                 Text("线宽、点的大小、标注字号和图形一起等比缩放；100% 与导出的 PDF 一样大。60% 时标注约为五号字。")
                     .font(.caption).foregroundStyle(.secondary)
+                if res.iterationCopyCount >= IterationSpec.exportWarnCopies {
+                    Text("包含 \(res.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。")
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
 
                 GroupBox("导言区（只需添加一次）") {
                     Text(res.preamble.joined(separator: "\n"))

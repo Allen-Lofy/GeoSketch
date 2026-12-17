@@ -87,6 +87,7 @@ struct ContentView: View {
                 case .tikz: TikZSheet(editor: editor)
                 case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
                 case .divide(let t): DivideSheet(editor: editor, target: t)
+                case .iteration: IterationSheet(editor: editor)
                 case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
                 case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
                 case .feedback: FeedbackSheet(sketch: editor.sketch)
@@ -209,6 +210,12 @@ struct StatusBar: View {
             Text(status.smartHint ?? status.message ?? editor.hint)
                 .lineLimit(1)
                 .layoutPriority(-1)
+            if editor.canAdvanceIteration {
+                Button("下一步") { editor.confirmIterationSources() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .help("选完原象点，进入象点配对（也可直接按回车）")
+            }
             Spacer(minLength: 8)
             // 输入栏：直接输入构造脚本（A = (1, 2)、c = circleRadius(A, "2")、midpoint(A, B)…），默认不显示
             if settings.value.showCommandInput { commandInput }
@@ -313,6 +320,11 @@ struct EditorCommands: Commands {
             Button("隐藏其他") { NSApp.hideOtherApplications(nil) }.keyboardShortcut(free(KeyCombo("h", [.command, .option])))
             Button("全部显示") { NSApp.unhideAllApplications(nil) }
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            item(.clearInk)
+                .disabled(editor?.hasInk != true)
+        }
         CommandGroup(after: .importExport) {
             item(.insertImage)
             item(.exportPDF)
@@ -345,7 +357,7 @@ struct EditorCommands: Commands {
             item(.fillHoles)
             item(.fillCommon)
             Menu("变换") {
-                ForEach(Tool.allCases.filter(\.isTransform)) { t in
+                ForEach(Tool.allCases.filter { $0.isTransform || $0 == .iterate }) { t in
                     Button(t.title + (shortcuts.combo(t).map { "（\($0.display)）" } ?? "")) { editor?.tool = t }
                 }
             }
@@ -375,6 +387,13 @@ struct EditorCommands: Commands {
             item(.toggleAxes, title: editor?.hasVisibleAxes == true ? "隐藏坐标系" : (editor?.sketch.objects.contains { $0.kind == .axes } == true ? "显示坐标系" : "插入坐标系"))
             Divider()
             item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
+            Toggle(isOn: Binding(get: { editor?.showInk ?? true }, set: { _ in editor?.run(.toggleShowInk) })) {
+                let combo = shortcuts.combo(.toggleShowInk)
+                let suffix = combo != nil && combo?.menuShortcut == nil ? "（\(combo!.display)）" : ""
+                Text("显示手写批注" + suffix)
+            }
+            .keyboardShortcut(shortcuts.combo(.toggleShowInk)?.menuShortcut)
+            .disabled(editor == nil)
             Divider()
         }
     }

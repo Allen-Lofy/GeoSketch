@@ -84,8 +84,11 @@ struct LabelEditorSheet: View {
                 }.frame(height: 26)
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 10), spacing: 5) {
-                ForEach(Self.snippets.prefix(20), id: \.1) { snippet($0) }
+            // 仅纯 LaTeX 源码模式保留常用符号键；可视化模式只显示动态数值
+            if !visual {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 10), spacing: 5) {
+                    ForEach(Self.snippets.prefix(20), id: \.1) { snippet($0) }
+                }
             }
             HStack(spacing: 6) {
                 Text("动态数值").font(.callout).foregroundStyle(.secondary)

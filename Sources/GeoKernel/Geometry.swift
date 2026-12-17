@@ -65,10 +65,349 @@ public struct LineGeom: Equatable, Sendable {
     }
 }
 
-/// 函数图像：y = f(x)（可限定定义域）或参数方程 (x(t), y(t))
+/// 已解析、已求值边界的分段函数（含可选周期延拓）
+public struct PiecewiseGeom: Equatable, Sendable {
+    /// 单段已解析定义
+    public struct Piece: Equatable, Sendable {
+        public var expr: Expr
+        public var lo: Double?
+        public var hi: Double?
+        public var loClosed: Bool
+        public var hiClosed: Bool
+
+        public init(expr: Expr, lo: Double?, hi: Double?, loClosed: Bool, hiClosed: Bool) {
+            self.expr = expr
+            self.lo = lo
+            self.hi = hi
+            self.loClosed = loClosed
+            self.hiClosed = hiClosed
+        }
+
+        /// 判断 x 是否落在本段定义域内（闭端点允许微小浮点容差，开端点严格排除端点）
+        public func contains(_ x: Double) -> Bool {
+            if let a = lo {
+                let eps = 1e-12 * max(1, abs(a))
+                if loClosed {
+                    if x < a - eps { return false }
+                } else {
+                    if x <= a + eps { return false }
+                }
+            }
+            if let b = hi {
+                let eps = 1e-12 * max(1, abs(b))
+                if hiClosed {
+                    if x > b + eps { return false }
+                } else {
+                    if x >= b - eps { return false }
+                }
+            }
+            return true
+        }
+
+        /// 在不检查定义域的情况下直接用本段表达式求值（用于计算端点极限值或段内采样）
+        public func evalRaw(_ x: Double, variables: [String: Double]) -> Double? {
+            var v = variables
+            v["x"] = x
+            guard let y = try? expr.evaluate(EvalContext(variables: v)), y.isFinite else { return nil }
+            return y
+        }
+    }
+
+    /// 在视野中展开后的单个绘制片段（周期延拓时包含平移量 shift = k·T）
+    public struct Segment: Equatable, Sendable {
+        public var pieceIndex: Int
+        public var expr: Expr
+        public var shift: Double
+        public var lo: Double?
+        public var hi: Double?
+        public var loClosed: Bool
+        public var hiClosed: Bool
+
+        /// 按本段表达式在世界坐标 x 处直接求值（u = x - shift）
+        public func evalRaw(_ x: Double, variables: [String: Double]) -> Double? {
+            var v = variables
+            v["x"] = x - shift
+            guard let y = try? expr.evaluate(EvalContext(variables: v)), y.isFinite else { return nil }
+            return y
+        }
+    }
+
+    /// 需要绘制的实心 / 空心端点
+    public struct Endpoint: Equatable, Sendable {
+        public var point: Vec2
+        public var closed: Bool
+        public init(point: Vec2, closed: Bool) {
+            self.point = point
+            self.closed = closed
+        }
+    }
+
+    public var pieces: [Piece]
+    public var period: Double? { periodEnd.map { $0 - periodStart } }
+    public var periodStart: Double
+    public var periodEnd: Double?
+    public var periodLoClosed, periodHiClosed: Bool
+    public var rangeLo, rangeHi: Double?
+    public var showEndpoints: Bool
+
+    /// 求解、区间提示、编辑校验共用端点解析规则。
+    public init(spec: PiecewiseSpec, variables: [String: Double], validatingInput: Bool = false) throws {
+        func bound(_ text: String, _ name: String) throws -> Double? {
+            let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if s.isEmpty { return nil }
+            guard let e = try? DynamicText.cachedParse(s),
+                  let v = try? e.evaluate(EvalContext(variables: variables)), v.isFinite else {
+                throw ExprError("\(name)端点不正确")
+            }
+            return v
+        }
+        periodLoClosed = spec.periodLoClosed
+        periodHiClosed = spec.periodHiClosed
+        showEndpoints = spec.showEndpoints
+        periodStart = 0
+        if spec.hasPeriodInput {
+            guard let a = try bound(spec.periodLo, "周期区间"), let b = try bound(spec.periodHi, "周期区间") else {
+                throw ExprError("请填完整周期区间，留空则不延拓")
+            }
+            guard b > a, (b - a).isFinite else { throw ExprError("周期区间长度需大于 0") }
+            periodStart = a
+            periodEnd = b
+            rangeLo = try bound(spec.rangeLo, "延拓范围")
+            rangeHi = try bound(spec.rangeHi, "延拓范围")
+            if let l = rangeLo, let h = rangeHi, l > h { throw ExprError("延拓范围下限不能大于上限") }
+        }
+        pieces = []
+        for (i, p) in spec.pieces.enumerated() {
+            let text = p.expr.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw ExprError("第 \(i + 1) 段表达式不能为空") }
+            let name = "第 \(i + 1) 段区间"
+            let lo = try bound(p.lo, name), hi = try bound(p.hi, name)
+            if let l = lo, let h = hi {
+                if h < l - 1e-12 { throw ExprError("\(name)下限不能大于上限") }
+                if abs(h - l) <= 1e-12 && !(p.loClosed && p.hiClosed) {
+                    if validatingInput { throw ExprError("\(name)为空") }
+                    continue
+                }
+            }
+            let e = try DynamicText.cachedParse(text)
+            // 仅编辑校验时试算，求解时避免额外计算每段表达式。
+            if validatingInput {
+                var vars = variables
+                switch (lo, hi) {
+                case let (l?, h?): vars["x"] = (l + h) / 2
+                case let (l?, nil): vars["x"] = l + 1
+                case let (nil, h?): vars["x"] = h - 1
+                default: vars["x"] = 0.5
+                }
+                _ = try e.evaluate(EvalContext(variables: vars))
+            }
+            pieces.append(Piece(expr: e, lo: lo, hi: hi, loClosed: p.loClosed, hiClosed: p.hiClosed))
+        }
+        guard !pieces.isEmpty else { throw ExprError("至少需要一段") }
+    }
+
+    /// 周期延拓时把各基准段裁剪到 [periodStart, periodStart + T] 内，返回 (原段下标, 裁剪后的段)
+    public func activeBasePieces() -> [(index: Int, piece: Piece)] {
+        guard let b = periodEnd else { return pieces.enumerated().map { ($0.offset, $0.element) } }
+        let a = periodStart
+        var out: [(Int, Piece)] = []
+        for (i, p) in pieces.enumerated() {
+            let lo = max(p.lo ?? a, a), hi = min(p.hi ?? b, b)
+            guard lo <= hi else { continue }
+            // 取交集，周期闭端点不能补上原段本身缺失的值。
+            let lc = p.contains(lo) && (lo > a || periodLoClosed)
+            let hc = p.contains(hi) && (hi < b || periodHiClosed)
+            if lo == hi && !(lc && hc) { continue }
+            out.append((i, Piece(expr: p.expr, lo: lo, hi: hi, loClosed: lc, hiClosed: hc)))
+        }
+        return out
+    }
+
+    /// 整体有效定义域的外包范围（用于 visibleRange / 特征搜索）
+    public func totalDomain() -> (min: Double?, max: Double?) {
+        if period != nil { return (rangeLo, rangeHi) }
+        guard !pieces.isEmpty else { return (nil, nil) }
+        let lo: Double? = pieces.contains { $0.lo == nil } ? nil : pieces.compactMap(\.lo).min()
+        let hi: Double? = pieces.contains { $0.hi == nil } ? nil : pieces.compactMap(\.hi).max()
+        return (lo, hi)
+    }
+
+    /// 在给定 x 处求值；不在任何一段定义域内返回 nil
+    public func evaluate(_ x: Double, variables: [String: Double]) -> Double? {
+        evaluate(x, variables: variables, compiled: nil)
+    }
+
+    func evaluate(_ x: Double, variables: [String: Double], compiled: [CompiledExpr?]?) -> Double? {
+        func evalPiece(_ index: Int, _ piece: Piece, at u: Double) -> Double? {
+            if let compiled, index < compiled.count, let fn = compiled[index] {
+                let y = fn(u)
+                return y.isFinite ? y : nil
+            }
+            return piece.evalRaw(u, variables: variables)
+        }
+        func value(_ u: Double) -> Double? {
+            for (i, p) in pieces.enumerated() where p.contains(u) {
+                return evalPiece(i, p, at: u)
+            }
+            return nil
+        }
+        guard let t = period, let b = periodEnd else { return value(x) }
+        if let l = rangeLo, x < l { return nil }
+        if let h = rangeHi, x > h { return nil }
+        let u = x - t * floor((x - periodStart) / t)
+        guard u.isFinite else { return nil }
+        let eps = min(t / 4, max(min(t, 1) * 1e-12, 8 * max(x.ulp, periodStart.ulp, b.ulp)))
+        if u <= periodStart + eps || u >= b - eps {
+            // 两端都闭时绘制保留两个点，单值查询优先左端。
+            if periodLoClosed, let y = value(periodStart) { return y }
+            return periodHiClosed ? value(b) : nil
+        }
+        return value(u)
+    }
+
+    /// 展开视野范围 xRange 内需要绘制的所有片段（周期延拓只生成视野内需要的副本）
+    public func visibleSegments(in xRange: ClosedRange<Double>, maxPeriods: Int = 400) -> [Segment] {
+        let xLo = xRange.lowerBound, xHi = xRange.upperBound
+        let eps = 1e-12 * max(1, abs(xLo), abs(xHi))
+        guard let T = period, T > 0 else {
+            return pieces.enumerated().compactMap { i, p in
+                if let l = p.lo, l > xHi + eps { return nil }
+                if let h = p.hi, h < xLo - eps { return nil }
+                return Segment(pieceIndex: i, expr: p.expr, shift: 0, lo: p.lo, hi: p.hi, loClosed: p.loClosed, hiClosed: p.hiClosed)
+            }
+        }
+        let active = activeBasePieces()
+        guard !active.isEmpty else { return [] }
+        let left = max(xLo, rangeLo ?? xLo), right = min(xHi, rangeHi ?? xHi)
+        guard left <= right, maxPeriods > 0 else { return [] }
+        // 用浮点周期编号，避免小周期在 32 位网页端转 Int 时溢出。
+        var first = floor((left - periodStart) / T) - 1
+        let last = ceil((right - periodStart) / T)
+        guard first.isFinite, last.isFinite else { return [] }
+        if last - first + 1 > Double(maxPeriods) {
+            first = floor((left / 2 + right / 2 - periodStart) / T) - Double(maxPeriods / 2)
+        }
+        var out: [Segment] = []
+        for offset in 0..<maxPeriods {
+            let k = first + Double(offset)
+            if k > last { break }
+            let shift = k * T
+            guard shift.isFinite else { continue }
+            for (idx, p) in active {
+                guard let a = p.lo, let b = p.hi else { continue }
+                let l = a + shift, h = b + shift
+                if l > right + eps || h < left - eps { continue }
+                // 只裁剪延拓范围，视窗边缘不产生端点。保留相邻周期恰好落在界上的孤立闭点。
+                let lo = max(l, rangeLo ?? l), hi = min(h, rangeHi ?? h)
+                let tol = min(T / 4, max(min(T, 1) * 1e-12, 8 * max(l.ulp, h.ulp, shift.ulp)))
+                let lc = lo > l + tol || p.loClosed
+                let hc = hi < h - tol || p.hiClosed
+                guard hi >= lo - tol else { continue }
+                if hi <= lo + tol {
+                    guard lc && hc else { continue }
+                    let x = min(max(lo, rangeLo ?? lo), rangeHi ?? lo)
+                    out.append(Segment(pieceIndex: idx, expr: p.expr, shift: shift, lo: x, hi: x, loClosed: true, hiClosed: true))
+                } else {
+                    out.append(Segment(pieceIndex: idx, expr: p.expr, shift: shift, lo: lo, hi: hi, loClosed: lc, hiClosed: hc))
+                }
+            }
+        }
+        return out
+    }
+
+    /// 端点提示和绘制采用相同的数值容差，消除 sin(π) 之类的舍入误差。
+    static func sameEndpointValue(_ x: Double, _ y: Double) -> Bool {
+        abs(x - y) <= max(1e-12, 32 * max(x.ulp, y.ulp))
+    }
+
+    /// 计算视野范围内需要画出的实心 / 空心端点。
+    /// 相邻两段在同一点连续且该点有定义时不画点（避免满屏点）。
+    public func visibleEndpoints(in xRange: ClosedRange<Double>, variables: [String: Double], map: Similarity? = nil) -> [Endpoint] {
+        guard showEndpoints else { return [] }
+        let pad = (period.flatMap { $0 > 0 ? $0 : nil }) ?? 1e-3
+        let expanded = (xRange.lowerBound - pad)...(xRange.upperBound + pad)
+        let segs = visibleSegments(in: expanded)
+        guard !segs.isEmpty else { return [] }
+
+        struct Candidate {
+            var x: Double
+            var y: Double
+            var closed: Bool
+            /// true 表示此端点是某段的右端点（曲线在左侧）；false 表示左端点（曲线在右侧）
+            var isRightEnd: Bool
+            var isSinglePoint: Bool
+        }
+        var cands: [Candidate] = []
+        for seg in segs {
+            let single = seg.lo != nil && seg.lo == seg.hi
+            if single {
+                if seg.loClosed && seg.hiClosed, let x0 = seg.lo, let y0 = seg.evalRaw(x0, variables: variables) {
+                    cands.append(Candidate(x: x0, y: y0, closed: true, isRightEnd: false, isSinglePoint: true))
+                }
+                continue
+            }
+            if let l = seg.lo, let y = seg.evalRaw(l, variables: variables) {
+                cands.append(Candidate(x: l, y: y, closed: seg.loClosed, isRightEnd: false, isSinglePoint: false))
+            }
+            if let h = seg.hi, let y = seg.evalRaw(h, variables: variables) {
+                cands.append(Candidate(x: h, y: y, closed: seg.hiClosed, isRightEnd: true, isSinglePoint: false))
+            }
+        }
+        guard !cands.isEmpty else { return [] }
+        cands.sort { $0.x < $1.x }
+
+        // 按 x 坐标聚类，逐个衔接点判断连续性
+        var out: [Endpoint] = []
+        var i = 0
+        while i < cands.count {
+            let x0 = cands[i].x
+            let xTol = min((period ?? .infinity) / 4, max(1e-12, 8 * x0.ulp))
+            var j = i + 1
+            while j < cands.count, abs(cands[j].x - x0) <= xTol { j += 1 }
+            let group = cands[i..<j]
+            i = j
+
+            let viewTol = 1e-9 * max(1, abs(xRange.lowerBound), abs(xRange.upperBound))
+            guard x0 >= xRange.lowerBound - viewTol && x0 <= xRange.upperBound + viewTol else { continue }
+
+            let lefts = group.filter { $0.isRightEnd && !$0.isSinglePoint }
+            let rights = group.filter { !$0.isRightEnd && !$0.isSinglePoint }
+            let singles = group.filter { $0.isSinglePoint }
+
+            if !lefts.isEmpty && !rights.isEmpty && singles.isEmpty {
+                let allYs = lefts.map(\.y) + rights.map(\.y)
+                let yMin = allYs.min()!, yMax = allYs.max()!
+                let hasClosed = group.contains { $0.closed }
+                if Self.sameEndpointValue(yMin, yMax) && hasClosed {
+                    // 左右两段在此点连续且该点有定义：不画端点
+                    continue
+                }
+            }
+
+            // 同一 (x0, y) 去重：实心覆盖空心
+            var merged: [(y: Double, closed: Bool)] = []
+            for c in group {
+                if let idx = merged.firstIndex(where: { Self.sameEndpointValue($0.y, c.y) }) {
+                    if c.closed { merged[idx].closed = true }
+                } else {
+                    merged.append((c.y, c.closed))
+                }
+            }
+            for item in merged {
+                let raw = Vec2(x0, item.y)
+                let pt = map?.apply(raw) ?? raw
+                out.append(Endpoint(point: pt, closed: item.closed))
+            }
+        }
+        return out
+    }
+}
+
+/// 函数图像：y = f(x)（可限定定义域）、分段函数或参数方程 (x(t), y(t))
 public struct FunctionGeom: Equatable, Sendable {
     public enum Form: Equatable, Sendable {
         case graph(Expr)
+        case piecewise(PiecewiseGeom)
         case parametric(Expr, Expr)
     }
     public var form: Form { didSet { compiled = CompiledForm() } }
@@ -88,9 +427,15 @@ public struct FunctionGeom: Equatable, Sendable {
         a.form == b.form && a.tMin == b.tMin && a.tMax == b.tMax && a.variables == b.variables && a.map == b.map
     }
 
-    /// 原来是 y = f(x) 的图像（可能经过变换）
-    public var isBaseGraph: Bool { if case .graph = form { return true }; return false }
+    /// 原来是 y = f(x) 或分段函数的图像（可能经过变换）
+    public var isBaseGraph: Bool {
+        switch form {
+        case .graph, .piecewise: return true
+        case .parametric: return false
+        }
+    }
     public var isGraph: Bool { isBaseGraph && map == nil }
+    public var isPiecewise: Bool { if case .piecewise = form { return true }; return false }
 
     /// 在矩形 [lo, hi] 里可能看得见的参数范围
     public func visibleRange(_ lo: Vec2, _ hi: Vec2) -> ClosedRange<Double>? {
@@ -100,7 +445,7 @@ public struct FunctionGeom: Equatable, Sendable {
             let xs = [lo, hi, Vec2(lo.x, hi.y), Vec2(hi.x, lo.y)].map { inv.apply($0).x }
             a = max(a, xs.min()!); b = min(b, xs.max()!)
         }
-        return a.isFinite && b.isFinite && b > a ? a...b : nil
+        return a.isFinite && b.isFinite && (b > a || (isPiecewise && b == a)) ? a...b : nil
     }
 
     public func clamp(_ t: Double) -> Double {
@@ -116,6 +461,11 @@ public struct FunctionGeom: Equatable, Sendable {
     }
 
     private func basePoint(at t: Double) -> Vec2? {
+        if case .piecewise(let pw) = form {
+            let compiledPieces = compiled.piecewise(pw, variables)
+            guard let y = pw.evaluate(t, variables: variables, compiled: compiledPieces) else { return nil }
+            return Vec2(t, y)
+        }
         if let (f, g) = compiled.get(form, variables) {
             let u = f(t)
             guard u.isFinite else { return nil }
@@ -128,12 +478,32 @@ public struct FunctionGeom: Equatable, Sendable {
             var v = variables; v["x"] = t
             guard let y = try? e.evaluate(EvalContext(variables: v)), y.isFinite else { return nil }
             return Vec2(t, y)
+        case .piecewise(let pw):
+            guard let y = pw.evaluate(t, variables: variables) else { return nil }
+            return Vec2(t, y)
         case .parametric(let ex, let ey):
             var v = variables; v["t"] = t
             let ctx = EvalContext(variables: v)
             guard let x = try? ex.evaluate(ctx), let y = try? ey.evaluate(ctx), x.isFinite, y.isFinite else { return nil }
             return Vec2(x, y)
         }
+    }
+
+    /// 分段函数按某一段下标直接求值（供渲染器在段内高速采样）
+    public func piecewiseSegmentPoint(_ seg: PiecewiseGeom.Segment, at x: Double) -> Vec2? {
+        guard case .piecewise(let pw) = form else { return nil }
+        let u = x - seg.shift
+        let y: Double?
+        let compiledPieces = compiled.piecewise(pw, variables)
+        if seg.pieceIndex < compiledPieces.count, let fn = compiledPieces[seg.pieceIndex] {
+            let val = fn(u)
+            y = val.isFinite ? val : nil
+        } else {
+            y = seg.evalRaw(x, variables: variables)
+        }
+        guard let y else { return nil }
+        let p = Vec2(x, y)
+        return map?.apply(p) ?? p
     }
 
     /// 圆锥曲线写成参数曲线（修剪时用）：椭圆 t ∈ [0, 2π]；双曲线 branch 0 为右支、1 为左支；抛物线 t 为纵向坐标，取 ±200
@@ -263,6 +633,12 @@ public enum Geometry: Equatable, Sendable {
     case fill(FillGeom)
     /// 图片占的矩形
     case image(lo: Vec2, hi: Vec2)
+    /// 手写批注（世界坐标点列）
+    case ink([Vec2])
+    /// 操作按钮（左上角世界坐标）
+    case button(ButtonGeom)
+    /// 迭代生成的全部副本几何
+    case iterationCopies(IterationGeom)
     case undefined
 
     public var asPoint: Vec2? {

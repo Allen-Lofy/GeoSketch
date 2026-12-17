@@ -6,9 +6,9 @@ enum Tool: String, CaseIterable, Identifiable {
     case midpoint, divide, intersection, perpendicular, parallel, perpBisector, angleBisector
     case triangleCenters, angleWithSize, compass, harmonic
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
-    case translate, rotate, reflect, centralSymmetry, dilate
+    case translate, rotate, reflect, centralSymmetry, dilate, iterate
     case angleMark, fill, trim, slider, locus
-    case solid, section, text
+    case solid, section, text, ink
 
     var id: String { rawValue }
 
@@ -17,8 +17,8 @@ enum Tool: String, CaseIterable, Identifiable {
         [.midpoint, .divide, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
          .triangleCenters, .angleWithSize, .compass, .harmonic],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
-        [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
-        [.angleMark, .fill, .trim, .slider, .locus, .text],
+        [.translate, .rotate, .reflect, .centralSymmetry, .dilate, .iterate],
+        [.angleMark, .fill, .trim, .slider, .locus, .text, .ink],
         [.solid, .section],
     ]
 
@@ -63,12 +63,14 @@ enum Tool: String, CaseIterable, Identifiable {
         case .reflect: return "轴对称"
         case .centralSymmetry: return "中心对称"
         case .dilate: return "位似"
+        case .iterate: return "迭代"
         case .angleMark: return "角标记"
         case .slider: return "参数滑块"
         case .locus: return "轨迹"
         case .solid: return "立体图形"
         case .section: return "截面"
         case .text: return "LaTeX 文本"
+        case .ink: return "手写批注"
         }
     }
 
@@ -85,6 +87,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .midpoint: return "m"
         case .intersection: return "i"
         case .text: return "t"
+        case .ink: return "d"
         case .angleMark: return "a"
         case .function: return "f"
         case .fill: return "b"
@@ -138,6 +141,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .reflect: return "选择对称轴（直线、线段、坐标轴）"
         case .centralSymmetry: return "选择对称中心"
         case .dilate: return "选择位似中心，然后输入位似比"
+        case .iterate: return "依次选择原象点，选完按回车或点“下一步”"
         case .angleMark: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)] + "（90° 自动画成直角符号）"
         case .trim: return "单击线段、直线、射线、圆、圆弧、椭圆、双曲线、抛物线、函数图像、参数曲线在两个交点之间的那一段，把它删掉（红色虚线是要删的部分）"
         case .fill: return "单击由线、圆、曲线围起来的区域，把它填上颜色；按住 ⇧ 单击别的区域加进同一个填充，再点一次去掉"
@@ -146,6 +150,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .solid: return "单击放置立体图形（底面中心放在单击处）"
         case .section: return "依次选择立体图形上的三个点（顶点、棱上的点、底面圆周或母线上的点、中点），作截面（\(step)/3）"
         case .text: return "单击放置 LaTeX 文本"
+        case .ink: return "按住拖动手写批注；右侧属性栏可切换钢笔、荧光笔、橡皮擦以及颜色和粗细"
         }
     }
 
@@ -169,9 +174,10 @@ enum Tool: String, CaseIterable, Identifiable {
         case .region: return [.function, .line]
         case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
             return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function]
+        case .iterate: return [.point]
         case .locus: return [.point, .slider]
         case .section: return [.point]
-        case .text, .function, .solid, .slider, .fill: return []
+        case .text, .ink, .function, .solid, .slider, .fill: return []
         case .trim: return [.line, .circle, .arc, .function, .conic]
         }
     }

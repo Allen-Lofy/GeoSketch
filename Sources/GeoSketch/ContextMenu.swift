@@ -25,7 +25,7 @@ extension EditorModel {
     /// 右键单击处的菜单；点在没选中的对象上时先选中它，点在空白处仍对所选对象操作
     func contextMenu(at p: CGPoint) -> [MenuEntry] {
         FieldCommit.flush()
-        let hit = hitTest(p, kinds: [.point, .text]) ?? hitLabel(p) ?? hitTest(p, includeLockedImages: true)
+        let hit = hitTest(p, kinds: [.point, .text, .button]) ?? hitLabel(p) ?? hitTest(p, includeLockedImages: true)
         if let id = hit {
             if !selection.contains(id) { selection = [id] }
         }
@@ -57,6 +57,11 @@ extension EditorModel {
                   .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
         }
         m += [.separator, axesMenu()]
+        if hasInk {
+            m += [.separator,
+                  command(.toggleShowInk, showInk ? "隐藏手写批注" : "显示手写批注"),
+                  command(.clearInk)]
+        }
         if sketch.objects.contains(where: { $0.hidden && !SmartSnap.isHelper($0) }) {
             m += [.separator, command(.toggleShowHidden, showHidden ? "不显示隐藏对象" : "显示隐藏对象"), command(.showAllHidden)]
         }
@@ -92,10 +97,10 @@ extension EditorModel {
         let objs = selectedObjects
         let kinds = Set(objs.map(\.kind))
         var m: [MenuEntry] = []
-        if objs.count == 1, let o = objs.first, ![.axes, .image, .slider, .solid].contains(o.kind) {
+        if objs.count == 1, let o = objs.first, ![.axes, .image, .slider, .solid, .ink, .button, .iteration].contains(o.kind) {
             m.append(.item(o.kind == .text ? "编辑文本…" : "编辑标注…") { [weak self] in self?.editRequest = LabelEditRequest(target: .object(o.id)) })
         }
-        if !kinds.isSubset(of: [.text, .axes, .solid, .slider, .image]) {
+        if !kinds.isSubset(of: [.text, .axes, .solid, .slider, .image, .ink, .button, .iteration]) {
             m += [command(.toggleLabels, objs.contains { !$0.label.visible } ? "显示标签" : "取消标签"), command(.resetLabels)]
         }
         if !m.isEmpty { m.append(.separator) }
@@ -106,12 +111,14 @@ extension EditorModel {
             let b = styleBinding(kp, fallback: fallback, action: title, stroke: stroke, coalesce: false)
             return .submenu(title, options.map { name, v in .item(name, checked: b.wrappedValue == v) { b.wrappedValue = v } })
         }
-        if !kinds.isSubset(of: [.image]) {
+        if !kinds.isSubset(of: [.image, .iteration]) {
             let b = styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false, coalesce: false)
             m.append(.submenu("颜色", NamedColors.all.map { name, c in .item(name, checked: b.wrappedValue == c, swatch: c) { b.wrappedValue = c } }))
         }
-        if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .conic, .arc, .locus, .solid, .angle]) {
+        if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .conic, .arc, .locus, .solid, .angle, .ink]) {
             m.append(style("粗细", \.lineWidth, 1.5, stroke: true, [0.5, 1, 1.5, 2, 2.5, 3, 4].map { (AxesLayoutFormat.format($0), $0) }))
+        }
+        if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .conic, .arc, .locus, .solid, .angle]) {
             m.append(style("线型", \.dash, .solid, stroke: true, [("实线", .solid), ("虚线", .dashed), ("点线", .dotted)]))
         }
         if kinds.contains(.point) {
@@ -200,7 +207,18 @@ extension EditorModel {
             m += [command(.rotate, "旋转…"),
                   .submenu("其他变换", Tool.allCases.filter { $0.isTransform && $0 != .rotate }.map { t in .item(t.title + "…") { [weak self] in self?.tool = t } })]
         }
+        if !objs.isEmpty && objs.allSatisfy({ $0.kind == .point }) {
+            let pointIDs = orderedSelectedObjects.map(\.id)
+            m.append(.item("迭代…") { [weak self] in self?.startIteration(sources: pointIDs) })
+        }
         if m.count > extra { m.append(.separator) }
+
+        // 操作按钮
+        let btnMenu = addButtonMenu()
+        if !btnMenu.isEmpty {
+            m.append(.submenu("添加按钮", btnMenu))
+            m.append(.separator)
+        }
 
         // 父子对象
         let parents = relatives(parents: true), children = relatives(parents: false)
@@ -232,5 +250,35 @@ extension EditorModel {
         return sketch.objects.filter { o in
             (parents ? wanted.contains(o.id) : o.parents.contains(where: ids.contains)) && isListed(o) && o.kind != .axes && !ids.contains(o.id)
         }
+    }
+
+    /// 右键菜单里的“添加按钮”子菜单
+    private func addButtonMenu() -> [MenuEntry] {
+        let ordered = orderedSelectedObjects
+        var items: [MenuEntry] = []
+        let toggleTargets = ordered.filter { $0.kind != .button }.map(\.id)
+        if !toggleTargets.isEmpty {
+            items.append(.item("显示 / 隐藏所选") { [weak self] in
+                self?.addButton(action: .toggle(targets: toggleTargets))
+            })
+        }
+        let animTargets = ordered.filter(canAnimate).map(\.id)
+        if !animTargets.isEmpty {
+            items.append(.item("让所选动起来") { [weak self] in
+                self?.addButton(action: .animate(targets: animTargets))
+            })
+        }
+        if let pair = moveButtonPair {
+            items.append(.item("移动 \(pair.from.name) 到 \(pair.to.name)") { [weak self] in
+                self?.addButton(action: .move(point: pair.from.id, target: pair.to.id, duration: 1.0, returnToOrigin: true))
+            })
+        }
+        let btnTargets = ordered.filter { $0.kind == .button }.map(\.id)
+        if btnTargets.count >= 2 {
+            items.append(.item("合成系列按钮") { [weak self] in
+                self?.addButton(action: .series(buttons: btnTargets, simultaneous: false))
+            })
+        }
+        return items
     }
 }

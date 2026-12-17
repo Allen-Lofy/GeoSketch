@@ -66,8 +66,20 @@ final class LatexRenderer {
     }
     private struct Key: Hashable { let latex: String, size: Double, color: RGBA, display: Bool }
     private var cache: [Key: Item] = [:]
+    private var plainCache: [Key: Item] = [:]
     /// 网页字体就绪后重新排版
-    func reset() { cache = [:] }
+    func reset() { cache = [:]; plainCache = [:] }
+
+    /// 纯文本排版（操作按钮文字用：不经 LaTeX 解析，空格和符号原样显示）
+    func plain(_ text: String, size: Double, color: RGBA) -> Item {
+        let key = Key(latex: text, size: size, color: color, display: false)
+        if let hit = plainCache[key] { return hit }
+        if plainCache.count > 1000 { plainCache.removeAll() }
+        let item = Item(pieces: [Self.text(text, size)], errorText: nil, fontSize: size, color: color)
+        item.source = text
+        plainCache[key] = item
+        return item
+    }
 
     func item(_ latex: String, size: Double, color: RGBA, display: Bool = false) -> Item {
         let key = Key(latex: latex, size: size, color: color, display: display)
@@ -203,6 +215,8 @@ extension SVGSurface {
             case 27:
                 // 圆角矩形：近似成直角（只在界面里用到）
                 rect(o[i + 1], o[i + 2], o[i + 3], o[i + 4]); i += 6
+            case 29:
+                out.append(.quad(CGPoint(x: o[i + 1], y: o[i + 2]), CGPoint(x: o[i + 3], y: o[i + 4]))); open = true; i += 5
             default: i += 1
             }
         }
@@ -237,7 +251,8 @@ enum Exporter {
     static func record(_ editor: EditorModel, only: Set<UUID>? = nil, opaque: Bool = false) -> (CGContext, CGSize)? {
         var sketch = editor.sketch
         if let only { for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true } }
-        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport)
+        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
+                               showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         guard let content = r.contentBounds() else { return nil }
         let rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds).integral
         guard !rect.isNull, rect.width > 1, rect.height > 1 else { return nil }
@@ -274,14 +289,15 @@ enum Exporter {
     static func svgData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {
         var sketch = editor.sketch
         if let only { for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true } }
-        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport)
+        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
+                               showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         guard let content = r.contentBounds() else { return nil }
         let rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds).integral
         guard !rect.isNull, rect.width > 1, rect.height > 1 else { return nil }
         let svg = SVGSurface(size: rect.size)
         svg.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: svg)
-        let ids = only ?? Set(editor.sketch.objects.filter { !$0.hidden }.map(\.id))
+        let ids = only ?? Set(editor.sketch.objects.filter { !$0.hidden && ($0.kind != .ink || editor.showInk) }.map(\.id))
         let meta = Clipboard.Fragment(objects: editor.sketch.extract(ids)).text
         return Data(svg.document(background: background(editor)?.cgColor, metadata: meta).utf8)
     }

@@ -132,7 +132,14 @@ extension Geometry {
             return .function(n)
         case .fill(let f):
             return .fill(FillGeom(op: f.op, loops: f.loops.map { $0.map(s.apply) }))
-        case .axes, .slider, .image, .undefined:
+        case .iterationCopies(var ig):
+            ig.copies = ig.copies.map { copy in
+                IterationCopy(level: copy.level, items: copy.items.map {
+                    IterationItem(sourceID: $0.sourceID, geometry: $0.geometry.transformed(by: s))
+                })
+            }
+            return .iterationCopies(ig)
+        case .axes, .slider, .image, .ink, .button, .undefined:
             return .undefined
         }
     }

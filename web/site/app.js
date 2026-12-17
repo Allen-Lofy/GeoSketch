@@ -139,7 +139,7 @@ function refresh() {
   if (!zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
   $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; if (lastVideo === null) lastVideo = state.videoRequest
   else if (state.videoRequest > lastVideo) { lastVideo = state.videoRequest; startVideo() }
-  $('anim').hidden = !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = !state.traced
+  $('anim').hidden = !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = !state.traced; $('b-iter-next').hidden = !state.iterNext
   setCursor(panning ? 'grabbing' : space ? 'grab' : state.cursor)
   if (tab === 'i') renderRows($('p-i'), state.inspector)
   if (tab === 't' && state.templates) renderRows($('p-t'), state.templates)
@@ -290,7 +290,7 @@ function drawPalette() {
         const b = el('button'); b.innerHTML = svg(t); b.dataset.t = t; b.title = keys(tips[t]) + (fold ? '；长按或右键换成同组的工具' : ''); b.setAttribute('aria-label', tips[t])
         if (fold) { b.append(el('span', 'tri')); b.dataset.group = g.join(',') }
         let timer = 0, long = false
-        b.onpointerdown = e => { long = false; if (fold) timer = setTimeout(() => { long = true; const r = b.getBoundingClientRect(); groupMenu(r.right + 4, r.top, g) }, 380) }
+        b.onpointerdown = e => { long = false; if (fold) timer = setTimeout(() => { long = true; const r = b.getBoundingClientRect(); groupMenu(r.right + 4, r.top, g) }, 180) }
         b.onpointerup = b.onpointerleave = () => clearTimeout(timer)
         b.onclick = () => { if (!long) pickTool(t) }
         d.append(b)
@@ -322,7 +322,7 @@ $('prefs-ok').onclick = () => {
 }
 function closePrefs() { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); if (tab === 'a') ai?.draw(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
-$('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }
+$('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }; $('b-iter-next').onclick = () => { call('iterNext'); ui.changed() }
 $('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }
 // 缩放划条：对数刻度，10%–1000%，100% 在正中；双击、点百分比回到 100%
 const zs = $('z-slider'), toPct = v => 10 ** (1 + 2 * v / 1000)
@@ -336,10 +336,10 @@ $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect()
 
 const menus = {
   文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, { sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : []), { sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }, { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
-  编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }],
+  编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, { sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }],
   操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - toggleLock markCenters divide fillHoles fillCommon'),
     { t: '变换', sub: call('transforms').map(c => ({ t: c[1], k: c[2], run: run(c[0]) })) }, { sep: 1 }, { t: '设置快捷键…', run: () => openPrefs(6) }],
-  显示: () => commandMenu('zoomIn zoomOut zoomFit toggleShowHidden - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m),
+  显示: () => commandMenu('zoomIn zoomOut zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
   工作区: () => workspaceMenu(),
   帮助: () => [{ t: '入门', run: showIntro }, ...commandMenu('help')],
 }
@@ -351,24 +351,35 @@ let panning = false, space = false, rightPress = null, clicks = 0, lastDown = nu
 const mods = e => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0)
 const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, H - (e.clientY - r.top)] }
 const touches = new Map(); let pinch = null
+// 检测到手写笔（Apple Pencil）后，手写工具下手指只用于平移缩放，写字时忽略手掌误触
+let seenPen = false, activePen = null
 cv.addEventListener('pointerdown', e => {
   closeMenus(); ui.focusCanvas(); cv.setPointerCapture(e.pointerId)
   const [x, y] = pos(e)
+  if (e.pointerType === 'pen') {
+    seenPen = true
+    if (buttons >= 0 && activePen === null) { X.mouse(2, x, y, 0, 1, 0); buttons = -1; panning = false; rightPress = null }
+    activePen = e.pointerId
+  }
   if (e.pointerType === 'touch') {
     touches.set(e.pointerId, [x, y])
+    if (activePen !== null) return
     if (touches.size === 2) { if (buttons === 0) X.mouse(2, x, y, 0, 1, 0); buttons = -2; const [a, b] = [...touches.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return }
   }
   // ⌃ 单击等于右键；作图工具里 ⌃ 用来智能吸附，不弹菜单
   if (isMac && e.ctrlKey && e.button === 0 && state.tool === 'select') { const m = call('menu', { x, y }); if (m.length) showMenu(e.clientX, e.clientY, m); dirty |= 3; return }
   const same = lastDown && e.timeStamp - lastDown.t < 400 && Math.hypot(x - lastDown.x, y - lastDown.y) < 6
   clicks = same ? clicks + 1 : 1; lastDown = { t: e.timeStamp, x, y }
-  buttons = e.button; panning = space || e.button !== 0
+  const touchPan = e.pointerType === 'touch' && state.tool === 'ink' && seenPen
+  buttons = e.button; panning = space || e.button !== 0 || touchPan
   if (e.button === 2) rightPress = [x, y]
   if (e.pointerType !== 'mouse') X.mouse(3, x, y, mods(e), 1, 0)
   X.mouse(0, x, y, mods(e), clicks, panning ? 1 : 0); dirty |= 3
 })
 cv.addEventListener('pointermove', e => {
   const [x, y] = pos(e)
+  if (e.pointerType === 'pen') seenPen = true
+  if (activePen !== null && e.pointerId !== activePen) return
   if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
     touches.set(e.pointerId, [x, y])
     if (touches.size === 2 && pinch) { const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; X.zoom(d / pinch.d, c[0], c[1]); X.pan(c[0] - pinch.c[0], c[1] - pinch.c[1]); pinch = { d, c }; dirty |= 3; return }
@@ -382,7 +393,8 @@ cv.addEventListener('pointermove', e => {
 })
 function up(e) {
   const [x, y] = pos(e)
-  if (e.pointerType === 'touch') { touches.delete(e.pointerId); if (buttons === -2) { if (!touches.size) { buttons = -1; pinch = null } return } }
+  if (e.pointerType === 'touch') { touches.delete(e.pointerId); if (activePen !== null) return; if (buttons === -2) { if (!touches.size) { buttons = -1; pinch = null } return } }
+  if (activePen !== null) { if (e.pointerId !== activePen) return; activePen = null }
   if (buttons < 0) return
   X.mouse(2, x, y, mods(e), 1, 0)
   const click = buttons === 2 && rightPress; buttons = -1; panning = false; rightPress = null
@@ -457,6 +469,7 @@ addEventListener('keydown', e => {
     return
   }
   const fixed = { 'cmd+z': () => call('undo'), 'shift+cmd+z': () => call('redo'), 'cmd+y': () => call('redo'), 'cmd+a': () => call('selectAll'), 'cmd+s': () => save(), 'cmd+o': openFile, ...(native ? { 'cmd+n': newDoc, 'shift+cmd+s': () => save(true), 'cmd+w': () => native.close() } : {}), 'cmd+,': () => openPrefs(-1),
+    return: () => call('return'),
     delete: () => call('delete'), forwardDelete: () => call('delete'), escape: () => { closeMenus(); if (!$('curve').hidden) call('curveCancel'); else call('escape') } }[c]
   if (fixed) { e.preventDefault(); fixed(); return ui.changed() }
   if (e.key === ' ') { if (!e.repeat) { space = true; dirty |= 2 } return e.preventDefault() }

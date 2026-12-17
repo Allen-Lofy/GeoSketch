@@ -49,6 +49,53 @@ enum Appearance: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 手写批注模式
+enum InkMode: String, Codable, CaseIterable, Identifiable {
+    case pen, highlighter, eraser
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .pen: return "钢笔"
+        case .highlighter: return "荧光笔"
+        case .eraser: return "橡皮擦"
+        }
+    }
+}
+
+/// 手写批注粗细档位
+enum InkWidth: String, Codable, CaseIterable, Identifiable {
+    case thin, medium, thick
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .thin: return "细"
+        case .medium: return "中"
+        case .thick: return "粗"
+        }
+    }
+    /// 钢笔线宽（屏幕点）；荧光笔绘制时在此基础上加粗约 3 倍
+    var lineWidth: Double {
+        switch self {
+        case .thin: return 1.5
+        case .medium: return 2.5
+        case .thick: return 4.0
+        }
+    }
+}
+
+/// 手写批注常用颜色
+enum InkColors {
+    static let presets: [(name: String, color: RGBA)] = [
+        ("红", .red),
+        ("蓝", .blue),
+        ("墨黑", .ink),
+        ("绿", RGBA(0.15, 0.6, 0.3)),
+        ("橙", RGBA(0.9, 0.45, 0.1)),
+        ("黄", RGBA(0.95, 0.75, 0.1)),
+        ("紫", RGBA(0.55, 0.25, 0.75)),
+    ]
+}
+
 /// 偏好设置（工作区和快捷键另外存）
 struct AppSettings: Codable, Equatable {
     // 常规
@@ -95,8 +142,21 @@ struct AppSettings: Codable, Equatable {
     // 画布与导出
     var newBackground = RGBA.white
     var exportBackground = true
+    /// 导出（PNG/PDF/SVG/TikZ/CeTZ）和 ⌘C 拷贝图片时是否包含操作按钮（默认关）
+    var exportButtons = false
     /// ⌘C 拷贝出去的格式（总会附带 PNG，粘回 GeoSketch 仍能编辑）
     var copyFormat = CopyFormat.png
+    // 手写批注
+    var inkMode = InkMode.pen
+    var inkColor = RGBA.red
+    /// 荧光笔单独一个颜色（默认黄色），和钢笔互不影响
+    var highlighterColor = RGBA(0.95, 0.75, 0.1)
+    var inkWidth = InkWidth.medium
+    /// 当前模式（钢笔 / 荧光笔）用的颜色
+    var currentInkColor: RGBA {
+        get { inkMode == .highlighter ? highlighterColor : inkColor }
+        set { if inkMode == .highlighter { highlighterColor = newValue } else { inkColor = newValue } }
+    }
     // 吸附
     var snapGrid = true
     var snapAxes = true
@@ -145,8 +205,13 @@ struct AppSettings: Codable, Equatable {
         ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
         ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
         ("exportBackground", "导出时带上底色（true / false）"),
+        ("exportButtons", "导出和拷贝图片时包含操作按钮（true / false，默认关）"),
         ("appearance", "外观：system（跟随系统）/ light（浅色）/ dark（深色）；画布始终是白色"),
         ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）"),
+        ("inkMode", "手写批注模式：pen（钢笔）/ highlighter（荧光笔）/ eraser（橡皮擦）"),
+        ("inkColor", "手写批注钢笔颜色（#RRGGBB）"),
+        ("highlighterColor", "手写批注荧光笔颜色（#RRGGBB）"),
+        ("inkWidth", "手写批注粗细：thin（细）/ medium（中）/ thick（粗）"),
         ("snapGrid", "拖动、作图时吸附到网格（true / false）"),
         ("snapAxes", "吸附到坐标轴（true / false）"),
         ("snapAlign", "吸附到与其他点对齐的位置（true / false）"),
@@ -170,6 +235,8 @@ struct AppSettings: Codable, Equatable {
                let s = try? JSONDecoder().decode(AppSettings.self, from: data) { self = s }
         }
         newBackground.a = 1
+        inkColor.a = 1
+        highlighterColor.a = 1
         let keys = Set([relationKey, directionKey, pauseKey])
         if keys.count < 3 || !keys.isSubset(of: SmartKey.choices) { (relationKey, directionKey, pauseKey) = SmartKey.defaults }
         snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))

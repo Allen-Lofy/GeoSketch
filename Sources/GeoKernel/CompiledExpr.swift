@@ -123,6 +123,7 @@ struct CompiledExpr: Sendable {
 final class CompiledForm: @unchecked Sendable {
     private let lock = NSLock()
     private var ready = false, a: CompiledExpr?, b: CompiledExpr?
+    private var piecesReady = false, pieces: [CompiledExpr?] = []
 
     /// 返回 nil：编译不了，按原来的方式算
     func get(_ f: FunctionGeom.Form, _ vars: [String: Double]) -> (CompiledExpr, CompiledExpr?)? {
@@ -132,6 +133,7 @@ final class CompiledForm: @unchecked Sendable {
             ready = true
             switch f {
             case .graph(let e): a = CompiledExpr(e, variable: "x", vars: vars)
+            case .piecewise: break
             case .parametric(let x, let y):
                 a = CompiledExpr(x, variable: "t", vars: vars)
                 b = CompiledExpr(y, variable: "t", vars: vars)
@@ -139,5 +141,16 @@ final class CompiledForm: @unchecked Sendable {
             }
         }
         return a.map { ($0, b) }
+    }
+
+    /// 分段函数各段分别编译（某段编译不了时该项为 nil，回退到 Expr.evaluate）
+    func piecewise(_ pw: PiecewiseGeom, _ vars: [String: Double]) -> [CompiledExpr?] {
+        lock.lock()
+        defer { lock.unlock() }
+        if !piecesReady {
+            piecesReady = true
+            pieces = pw.pieces.map { CompiledExpr($0.expr, variable: "x", vars: vars) }
+        }
+        return pieces
     }
 }

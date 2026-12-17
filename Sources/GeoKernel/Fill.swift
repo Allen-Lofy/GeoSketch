@@ -219,7 +219,7 @@ extension Sketch {
         for o in objects where ids.contains(o.id) { if case .polygon(let p) = o.definition { all.formUnion(p) } }
         let handles = Set(freeHandles(for: all).filter {
             switch self[$0]?.definition {
-            case .freePoint?, .text?, .image?: return true
+            case .freePoint?, .text?, .image?, .ink?: return true
             default: return false   // 滑块、立体图形不转
             }
         })
@@ -229,6 +229,7 @@ extension Sketch {
             case .freePoint(let x, let y): let p = turned(Vec2(x, y)); objects[i].definition = .freePoint(x: p.x, y: p.y)
             case .text(let x, let y): let p = turned(Vec2(x, y)); objects[i].definition = .text(x: p.x, y: p.y)
             case .image(var s): s.center = turned(s.center); objects[i].definition = .image(s)
+            case .ink(var s): s.points = s.points.map(turned); objects[i].definition = .ink(s)
             default: break
             }
         }

@@ -69,6 +69,53 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             if one { p.number("第几个（1～\(max(1, n - 1))）", Double(k), 1...Double(max(1, n - 1)), step: 1, decimals: 0) { k = Int($0) } }
             p.caption(e.isCircle(target) ? "从圆上已有的点（没有则从最右边）开始，逆时针数。" : "从起点数起；拖动端点，等分点跟着变。")
         }, ok: { e.divide(target, into: n, only: one ? k : nil) })
+    case .iteration:
+        var depth = e.iterationDraft?.depth ?? "3"
+        var onlyLast = e.iterationDraft?.onlyLast ?? false
+        func stepDepth(_ delta: Int) {
+            let base: Int
+            if let n = Int(depth.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                base = n
+            } else if let v = value(depth) {
+                base = Int(floor(v + 1e-9))
+            } else {
+                base = 3
+            }
+            depth = "\(min(IterationSpec.maxDepth, max(0, base + delta)))"
+        }
+        let m = SheetModel(s.id, "新建迭代", close: close, build: { p in
+            let groups = e.iterationDraft?.maps ?? []
+            if !groups.isEmpty {
+                p.section("已配好的对应（\(groups.count) 组）")
+                for (idx, group) in groups.enumerated() {
+                    let label = (groups.count > 1 ? "\(idx + 1). " : "") + e.iterationMapSummary(group)
+                    if groups.count > 1 {
+                        p.item(label, "删除") { e.removeIterationDraftGroup(at: idx) }
+                    } else {
+                        p.text("对应", label)
+                    }
+                }
+            }
+            p.section("参数")
+            p.field("深度（数字或滑块名）", depth, live: true) { depth = $0 }
+            if let err = e.iterationDepthError(depth) { p.warn(err) }
+            var btns: [(String, () -> Void)] = [("−", { stepDepth(-1) }), ("+", { stepDepth(1) })]
+            for sn in e.solved.variables.keys.sorted().prefix(4) {
+                btns.append((sn, { depth = sn }))
+            }
+            p.buttons(btns)
+            p.toggle("只显示最后一层", onlyLast) { onlyLast = $0 }
+            p.button("再加一组对应", tip: "回到画布，为同一组原象点再配一组象点") {
+                e.addIterationGroup(depth: depth, onlyLast: onlyLast)
+            }
+            p.caption("深度可填整数（0～\(IterationSpec.maxDepth)）或滑块名；多组对应可画出分形（如谢尔宾斯基三角形）。总份数上限 \(IterationSpec.maxCopies) 份。")
+        }, enabled: {
+            e.iterationDepthError(depth) == nil && !(e.iterationDraft?.completedTargetGroups.isEmpty ?? true)
+        }, ok: {
+            e.commitIterationDraft(depth: depth, onlyLast: onlyLast)
+        })
+        m.okTitle = "完成"
+        return m
     case .valuePrompt(let vp):
         var sides = false, isAngle = false, title = "半径"
         let fixed = e.fixedValuePrompt(vp)   // 给已有的线段、角设值
@@ -224,18 +271,20 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
         var percent = d.string(forKey: "tikzFactor").flatMap(Double.init) ?? 60, doc = d.string(forKey: "tikzDocumentFont") == "1"
         var cetz = d.string(forKey: "tikzFormat") == "cetz"
         func cetzResult() -> CeTZExporter.Result? {
-            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
+            let includeButtons = e.settings.value.exportButtons
+            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, showInk: e.showInk, showButtons: includeButtons)
             guard let rect = TikZExporter.exportRect(r) else { return nil }
             var o = TikZExporter.Options()
             o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
-            return CeTZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
+            return CeTZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o, showInk: e.showInk, showButtons: includeButtons).export()
         }
         func result() -> TikZExporter.Result? {
-            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
+            let includeButtons = e.settings.value.exportButtons
+            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, showInk: e.showInk, showButtons: includeButtons)
             guard let rect = TikZExporter.exportRect(r) else { return nil }
             var o = TikZExporter.Options()
             o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
-            return TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
+            return TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o, showInk: e.showInk, showButtons: includeButtons).export()
         }
         let m = SheetModel(s.id, "导出 TikZ / CeTZ", wide: true, close: close, build: { p in
             p.picker("格式", ["TikZ（LaTeX）", "CeTZ（Typst）"], cetz ? 1 : 0, segmented: true) { cetz = $0 == 1; d.set(cetz ? "cetz" : "tikz", forKey: "tikzFormat") }
@@ -245,6 +294,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
                 p.caption("约 " + AxesLayoutFormat.format(c.size.width, decimals: 1) + " × " + AxesLayoutFormat.format(c.size.height, decimals: 1) + " cm。粘贴到 Typst 文档里即可；第一次编译时 Typst 会自己下载 cetz 包。标注已换成 Typst 的数学写法，图案用 tiling（Typst 0.13 以上）。")
                 p.toggle("标注字号跟随文档正文（不随大小缩放）", doc) { doc = $0; d.set($0 ? "1" : "0", forKey: "tikzDocumentFont") }
                 if !c.unknownCommands.isEmpty { p.warn("这些 LaTeX 命令没有对应的 Typst 写法，按原样留下了，可能要手改：" + c.unknownCommands.map { "\\" + $0 }.joined(separator: "、")) }
+                if c.iterationCopyCount >= IterationSpec.exportWarnCopies { p.warn("包含 \(c.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。") }
                 p.section("代码")
                 p.code(c.code)
                 p.buttons([("存储 .typ", { app.download("图形.typ", "text/plain", Data(("#set page(width: auto, height: auto, margin: 4pt)\n" + c.code + "\n").utf8)) })])
@@ -254,6 +304,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             p.number("大小", percent, 20...150, step: 5, unit: "%", decimals: 0) { percent = $0; d.set("\($0)", forKey: "tikzFactor") }
             p.caption("约 " + AxesLayoutFormat.format(r.size.width, decimals: 1) + " × " + AxesLayoutFormat.format(r.size.height, decimals: 1) + " cm。线宽、点的大小、标注字号和图形一起等比缩放；60% 时标注约为五号字。")
             p.toggle("标注字号跟随文档正文（不随大小缩放）", doc) { doc = $0; d.set($0 ? "1" : "0", forKey: "tikzDocumentFont") }
+            if r.iterationCopyCount >= IterationSpec.exportWarnCopies { p.warn("包含 \(r.iterationCopyCount) 份迭代副本，导出的代码会很长，建议适当减小深度或导出 PDF / SVG。") }
             p.section("导言区（只需添加一次）")
             p.code(r.preamble.joined(separator: "\n"))
             p.section("代码")
@@ -282,13 +333,16 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
     if case .object(let id) = req.target { obj = e.sketch[id]; text = obj?.label.text ?? ""; size = obj?.label.fontSize ?? 16 }
     let title = obj == nil ? "新建 LaTeX 文本" : obj!.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(obj!.name)"
     return SheetModel("label" + req.id.uuidString, title, wide: true, close: { e.editRequest = nil }, build: { p in
-        if SettingsStore.shared.value.visualFormula {
+        let visual = SettingsStore.shared.value.visualFormula
+        if visual {
             p.math("", text, size: 24) { text = $0 }
             p.caption(#"/ 变分式，^ 上标，_ 下标，打 \ 开头的命令有补全（如 \angle），Tab 跳到下一个空位；方框里是实时数值的表达式。设置 → 常规里可以换回纯 LaTeX 源码。"#)
         } else {
             p.area(text) { text = $0 }
         }
-        p.keys(LabelSnippets.all.map { ($0.0, $0.1, $0.1) }, target: "area")
+        // 可视化模式下仅保留动态数值按键，纯 LaTeX 源码模式保留全部符号
+        let snippets = visual ? Array(LabelSnippets.all.dropFirst(20)) : LabelSnippets.all
+        p.keys(snippets.map { ($0.0, $0.1, $0.1) }, target: "area")
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         p.latex(DynamicText.substitute(t.isEmpty ? obj?.name ?? "" : t, context: e.evalContext))
         p.number("字号", size, 8...60, step: 1, decimals: 0) { size = $0 }
@@ -301,11 +355,34 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
 
 @MainActor
 final class CurveModel {
-    enum Mode: Int { case graph, parametric, polar, conic }
+    enum Mode: Int { case graph, parametric, polar, conic, piecewise }
+    struct PieceDraft {
+        var id = UUID().uuidString
+        var expr: String
+        var lo: String
+        var hi: String
+        var loClosed: Bool
+        var hiClosed: Bool
+
+        init(_ p: PiecewisePiece) {
+            expr = p.expr; lo = p.lo; hi = p.hi; loClosed = p.loClosed; hiClosed = p.hiClosed
+        }
+        init(expr: String, lo: String, hi: String, loClosed: Bool, hiClosed: Bool) {
+            self.expr = expr; self.lo = lo; self.hi = hi; self.loClosed = loClosed; self.hiClosed = hiClosed
+        }
+        var piece: PiecewisePiece {
+            PiecewisePiece(expr: expr, lo: lo, hi: hi, loClosed: loClosed, hiClosed: hiClosed)
+        }
+    }
     let e: EditorModel, editing: UUID?, id: UUID
     var mode = Mode.graph, expr = "x^2-2x", x = "cos(t)", y = "sin(t)", r = #"2\cos\theta "#, lo = "", hi = ""
     var label: Bool
     var kind = ConicKind.ellipse, vertical = false, a = "3", b = "2", h = "0", k = "0"
+    var pieces: [PieceDraft] = PiecewiseSpec.defaultPieces.map(PieceDraft.init) {
+        didSet { period.suggest(pieces.map(\.piece)) }
+    }
+    var period = PeriodDraft(), showEndpoints = true
+    private var cachedProps: (key: String, value: CurveProperties?)?
 
     init(_ e: EditorModel, _ input: CurveInput) {
         self.e = e; editing = input.editing; id = input.id
@@ -318,6 +395,10 @@ final class CurveModel {
             case .parametric(let s, let t, let p, let q): mode = .parametric; x = s; y = t; lo = f(p); hi = f(q)
             case .polarCurve(let s, let p, let q): mode = .polar; r = s; lo = p == 0 ? "" : f(p); hi = abs(q - 2 * .pi) < 1e-12 ? "" : f(q)
             case .conicEquation(let kk, let p, let q, let s, let t, let v): mode = .conic; kind = kk; a = p; b = q; h = s; k = t; vertical = v
+            case .piecewise(let spec):
+                mode = .piecewise
+                pieces = spec.pieces.isEmpty ? PiecewiseSpec.defaultPieces.map(PieceDraft.init) : spec.pieces.map(PieceDraft.init)
+                period = PeriodDraft(spec); showEndpoints = spec.showEndpoints
             default: break
             }
         }
@@ -352,6 +433,8 @@ final class CurveModel {
                     if kind == .parabola, n == "a", v == 0 { return "p 不能为 0" }
                     if kind != .parabola, n == "a" || n == "b", v <= 0 { return "a、b 需要大于 0" }
                 }
+            case .piecewise:
+                _ = try PiecewiseGeom(spec: currentPiecewiseSpec, variables: vars, validatingInput: true)
             }
             return nil
         } catch let x as ExprError { return x.message } catch { return "\(error)" }
@@ -375,7 +458,12 @@ final class CurveModel {
                 return "\(shifted(w, cw))=\(p2)\((number(cu) ?? nil) == 0 ? u : "(\(u)-\(tex(cu)))")"
             }
             return "\\frac{\(shifted(u, cu))}{\(squared(a))}\(kind == .ellipse ? "+" : "-")\\frac{\(shifted(w, cw))}{\(squared(b))}=1"
+        case .piecewise:
+            return currentPiecewiseSpec.previewLatex()
         }
+    }
+    private var currentPiecewiseSpec: PiecewiseSpec {
+        period.spec(pieces.map(\.piece), showEndpoints: showEndpoints)
     }
     var definition: Definition? {
         guard error == nil else { return nil }
@@ -384,6 +472,7 @@ final class CurveModel {
         case .graph: return .function(expr: expr, xMin: number(lo) ?? nil, xMax: number(hi) ?? nil)
         case .polar: return .polarCurve(expr: r, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
         case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
+        case .piecewise: return .piecewise(currentPiecewiseSpec)
         }
     }
     func push() { e.curvePreview = definition }
@@ -392,11 +481,75 @@ final class CurveModel {
         e.commitFunction(edit: editing, definition: d, label: mode != .parametric && label ? latex : nil)
         e.closeCurveInput()
     }
+    private var presetMode: CurvePresetMode? {
+        switch mode {
+        case .graph: return .graph
+        case .parametric: return .parametric
+        case .polar: return .polar
+        case .conic, .piecewise: return nil
+        }
+    }
+    private var currentExpressions: [String] {
+        switch mode {
+        case .graph: return [expr, lo, hi]
+        case .parametric: return [x, y, lo, hi]
+        case .polar: return [r, lo, hi]
+        case .conic: return kind == .parabola ? [a, h, k] : [a, b, h, k]
+        case .piecewise: return pieces.flatMap { [$0.expr, $0.lo, $0.hi] } + period.expressions
+        }
+    }
+    private var independentVariables: Set<String> {
+        switch mode {
+        case .graph, .piecewise: return ["x"]
+        case .parametric: return ["t"]
+        case .polar: return ["theta", "θ", "t"]
+        case .conic: return []
+        }
+    }
+    private var missingParameters: [String] {
+        CurveAssistant.missingParameters(
+            expressions: currentExpressions,
+            independentVariables: independentVariables,
+            existingVariables: Set(vars.keys),
+            existingObjectNames: Set(e.sketch.objects.map(\.name))
+        )
+    }
+    private func applyPreset(_ preset: CurvePreset) {
+        switch preset.mode {
+        case .graph: expr = preset.primary; lo = preset.minText; hi = preset.maxText
+        case .parametric: x = preset.primary; y = preset.secondary ?? "0"; lo = preset.minText; hi = preset.maxText
+        case .polar: r = preset.primary; lo = preset.minText; hi = preset.maxText
+        }
+        push()
+    }
+    private func properties() -> CurveProperties? {
+        guard mode == .graph, error == nil else { return nil }
+        let vp = e.viewport
+        let visLo = min(vp.worldMin.x, vp.worldMax.x), visHi = max(vp.worldMin.x, vp.worldMax.x)
+        let visRange = visHi > visLo ? visLo...visHi : -10...10
+        let varsKey = vars.keys.sorted().map { "\($0)=\(vars[$0] ?? 0)" }.joined(separator: ";")
+        let key = [
+            expr, lo, hi, varsKey,
+            AxesLayoutFormat.format(visRange.lowerBound, decimals: 2),
+            AxesLayoutFormat.format(visRange.upperBound, decimals: 2)
+        ].joined(separator: "\u{1}")
+        if let cached = cachedProps, cached.key == key { return cached.value }
+        let value = CurveAssistant.properties(
+            expr: expr,
+            xMin: number(lo) ?? nil,
+            xMax: number(hi) ?? nil,
+            visibleX: visRange,
+            variables: vars,
+            limit: 3
+        )
+        cachedProps = (key, value)
+        return value
+    }
     func build() -> Panel {
         let p = Panel("c" + id.uuidString)
         p.section("")
         p.text(editing == nil ? "新建曲线" : "编辑曲线", "")
-        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
+        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线", "分段"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
         func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push() } }
         let range: [(String, () -> Void)]
         switch mode {
@@ -419,6 +572,35 @@ final class CurveModel {
             let set = { (kp: ReferenceWritableKeyPath<CurveModel, String>) in { (s: String) in self[keyPath: kp] = s; self.push() } }
             p.fields(kind == .parabola ? [("p =", a, set(\.a)), ("顶点 x", h, set(\.h)), ("y", k, set(\.k))] : [("a =", a, set(\.a)), ("b =", b, set(\.b)), ("中心 x", h, set(\.h)), ("y", k, set(\.k))])
             range = []
+        case .piecewise:
+            for item in pieces {
+                let pid = item.id
+                p.piece(
+                    id: pid, expr: item.expr, lo: item.lo, hi: item.hi, loClosed: item.loClosed, hiClosed: item.hiClosed,
+                    canDelete: pieces.count > 1,
+                    onExpr: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].expr = val; self.push() } },
+                    onLo: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].lo = val; self.push() } },
+                    onHi: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].hi = val; self.push() } },
+                    onToggleLo: { if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].loClosed.toggle(); self.push() } },
+                    onToggleHi: { if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].hiClosed.toggle(); self.push() } },
+                    onDelete: { guard self.pieces.count > 1 else { return }; self.pieces.removeAll { $0.id == pid }; self.push() }
+                )
+            }
+            p.button("添加一段") {
+                let prevHi = self.pieces.last?.hi.trimmingCharacters(in: .whitespaces) ?? ""
+                let prevHiClosed = self.pieces.last?.hiClosed ?? false
+                self.pieces.append(PieceDraft(expr: "x", lo: prevHi, hi: "", loClosed: !prevHiClosed, hiClosed: false))
+                self.push()
+            }
+            let hint = CurveAssistant.periodHint(currentPiecewiseSpec, variables: vars)
+            p.periodRows(period, length: hint?.length, endpoints: showEndpoints,
+                         onLo: { self.period.lo = $0; self.push() }, onHi: { self.period.hi = $0; self.push() },
+                         onToggleLo: { self.period.loClosed.toggle(); self.push() },
+                         onToggleHi: { self.period.hiClosed.toggle(); self.push() },
+                         onRangeLo: { self.period.rangeLo = $0; self.push() }, onRangeHi: { self.period.rangeHi = $0; self.push() },
+                         onEndpoints: { self.showEndpoints = $0; self.push() })
+            if let hint { p.periodHint(hint.text, warning: !hint.fits) }
+            range = []
         }
         if !range.isEmpty {
             p.fields([(mode == .graph ? "x 从" : (mode == .polar ? "θ 从" : "t 从"), lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
@@ -427,7 +609,33 @@ final class CurveModel {
         if let x = error { p.warn(x) } else { p.latex(latex) }
         p.caption(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
         if mode != .parametric { p.toggle("方程作为标注", label) { self.label = $0 } }
-        p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar ? "θ" : "x")).flatMap { $0 } + e.solved.variables.keys.sorted().prefix(6).map { ($0, $0, "滑块 \($0)") }, target: "focus")
+        let sliderKeys = e.solved.variables.keys.sorted().prefix(6).map { ($0, $0, "滑块 \($0)") }
+        if SettingsStore.shared.value.visualFormula {
+            // 可视化模式下去掉符号键盘，保留已有滑块按键，并补充常用预设、缺少参数和函数性质
+            if !sliderKeys.isEmpty { p.keys(Array(sliderKeys), target: "focus") }
+            if let pMode = presetMode {
+                p.buttons(CurvePreset.presets(for: pMode).map { preset in
+                    (preset.name, { self.applyPreset(preset) })
+                }, label: "常用")
+            }
+            let missing = missingParameters
+            if !missing.isEmpty {
+                var items: [(String, () -> Void)] = missing.map { name in
+                    ("创建滑块 \(name)", { self.e.insertParameterSliders([name], expressions: self.currentExpressions); self.push() })
+                }
+                if missing.count > 1 {
+                    items.append(("全部创建", { self.e.insertParameterSliders(missing, expressions: self.currentExpressions); self.push() }))
+                }
+                p.buttons(items, label: "参数")
+            }
+            if mode == .graph, error == nil, let props = properties() {
+                p.text("零点", props.zerosText)
+                p.text("极值", props.extremaText)
+                p.text("y 轴交点", props.yInterceptText)
+            }
+        } else {
+            p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar ? "θ" : "x")).flatMap { $0 } + sliderKeys, target: "focus")
+        }
         return p
     }
 }

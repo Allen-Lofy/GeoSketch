@@ -77,7 +77,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let d = editor.display
         var r = SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: editor.viewport,
                                selection: d.preview.map { editor.highlighted.union([$0]) } ?? editor.highlighted, hover: editor.hover,
-                               showHidden: editor.showHidden, layout: d.preview == nil ? editor.labelLayout : nil)
+                               showHidden: editor.showHidden, showInk: editor.showInk,
+                               pressedButton: editor.pressedButton, activeButtons: editor.activeButtons,
+                               layout: d.preview == nil ? editor.labelLayout : nil)
         r.raster = true
         let scale = window?.backingScaleFactor ?? 2
         let t0 = CACurrentMediaTime()
@@ -174,7 +176,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         if spaceDown { NSCursor.openHand.set(); return }
         switch editor.tool {
         case .select:
-            if let h = editor.hover, let obj = editor.sketch[h], obj.kind != .axes, !obj.locked {
+            if let h = editor.hover, let obj = editor.sketch[h], obj.kind == .button || (obj.kind != .axes && !obj.locked) {
                 NSCursor.pointingHand.set()
             } else {
                 NSCursor.arrow.set()
@@ -231,11 +233,14 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func keyDown(with e: NSEvent) {
         let mods = e.modifierFlags.intersection([.command, .option, .control])
         switch e.keyCode {
+        case 36, 76: // return / keypad enter
+            if editor.confirmIterationSources() { return }
+            break
         case 51, 117: // delete / forward delete
             editor.deleteSelection(); return
         case 53: // esc
             if editor.rotating != nil { editor.cancelDragRotation() }
-            else if !editor.pending.isEmpty { editor.cancelSession() }
+            else if !editor.pending.isEmpty || editor.iterationDraft != nil { editor.cancelSession() }
             else if editor.tool != .select { editor.tool = .select }
             else { editor.selection = [] }
             return
@@ -295,7 +300,8 @@ struct CanvasRepresentable: NSViewRepresentable {
 final class StillLayer {
     private struct Key: Equatable {
         var view: ViewState, size: CGSize, scale: CGFloat, background: RGBA
-        var selection: Set<UUID>, hover: UUID?, showHidden: Bool
+        var selection: Set<UUID>, hover: UUID?, showHidden: Bool, showInk: Bool
+        var pressedButton: UUID?, activeButtons: Set<UUID>
     }
     private var key: Key?
     private var cached: CGImage?
@@ -322,7 +328,7 @@ final class StillLayer {
         last = now
         // 几乎全都在动（拖整个图形）就不用缓存了
         if moving.count * 4 > max(now.count, 1) * 3 { cached = nil; return nil }
-        let k = Key(view: r.sketch.view, size: size, scale: scale, background: background, selection: r.selection, hover: r.hover, showHidden: r.showHidden)
+        let k = Key(view: r.sketch.view, size: size, scale: scale, background: background, selection: r.selection, hover: r.hover, showHidden: r.showHidden, showInk: r.showInk, pressedButton: r.pressedButton, activeButtons: r.activeButtons)
         if let cached, !grew, k == key { return cached }
         let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,

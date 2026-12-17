@@ -14,6 +14,8 @@ struct CeTZExporter {
         var unknownCommands: [String]
         /// 图的尺寸（cm）
         var size: CGSize
+        /// 导出的迭代副本总份数（用于提示代码较长）
+        var iterationCopyCount: Int = 0
     }
 
     let sketch: Sketch
@@ -22,10 +24,15 @@ struct CeTZExporter {
     /// 导出范围（屏幕坐标）
     let rect: CGRect
     var options = TikZExporter.Options()
+    /// 是否包含手写批注（跟随视图菜单开关）
+    var showInk = true
+    /// 是否包含操作按钮（默认关，跟随“导出时包含按钮”设置）
+    var showButtons = false
 
     private final class Out {
         var lines: [String] = []
         var unknown: [String] = []
+        var iterationCopyCount = 0
         func add(_ s: String) { lines.append("  " + s) }
     }
 
@@ -37,9 +44,9 @@ struct CeTZExporter {
         if options.background, bg != .white {
             out.add("rect(\(pt(wMin)), \(pt(wMax)), fill: \(color(bg)), stroke: none)")
         }
-        let objs = sketch.objects.filter { !$0.hidden }
-        for layer in -1..<4 {
-            for obj in objs where SketchRenderer.layer(of: obj.kind) == layer { draw(obj, out: out, wMin: wMin, wMax: wMax) }
+        let objs = sketch.objects.filter { !$0.hidden && ($0.kind != .ink || showInk) && ($0.kind != .button || showButtons) }
+        for layer in SketchRenderer.layerRange {
+            for obj in objs where SketchRenderer.layer(of: obj) == layer { draw(obj, out: out, wMin: wMin, wMax: wMax) }
         }
         let context = EvalContext.of(sketch, geometry: geometry)
         let layout = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context)
@@ -58,7 +65,8 @@ struct CeTZExporter {
         code.append("})")
         let cm = 2.54 / 72
         return Result(code: code.joined(separator: "\n"), unknownCommands: out.unknown,
-                      size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm))
+                      size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm),
+                      iterationCopyCount: out.iterationCopyCount)
     }
 
     // MARK: - 格式
@@ -229,6 +237,10 @@ struct CeTZExporter {
 
     private func draw(_ obj: GeoObject, out: Out, wMin: Vec2, wMax: Vec2) {
         guard let geo = geometry[obj.id] else { return }
+        drawGeometry(geo, of: obj, out: out, wMin: wMin, wMax: wMax)
+    }
+
+    private func drawGeometry(_ geo: Geometry, of obj: GeoObject, out: Out, wMin: Vec2, wMax: Vec2) {
         let st = obj.style, vp = viewport
         switch geo {
         case .image:
@@ -271,6 +283,18 @@ struct CeTZExporter {
             guard st.lineWidth > 0 else { return }
             out.add("// \(obj.name)")
             for run in SketchRenderer.sample(fg, vp) where run.count >= 2 { out.add(polyline(run.map { vp.toWorld($0) }, st)) }
+            if case .piecewise(let pw) = fg.form, pw.showEndpoints,
+               let range = fg.visibleRange(wMin, wMax) {
+                let r = max(3.5, st.lineWidth * 1.25) / vp.scale
+                let w = max(1.5, st.lineWidth * 0.85)
+                for ep in pw.visibleEndpoints(in: range, variables: fg.variables, map: fg.map) {
+                    if ep.closed {
+                        out.add("circle(\(pt(ep.point)), radius: \(num(r)), fill: \(color(st.color)), stroke: none)")
+                    } else {
+                        out.add("circle(\(pt(ep.point)), radius: \(num(r)), fill: white, stroke: \(len(w)) + \(color(st.color)))")
+                    }
+                }
+            }
 
         case .angle(let a0):
             let a = SketchRenderer.rightAngleShown(a0, st), v = a.vertex, r = a.radius / vp.scale
@@ -329,6 +353,49 @@ struct CeTZExporter {
             out.add("line(\(spt(p0)), \(spt(CGPoint(x: p0.x + l, y: p0.y))), stroke: \(len(4)) + \(color(RGBA(0.75, 0.75, 0.78))))")
             out.add("line(\(spt(p0)), \(spt(knob)), stroke: \(len(4)) + \(color(st.color)))")
             out.add("circle(\(spt(knob)), radius: \(num(7 / vp.scale)), fill: white, stroke: \(len(2)) + \(color(st.color)))")
+
+        case .ink(let pts):
+            guard !pts.isEmpty, st.lineWidth > 0 else { return }
+            let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
+            var s = st
+            s.lineWidth = SketchRenderer.inkStrokeWidth(st, highlighter: hl)
+            s.dash = .solid
+            if hl { s.color.a *= SketchRenderer.highlighterAlpha }
+            if pts.count == 1 {
+                out.add("circle(\(pt(pts[0])), radius: \(num(s.lineWidth / 2 / vp.scale)), fill: \(color(s.color)), stroke: none) // \(obj.name)")
+            } else {
+                out.add(polyline(pts, s) + " // \(obj.name)")
+            }
+
+        case .button:
+            guard case .button(let spec) = obj.definition else { break }
+            let enabled = spec.isEnabled(in: sketch)
+            let rect = SketchRenderer.buttonRect(obj, sketch: sketch, active: false, viewport: vp)
+            let corner = min(8.0, Double(rect.height) * 0.28)
+            let fillCol: RGBA = enabled ? RGBA(1 + (st.color.r - 1) * 0.05, 1 + (st.color.g - 1) * 0.05, 1 + (st.color.b - 1) * 0.05) : RGBA(0.95, 0.95, 0.96)
+            let borderCol: RGBA = enabled ? RGBA(st.color.r, st.color.g, st.color.b, st.color.a * 0.45) : RGBA(0.76, 0.76, 0.80)
+            let textCol: RGBA = enabled ? st.color : RGBA(0.56, 0.56, 0.60)
+            let title = spec.displayTitle(in: sketch, active: false)
+            let escaped = title.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            out.add("// 操作按钮 \(obj.name)")
+            out.add("rect(\(spt(CGPoint(x: rect.minX, y: rect.minY))), \(spt(CGPoint(x: rect.maxX, y: rect.maxY))), radius: \(len(corner)), fill: \(color(fillCol)), stroke: \(len(1)) + \(color(borderCol)))")
+            let sizeArg = options.documentFontSize ? "" : "size: \(len(max(9, obj.label.fontSize))), "
+            out.add("content(\(spt(CGPoint(x: rect.midX, y: rect.midY))), text(\(sizeArg)fill: \(color(textCol)))[\"\(escaped)\"])")
+
+        case .iterationCopies(let ig):
+            let copies = ig.visibleCopies
+            guard !copies.isEmpty else { break }
+            out.iterationCopyCount += copies.count
+            out.add("// \(obj.name)（迭代，\(copies.count) 份）")
+            let byId = Dictionary(sketch.objects.map { ($0.id, ($0, SketchRenderer.layer(of: $0))) }, uniquingKeysWith: { a, _ in a })
+            for layer in 2...4 {
+                for copy in copies {
+                    for item in copy.items {
+                        guard let (srcObj, srcLayer) = byId[item.sourceID], srcLayer == layer else { continue }
+                        drawGeometry(item.geometry, of: srcObj, out: out, wMin: wMin, wMax: wMax)
+                    }
+                }
+            }
 
         case .text, .undefined:
             break

@@ -67,6 +67,13 @@ extension ConstructionScript {
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
+    f = piecewise("x^2", "", "0", "()", "2x+1", "0", "", "[)")
+                                         分段函数：每段 4 个参数（表达式、左端点、右端点、开闭标记 "[]"/"[)"/"(]"/"()"），
+                                         端点留空 "" 表示 −∞ / +∞，可写表达式或滑块名（如 "2*pi"）；
+                                         可选 period=[-1,1) 取该区间内的图像，每隔 2 重复，支持四种开闭组合。
+                                         两端都开时分界点无定义，两端都闭时保留两个端点。省略 period 则不延拓。
+                                         range=[-5,5] 限定延拓范围，端点可用滑块，留空不限，如 range=[-1,]。
+                                         endpoints=true|false 控制端点标记（默认 true）。兼容 period="2"、extend=both|right。
     g = parametric("cos(t)", "sin(t)", 0, 2*pi)  参数方程 (x(t), y(t))，t 的范围
     h = polar("2*cos(theta)")            极坐标方程 r = f(θ)（θ 写 theta 或 θ，弧度）；可加范围 polar("theta", 0, 4*pi)
     Z = functionPoint(f, zero, 0)        函数图像的第 0 个零点（按 x 从小到大）；extremum 为极值点
@@ -84,6 +91,11 @@ extension ConstructionScript {
     s′ = reflectPoint(src, O)            关于点 O 中心对称
     s′ = dilate(src, O, "2")             位似（比例，表达式）
     （可变换：点、线、圆、多边形、圆锥曲线、圆弧、角标记、立体、轨迹）
+    it = iterate([A, B, C, D] -> [E, F, G, H], depth=4)
+                                         迭代：把依赖于原象点（A,B,C,D）的一段构造自动重复 depth 层（depth 可写数字、滑块名或表达式，0 不迭代，最多 12 层 / 8000 份）
+                                         多组对应画分形（如谢尔宾斯基三角形）：
+                                         it = iterate([A, B, C] -> [A, D, F], [A, B, C] -> [D, B, E], [A, B, C] -> [F, E, C], depth=5, onlyLast=true)
+                                         onlyLast=true 时只显示最后一层（原图照常显示）；showPoints=true 时副本里也画点（默认不画）；各组原象点必须相同
 
     ## 标注、参数
     ang = angleMark(A, V, C)             ∠AVC 的角标记（90° 自动画直角符号）；radius=20 为大小（像素）
@@ -92,6 +104,13 @@ extension ConstructionScript {
                                          perimeter(…)、radius(c)、slope(l)、x(A)、y(A)、len3d、angle3d
     k = slider(value, min, max, step, x, y)  滑块，名字 k 即变量；x、y 为滑块在画布上的位置
     L = locus(P, D)                      D（线上 / 圆上的点或滑块）运动时 P 的轨迹；samples=300
+    ink1 = ink(x1, y1, x2, y2, …)        手写批注（世界坐标点列）；荧光笔加 highlighter=true
+    b1 = button("辅助线", toggle, A, B, l1, x=-5, y=4)
+                                         操作按钮：点击执行演示动作（x、y 为按钮左上角坐标，默认 0, 0）
+                                         toggle：显示/隐藏目标；只写一个标题自动加“显示/隐藏”前缀，可加 alt="隐藏辅助线" 分别指定
+                                         animate：button("动", animate, P) 开始/停止目标（动点、滑块）的动画
+                                         move：button("", move, P, Q, duration=1, return=true) 平滑移动自由点 P 到目标点 Q，再点回原位
+                                         series：button("演示", series, b1, b2, simultaneous=false) 依次（或同时）执行其他按钮
 
     ## 立体几何
     S = solid(cuboid, width=4, depth=3, height=3)

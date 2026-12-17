@@ -5,9 +5,27 @@ import GeoKernel
 
 @MainActor
 func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
-    let p = Panel("i" + e.selection.map(\.uuidString).sorted().joined().hashKey)
+    let p = Panel("i" + e.tool.rawValue + e.selection.map(\.uuidString).sorted().joined().hashKey)
     let objs = e.selectedObjects
     guard !objs.isEmpty else {
+        if e.tool == .ink {
+            let st = e.settings
+            p.section("笔")
+            let modes = InkMode.allCases
+            p.picker("模式", modes.map(\.title), modes.firstIndex(of: st.value.inkMode) ?? 0, segmented: true) { st.value.inkMode = modes[$0] }
+            if st.value.inkMode != .eraser {
+                p.swatches(InkColors.presets, selected: st.value.currentInkColor) { st.value.currentInkColor = $0 }
+                p.color("颜色", st.value.currentInkColor, alpha: false) { st.value.currentInkColor = $0 }
+                let widths = InkWidth.allCases
+                p.picker("粗细", widths.map(\.title), widths.firstIndex(of: st.value.inkWidth) ?? 1, segmented: true) { st.value.inkWidth = widths[$0] }
+            } else {
+                p.caption("拖过笔迹即可整笔删除；一次拖动算一步撤销。")
+            }
+            if e.hasInk {
+                p.toggle("显示手写批注", e.showInk) { _ in e.toggleShowInk() }
+                p.button("清除所有手写批注", danger: true) { e.clearAllInk() }
+            }
+        }
         p.section("画布")
         p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
         p.section("提示")
@@ -52,7 +70,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 p.button("作导函数图像", tip: "作出导函数的图像，并标注它的表达式") { e.createDerivative(of: o.id) }
             case .failure(let x): p.caption(x.description)
             }
-        case .parametric, .polarCurve: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+        case .parametric, .polarCurve, .piecewise: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
         case .polarPoint(let origin, let r, let a):
             p.field("长度", r, live: true) { e.editPolarPoint(o.id, r: $0, angle: nil) }
             p.field("方向（°）", a, live: true) { e.editPolarPoint(o.id, r: nil, angle: $0) }
@@ -64,6 +82,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         if o.kind == .solid { solid(p, e, o.id) }
         if o.kind == .angle { angle(p, e, o) }
         if o.kind == .slider { slider(p, e, o) }
+        if o.kind == .button { button(p, e, o) }
+        if o.kind == .iteration { iteration(p, e, o) }
         if o.kind == .point {
             p.section("运动")
             if e.canAnimate(o) { animation(p, e, o) }
@@ -91,7 +111,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     if let ax = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
         axes(p, e, ax.id)
     } else {
-        if objs.contains(where: { ![.text, .axes, .solid, .slider, .image].contains($0.kind) }) {
+        if objs.contains(where: { ![.text, .axes, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
             p.section("LaTeX 标注")
             p.toggle("显示标注", e.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
             if objs.count == 1, let o = objs.first {
@@ -102,7 +122,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             p.color("标注颜色", objs.first?.label.color ?? SketchRenderer.labelDefault) { c in e.edit(e.selection, action: "标注颜色", coalesce: true) { $0.label.color = c } }
             p.toggle("自动避让", e.binding(\.label.auto, fallback: false, action: "标注自动避让", coalesce: false), tip: "自动避开图形和其他标注；手动拖动标注后会关掉")
         }
-        if objs.contains(where: { $0.kind != .image }) { style(p, e, objs) }
+        if objs.contains(where: { $0.kind != .image && $0.kind != .iteration }) { style(p, e, objs) }
     }
     for (title, list, cmd) in [("父对象", e.relatives(parents: true), EditorCommand.selectParents), ("子对象", e.relatives(parents: false), .selectChildren)] where !list.isEmpty {
         p.section("\(title)（\(list.count)）")
@@ -134,8 +154,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.section("样式")
     let c = e.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
     p.color(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", c.wrappedValue) { c.wrappedValue = $0 }
-    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
+    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus, .ink]) {
         p.number("线宽", e.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true), 0...6, step: 0.25, limits: 0...20)
+    }
+    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
         p.picker("线型", [("实线", DashStyle.solid), ("虚线", .dashed), ("点线", .dotted)], e.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false), segmented: true)
     }
     if kinds.contains(.line) || kinds.contains(.polygon) {
@@ -222,6 +244,167 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.caption("在函数、方程、旋转角、位似比里写 \(o.name)，或在文本里写 {{\(o.name)}}，都会随滑块变化。")
 }
 
+@MainActor private func button(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    guard case .button(let spec) = o.definition else { return }
+    let enabled = spec.isEnabled(in: e.sketch)
+    p.section("操作按钮")
+    p.text("动作", spec.action.kindTitle)
+    p.caption(spec.action.summary)
+    switch spec.action {
+    case .toggle:
+        p.field("标题", spec.title, live: true, placeholder: "留空用默认，如“辅助线”") { v in
+            e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.title = v }
+        }
+        p.field("隐藏时标题", spec.altTitle, live: true, placeholder: "可选（留空自动加前缀）") { v in
+            e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.altTitle = v }
+        }
+        p.caption("只填标题（如“辅助线”）会自动加“显示 / 隐藏”前缀；两个都填则分别显示。")
+    case .animate:
+        p.field("标题", spec.title, live: true, placeholder: "留空用默认（开始）") { v in
+            e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.title = v }
+        }
+        p.field("播放中标题", spec.altTitle, live: true, placeholder: "可选（留空自动变“停止”）") { v in
+            e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.altTitle = v }
+        }
+    case .move(_, _, let duration, let returnToOrigin):
+        p.field("标题", spec.title, live: true, placeholder: "留空用默认") { v in
+            e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.title = v }
+        }
+        if returnToOrigin {
+            p.field("复原时标题", spec.altTitle, live: true, placeholder: "可选") { v in
+                e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.altTitle = v }
+            }
+        }
+        p.number("移动时长", duration, 0.1...5, step: 0.1, limits: 0...30, unit: " 秒", decimals: 1) { v in
+            e.editButton(o.id, action: "移动时长", coalesce: true) { s in
+                if case .move(let pt, let tgt, _, let ret) = s.action {
+                    s.action = .move(point: pt, target: tgt, duration: max(0, v), returnToOrigin: ret)
+                }
+            }
+        }
+        p.toggle("再点一次回到原位", returnToOrigin) { v in
+            e.editButton(o.id, action: "回到原位", coalesce: false) { s in
+                if case .move(let pt, let tgt, let d, _) = s.action {
+                    s.action = .move(point: pt, target: tgt, duration: d, returnToOrigin: v)
+                }
+            }
+        }
+    case .series(_, let simultaneous):
+        p.field("标题", spec.title, live: true, placeholder: "留空用默认（系列演示）") { v in
+            e.editButton(o.id, action: "按钮标题", coalesce: true) { $0.title = v }
+        }
+        p.picker("执行方式", ["依次", "同时"], simultaneous ? 1 : 0, segmented: true) { i in
+            e.editButton(o.id, action: "系列执行方式", coalesce: false) { s in
+                if case .series(let bs, _) = s.action {
+                    s.action = .series(buttons: bs, simultaneous: i == 1)
+                }
+            }
+        }
+    }
+    p.number("字号", e.binding(\.label.fontSize, fallback: 16, action: "按钮字号"), 10...36, step: 1, limits: 9...72, decimals: 0)
+    p.button("点击测试", disabled: !enabled) { e.triggerButton(o.id) }
+
+    p.section("目标")
+    func showList(_ ids: [UUID], numbered: Bool) {
+        let valid = ids.compactMap { e.sketch[$0] }
+        if valid.isEmpty {
+            p.caption("没有目标，按钮已失效（显示为灰色）。")
+            return
+        }
+        for (idx, t) in valid.enumerated() {
+            let prefix = numbered ? "\(idx + 1). " : ""
+            p.item("\(prefix)\(t.name)　\(e.sketch.describe(t))", "移除", hover: { on in
+                if on { e.hover = t.id } else if e.hover == t.id { e.hover = nil }
+            }) { e.removeButtonTarget(o.id, targetID: t.id) }
+        }
+    }
+    switch spec.action {
+    case .toggle(let targets), .animate(let targets):
+        showList(targets, numbered: false)
+    case .series(let buttons, _):
+        showList(buttons, numbered: true)
+    case .move(let pt, let tgt, _, _):
+        for (label, tid) in [("移动的点", pt), ("目标点", tgt)] {
+            if let tid, let t = e.sketch[tid] {
+                p.item("\(label)：\(t.name)", "移除", hover: { on in
+                    if on { e.hover = tid } else if e.hover == tid { e.hover = nil }
+                }) { e.removeButtonTarget(o.id, targetID: tid) }
+            } else {
+                p.text(label, "已删除")
+            }
+        }
+        if !enabled { p.caption("目标缺失或起点不是自由点，按钮已失效（显示为灰色）。") }
+    }
+}
+
+@MainActor private func iteration(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {
+    guard case .iteration(let spec) = o.definition else { return }
+    let ig: IterationGeom? = {
+        if case .iterationCopies(let g)? = e.geometry[o.id] { return g }
+        return nil
+    }()
+    func stepDepth(_ delta: Int) {
+        let base: Int
+        if let n = Int(spec.depth.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            base = n
+        } else if let ex = try? ExprParser.parse(spec.depth),
+                  let v = try? ex.evaluate(EvalContext(variables: e.solved.variables)), v.isFinite {
+            base = Int(floor(v + 1e-9))
+        } else {
+            base = 3
+        }
+        let next = min(IterationSpec.maxDepth, max(0, base + delta))
+        e.editIteration(o.id, action: "迭代深度", coalesce: true) { $0.depth = "\(next)" }
+    }
+    p.section("迭代")
+    p.field("深度", spec.depth, live: true, placeholder: "数字或滑块名") { text in
+        guard e.iterationDepthError(text) == nil else { return }
+        e.editIteration(o.id, action: "迭代深度", coalesce: true) {
+            $0.depth = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+    var quickBtns: [(String, () -> Void)] = [
+        ("−", { stepDepth(-1) }),
+        ("+", { stepDepth(1) }),
+    ]
+    for sName in e.solved.variables.keys.sorted().prefix(4) {
+        quickBtns.append((sName, { e.editIteration(o.id, action: "迭代深度") { $0.depth = sName } }))
+    }
+    p.buttons(quickBtns)
+    p.toggle("只显示最后一层", spec.onlyLast) { v in
+        e.editIteration(o.id, action: "只显示最后一层") { $0.onlyLast = v }
+    }
+    p.toggle("副本里也画点", spec.showPoints) { v in
+        e.editIteration(o.id, action: "副本里也画点") { $0.showPoints = v }
+    }
+    if let ig {
+        let countText = spec.onlyLast
+            ? "\(ig.visibleCopies.count) 份（第 \(ig.actualDepth) 层）"
+            : "\(ig.copies.count) 份（\(ig.actualDepth) 层）"
+        p.text("当前份数", countText)
+        if let notice = ig.truncationNotice {
+            p.warn(notice)
+        }
+    } else {
+        p.warn("当前深度或对应关系无效。")
+    }
+    p.caption("深度可填数字（0～\(IterationSpec.maxDepth)）或滑块名字，拖动滑块时层数自动更新。")
+
+    p.section("对应（\(spec.maps.count) 组）")
+    for (idx, group) in spec.maps.enumerated() {
+        let label = (spec.maps.count > 1 ? "\(idx + 1). " : "") + e.iterationMapSummary(group)
+        if spec.maps.count > 1 {
+            p.item(label, "删除") {
+                e.editIteration(o.id, action: "删除迭代对应") { s in
+                    if s.maps.count > 1, s.maps.indices.contains(idx) { s.maps.remove(at: idx) }
+                }
+            }
+        } else {
+            p.text("对应", label)
+        }
+    }
+}
+
 @MainActor private func solid(_ p: Panel, _ e: EditorModel, _ id: UUID) {
     guard case .solid(let spec)? = e.sketch[id]?.definition else { return }
     func s(_ t: String, _ kp: WritableKeyPath<SolidSpec, Double>, _ r: ClosedRange<Double>, step: Double = 0.5, limits: ClosedRange<Double> = 0.05...1000, unit: String = "") {
@@ -293,6 +476,13 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     case .locus(let tr, let dr, let n):
         p.section("轨迹")
         p.number("采样点数", Double(n), 50...2000, step: 50, decimals: 0) { v in e.edit([o.id], action: "轨迹采样") { $0.definition = .locus(tracer: tr, driver: dr, samples: Int(v)) } }
+    case .ink(let spec):
+        p.section("笔迹")
+        p.toggle("荧光笔（半透明、加粗）", spec.highlighter) { v in
+            e.edit([o.id], action: "笔迹类型", coalesce: false) { x in
+                if case .ink(var s) = x.definition { s.highlighter = v; x.definition = .ink(s) }
+            }
+        }
     default: break
     }
 }

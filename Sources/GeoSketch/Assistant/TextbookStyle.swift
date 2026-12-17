@@ -91,6 +91,19 @@ enum TextbookStyle {
             case .fill(let f)?: f.loops.first?.forEach(add)
             case .line(let l)? where l.kind.isFinite: add(l.p); add(l.q)
             case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
+            case .iterationCopies(let ig)?:
+                for copy in ig.visibleCopies {
+                    for item in copy.items {
+                        switch item.geometry {
+                        case .point(let p): add(p)
+                        case .circle(let c, let r): add(c - Vec2(r, r)); add(c + Vec2(r, r))
+                        case .polygon(let pts): pts.forEach(add)
+                        case .fill(let f): f.loops.first?.forEach(add)
+                        case .line(let l) where l.kind.isFinite: add(l.p); add(l.q)
+                        default: break
+                        }
+                    }
+                }
             case .conic(let k)? where k.kind == .ellipse: k.samples(in: .zero, .zero, count: 72).flatMap { $0 }.forEach(add)
             case .conic?: return        // 抛物线、双曲线一直画到画面边缘，坐标轴也一样
             case .function(let f)?:

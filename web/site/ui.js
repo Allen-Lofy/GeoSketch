@@ -80,6 +80,11 @@ export function focusFirst(box, sel) {
   return true
 }
 
+function intervalControls([lb, lf, hf, hb]) {
+  const bracket = o => { const b = el('button', 'p-br', o.s); b.title = o.tip; b.onclick = () => act(o.k); return b }
+  return [bracket(lb), textField(lf, 'p-num'), el('span', 'p-sep', ','), textField(hf, 'p-num'), bracket(hb)]
+}
+
 function textField(r, cls = '') {
   const i = el('input', cls); i.type = r.tip === 'secret' ? 'password' : 'text'; i.value = r.v; i.placeholder = keys(r.u || ''); i.dataset.k = r.k; i.spellcheck = false; i.autocomplete = 'off'
   i.setAttribute('aria-label', r.s)
@@ -170,6 +175,14 @@ const makers = {
     const d = el('div', 'row'), b = el('button', 'swatch'); b.style.setProperty('--c', r.v); b.style.setProperty('--a', r.lo); b.setAttribute('aria-label', r.s)
     b.onclick = () => colorPopup(b, r); d.append(el('span', 'lab', r.s), b); return d
   },
+  swatches(r) {
+    const d = el('div', 'row swatches')
+    r.o.forEach((o, i) => {
+      const b = el('button', o.v === r.v ? 'sw on' : 'sw'); b.style.background = o.v; b.title = o.s; b.setAttribute('aria-label', o.s)
+      b.onclick = () => act(r.k, i); d.append(b)
+    })
+    return d
+  },
   measure(r) {
     const d = el('div', 'row mea'); d.append(el('span', 'lab', r.s))
     if (r.u) { const c = el('canvas'); callPaint('tex', { v: r.u, x: 16 }, c); d.append(c) }
@@ -179,6 +192,26 @@ const makers = {
   area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
   keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v, o.u); d.append(b) } return d },
   math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(el('span', 'lab', r.s), m); return d },
+  piece(r) {
+    const d = el('div', 'row piece-row')
+    const e = r.o[0], del = r.o[5]
+    const b = el('button', 'icon p-del', del.s); b.disabled = del.d; b.title = del.tip; b.onclick = () => act(del.k)
+    d.append(e.t === 'math' ? mathField(e) : textField(e, 'p-expr'), ...intervalControls(r.o.slice(1)), b)
+    return d
+  },
+  period(r) {
+    const d = el('div', 'row piece-row period-row')
+    d.append(el('span', 'lab', r.s), ...intervalControls(r.o), el('span', 'dim', r.v))
+    return d
+  },
+  periodRange(r) {
+    const [lo, hi, toggle] = r.o
+    const d = makers.fields({ o: [lo, hi] })
+    d.classList.add('period-row')
+    d.append(makers.toggle(toggle))
+    return d
+  },
+  periodHint(r) { return el('p', r.on ? 'cap period-warning' : 'cap', r.s) },
   code(r) { return el('pre', 'code', r.v) },
   card(r) {
     const d = el('div', 'card'), b = el('button', 'thumb'), c = el('canvas'); b.append(c); b.title = `插入“${r.s}”`; b.onclick = () => act(r.k); d.append(b)
@@ -233,6 +266,7 @@ export function renderRows(box, rows) {
     if (!group) { group = el('div', 'group'); frag.append(group) }
     if (r.t === 'check') { let g = group.lastElementChild; if (!g?.classList.contains('checks')) { g = el('div', 'checks'); group.append(g) } g.append(makers.check(r)) }
     else if (r.t === 'card') { let g = group.lastElementChild; if (!g?.classList.contains('cards')) { g = el('div', 'cards'); group.append(g) } g.append(makers.card(r)) }
+    else if (r.t === 'piece') { let g = group.lastElementChild; if (!g?.classList.contains('piece-list')) { g = el('div', 'piece-list'); group.append(g) } g.append(makers.piece(r)) }
     else group.append(makers[r.t](r))
   }
   for (const g of frag.querySelectorAll('.group:empty')) g.remove()

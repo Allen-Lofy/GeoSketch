@@ -42,9 +42,10 @@ extension Sketch {
         return result
     }
 
-    /// 拖动这些对象时实际要平移的自由对象（自身或祖先中未锁定的自由点 / 文本）
+    /// 拖动这些对象时实际要平移的自由对象（自身或祖先中未锁定的自由点 / 文本；按钮只移动自身，不连带拖动目标）
     public func freeHandles(for ids: Set<UUID>) -> Set<UUID> {
-        let all = ids.union(ancestors(of: ids))
+        let nonButtons = ids.filter { self[$0]?.kind != .button }
+        let all = ids.union(ancestors(of: nonButtons))
         return Set(objects.filter { all.contains($0.id) && $0.definition.isFree && !$0.locked }.map(\.id))
     }
 
@@ -74,6 +75,10 @@ extension Sketch {
             return first { r in ["text\(r + 1)"] }
         case .image:
             return first { r in ["img\(r + 1)"] }
+        case .ink:
+            return first { r in ["ink\(r + 1)"] }
+        case .button:
+            return first { r in ["btn\(r + 1)"] }
         case .axes:
             return first { r in [r == 0 ? "axes" : "axes\(r + 1)"] }
         case .function:
@@ -89,6 +94,8 @@ extension Sketch {
             return first { r in ["arc\(r + 1)"] }
         case .locus:
             return first { r in ["locus\(r + 1)"] }
+        case .iteration:
+            return first { r in ["iter\(r + 1)"] }
         case .slider:
             let vars = ["a", "b", "k", "m", "n", "p", "q", "r", "s", "u", "v", "w"]
             return first { r in vars.map { r == 0 ? $0 : "\($0)_\(r)" } }
@@ -161,7 +168,7 @@ extension Sketch {
     public static func isTransformable(_ o: GeoObject) -> Bool {
         switch o.kind {
         case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function: return true
-        case .axes, .text, .slider, .image: return false
+        case .axes, .text, .slider, .image, .ink, .button, .iteration: return false
         }
     }
 
@@ -220,11 +227,22 @@ extension Sketch {
         return created
     }
 
-    /// 删除对象及其所有后代，返回实际删除的 id
+    /// 删除对象及其所有后代（按钮不连带删除，仅从其目标列表移除被删对象），返回实际删除的 id
     @discardableResult
     public mutating func remove(_ ids: Set<UUID>) -> Set<UUID> {
-        let all = ids.union(descendants(of: ids))
+        var all = ids
+        for obj in objects where !all.contains(obj.id) && obj.kind != .button {
+            if obj.parents.contains(where: all.contains) {
+                all.insert(obj.id)
+            }
+        }
         objects.removeAll { all.contains($0.id) }
+        for i in objects.indices {
+            if case .button(var spec) = objects[i].definition {
+                spec.removeTargets(all)
+                objects[i].definition = .button(spec)
+            }
+        }
         return all
     }
 
@@ -362,8 +380,19 @@ extension Sketch {
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
         case .axes: return "坐标轴"
         case .image: return "图片"
+        case .ink(let s): return s.highlighter ? "荧光笔笔迹" : "笔迹"
+        case .button(let s):
+            switch s.action {
+            case .toggle: return "显示 / 隐藏按钮"
+            case .animate: return "动画按钮"
+            case .move: return "移动按钮"
+            case .series(_, let sim): return sim ? "系列按钮（同时）" : "系列按钮（依次）"
+            }
         case .text: return "文本"
         case .function(let e, _, _): return "函数 y = \(MathText.plain(e))"
+        case .piecewise(let spec):
+            let p = spec.periodInterval
+            return p.isEmpty ? "分段函数（\(spec.pieces.count) 段）" : "分段函数（\(spec.pieces.count) 段，周期区间 \(MathText.plain(p))）"
         case .parametric(let x, let y, _, _): return "参数曲线 (\(x), \(y))"
         case .polarCurve(let e, _, _): return "极坐标曲线 r = \(MathText.plain(e))"
         case .polarPoint(let o, let r, let a): return "从 \(o.map(n) ?? "原点") 出发、长 \(MathText.plain(r))、方向 \(MathText.plain(a))° 的点"
@@ -383,6 +412,9 @@ extension Sketch {
         case .transformed(let s, let t, _): return "\(n(s)) 的\(t.title)像"
         case .slider(let v, let lo, let hi, _, _, _): return "滑块 \(AxesLayoutFormat.format(v))（\(AxesLayoutFormat.format(lo)) ~ \(AxesLayoutFormat.format(hi))）"
         case .locus(let t, let d, _): return "\(n(t)) 随 \(n(d)) 运动的轨迹"
+        case .iteration(let spec):
+            let d = MathText.plain(spec.depth)
+            return spec.maps.count > 1 ? "迭代（深度 \(d)，\(spec.maps.count) 组对应）" : "迭代（深度 \(d)）"
         case .solidEdgePoint(let s, _, _, _): return "\(n(s)) 棱上的点"
         case .solidSurfacePoint(let s, _, let t):
             if t <= 0 { return "\(n(s)) 下底面圆周上的点" }

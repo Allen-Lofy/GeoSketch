@@ -32,6 +32,7 @@ public enum SketchEdit {
             let others = t.descendants(of: ids).subtracting(ids).compactMap { t[$0] }.filter {
                 switch $0.definition {
                 case .solidVertex(let x, _), .axisLine(let x, _): return !ids.contains(x)
+                case .button: return false
                 default: return true
                 }
             }

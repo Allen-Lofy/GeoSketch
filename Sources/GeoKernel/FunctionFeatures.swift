@@ -12,19 +12,25 @@ public enum FunctionFeatures {
     /// 搜索范围：定义域与 [-100, 100] 的交集
     static func range(_ f: FunctionGeom) -> ClosedRange<Double>? {
         let lo = max(f.tMin ?? -100, -100), hi = min(f.tMax ?? 100, 100)
-        return hi > lo ? lo...hi : nil
+        return hi > lo || (f.isPiecewise && hi == lo) ? lo...hi : nil
     }
 
     /// 极值点（按 x 排序）：采样值的升降转折处，用 Brent 法细化；能找到 |x| 这类尖点
     public static func extrema(_ f: FunctionGeom) -> [Vec2] {
         guard f.isGraph, let r = range(f) else { return [] }
+        if case .piecewise(let pw) = f.form {
+            return piecewiseExtrema(f, pw, in: r)
+        }
+        return graphExtrema(f, in: r, samples: 8000)
+    }
+
+    private static func graphExtrema(_ f: FunctionGeom, in r: ClosedRange<Double>, samples n: Int) -> [Vec2] {
         // 导函数（符号求导）：极值点在导数的零点上，求零点能准到 1e-15；直接找最小值只能准到 1e-8 左右
         // （函数在极值附近很平），那样 √3/3 这类精确值就认不出来
         var deriv: FunctionGeom?
         if case .graph(let e) = f.form, let d = try? Symbolic.derivative(e) {
             deriv = FunctionGeom(form: .graph(d), tMin: f.tMin, tMax: f.tMax, variables: f.variables)
         }
-        let n = 8000
         let xs = (0...n).map { r.lowerBound + (r.upperBound - r.lowerBound) * Double($0) / Double(n) }
         let ys = xs.map { f.point(at: $0)?.y }
         var out: [Vec2] = []
@@ -57,10 +63,63 @@ public enum FunctionFeatures {
         return out
     }
 
+    /// 搜索 200 个周期，另留两份检查搜索区间两端的分界点。
+    private static let periodBudget = 200 + 2
+
+    /// 分段函数（含周期延拓）的极值点：逐段在各自区间内找极值，再检查连续衔接点是否构成尖点极值
+    private static func piecewiseExtrema(_ f: FunctionGeom, _ pw: PiecewiseGeom, in r: ClosedRange<Double>) -> [Vec2] {
+        let segs = pw.visibleSegments(in: r, maxPeriods: periodBudget)
+        var out: [Vec2] = []
+        var joints: [Double] = []
+        let perSegBudget = max(60, min(2000, 8000 / max(1, segs.count)))
+        for seg in segs {
+            if let l = seg.lo, l > r.lowerBound + 1e-9, l < r.upperBound - 1e-9 { joints.append(l) }
+            if let h = seg.hi, h > r.lowerBound + 1e-9, h < r.upperBound - 1e-9 { joints.append(h) }
+            let lo = max(seg.lo ?? r.lowerBound, r.lowerBound)
+            let hi = min(seg.hi ?? r.upperBound, r.upperBound)
+            guard hi - lo > 1e-12 else { continue }
+            let uLo = lo - seg.shift, uHi = hi - seg.shift
+            let sub = FunctionGeom(form: .graph(seg.expr), tMin: uLo, tMax: uHi, variables: f.variables)
+            let n = max(40, min(perSegBudget, Int(((hi - lo) / max(1e-6, r.upperBound - r.lowerBound)) * 8000) + 40))
+            for p in graphExtrema(sub, in: uLo...uHi, samples: n) {
+                let x = p.x + seg.shift
+                if let q = f.point(at: x), abs(q.y - p.y) < 1e-6 * max(1, abs(p.y)),
+                   !out.contains(where: { abs($0.x - x) < 1e-7 }) {
+                    out.append(q)
+                }
+            }
+        }
+        // 检查连续衔接点处的尖点极值（如 f(x) = -x (x < 0), x (x >= 0) 在 x = 0 处）
+        joints.sort()
+        var uniqJoints: [Double] = []
+        for x in joints where !uniqJoints.contains(where: { abs($0 - x) < 1e-9 }) { uniqJoints.append(x) }
+        for x0 in uniqJoints {
+            guard let p0 = f.point(at: x0) else { continue }
+            let h = 1e-5 * max(1, abs(x0))
+            let hNear = 1e-8 * max(1, abs(x0))
+            guard let ylNear = f.point(at: x0 - hNear)?.y, let yrNear = f.point(at: x0 + hNear)?.y,
+                  abs(ylNear - p0.y) < 1e-3 * max(1, abs(p0.y)),
+                  abs(yrNear - p0.y) < 1e-3 * max(1, abs(p0.y)),
+                  let yl = f.point(at: x0 - h)?.y, let yr = f.point(at: x0 + h)?.y else { continue }
+            let tol = 1e-12 * max(1, abs(p0.y))
+            if (yl < p0.y - tol && yr < p0.y - tol) || (yl > p0.y + tol && yr > p0.y + tol) {
+                if !out.contains(where: { abs($0.x - x0) < 1e-7 }) { out.append(p0) }
+            }
+        }
+        out.sort { $0.x < $1.x }
+        return out
+    }
+
     /// 零点（按 x 排序）：变号处二分；不变号的（例如 x² 在 0 处）从极值点里找 |y| 很小的
     public static func zeros(_ f: FunctionGeom) -> [Vec2] {
         guard f.isGraph, let r = range(f) else { return [] }
-        let n = 8000
+        if case .piecewise(let pw) = f.form {
+            return piecewiseZeros(f, pw, in: r)
+        }
+        return graphZeros(f, in: r, samples: 8000, includeExtrema: true)
+    }
+
+    private static func graphZeros(_ f: FunctionGeom, in r: ClosedRange<Double>, samples n: Int, includeExtrema: Bool) -> [Vec2] {
         var out: [Double] = []
         var px = r.lowerBound
         var py = f.point(at: px)?.y
@@ -78,7 +137,45 @@ public enum FunctionFeatures {
             }
             px = x; py = y
         }
-        for e in extrema(f) where abs(e.y) < 1e-9 { out.append(e.x) }
+        if includeExtrema {
+            for e in graphExtrema(f, in: r, samples: n) where abs(e.y) < 1e-9 { out.append(e.x) }
+        }
+        out.sort()
+        var uniq: [Double] = []
+        for x in out where !uniq.contains(where: { abs($0 - x) < 1e-7 }) { uniq.append(x) }
+        return uniq.map { Vec2($0, 0) }
+    }
+
+    /// 分段函数（含周期延拓）的零点：逐段在各自区间内搜索，并用原函数校验开闭端点定义
+    private static func piecewiseZeros(_ f: FunctionGeom, _ pw: PiecewiseGeom, in r: ClosedRange<Double>) -> [Vec2] {
+        let segs = pw.visibleSegments(in: r, maxPeriods: periodBudget)
+        var out: [Double] = []
+        let perSegBudget = max(60, min(2000, 8000 / max(1, segs.count)))
+        func accept(_ x: Double) {
+            guard x >= r.lowerBound - 1e-9 && x <= r.upperBound + 1e-9 else { return }
+            if let p = f.point(at: x), abs(p.y) < 1e-7 { out.append(x) }
+        }
+        for seg in segs {
+            // 双闭分界点可能有两个值，逐个检查实心端点，避免单值查询漏掉右端零点。
+            for x in [seg.loClosed ? seg.lo : nil, seg.hiClosed ? seg.hi : nil].compactMap({ $0 }) where r.contains(x) {
+                if pw.period != nil && pw.periodLoClosed && pw.periodHiClosed,
+                   let y = seg.evalRaw(x, variables: f.variables), abs(y) < 1e-7 {
+                    out.append(x)
+                } else {
+                    accept(x)
+                }
+            }
+            let lo = max(seg.lo ?? r.lowerBound, r.lowerBound)
+            let hi = min(seg.hi ?? r.upperBound, r.upperBound)
+            guard hi - lo > 1e-12 else { continue }
+            let uLo = lo - seg.shift, uHi = hi - seg.shift
+            let sub = FunctionGeom(form: .graph(seg.expr), tMin: uLo, tMax: uHi, variables: f.variables)
+            let n = max(40, min(perSegBudget, Int(((hi - lo) / max(1e-6, r.upperBound - r.lowerBound)) * 8000) + 40))
+            for z in graphZeros(sub, in: uLo...uHi, samples: n, includeExtrema: true) {
+                accept(z.x + seg.shift)
+            }
+        }
+        for e in piecewiseExtrema(f, pw, in: r) where abs(e.y) < 1e-9 { out.append(e.x) }
         out.sort()
         var uniq: [Double] = []
         for x in out where !uniq.contains(where: { abs($0 - x) < 1e-7 }) { uniq.append(x) }

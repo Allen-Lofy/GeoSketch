@@ -65,21 +65,22 @@ struct ToolPalette: View {
         return ToolIcon(tool: tool)
             .frame(width: 22, height: 22)
             .frame(width: 34, height: 34)
-            .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.accentColor.opacity(highlight ? 0.28 : 0.18) : Color.primary.opacity(highlight ? 0.09 : 0)))
+            // 选中态保持 0.18 强调色背景，未选中悬停态使用 0.10 强调色背景，悬停与选中图标均高亮为强调色
+            .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.accentColor.opacity(0.18) : (highlight ? Color.accentColor.opacity(0.10) : Color.clear)))
             .overlay(alignment: .bottomTrailing) {
                 if folds {
                     Path { p in p.move(to: CGPoint(x: 5, y: 0)); p.addLine(to: CGPoint(x: 5, y: 5)); p.addLine(to: CGPoint(x: 0, y: 5)); p.closeSubpath() }
                         .fill(Color.secondary).frame(width: 5, height: 5).padding(3)
                 }
             }
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
+            .foregroundStyle(active || highlight ? Color.accentColor : Color.primary)
             .contentShape(Rectangle())
             .onHover { inside in
                 if inside { hovered = tool } else if hovered == tool { hovered = nil }
             }
             .onDisappear { if hovered == tool { hovered = nil } }
             .onTapGesture { editor.tool = tool }
-            .onLongPressGesture(minimumDuration: 0.35) { if folds { flyout = slot.group[0].rawValue } else { editor.tool = tool } }
+            .onLongPressGesture(minimumDuration: 0.15) { if folds { flyout = slot.group[0].rawValue } else { editor.tool = tool } }
             .help(tool.title + (shortcuts.combo(tool).map { "（\($0.display)）" } ?? "") + (folds ? "；长按或右键换成同组的工具" : ""))
             .popover(isPresented: Binding(get: { flyout == slot.group[0].rawValue && folds }, set: { if !$0 { flyout = nil } }), arrowEdge: .trailing) {
                 VStack(alignment: .leading, spacing: 2) {

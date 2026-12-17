@@ -19,7 +19,7 @@ public enum CGPathDrawingMode: Sendable { case fill, stroke, fillStroke, eoFill 
 enum Op {
     static let save = 0.0, restore = 1.0, move = 2.0, line = 3.0, close = 4.0, arc = 5.0, rect = 6.0, ellipse = 7.0, begin = 8.0, fill = 9.0, stroke = 10.0,
                clip = 11.0, fillColor = 12.0, strokeColor = 13.0, width = 14.0, dash = 15.0, cap = 16.0, join = 17.0, alpha = 18.0, translate = 19.0,
-               scale = 20.0, math = 21.0, text = 22.0, image = 23.0, beginLayer = 24.0, endLayer = 25.0, arcT = 26.0, round = 27.0, concat = 28.0
+               scale = 20.0, math = 21.0, text = 22.0, image = 23.0, beginLayer = 24.0, endLayer = 25.0, arcT = 26.0, round = 27.0, concat = 28.0, quad = 29.0
 }
 
 public class CGPath {
@@ -39,6 +39,7 @@ public final class CGMutablePath: CGPath {
     private func grow(_ p: CGPoint) { box = box.union(CGRect(x: p.x, y: p.y, width: 0, height: 0)) }
     public func move(to p: CGPoint) { ops += [Op.move, p.x, p.y]; grow(p) }
     public func addLine(to p: CGPoint) { ops += [Op.line, p.x, p.y]; grow(p) }
+    public func addQuadCurve(to p: CGPoint, control c: CGPoint) { ops += [Op.quad, c.x, c.y, p.x, p.y]; grow(c); grow(p) }
     public func addLines(between ps: [CGPoint]) { for (i, p) in ps.enumerated() { if i == 0 { move(to: p) } else { addLine(to: p) } } }
     public func closeSubpath() { ops.append(Op.close) }
     public func addRect(_ r: CGRect) { ops += [Op.rect, r.minX, r.minY, r.width, r.height]; box = box.union(r) }

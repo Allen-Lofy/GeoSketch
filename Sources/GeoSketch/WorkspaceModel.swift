@@ -17,8 +17,8 @@ extension Tool {
         [[.midpoint, .divide], [.intersection], [.perpendicular, .parallel], [.perpBisector, .angleBisector], [.triangleCenters],
          [.angleWithSize, .compass], [.harmonic]],
         [[.ellipse, .hyperbola, .parabola], [.function], [.tangent], [.functionPoints], [.region]],
-        [[.translate, .rotate], [.reflect, .centralSymmetry], [.dilate]],
-        [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text]],
+        [[.translate, .rotate], [.reflect, .centralSymmetry], [.dilate], [.iterate]],
+        [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text, .ink]],
         [[.solid], [.section]],
     ]
 
@@ -128,8 +128,8 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         "point", "segment", "fixedSegment", "line", "circle", "circleRadius", "polygon", "regularPolygon", "vector",
         "midpoint", "divide", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
         "function", "tangent", "functionPoints", "region",
-        "rotate", "reflect",
-        "angleMark", "fill", "trim", "slider", "text",
+        "rotate", "reflect", "iterate",
+        "angleMark", "fill", "trim", "slider", "text", "ink",
         "solid", "section",
     ])
 
@@ -138,21 +138,21 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         allTools,
         ToolWorkspace(id: "builtin.basic", name: "简洁", tools: [
             "point", "segment", "line", "circle", "polygon", "midpoint", "intersection",
-            "perpendicular", "parallel", "angleMark", "fill", "trim", "text",
+            "perpendicular", "parallel", "angleMark", "fill", "trim", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
             "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
             "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector", "harmonic",
-            "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "angleMark", "fill", "trim", "text",
+            "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "iterate", "angleMark", "fill", "trim", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
             "point", "segment", "line", "vector", "vectorAt", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
             "ellipse", "hyperbola", "parabola", "function", "tangent", "functionPoints", "region",
-            "angleMark", "fill", "trim", "slider", "locus", "text",
+            "angleMark", "fill", "trim", "slider", "locus", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: [
             "point", "segment", "line", "polygon", "midpoint", "intersection", "perpendicular",
-            "angleMark", "fill", "solid", "section", "text",
+            "angleMark", "fill", "solid", "section", "text", "ink",
         ]),
     ]
 }

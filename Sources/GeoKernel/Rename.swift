@@ -81,12 +81,27 @@ extension Definition {
         case .circleRadius(let c, let r): return .circleRadius(center: c, radius: f(r))
         case .region(let u, let l, let a, let b): return .region(upper: u, lower: l, a: f(a), b: f(b))
         case .function(let e, let lo, let hi): return .function(expr: f(e), xMin: lo, xMax: hi)
+        case .piecewise(var spec):
+            spec.pieces = spec.pieces.map { p in
+                var q = p
+                q.expr = f(p.expr)
+                if !p.lo.isEmpty { q.lo = f(p.lo) }
+                if !p.hi.isEmpty { q.hi = f(p.hi) }
+                return q
+            }
+            for key in [\PiecewiseSpec.periodLo, \.periodHi, \.rangeLo, \.rangeHi] where !spec[keyPath: key].isEmpty {
+                spec[keyPath: key] = f(spec[keyPath: key])
+            }
+            return .piecewise(spec)
         case .parametric(let x, let y, let a, let b): return .parametric(x: f(x), y: f(y), tMin: a, tMax: b)
         case .polarCurve(let e, let a, let b): return .polarCurve(expr: f(e), tMin: a, tMax: b)
         case .polarPoint(let o, let r, let a): return .polarPoint(origin: o, r: f(r), angle: f(a))
         case .conicEquation(let k, let a, let b, let h, let c, let v): return .conicEquation(kind: k, a: f(a), b: f(b), h: f(h), k: f(c), vertical: v)
         case .transformed(let s, .rotate(let c, let a), let k): return .transformed(source: s, transform: .rotate(center: c, angle: f(a)), kind: k)
         case .transformed(let s, .dilate(let c, let a), let k): return .transformed(source: s, transform: .dilate(center: c, factor: f(a)), kind: k)
+        case .iteration(var spec):
+            spec.depth = f(spec.depth)
+            return .iteration(spec)
         default: return self
         }
     }

@@ -13,6 +13,8 @@ public struct SolveResult: Sendable {
     public var space: [UUID: SpacePoint]
     /// 按草稿精度算的轨迹（拖动时点少一半），松手后要重算
     public var draftLoci: Set<UUID> = []
+    /// 按草稿层数算的迭代（拖动时份数受限），松手后要补全
+    public var draftIterations: Set<UUID> = []
 
     public init(geometry: [UUID: Geometry], variables: [String: Double], space: [UUID: SpacePoint]) {
         self.geometry = geometry; self.variables = variables; self.space = space
@@ -33,11 +35,12 @@ public enum Solver {
 
     public static func solve(_ sketch: Sketch, reusing previous: PreviousSolve? = nil) -> SolveResult {
         var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
-        for obj in sketch.objects where !obj.isLocus {
+        for obj in sketch.objects where !obj.isLocus && !obj.isIteration {
             ctx.evaluate(obj, obj.definition)
         }
         var r = SolveResult(geometry: [:], variables: [:], space: [:])
         loci(sketch, &ctx, previous: previous, draft: false, into: &r)
+        iterations(sketch, &ctx, previous: previous, draft: false, into: &r)
         r.geometry = ctx.geometry; r.variables = ctx.variables; r.space = ctx.space
         return r
     }
@@ -87,11 +90,12 @@ public enum Solver {
     public static func solve(_ sketch: Sketch, following memory: Continuity, reusing previous: PreviousSolve? = nil, draft: Bool = false) -> (result: SolveResult, branches: [UUID: Int], memory: Continuity) {
         var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
         ctx.follow = memory
-        for obj in sketch.objects where !obj.isLocus {
+        for obj in sketch.objects where !obj.isLocus && !obj.isIteration {
             ctx.evaluate(obj, obj.definition)
         }
         var r = SolveResult(geometry: [:], variables: [:], space: [:])
         loci(sketch, &ctx, previous: previous, draft: draft, into: &r)
+        iterations(sketch, &ctx, previous: previous, draft: draft, into: &r)
         var branches: [UUID: Int] = [:]
         for (id, k) in ctx.chosen {
             guard let k = k >= 0 ? k : ctx.parked[id] else { continue }
@@ -187,11 +191,11 @@ public enum Solver {
         // 只重算受驱动对象影响的部分（滑块会影响所有用到变量的对象，所以全部重算）
         let affected: [GeoObject]
         if isSlider {
-            affected = sketch.objects.filter { !$0.isLocus }
+            affected = sketch.objects.filter { !$0.isLocus && !$0.isIteration }
         } else {
             let desc = sketch.descendants(of: [driver])
             guard desc.contains(tracer) else { return .undefined }
-            affected = sketch.objects.filter { ($0.id == driver || desc.contains($0.id)) && !$0.isLocus }
+            affected = sketch.objects.filter { ($0.id == driver || desc.contains($0.id)) && !$0.isLocus && !$0.isIteration }
         }
         let n = max(10, min(2000, samples))
         let span = range.upperBound - range.lowerBound
@@ -281,10 +285,162 @@ public enum Solver {
         runs = runs.filter { $0.count >= 2 }
         return runs.isEmpty ? .undefined : .polyline(runs)
     }
+
+    // MARK: 迭代
+
+    /// 算迭代对象（放在常规对象之后：复用 PreviousSolve 缓存，拖动时按草稿上限截断，松手后补全）
+    static func iterations(_ sketch: Sketch, _ ctx: inout SolverContext, previous: PreviousSolve?, draft: Bool, into r: inout SolveResult) {
+        var prevById: [UUID: GeoObject]?
+        for obj in sketch.objects where obj.isIteration {
+            guard case .iteration(let spec) = obj.definition else { continue }
+            let subgraph = sketch.iterationSubgraph(for: obj.id, sources: spec.sources)
+            if let prev = previous,
+               let old = prev.result.geometry[obj.id],
+               prev.result.variables == ctx.variables,
+               draft || !prev.result.draftIterations.contains(obj.id),
+               prev.sketch[obj.id] == obj {
+                if prevById == nil {
+                    prevById = Dictionary(prev.sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                }
+                let prevSub = prev.sketch.iterationSubgraph(for: obj.id, sources: spec.sources)
+                if prevSub.map(\.id) == subgraph.map(\.id) {
+                    let seedIDs = Set(spec.dependencies).union(subgraph.map(\.id))
+                    let watched = sketch.ancestors(of: seedIDs).union(seedIDs)
+                    let unchanged = watched.allSatisfy { id in
+                        guard let a = ctx.objects[id], let b = prevById![id] else { return false }
+                        return a == b && ctx.geometry[id] == prev.result.geometry[id]
+                    }
+                    if unchanged {
+                        ctx.geometry[obj.id] = old
+                        if prev.result.draftIterations.contains(obj.id) { r.draftIterations.insert(obj.id) }
+                        continue
+                    }
+                }
+            }
+            let (geo, usedDraft) = iteration(obj: obj, spec: spec, subgraph: subgraph, base: ctx, draft: draft)
+            ctx.geometry[obj.id] = geo
+            if usedDraft { r.draftIterations.insert(obj.id) }
+        }
+    }
+
+    /// 求解单个迭代对象：返回几何结果以及是否因拖动草稿模式提前停止
+    static func iteration(obj: GeoObject, spec: IterationSpec, subgraph: [GeoObject], base: SolverContext, draft: Bool) -> (Geometry, Bool) {
+        guard spec.isValidStructure else { return (.undefined, false) }
+        guard let rawDepth = base.number(spec.depth) else { return (.undefined, false) }
+        let requestedDepth = max(0, Int(floor(rawDepth + 1e-9)))
+        let targetDepth = min(requestedDepth, IterationSpec.maxDepth)
+        var truncated = requestedDepth > IterationSpec.maxDepth
+
+        if targetDepth == 0 {
+            return (.iterationCopies(IterationGeom(copies: [], requestedDepth: requestedDepth, actualDepth: 0,
+                                                   truncated: false, onlyLast: spec.onlyLast)), false)
+        }
+
+        let sources = spec.sources
+        let drawSubgraph = subgraph.filter { o in
+            if o.hidden { return false }
+            if case .axisLine = o.definition { return false }
+            // 副本里的点默认不画：分形里每份都画点会糊成一片
+            if !spec.showPoints, o.kind == .point { return false }
+            return true
+        }
+
+        // 第 1 层：把原象点分别放到各组象点当前的位置
+        var frontier: [[Vec2]] = []
+        frontier.reserveCapacity(spec.maps.count)
+        for group in spec.maps {
+            var pts: [Vec2] = []
+            pts.reserveCapacity(sources.count)
+            var ok = true
+            for pair in group {
+                if let p = base.pt(pair.target), p.isFinite {
+                    pts.append(p)
+                } else {
+                    ok = false
+                    break
+                }
+            }
+            if ok { frontier.append(pts) }
+        }
+
+        if frontier.isEmpty {
+            return (.iterationCopies(IterationGeom(copies: [], requestedDepth: requestedDepth, actualDepth: 0,
+                                                   truncated: truncated, onlyLast: spec.onlyLast)), false)
+        }
+
+        // 复用同一个局部 SolverContext 原地覆写，避免每份副本拷贝整个字典
+        var ctx = base
+        ctx.follow = nil
+        ctx.chosen = [:]
+        ctx.parked = [:]
+        ctx.others = [:]
+        ctx.frozen = []
+        let hasFeatures = subgraph.contains { if case .functionPoint = $0.definition { return true }; return false }
+
+        var copies: [IterationCopy] = []
+        var actualDepth = 0
+        var usedDraft = false
+
+        for level in 1...targetDepth {
+            if copies.count + frontier.count > IterationSpec.maxCopies {
+                truncated = true
+                break
+            }
+            if draft && level > 1 && copies.count + frontier.count > IterationSpec.draftMaxCopies {
+                usedDraft = true
+                break
+            }
+            var nextFrontier: [[Vec2]] = []
+            if level < targetDepth {
+                nextFrontier.reserveCapacity(min(IterationSpec.maxCopies, frontier.count * spec.maps.count))
+            }
+            for inputPts in frontier {
+                if hasFeatures { ctx.features = [:] }
+                for (src, pos) in zip(sources, inputPts) {
+                    ctx.geometry[src] = .point(pos)
+                    ctx.space[src] = nil
+                }
+                for sub in subgraph {
+                    ctx.evaluate(sub, sub.definition)
+                }
+                var items: [IterationItem] = []
+                items.reserveCapacity(drawSubgraph.count)
+                for sub in drawSubgraph {
+                    let g = ctx.g(sub.id)
+                    if g.isDefined { items.append(IterationItem(sourceID: sub.id, geometry: g)) }
+                }
+                copies.append(IterationCopy(level: level, items: items))
+
+                if level < targetDepth {
+                    for group in spec.maps {
+                        var nextPts: [Vec2] = []
+                        nextPts.reserveCapacity(sources.count)
+                        var ok = true
+                        for pair in group {
+                            if let p = ctx.pt(pair.target), p.isFinite {
+                                nextPts.append(p)
+                            } else {
+                                ok = false
+                                break
+                            }
+                        }
+                        if ok { nextFrontier.append(nextPts) }
+                    }
+                }
+            }
+            actualDepth = level
+            frontier = nextFrontier
+            if frontier.isEmpty { break }
+        }
+
+        return (.iterationCopies(IterationGeom(copies: copies, requestedDepth: requestedDepth, actualDepth: actualDepth,
+                                               truncated: truncated, onlyLast: spec.onlyLast)), usedDraft)
+    }
 }
 
 extension GeoObject {
     public var isLocus: Bool { if case .locus = definition { return true }; return false }
+    public var isIteration: Bool { if case .iteration = definition { return true }; return false }
 }
 
 /// 在几个解里按序号取一个的对象：交点（两条曲线的第几个交点）、切线（过一点的第几条切线）。
@@ -609,6 +765,10 @@ struct SolverContext {
             return .axes
         case .image(let s):
             return .image(lo: s.lo, hi: s.hi)
+        case .ink(let s):
+            return s.points.isEmpty ? .undefined : .ink(s.points)
+        case .button(let s):
+            return .button(ButtonGeom(position: Vec2(s.x, s.y)))
 
         case .pointOnLine(let lid, let t):
             guard let l = g(lid).asLine else { return .undefined }
@@ -747,6 +907,11 @@ struct SolverContext {
         case .function(let src, let xMin, let xMax):
             guard let e = try? DynamicText.cachedParse(src) else { return .undefined }
             return .function(FunctionGeom(form: .graph(e), tMin: xMin, tMax: xMax, variables: variables))
+
+        case .piecewise(let spec):
+            guard let pw = try? PiecewiseGeom(spec: spec, variables: variables) else { return .undefined }
+            let dom = pw.totalDomain()
+            return .function(FunctionGeom(form: .piecewise(pw), tMin: dom.min, tMax: dom.max, variables: variables))
 
         case .polarCurve(let src, let tMin, let tMax):
             // r = f(θ)：x = f(θ)cos θ，y = f(θ)sin θ，按参数曲线算（参数名换成 t）
@@ -918,7 +1083,7 @@ struct SolverContext {
             return .slider(SliderGeom(position: Vec2(x, y), value: min(max(value, min(lo, hi)), max(lo, hi)),
                                       min: lo, max: hi, step: step))
 
-        case .locus:
+        case .locus, .iteration:
             return .undefined   // 在 Solver.solve 最后单独计算
 
         case .section(let a, let b, let c):

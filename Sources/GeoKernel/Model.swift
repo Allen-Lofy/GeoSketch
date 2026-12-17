@@ -67,7 +67,7 @@ public enum ObjectKind: String, Codable, Sendable {
     case point, line, circle, polygon, axes, text
     case function, angle, solid
     case conic, arc, slider, locus
-    case image
+    case image, ink, button, iteration
 }
 
 public enum TriangleCenterKind: String, Codable, CaseIterable, Sendable {
@@ -148,6 +148,7 @@ public enum Definition: Codable, Equatable, Sendable {
     case text(x: Double, y: Double)
     // 函数图像
     case function(expr: String, xMin: Double?, xMax: Double?)
+    case piecewise(PiecewiseSpec)
     case parametric(x: String, y: String, tMin: Double, tMax: Double)
     case pointOnCurve(curve: UUID, t: Double)
     // 角标记（radius 为屏幕点）
@@ -191,6 +192,12 @@ public enum Definition: Codable, Equatable, Sendable {
     /// 曲线（函数图像、参数曲线、极坐标曲线）从点 from 到点 to 的一段（修剪留下的部分）。nil 表示到曲线的端点；
     /// hintFrom、hintTo 是作的时候两点的参数，曲线自交、走好几圈时用来认出是哪一处
     case curvePiece(curve: UUID, from: UUID?, to: UUID?, hintFrom: Double, hintTo: Double)
+    /// 手写批注（一笔的点列，世界坐标）
+    case ink(InkSpec)
+    /// 画布上的操作按钮
+    case button(ButtonSpec)
+    /// 迭代：把一段依赖原象点的构造按对应关系重复若干层
+    case iteration(IterationSpec)
 
     public var kind: ObjectKind {
         switch self {
@@ -201,7 +208,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .polygon, .region, .fillArea, .fillRegion: return .polygon
         case .axes: return .axes
         case .text: return .text
-        case .function, .parametric, .polarCurve, .curvePiece: return .function
+        case .function, .piecewise, .parametric, .polarCurve, .curvePiece: return .function
         case .angleMark: return .angle
         case .solid: return .solid
         case .ellipse, .hyperbola, .parabola, .conicEquation: return .conic
@@ -211,12 +218,15 @@ public enum Definition: Codable, Equatable, Sendable {
         case .locus: return .locus
         case .section: return .polygon
         case .image: return .image
+        case .ink: return .ink
+        case .button: return .button
+        case .iteration: return .iteration
         }
     }
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve: return []
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink: return []
         case .polarPoint(let o, _, _): return o.map { [$0] } ?? []
         case .harmonicPoint(let a, let b, let c), .harmonicLine(let a, let b, let c): return [a, b, c]
         case .curvePiece(let c, let f, let t, _, _): return [c] + [f, t].compactMap { $0 }
@@ -252,13 +262,15 @@ public enum Definition: Codable, Equatable, Sendable {
         case .compassCircle(let o, let a, let b): return [o, a, b]
         case .region(let u, let l, _, _): return [u] + (l.map { [$0] } ?? [])
         case .polygon(let pts): return pts
+        case .button(let spec): return spec.dependencies
+        case .iteration(let spec): return spec.dependencies
         }
     }
 
     /// 可以被直接拖动的“自由”对象
     public var isFree: Bool {
         switch self {
-        case .freePoint, .text, .solid, .slider, .image: return true
+        case .freePoint, .text, .solid, .slider, .image, .ink, .button: return true
         default: return false
         }
     }
@@ -267,7 +279,7 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve: return self
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink: return self
         case .polarPoint(let o, let rr, let a): return .polarPoint(origin: o.map(r), r: rr, angle: a)
         case .harmonicPoint(let a, let b, let c): return .harmonicPoint(a: r(a), b: r(b), c: r(c))
         case .harmonicLine(let a, let b, let c): return .harmonicLine(a: r(a), b: r(b), c: r(c))
@@ -311,6 +323,8 @@ public enum Definition: Codable, Equatable, Sendable {
         case .circle(let c, let t): return .circle(center: r(c), through: r(t))
         case .circle3(let a, let b, let c): return .circle3(a: r(a), b: r(b), c: r(c))
         case .polygon(let pts): return .polygon(points: pts.map(r))
+        case .button(let spec): return .button(spec.remapped(m))
+        case .iteration(let spec): return .iteration(spec.remapped(m))
         }
     }
 
@@ -321,8 +335,11 @@ public enum Definition: Codable, Equatable, Sendable {
         case .text(let x, let y): return .text(x: x + d.x, y: y + d.y)
         case .solid(var spec): spec.origin += d; return .solid(spec)
         case .image(var spec): spec.center += d; return .image(spec)
+        case .ink(var spec): spec.points = spec.points.map { $0 + d }; return .ink(spec)
         case .slider(let v, let lo, let hi, let st, let x, let y):
             return .slider(value: v, min: lo, max: hi, step: st, x: x + d.x, y: y + d.y)
+        case .button(var spec):
+            spec.x += d.x; spec.y += d.y; return .button(spec)
         default: return self
         }
     }
@@ -342,6 +359,61 @@ public struct ImageSpec: Codable, Equatable, Sendable {
     }
     public var lo: Vec2 { center - Vec2(width, height) / 2 }
     public var hi: Vec2 { center + Vec2(width, height) / 2 }
+}
+
+/// 手写批注的一笔：世界坐标点列 + 是否为荧光笔（半透明、更粗、画在几何图形下面）
+public struct InkSpec: Codable, Equatable, Sendable {
+    public var points: [Vec2]
+    public var highlighter: Bool = false
+
+    public init(points: [Vec2], highlighter: Bool = false) {
+        self.points = points
+        self.highlighter = highlighter
+    }
+
+    private enum CodingKeys: String, CodingKey { case points, highlighter }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        points = try c.decode([Vec2].self, forKey: .points)
+        highlighter = try c.decodeIfPresent(Bool.self, forKey: .highlighter) ?? false
+    }
+
+    /// Ramer–Douglas–Peucker 折线化简（tolerance 为世界坐标容差）
+    public static func simplify(_ pts: [Vec2], tolerance: Double) -> [Vec2] {
+        guard pts.count > 2, tolerance > 0 else { return pts }
+        var keep = [Bool](repeating: false, count: pts.count)
+        keep[0] = true
+        keep[pts.count - 1] = true
+        var stack = [(0, pts.count - 1)]
+        while let (a, b) = stack.popLast() {
+            guard b > a + 1 else { continue }
+            let p = pts[a], q = pts[b]
+            let d = q - p
+            let len2 = d.lengthSquared
+            var best = -1.0
+            var idx = a
+            for i in (a + 1)..<b {
+                let dist: Double
+                if len2 < 1e-24 {
+                    dist = pts[i].distance(to: p)
+                } else {
+                    let t = max(0, min(1, (pts[i] - p).dot(d) / len2))
+                    dist = pts[i].distance(to: p + d * t)
+                }
+                if dist > best {
+                    best = dist
+                    idx = i
+                }
+            }
+            if best > tolerance {
+                keep[idx] = true
+                stack.append((a, idx))
+                stack.append((idx, b))
+            }
+        }
+        return pts.indices.filter { keep[$0] }.map { pts[$0] }
+    }
 }
 
 public struct AxesSpec: Codable, Equatable, Sendable {
@@ -375,6 +447,156 @@ public struct AxesSpec: Codable, Equatable, Sendable {
         self.showArrows = showArrows; self.tickStep = tickStep
         self.xLabel = xLabel; self.yLabel = yLabel; self.showOrigin = showOrigin
         self.showXAxis = showXAxis; self.showYAxis = showYAxis
+    }
+}
+
+// MARK: - 分段函数与周期延拓
+
+/// 分段函数的单段定义：表达式 expr 及其定义域区间（lo / hi 为空表示 −∞ / +∞）
+public struct PiecewisePiece: Codable, Equatable, Sendable {
+    public var expr: String
+    public var lo: String
+    public var hi: String
+    public var loClosed: Bool
+    public var hiClosed: Bool
+
+    public init(expr: String, lo: String = "", hi: String = "", loClosed: Bool = true, hiClosed: Bool = false) {
+        self.expr = expr
+        self.lo = lo
+        self.hi = hi
+        self.loClosed = loClosed
+        self.hiClosed = hiClosed
+    }
+}
+
+/// 旧版周期延拓方向，仅供迁移
+public enum PeriodicExtend: String, Codable, Equatable, CaseIterable, Sendable {
+    /// 左右两边延拓（所有整数周期）
+    case both
+    /// 只向右延拓（从基准起点开始，k ≥ 0）
+    case right
+}
+
+/// 分段函数定义（含可选周期延拓与端点圆点开关）
+public struct PiecewiseSpec: Codable, Equatable, Sendable {
+    public var pieces: [PiecewisePiece]
+    public var periodLo, periodHi: String
+    public var periodLoClosed, periodHiClosed: Bool
+    public var rangeLo, rangeHi: String
+    public var showEndpoints: Bool
+
+    public init(pieces: [PiecewisePiece], periodLo: String = "", periodHi: String = "",
+                periodLoClosed: Bool = true, periodHiClosed: Bool = false,
+                rangeLo: String = "", rangeHi: String = "", showEndpoints: Bool = true) {
+        self.pieces = pieces
+        self.periodLo = periodLo.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.periodHi = periodHi.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.periodLoClosed = periodLoClosed
+        self.periodHiClosed = periodHiClosed
+        self.rangeLo = rangeLo.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.rangeHi = rangeHi.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.showEndpoints = showEndpoints
+    }
+
+    /// 旧文件和脚本共用迁移逻辑。保留含滑块的最小值表达式，滑块交叉时起点仍会跟随。
+    public init(pieces: [PiecewisePiece], period: String, extend: PeriodicExtend = .both, showEndpoints: Bool = true) {
+        self.init(pieces: pieces, showEndpoints: showEndpoints)
+        let t = period.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        let starts = pieces.map { $0.lo.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let values = starts.compactMap(Double.init)
+        if values.count == starts.count {
+            periodLo = values.indices.min { values[$0] < values[$1] }.map { starts[$0] } ?? "0"
+        } else {
+            periodLo = starts.count == 1 ? starts[0] : "min(\(starts.joined(separator: ",")))"
+        }
+        if let a = Double(periodLo), let length = Double(t), let end = Int64(exactly: a + length) {
+            periodHi = String(end)
+        } else {
+            periodHi = periodLo == "0" ? t : "(\(periodLo))+(\(t))"
+        }
+        if extend == .right { rangeLo = periodLo }
+    }
+
+    public var hasPeriodInput: Bool { !periodLo.isEmpty || !periodHi.isEmpty }
+
+    public var periodInterval: String {
+        guard hasPeriodInput else { return "" }
+        return (periodLoClosed ? "[" : "(") + periodLo + "," + periodHi + (periodHiClosed ? "]" : ")")
+    }
+
+    private enum LegacyKeys: String, CodingKey { case period, extend }
+    private enum CodingKeys: String, CodingKey {
+        case pieces, periodLo, periodHi, periodLoClosed, periodHiClosed, rangeLo, rangeHi, showEndpoints
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let pieces = try c.decode([PiecewisePiece].self, forKey: .pieces)
+        let show = try c.decodeIfPresent(Bool.self, forKey: .showEndpoints) ?? true
+        let old = try decoder.container(keyedBy: LegacyKeys.self)
+        if !c.contains(.periodLo), !c.contains(.periodHi), let t = try old.decodeIfPresent(String.self, forKey: .period) {
+            try self.init(pieces: pieces, period: t, extend: old.decodeIfPresent(PeriodicExtend.self, forKey: .extend) ?? .both,
+                          showEndpoints: show)
+        } else {
+            try self.init(pieces: pieces, periodLo: c.decodeIfPresent(String.self, forKey: .periodLo) ?? "",
+                          periodHi: c.decodeIfPresent(String.self, forKey: .periodHi) ?? "",
+                          periodLoClosed: c.decodeIfPresent(Bool.self, forKey: .periodLoClosed) ?? true,
+                          periodHiClosed: c.decodeIfPresent(Bool.self, forKey: .periodHiClosed) ?? false,
+                          rangeLo: c.decodeIfPresent(String.self, forKey: .rangeLo) ?? "",
+                          rangeHi: c.decodeIfPresent(String.self, forKey: .rangeHi) ?? "", showEndpoints: show)
+        }
+    }
+
+    /// 默认两段：x² (x < 0)，2x + 1 (x ≥ 0)
+    public static let defaultPieces: [PiecewisePiece] = [
+        PiecewisePiece(expr: "x^2", lo: "", hi: "0", loClosed: false, hiClosed: false),
+        PiecewisePiece(expr: "2x+1", lo: "0", hi: "", loClosed: true, hiClosed: false),
+    ]
+
+    /// 生成 LaTeX 预览 / 标注文本（\begin{cases}...\end{cases}；有周期时在下方加一行“周期为 T”）
+    public func previewLatex(name: String = "f") -> String {
+        func tex(_ s: String) -> String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (try? ExprParser.parse(trimmed).latex) ?? trimmed
+        }
+        let rows: [String] = pieces.map { p in
+            let exprTex = tex(p.expr)
+            let lo = p.lo.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hi = p.hi.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cond: String
+            switch (lo.isEmpty, hi.isEmpty) {
+            case (true, true):
+                cond = #"x\in\mathbb{R}"#
+            case (true, false):
+                cond = (p.hiClosed ? #"x\le "# : "x<") + tex(hi)
+            case (false, true):
+                cond = (p.loClosed ? #"x\ge "# : "x>") + tex(lo)
+            case (false, false):
+                if lo == hi && p.loClosed && p.hiClosed {
+                    cond = "x=" + tex(lo)
+                } else {
+                    let lOp = p.loClosed ? #"\le "# : "<"
+                    let rOp = p.hiClosed ? #"\le "# : "<"
+                    cond = "\(tex(lo))\(lOp)x\(rOp)\(tex(hi))"
+                }
+            }
+            return "\(exprTex), & \(cond)"
+        }
+        let body = "\(name)(x)=\\begin{cases} \(rows.joined(separator: " \\\\ ")) \\end{cases}"
+        guard !periodLo.isEmpty, !periodHi.isEmpty else { return body }
+        let span = (periodLoClosed ? "[" : "(") + tex(periodLo) + ", " + tex(periodHi) + (periodHiClosed ? "]" : ")")
+        // 标注中保留滑块表达式，避免滑块变化后显示过期的数值。
+        let length: String
+        if let a = Double(periodLo), let b = Double(periodHi) {
+            let value = AxesLayoutFormat.format(b - a, decimals: 10)
+            length = value == "0" && b != a ? "(\(tex(periodHi)))-(\(tex(periodLo)))" : value
+        } else {
+            length = periodLo == "0" ? tex(periodHi) : "(\(tex(periodHi)))-(\(tex(periodLo)))"
+        }
+        // 用外层花括号包住第二行，避免中英分段器把公式拆断。
+        return #"\begin{gathered} "# + body + #" \\ {\text{周期为 } "# + length
+            + #"\text{（以 } "# + span + #" \text{ 为一个周期）}} \end{gathered}"#
     }
 }
 
@@ -460,7 +682,7 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .gray, lineWidth: 1)
         case .text:
             return Style(color: .black)
-        case .function, .parametric, .polarCurve, .curvePiece:
+        case .function, .piecewise, .parametric, .polarCurve, .curvePiece:
             return Style(color: .blue, lineWidth: 2)
         case .pointOnCurve:
             return Style(color: .blue, pointSize: 4)
@@ -482,6 +704,12 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: RGBA(0.9, 0.45, 0.1), lineWidth: 2)
         case .section:
             return Style(color: .red, lineWidth: 1.5, fillOpacity: 0.18)
+        case .ink(let spec):
+            return Style(color: spec.highlighter ? RGBA(0.95, 0.75, 0.1) : .red, lineWidth: 2.5)
+        case .button:
+            return Style(color: .ink, lineWidth: 1)
+        case .iteration:
+            return Style(color: .ink, lineWidth: 1.5)
         default:
             return Style(color: .ink, lineWidth: 1.5)
         }

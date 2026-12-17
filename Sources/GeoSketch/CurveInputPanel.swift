@@ -13,7 +13,30 @@ struct CurveInputPanel: View {
     @ObservedObject var editor: EditorModel
     let editing: UUID?
 
-    enum Mode: Hashable { case graph, parametric, polar, conic }
+    enum Mode: Hashable { case graph, parametric, polar, conic, piecewise }
+
+    /// 分段输入面板中的单段草稿（稳定 id 避免增删行时输入框失焦或错位）
+    struct PieceDraft: Identifiable, Equatable {
+        var id = UUID()
+        var expr: String
+        var lo: String
+        var hi: String
+        var loClosed: Bool
+        var hiClosed: Bool
+
+        init(id: UUID = UUID(), expr: String, lo: String = "", hi: String = "", loClosed: Bool = true, hiClosed: Bool = false) {
+            self.id = id; self.expr = expr; self.lo = lo; self.hi = hi
+            self.loClosed = loClosed; self.hiClosed = hiClosed
+        }
+
+        init(_ p: PiecewisePiece) {
+            self.init(expr: p.expr, lo: p.lo, hi: p.hi, loClosed: p.loClosed, hiClosed: p.hiClosed)
+        }
+
+        var piece: PiecewisePiece {
+            PiecewisePiece(expr: expr, lo: lo, hi: hi, loClosed: loClosed, hiClosed: hiClosed)
+        }
+    }
 
     @ObservedObject private var settings = SettingsStore.shared
     private var visual: Bool { settings.value.visualFormula && VisualMathField.available }
@@ -37,24 +60,62 @@ struct CurveInputPanel: View {
     @State private var bText = "2"
     @State private var hText = "0"
     @State private var kText = "0"
+    // 分段函数
+    @State private var pieces: [PieceDraft] = PiecewiseSpec.defaultPieces.map(PieceDraft.init)
+    @State private var period = PeriodDraft()
+    @State private var showEndpoints = true
     @State private var loaded = false
 
     @State private var showingKeypad = false
+    @State private var showingAssistant = false
+    @State private var cachedPropsKey = ""
+    @State private var cachedProps: CurveProperties? = nil
+
+    private var sliders: [String] { editor.solved.variables.keys.sorted() }
 
     private var keypad: some View {
         MathKeypad(focus: focus, variable: mode == .parametric ? "t" : (mode == .polar ? "θ" : "x"),
-                   sliders: editor.solved.variables.keys.sorted())
+                   sliders: sliders)
             .padding(10)
+    }
+
+    /// 可视化模式下保留的紧凑滑块按钮行，点击后向当前焦点输入框插入滑块名
+    private var sliderRow: some View {
+        HStack(spacing: 6) {
+            Text("滑块").font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(sliders, id: \.self) { name in
+                        Button {
+                            focus.insert(template: name)
+                        } label: {
+                            Text(name)
+                                .font(.system(size: 13, design: .serif))
+                                .padding(.horizontal, 10)
+                                .frame(minWidth: 32, minHeight: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MathKeypad.KeyStyle())
+                        .focusable(false)
+                        .help("滑块 \(name)")
+                    }
+                }
+            }
+        }
+        .frame(height: 24)
     }
 
     var body: some View {
         GeometryReader { panel in
-            // 给公式、范围控件留出固定的最小空间。缩窄时只移动键盘，保持 WebView 和光标。
-            let docked = panel.size.width >= 720
+            // 给公式、范围控件留出固定的最小空间。缩窄时收起键盘或辅助栏到弹出框，保持 WebView 和光标。
+            let dockedKeypad = !visual && panel.size.width >= 720
+            let hasAssistant = visual && ((mode != .conic && mode != .piecewise) || !missingParams.isEmpty)
+            let dockedAssistant = hasAssistant && panel.size.width >= (mode == .piecewise ? 820 : 760)
             HStack(alignment: .top, spacing: 0) {
                 GeometryReader { content in
                     let width = content.size.width
-                    let previewWidth = min(250, width - (mode == .conic ? 368 : 316))
+                    let minFieldsWidth: CGFloat = mode == .piecewise ? 420 : (mode == .conic ? 368 : 316)
+                    let previewWidth = min(mode == .piecewise ? 260 : 250, width - minFieldsWidth)
                     VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 10) {
                             Picker("", selection: $mode) {
@@ -62,43 +123,71 @@ struct CurveInputPanel: View {
                                 Text("参数方程").tag(Mode.parametric)
                                 Text("极坐标").tag(Mode.polar)
                                 Text("圆锥曲线").tag(Mode.conic)
+                                Text("分段").tag(Mode.piecewise)
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
-                            .frame(maxWidth: 360)
+                            .frame(maxWidth: 420)
                             .disabled(editing != nil)
                             Spacer(minLength: 0)
-                            if docked || width >= 485 {
+                            if dockedKeypad || width >= 540 {
                                 Text(editing == nil ? "新建曲线" : "编辑曲线")
                                     .font(.callout).foregroundStyle(.secondary).fixedSize()
                             }
-                            if !docked {
+                            if !visual && !dockedKeypad {
                                 Button("符号") { showingKeypad.toggle() }
                                     .popover(isPresented: $showingKeypad) { keypad }
+                            } else if hasAssistant && !dockedAssistant {
+                                Button(missingParams.isEmpty ? "更多" : "更多 (\(missingParams.count))") {
+                                    showingAssistant.toggle()
+                                }
+                                .popover(isPresented: $showingAssistant) {
+                                    assistantSidebar
+                                        .frame(width: 280, height: 260)
+                                }
                             }
                         }
-                        HStack(spacing: 12) {
+                        HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 6) { fields }
                                 .frame(maxWidth: .infinity)
                             if previewWidth >= 86 { preview(width: previewWidth) }
+                        }
+                        if visual && !sliders.isEmpty {
+                            sliderRow
                         }
                         footer(width: width, hasPreview: previewWidth >= 86)
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                if docked {
+                if dockedKeypad {
                     Divider()
                     keypad
+                } else if dockedAssistant {
+                    Divider()
+                    assistantSidebar
+                        .frame(width: 280)
+                        .frame(maxHeight: .infinity)
                 }
             }
         }
-        .frame(height: 206)
+        .frame(height: panelHeight)
         .background(.bar)
-        .onAppear { load(); push() }
+        .onAppear { load(); push(); refreshProperties() }
         .onDisappear { editor.curvePreview = nil }
+        .onChange(of: pieces) { _, rows in period.suggest(rows.map(\.piece)) }
         .onChange(of: previewKey) { _, _ in push() }
         .onChange(of: candidate) { _, _ in push() }
+        .onChange(of: variablesKey) { _, _ in push() }
+        .onChange(of: propertiesKey) { _, _ in refreshProperties() }
+    }
+
+    private var panelHeight: CGFloat {
+        if mode == .piecewise {
+            let base: CGFloat = visual ? 314 : 284
+            return visual && !sliders.isEmpty ? base + 32 : base
+        }
+        return visual && !sliders.isEmpty && mode == .parametric ? 236 : 206
     }
 
     // MARK: 输入区
@@ -139,7 +228,135 @@ struct CurveInputPanel: View {
                 small(",", $kText)
                 Text(")").font(.callout)
             }
+        case .piecewise:
+            piecewiseFields
         }
+    }
+
+    /// 分段函数输入区：可滚动的段列表 + 添加一段 + 周期延拓与端点开关
+    private var piecewiseFields: some View {
+        let hint = CurveAssistant.periodHint(currentPiecewiseSpec, variables: variables)
+        return VStack(alignment: .leading, spacing: 5) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(pieces.enumerated()), id: \.element.id) { idx, item in
+                        pieceRow(index: idx, id: item.id)
+                    }
+                }
+                .padding(.trailing, 4)
+            }
+            .frame(height: visual ? 94 : 68)
+
+            HStack(spacing: 8) {
+                Button {
+                    addPiece()
+                } label: {
+                    Label("添加一段", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .focusable(false)
+                if let h = hint {
+                    Label(h.text, systemImage: h.fits ? "arrow.left.and.right" : "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(h.fits ? Color.secondary : Color.orange)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .help(h.text)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 5) {
+                Text("周期区间").fixedSize()
+                bracket($period.loClosed, left: true)
+                boundField($period.lo, "左端")
+                Text(",").foregroundStyle(.secondary)
+                boundField($period.hi, "右端")
+                bracket($period.hiClosed, left: false)
+                if let t = hint?.length {
+                    Text("T = \(t)").foregroundStyle(.secondary).lineLimit(1)
+                } else if hint == nil {
+                    Text("留空不延拓").foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .font(.callout)
+
+            HStack(spacing: 5) {
+                Text("延拓范围 从").fixedSize()
+                boundField($period.rangeLo, "不限")
+                Text("到")
+                boundField($period.rangeHi, "不限")
+                Spacer(minLength: 0)
+                Toggle("端点画实心/空心点", isOn: $showEndpoints)
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
+            }
+            .font(.callout)
+        }
+    }
+
+    private func boundField(_ text: Binding<String>, _ placeholder: String) -> some View {
+        MathField(text: text, placeholder: placeholder, focus: focus, fontSize: 12, onSubmit: commit, onCancel: cancel)
+            .frame(width: 52, height: 24)
+    }
+
+    private func bracket(_ closed: Binding<Bool>, left: Bool) -> some View {
+        Button(left ? (closed.wrappedValue ? "[" : "(") : (closed.wrappedValue ? "]" : ")")) {
+            closed.wrappedValue.toggle()
+        }
+        .font(.system(size: 13, weight: .medium, design: .monospaced))
+        .frame(width: 24, height: 24)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .focusable(false)
+        .help(left ? "切换左端点闭/开区间" : "切换右端点闭/开区间")
+    }
+
+    private func pieceBinding<T>(_ id: UUID, _ kp: WritableKeyPath<PieceDraft, T>, fallback: T) -> Binding<T> {
+        Binding(
+            get: { pieces.first { $0.id == id }?[keyPath: kp] ?? fallback },
+            set: { val in
+                if let i = pieces.firstIndex(where: { $0.id == id }) {
+                    pieces[i][keyPath: kp] = val
+                }
+            }
+        )
+    }
+
+    private func pieceRow(index: Int, id: UUID) -> some View {
+        return HStack(spacing: 4) {
+            exprField("piece-\(id.uuidString)", pieceBinding(id, \.expr, fallback: ""), autofocus: index == 0, fontSize: 15)
+                .frame(minWidth: 110, maxWidth: .infinity)
+                .frame(height: visual ? 36 : 26)
+
+            bracket(pieceBinding(id, \.loClosed, fallback: true), left: true)
+            boundField(pieceBinding(id, \.lo, fallback: ""), "-∞")
+            Text(",").font(.callout).foregroundStyle(.secondary)
+            boundField(pieceBinding(id, \.hi, fallback: ""), "+∞")
+            bracket(pieceBinding(id, \.hiClosed, fallback: false), left: false)
+
+            Button {
+                removePiece(id)
+            } label: {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(pieces.count > 1 ? Color.secondary : Color.secondary.opacity(0.3))
+            }
+            .buttonStyle(.borderless)
+            .disabled(pieces.count <= 1)
+            .focusable(false)
+            .help("删除这一段")
+        }
+    }
+
+    private func addPiece() {
+        let prevHi = pieces.last?.hi.trimmingCharacters(in: .whitespaces) ?? ""
+        let prevHiClosed = pieces.last?.hiClosed ?? false
+        pieces.append(PieceDraft(expr: "x", lo: prevHi, hi: "", loClosed: !prevHiClosed, hiClosed: false))
+    }
+
+    private func removePiece(_ id: UUID) {
+        guard pieces.count > 1 else { return }
+        candidates["piece-\(id.uuidString)"] = nil
+        pieces.removeAll { $0.id == id }
     }
 
     /// 空白函数框补全时可以试画示例。只有明确选用示例才写入输入框。
@@ -159,10 +376,10 @@ struct CurveInputPanel: View {
             } else if let candidate {
                 CandidatePreview(item: candidate, size: 26)
             } else {
-                LatexView(latex: previewLatex, fontSize: 19)
+                LatexView(latex: previewLatex, fontSize: mode == .piecewise ? 16 : 19)
             }
         }
-        .frame(width: width, height: 74)
+        .frame(width: width, height: mode == .piecewise ? (visual ? 150 : 128) : 74)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
@@ -206,9 +423,9 @@ struct CurveInputPanel: View {
 
     /// 方程的输入框：按设置用可视化编辑或纯 LaTeX
     @ViewBuilder
-    private func exprField(_ name: String, _ text: Binding<String>, autofocus: Bool) -> some View {
+    private func exprField(_ name: String, _ text: Binding<String>, autofocus: Bool, fontSize: CGFloat = 16) -> some View {
         if visual {
-            VisualMathField(text: text, expression: true, fontSize: 16, autofocus: autofocus, focus: focus,
+            VisualMathField(text: text, expression: true, fontSize: fontSize, autofocus: autofocus, focus: focus,
                             onCommand: { command in
                                 if command != nil { activeField = name }
                                 candidates[name] = command
@@ -294,6 +511,8 @@ struct CurveInputPanel: View {
                     if conicKind == .parabola, name == "a", v == 0 { return "p 不能为 0" }
                     if conicKind != .parabola, name == "a" || name == "b", v <= 0 { return "a、b 需要大于 0" }
                 }
+            case .piecewise:
+                _ = try PiecewiseGeom(spec: currentPiecewiseSpec, variables: variables, validatingInput: true)
             }
             return nil
         } catch let e as ExprError {
@@ -337,7 +556,13 @@ struct CurveInputPanel: View {
                 let lin = (number(cu) ?? nil) == 0 ? u : "(\(u)-\(tex(cu)))"
                 return "\(shifted(w, cw))=\(p2)\(lin)"
             }
+        case .piecewise:
+            return currentPiecewiseSpec.previewLatex()
         }
+    }
+
+    private var currentPiecewiseSpec: PiecewiseSpec {
+        period.spec(pieces.map(\.piece), showEndpoints: showEndpoints)
     }
 
     private var definition: Definition? {
@@ -355,12 +580,16 @@ struct CurveInputPanel: View {
             return .polarCurve(expr: rExpr, tMin: lo, tMax: hi)
         case .conic:
             return .conicEquation(kind: conicKind, a: aText, b: bText, h: hText, k: kText, vertical: vertical)
+        case .piecewise:
+            return .piecewise(currentPiecewiseSpec)
         }
     }
 
     private var previewKey: String {
-        [String(describing: mode), expr, xExpr, yExpr, rExpr, minText, maxText, conicKind.rawValue, "\(vertical)",
-         aText, bText, hText, kText].joined(separator: "\u{1}")
+        let pwKey = pieces.map { "\($0.expr)|\($0.lo)|\($0.hi)|\($0.loClosed)|\($0.hiClosed)" }.joined(separator: ";")
+        return [String(describing: mode), expr, xExpr, yExpr, rExpr, minText, maxText, conicKind.rawValue, "\(vertical)",
+                aText, bText, hText, kText, pwKey, period.lo, period.hi, period.rangeLo, period.rangeHi,
+                "\(period.loClosed)", "\(period.hiClosed)", "\(showEndpoints)"].joined(separator: "\u{1}")
     }
 
     /// 示例仅用于预览，提交始终校验完整的输入。
@@ -387,6 +616,11 @@ struct CurveInputPanel: View {
             mode = .polar; rExpr = e; minText = a == 0 ? "" : fmt(a); maxText = abs(b - 2 * .pi) < 1e-12 ? "" : fmt(b)
         case .conicEquation(let k, let a, let b, let h, let kk, let v):
             mode = .conic; conicKind = k; aText = a; bText = b; hText = h; kText = kk; vertical = v
+        case .piecewise(let spec):
+            mode = .piecewise
+            pieces = spec.pieces.isEmpty ? PiecewiseSpec.defaultPieces.map(PieceDraft.init) : spec.pieces.map(PieceDraft.init)
+            period = PeriodDraft(spec)
+            showEndpoints = spec.showEndpoints
         default: break
         }
     }
@@ -399,6 +633,318 @@ struct CurveInputPanel: View {
         let label: String? = (mode != .parametric && autoLabel) ? previewLatex : nil
         editor.commitFunction(edit: editing, definition: def, label: label)
         editor.closeCurveInput()
+    }
+
+    // MARK: 可视化模式右侧助手栏（常用预设、缺少参数、函数性质）
+
+    private var presetMode: CurvePresetMode? {
+        switch mode {
+        case .graph: return .graph
+        case .parametric: return .parametric
+        case .polar: return .polar
+        case .conic, .piecewise: return nil
+        }
+    }
+
+    private var currentExpressions: [String] {
+        switch mode {
+        case .graph: return [expr, minText, maxText]
+        case .parametric: return [xExpr, yExpr, minText, maxText]
+        case .polar: return [rExpr, minText, maxText]
+        case .conic: return conicKind == .parabola ? [aText, hText, kText] : [aText, bText, hText, kText]
+        case .piecewise: return pieces.flatMap { [$0.expr, $0.lo, $0.hi] } + period.expressions
+        }
+    }
+
+    private var independentVariables: Set<String> {
+        switch mode {
+        case .graph, .piecewise: return ["x"]
+        case .parametric: return ["t"]
+        case .polar: return ["theta", "θ", "t"]
+        case .conic: return []
+        }
+    }
+
+    private var missingParams: [String] {
+        CurveAssistant.missingParameters(
+            expressions: currentExpressions,
+            independentVariables: independentVariables,
+            existingVariables: Set(variables.keys),
+            existingObjectNames: Set(editor.sketch.objects.map(\.name))
+        )
+    }
+
+    private var variablesKey: String {
+        variables.keys.sorted().map { "\($0)=\(variables[$0] ?? 0)" }.joined(separator: ";")
+    }
+
+    private var visibleXRange: ClosedRange<Double> {
+        let vp = editor.viewport
+        let lo = min(vp.worldMin.x, vp.worldMax.x)
+        let hi = max(vp.worldMin.x, vp.worldMax.x)
+        return hi > lo ? lo...hi : -10...10
+    }
+
+    private var propertiesKey: String {
+        guard visual, mode == .graph, error == nil else { return "" }
+        let r = visibleXRange
+        let loStr = String(format: "%.2f", r.lowerBound)
+        let hiStr = String(format: "%.2f", r.upperBound)
+        return [expr, minText, maxText, variablesKey, loStr, hiStr].joined(separator: "\u{1}")
+    }
+
+    private func refreshProperties() {
+        let key = propertiesKey
+        guard !key.isEmpty else {
+            cachedPropsKey = ""
+            cachedProps = nil
+            return
+        }
+        guard key != cachedPropsKey else { return }
+        cachedPropsKey = key
+        cachedProps = CurveAssistant.properties(
+            expr: expr,
+            xMin: number(minText) ?? nil,
+            xMax: number(maxText) ?? nil,
+            visibleX: visibleXRange,
+            variables: variables,
+            limit: 3
+        )
+    }
+
+    private func applyPreset(_ preset: CurvePreset) {
+        candidates = [:]
+        switch preset.mode {
+        case .graph:
+            expr = preset.primary
+            minText = preset.minText
+            maxText = preset.maxText
+        case .parametric:
+            xExpr = preset.primary
+            yExpr = preset.secondary ?? "0"
+            minText = preset.minText
+            maxText = preset.maxText
+        case .polar:
+            rExpr = preset.primary
+            minText = preset.minText
+            maxText = preset.maxText
+        }
+        push()
+        refreshProperties()
+    }
+
+    private func createSliders(_ names: [String]) {
+        let created = editor.insertParameterSliders(names, expressions: currentExpressions)
+        if !created.isEmpty {
+            push()
+            refreshProperties()
+        }
+    }
+
+    private var assistantSidebar: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 9) {
+                if let pMode = presetMode {
+                    presetsSection(CurvePreset.presets(for: pMode))
+                }
+                if !missingParams.isEmpty {
+                    parametersSection(missingParams)
+                }
+                if mode == .graph, error == nil, let props = cachedProps {
+                    propertiesSection(props)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func presetsSection(_ presets: [CurvePreset]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("常用")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+                ForEach(presets) { preset in
+                    Button {
+                        applyPreset(preset)
+                    } label: {
+                        VStack(spacing: 2) {
+                            CurvePresetThumbnail(preset: preset)
+                                .frame(width: 40, height: 28)
+                            Text(preset.name)
+                                .font(.system(size: 10))
+                                .lineLimit(1)
+                                .foregroundStyle(.primary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(MathKeypad.KeyStyle())
+                    .focusable(false)
+                    .help("\(preset.name)：\(preset.displayExpression)")
+                }
+            }
+        }
+    }
+
+    private func parametersSection(_ names: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("参数")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if names.count > 1 {
+                    Button("全部创建") {
+                        createSliders(names)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .focusable(false)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 5)], alignment: .leading, spacing: 5) {
+                ForEach(names, id: \.self) { name in
+                    Button {
+                        createSliders([name])
+                    } label: {
+                        Text("创建滑块 \(name)")
+                            .font(.caption)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(MathKeypad.KeyStyle())
+                    .focusable(false)
+                    .help("在画板左上角新建滑块 \(name)（范围 -5～5，初值 1）")
+                }
+            }
+        }
+    }
+
+    private func propertiesSection(_ props: CurveProperties) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("性质")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+                propertyRow("零点", props.zerosText)
+                propertyRow("极值", props.extremaText)
+                propertyRow("y 轴交点", props.yInterceptText)
+            }
+            .font(.caption)
+            .monospacedDigit()
+        }
+    }
+
+    private func propertyRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(title)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            Text(value)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: - 预设曲线缩略图
+
+/// 在固定范围内采样并绘制单个预设的小缩略图（40×28pt）
+private struct CurvePresetThumbnail: View {
+    let preset: CurvePreset
+
+    @MainActor
+    private static var polylineCache: [String: [[Vec2]]] = [:]
+
+    private var polylines: [[Vec2]] {
+        if let cached = Self.polylineCache[preset.id] { return cached }
+        let sampled = preset.samplePolylines(samples: preset.mode == .graph ? 64 : 110)
+        Self.polylineCache[preset.id] = sampled
+        return sampled
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let rect = CGRect(origin: .zero, size: geo.size).insetBy(dx: 3, dy: 2.5)
+            let mapping = coordinateMapping(in: rect)
+            ZStack {
+                // 淡色坐标轴参考线
+                Path { path in
+                    if let x0 = mapping.mapX(0), x0 >= rect.minX, x0 <= rect.maxX {
+                        path.move(to: CGPoint(x: x0, y: rect.minY))
+                        path.addLine(to: CGPoint(x: x0, y: rect.maxY))
+                    }
+                    if let y0 = mapping.mapY(0), y0 >= rect.minY, y0 <= rect.maxY {
+                        path.move(to: CGPoint(x: rect.minX, y: y0))
+                        path.addLine(to: CGPoint(x: rect.maxX, y: y0))
+                    }
+                }
+                .stroke(Color.secondary.opacity(0.24), lineWidth: 0.7)
+
+                // 曲线本体
+                Path { path in
+                    for line in polylines where line.count >= 2 {
+                        var started = false
+                        for pt in line {
+                            guard let x = mapping.mapX(pt.x), let y = mapping.mapY(pt.y) else { continue }
+                            let p = CGPoint(x: x, y: y)
+                            if !started {
+                                path.move(to: p)
+                                started = true
+                            } else {
+                                path.addLine(to: p)
+                            }
+                        }
+                    }
+                }
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+            }
+            .clipped()
+        }
+    }
+
+    private struct Mapping {
+        let mapX: (Double) -> CGFloat?
+        let mapY: (Double) -> CGFloat?
+    }
+
+    private func coordinateMapping(in rect: CGRect) -> Mapping {
+        guard rect.width > 1, rect.height > 1 else {
+            return Mapping(mapX: { _ in nil }, mapY: { _ in nil })
+        }
+        if preset.mode == .graph, let yLo = preset.yMin, let yHi = preset.yMax, yHi > yLo {
+            let xLo = preset.sampleMin, xHi = preset.sampleMax
+            let xSpan = max(1e-9, xHi - xLo)
+            let ySpan = yHi - yLo
+            return Mapping(
+                mapX: { x in rect.minX + CGFloat((x - xLo) / xSpan) * rect.width },
+                mapY: { y in rect.maxY - CGFloat((y - yLo) / ySpan) * rect.height }
+            )
+        }
+        let all = polylines.flatMap { $0 }
+        guard let minX = all.map(\.x).min(), let maxX = all.map(\.x).max(),
+              let minY = all.map(\.y).min(), let maxY = all.map(\.y).max() else {
+            return Mapping(mapX: { _ in nil }, mapY: { _ in nil })
+        }
+        let w = max(1e-6, maxX - minX)
+        let h = max(1e-6, maxY - minY)
+        let scale = min(Double(rect.width) / w, Double(rect.height) / h)
+        let cx = (minX + maxX) / 2
+        let cy = (minY + maxY) / 2
+        let midX = Double(rect.midX)
+        let midY = Double(rect.midY)
+        return Mapping(
+            mapX: { x in CGFloat(midX + (x - cx) * scale) },
+            mapY: { y in CGFloat(midY - (y - cy) * scale) }
+        )
     }
 }
 

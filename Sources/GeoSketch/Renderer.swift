@@ -10,6 +10,14 @@ struct SketchRenderer {
     var selection: Set<UUID> = []
     var hover: UUID? = nil
     var showHidden = false
+    /// 是否显示手写批注（屏幕、导出统一跟随）
+    var showInk = true
+    /// 是否绘制操作按钮（画布上默认显示；导出时按“导出时包含按钮”设置控制，默认关）
+    var showButtons = true
+    /// 当前被按下的操作按钮（绘制按下反馈）
+    var pressedButton: UUID? = nil
+    /// 处于激活态的操作按钮（动画播放中 / 移动已到位可复原 / 系列运行中）
+    var activeButtons: Set<UUID> = []
     /// 每个对象的不透明度（视频渲染用：淡入淡出）
     var opacity: [UUID: Double] = [:]
     /// 已经算好的自动标签位置（没有就自己算）
@@ -29,7 +37,7 @@ struct SketchRenderer {
     var evalContext: EvalContext { EvalContext.of(sketch, geometry: geometry) }
 
     private var visibleObjects: [GeoObject] {
-        sketch.objects.filter { !$0.hidden || showHidden }
+        sketch.objects.filter { (!$0.hidden || showHidden) && ($0.kind != .ink || showInk) && ($0.kind != .button || showButtons) }
     }
 
     func draw(in ctx: some DrawingSurface) {
@@ -38,10 +46,10 @@ struct SketchRenderer {
         ctx.setLineCap(.round)
         let objs = visibleObjects
         let context = evalContext
-        // 分层：坐标轴 → 多边形 / 角标记 → 圆 / 线 / 函数 / 立体 → 点
+        // 分层：图片 → 坐标轴 → 荧光笔 → 多边形 / 角标记 → 圆 / 线 / 函数 / 立体 → 点 / 滑块 → 钢笔批注
         func alpha(_ o: GeoObject) -> Double { (o.hidden ? 0.3 : 1) * (opacity[o.id] ?? 1) }
-        for layer in -1..<4 {
-            for obj in objs where Self.layer(of: obj.kind) == layer && alpha(obj) > 0.002 && shapes.map({ $0.contains(obj.id) }) ?? true {
+        for layer in Self.layerRange {
+            for obj in objs where Self.layer(of: obj) == layer && alpha(obj) > 0.002 && shapes.map({ $0.contains(obj.id) }) ?? true {
                 ctx.beginGroup(Self.groupName(obj))
                 ctx.saveGState()
                 ctx.setAlpha(alpha(obj))
@@ -68,24 +76,110 @@ struct SketchRenderer {
         o.name.isEmpty ? o.kind.rawValue : o.name
     }
 
+    static let layerRange = -1...6
+
+    static func layer(of obj: GeoObject) -> Int {
+        if case .ink(let spec) = obj.definition {
+            // 荧光笔画在几何图形下面，钢笔画在几何图形上面
+            return spec.highlighter ? 1 : 5
+        }
+        return layer(of: obj.kind)
+    }
+
     static func layer(of kind: ObjectKind) -> Int {
         switch kind {
         case .image: return -1
         case .axes: return 0
-        case .polygon, .angle: return 1
-        case .line, .circle, .function, .solid, .conic, .arc, .locus: return 2
-        case .point, .slider: return 3
+        case .polygon, .angle: return 2
+        case .line, .circle, .function, .solid, .conic, .arc, .locus, .iteration: return 3
+        case .point, .slider: return 4
+        case .ink: return 5
+        case .button: return 6
         case .text: return 99 // 在标注阶段绘制
         }
     }
 
+    /// 荧光笔默认透明度与线宽倍数
+    static let highlighterAlpha: Double = 0.35
+    static func inkStrokeWidth(_ st: Style, highlighter: Bool) -> Double {
+        highlighter ? st.lineWidth * 3 : st.lineWidth
+    }
+
+    /// 用相邻点中点构造平滑二次贝塞尔路径（屏幕坐标）
+    static func smoothInkPath(_ pts: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        guard let first = pts.first else { return path }
+        path.move(to: first)
+        if pts.count == 2 {
+            path.addLine(to: pts[1])
+        } else if pts.count >= 3 {
+            for i in 1..<(pts.count - 2) {
+                let mid = CGPoint(x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2)
+                path.addQuadCurve(to: mid, control: pts[i])
+            }
+            path.addQuadCurve(to: pts[pts.count - 1], control: pts[pts.count - 2])
+        }
+        return path
+    }
+
+    /// 绘制一笔手写批注（屏幕、导出、书写预览共用）
+    static func drawInk(points: [Vec2], highlighter: Bool, style st: Style, viewport: Viewport,
+                        selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
+        let pts = points.map { viewport.toScreen($0) }
+        guard !pts.isEmpty else { return }
+        let w = CGFloat(inkStrokeWidth(st, highlighter: highlighter))
+        let extra: CGFloat = hovered ? 1 : 0
+        let color = st.color.withAlpha(highlighter ? st.color.a * highlighterAlpha : st.color.a)
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setLineDash(phase: 0, lengths: [])
+        if pts.count == 1 {
+            let r = max(1, (w + extra) / 2)
+            let p = pts[0]
+            if selected {
+                ctx.setFillColor(Self.accent.withAlpha(0.35))
+                ctx.fillEllipse(in: CGRect(x: p.x - r - 4, y: p.y - r - 4, width: 2 * r + 8, height: 2 * r + 8))
+            }
+            if w > 0 {
+                ctx.setFillColor(color)
+                ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
+            }
+        } else {
+            let path = smoothInkPath(pts)
+            if selected {
+                ctx.addPath(path)
+                ctx.setStrokeColor(Self.accent.withAlpha(0.35))
+                ctx.setLineWidth(w + 7)
+                ctx.strokePath()
+            }
+            if w > 0 {
+                ctx.addPath(path)
+                ctx.setStrokeColor(color)
+                ctx.setLineWidth(w + extra)
+                ctx.strokePath()
+            }
+        }
+        ctx.restoreGState()
+    }
+
     // MARK: 对象
+
+    /// 渲染 / 导出时实际需要绘制的迭代副本（onlyLast 时只保留最后一层）
+    static func renderableCopies(of geo: Geometry) -> [IterationCopy] {
+        guard case .iterationCopies(let ig) = geo else { return [] }
+        return ig.visibleCopies
+    }
 
     private func drawObject(_ obj: GeoObject, in ctx: some DrawingSurface) {
         guard let geo = geometry[obj.id] else { return }
-        let st = obj.style
         let selected = selection.contains(obj.id)
         let hovered = hover == obj.id
+        drawGeometry(geo, of: obj, selected: selected, hovered: hovered, in: ctx)
+    }
+
+    private func drawGeometry(_ geo: Geometry, of obj: GeoObject, selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
+        let st = obj.style
         let extra: CGFloat = hovered ? 1 : 0
 
         switch geo {
@@ -230,6 +324,28 @@ struct SketchRenderer {
                 path.addLines(between: run)
             }
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+            if case .piecewise(let pw) = f.form, pw.showEndpoints,
+               let range = f.visibleRange(viewport.worldMin, viewport.worldMax) {
+                let r = CGFloat(max(3.5, st.lineWidth * 1.25)) + extra * 0.5
+                let sw = CGFloat(max(1.5, st.lineWidth * 0.85)) + extra * 0.3
+                ctx.saveGState()
+                ctx.setLineDash(phase: 0, lengths: [])
+                for ep in pw.visibleEndpoints(in: range, variables: f.variables, map: f.map) {
+                    let sp = viewport.toScreen(ep.point)
+                    let rect = CGRect(x: sp.x - r, y: sp.y - r, width: 2 * r, height: 2 * r)
+                    if ep.closed {
+                        ctx.setFillColor(st.color.cgColor)
+                        ctx.fillEllipse(in: rect)
+                    } else {
+                        ctx.setFillColor(RGBA.white.cgColor)
+                        ctx.fillEllipse(in: rect)
+                        ctx.setStrokeColor(st.color.cgColor)
+                        ctx.setLineWidth(sw)
+                        ctx.strokeEllipse(in: rect)
+                    }
+                }
+                ctx.restoreGState()
+            }
 
         case .angle(let a):
             drawAngle(Self.rightAngleShown(a, st), style: st, selected: selected, extra: extra, in: ctx)
@@ -283,6 +399,30 @@ struct SketchRenderer {
             // 写了标注（LaTeX）就用它，比如变量叫 t、显示成 θ
             drawSlider(sg, name: obj.label.text.flatMap { $0.isEmpty ? nil : $0 } ?? obj.name, style: st, selected: selected || hovered, in: ctx)
 
+        case .ink(let pts):
+            let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
+            Self.drawInk(points: pts, highlighter: hl, style: st, viewport: viewport, selected: selected, hovered: hovered, in: ctx)
+
+        case .button:
+            if case .button(let spec) = obj.definition {
+                drawButton(obj, spec: spec, selected: selected, hovered: hovered,
+                           pressed: pressedButton == obj.id, active: activeButtons.contains(obj.id), in: ctx)
+            }
+
+        case .iterationCopies:
+            let copies = Self.renderableCopies(of: geo)
+            guard !copies.isEmpty else { break }
+            let byId = Dictionary(sketch.objects.map { ($0.id, ($0, Self.layer(of: $0))) }, uniquingKeysWith: { a, _ in a })
+            // 副本内按原对象图层从底到顶绘制（填充/多边形 → 线/圆/曲线 → 点），避免相互遮挡
+            for layer in 2...4 {
+                for copy in copies {
+                    for item in copy.items {
+                        guard let (srcObj, srcLayer) = byId[item.sourceID], srcLayer == layer else { continue }
+                        drawGeometry(item.geometry, of: srcObj, selected: selected, hovered: hovered, in: ctx)
+                    }
+                }
+            }
+
         case .text, .undefined:
             break
         }
@@ -317,6 +457,16 @@ struct SketchRenderer {
         (vp.toScreen(sg.position), CGFloat(SliderGeom.screenLength))
     }
 
+    /// 滑块名是希腊字母的拼写（omega、varphi……）时显示成字母本身
+    static func greekName(_ name: String) -> String {
+        let map: [String: String] = [
+            "alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "epsilon": "ε", "varepsilon": "ε", "zeta": "ζ", "eta": "η",
+            "theta": "θ", "vartheta": "ϑ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "rho": "ρ", "sigma": "σ", "tau": "τ",
+            "phi": "φ", "varphi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Omega": "Ω", "Delta": "Δ", "Phi": "Φ", "Lambda": "Λ",
+        ]
+        return map[name] ?? name
+    }
+
     private func drawSlider(_ sg: SliderGeom, name: String, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         let (p0, len) = Self.sliderTrack(sg, viewport)
         let knob = CGPoint(x: p0.x + len * CGFloat(sg.fraction), y: p0.y)
@@ -339,9 +489,104 @@ struct SketchRenderer {
         ctx.strokeEllipse(in: CGRect(x: knob.x - 7, y: knob.y - 7, width: 14, height: 14))
         ctx.restoreGState()
         let decimals = sg.step > 0 ? max(0, Int(ceil(-log10(sg.step) - 1e-9))) : 2
-        let text = "\(name)=\(AxesLayoutFormat.format(sg.value, decimals: min(4, decimals)))"
+        let text = "\(Self.greekName(name))=\(AxesLayoutFormat.format(sg.value, decimals: min(4, decimals)))"
         let item = LatexRenderer.shared.item(text, size: 14, color: Self.labelDefault)
         LatexRenderer.shared.draw(item, at: CGPoint(x: p0.x, y: p0.y + 10), in: ctx)
+    }
+
+    // MARK: 操作按钮
+
+    /// 用圆弧构造真圆角矩形路径（Mac / PDF / PNG / SVG / Web Canvas 全部一致）
+    static func roundedRectPath(_ r: CGRect, radius: CGFloat) -> CGPath {
+        let rad = min(radius, r.width / 2, r.height / 2)
+        let p = CGMutablePath()
+        guard rad > 0.1 else {
+            p.addRect(r)
+            return p
+        }
+        p.move(to: CGPoint(x: r.minX + rad, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - rad, y: r.minY))
+        p.addArc(center: CGPoint(x: r.maxX - rad, y: r.minY + rad), radius: rad, startAngle: -.pi / 2, endAngle: 0, clockwise: false)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - rad))
+        p.addArc(center: CGPoint(x: r.maxX - rad, y: r.maxY - rad), radius: rad, startAngle: 0, endAngle: .pi / 2, clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX + rad, y: r.maxY))
+        p.addArc(center: CGPoint(x: r.minX + rad, y: r.maxY - rad), radius: rad, startAngle: .pi / 2, endAngle: .pi, clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + rad))
+        p.addArc(center: CGPoint(x: r.minX + rad, y: r.minY + rad), radius: rad, startAngle: .pi, endAngle: 3 * .pi / 2, clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+
+    /// 按钮在屏幕上的矩形（使用屏幕尺寸，不随缩放变大变小；锚点为左上角）
+    static func buttonRect(_ obj: GeoObject, sketch: Sketch, active: Bool, viewport vp: Viewport) -> CGRect {
+        guard case .button(let spec) = obj.definition else { return .zero }
+        let title = spec.displayTitle(in: sketch, active: active)
+        let fontSize = max(9, obj.label.fontSize)
+        let item = LatexRenderer.shared.plain(title, size: fontSize, color: Self.labelDefault)
+        let padX = max(12, CGFloat(fontSize) * 0.8)
+        let padY = max(6, CGFloat(fontSize) * 0.4)
+        let w = max(56, item.size.width + padX * 2)
+        let h = max(28, item.size.height + padY * 2)
+        let tl = vp.toScreen(Vec2(spec.x, spec.y))
+        return CGRect(x: tl.x, y: tl.y - h, width: w, height: h)
+    }
+
+    private static func mix(_ a: RGBA, _ b: RGBA, _ t: Double) -> RGBA {
+        let u = min(1, max(0, t))
+        return RGBA(a.r + (b.r - a.r) * u, a.g + (b.g - a.g) * u, a.b + (b.b - a.b) * u, a.a + (b.a - a.a) * u)
+    }
+
+    private func drawButton(_ obj: GeoObject, spec: ButtonSpec, selected: Bool, hovered: Bool, pressed: Bool, active: Bool, in ctx: some DrawingSurface) {
+        let enabled = spec.isEnabled(in: sketch)
+        let baseRect = Self.buttonRect(obj, sketch: sketch, active: active, viewport: viewport)
+        let rect = pressed && enabled ? baseRect.offsetBy(dx: 0, dy: -0.5) : baseRect
+        let corner = min(8, rect.height * 0.28)
+        let path = Self.roundedRectPath(rect, radius: corner)
+        let st = obj.style
+
+        let fillColor: RGBA
+        let borderColor: RGBA
+        let textColor: RGBA
+        let borderWidth: CGFloat
+
+        if enabled {
+            let tint: Double = pressed ? 0.20 : (hovered ? (active ? 0.16 : 0.11) : (active ? 0.11 : 0.05))
+            fillColor = Self.mix(.white, st.color, tint)
+            let alpha: Double = pressed ? 0.92 : (hovered ? 0.72 : (active ? 0.65 : 0.40))
+            borderColor = RGBA(st.color.r, st.color.g, st.color.b, st.color.a * alpha)
+            borderWidth = (hovered || pressed || active) ? 1.25 : 1.0
+            let lum = 0.299 * st.color.r + 0.587 * st.color.g + 0.114 * st.color.b
+            textColor = lum > 0.78 ? Self.labelDefault : st.color
+        } else {
+            fillColor = RGBA(0.95, 0.95, 0.96)
+            borderColor = RGBA(0.76, 0.76, 0.80)
+            borderWidth = 1.0
+            textColor = RGBA(0.56, 0.56, 0.60)
+        }
+
+        ctx.saveGState()
+        ctx.setLineDash(phase: 0, lengths: [])
+        if selected {
+            let ring = Self.roundedRectPath(rect.insetBy(dx: -2.5, dy: -2.5), radius: corner + 2)
+            ctx.addPath(ring)
+            ctx.setStrokeColor(Self.accent.withAlpha(0.55))
+            ctx.setLineWidth(2.5)
+            ctx.strokePath()
+        }
+        ctx.addPath(path)
+        ctx.setFillColor(fillColor.cgColor)
+        ctx.fillPath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(borderColor.cgColor)
+        ctx.setLineWidth(borderWidth)
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        let title = spec.displayTitle(in: sketch, active: active)
+        let fontSize = max(9, obj.label.fontSize)
+        let item = LatexRenderer.shared.plain(title, size: fontSize, color: textColor)
+        let origin = CGPoint(x: rect.midX - item.size.width / 2, y: rect.midY - item.size.height / 2)
+        LatexRenderer.shared.draw(item, at: origin, in: ctx)
     }
 
     // MARK: 函数 / 角 / 立体 / 等长标记
@@ -362,6 +607,42 @@ struct SketchRenderer {
             }
             sp.y = min(max(sp.y, -h * 4), h * 5)
             cur.append(sp)
+        }
+        if case .piecewise(let pw) = f.form {
+            guard let range = f.visibleRange(vp.worldMin, vp.worldMax) else { return [] }
+            let segs = pw.visibleSegments(in: range)
+            let scaleFactor = f.map?.scale ?? 1
+            for seg in segs {
+                let lo = max(seg.lo ?? range.lowerBound, range.lowerBound)
+                let hi = min(seg.hi ?? range.upperBound, range.upperBound)
+                guard hi > lo + 1e-12 else { continue }
+                let steps = min(4000, max(2, Int((hi - lo) * vp.scale * scaleFactor / 4)))
+                let eval: (Double) -> Vec2? = { f.piecewiseSegmentPoint(seg, at: $0) }
+                let samples = adaptive(lo, hi, steps: steps, visible: vp.bounds, eval, screen: { vp.toScreen($0) })
+                if f.isGraph {
+                    var prev: (x: Double, p: Vec2)?
+                    for s in samples {
+                        let p = s.p
+                        if s.rough, let a = prev, let p, abs(p.y - a.p.y) * vp.scale > 1.5,
+                           let (l, r) = jump(eval, a.x, s.t, a.p.y, p.y, vp.scale) {
+                            push(l)
+                            flush()
+                            push(r)
+                        }
+                        push(p)
+                        prev = p.map { (s.t, $0) }
+                    }
+                } else {
+                    var last: Vec2?
+                    for s in samples {
+                        if let l = last, let p = s.p, l.distance(to: p) * vp.scale > Double(h) * 1.5 { flush() }
+                        push(s.p)
+                        last = s.p
+                    }
+                }
+                flush()
+            }
+            return runs
         }
         if f.isGraph {
             let lo = max(vp.worldMin.x, f.tMin ?? -.infinity)
@@ -461,11 +742,15 @@ struct SketchRenderer {
     /// 在 [x0, x1] 里二分找跳跃：区间缩到不足 1e-6 像素时两端的差仍然明显（> 1.5 像素），就是跳跃间断。
     /// 返回跳跃左、右两侧的点；连续（只是陡）的曲线返回 nil。
     static func jump(_ f: FunctionGeom, _ x0: Double, _ x1: Double, _ y0: Double, _ y1: Double, _ scale: Double) -> (Vec2, Vec2)? {
+        jump({ f.point(at: $0) }, x0, x1, y0, y1, scale)
+    }
+
+    static func jump(_ eval: (Double) -> Vec2?, _ x0: Double, _ x1: Double, _ y0: Double, _ y1: Double, _ scale: Double) -> (Vec2, Vec2)? {
         var a = x0, b = x1, ya = y0, yb = y1
         for _ in 0..<60 {
             if (b - a) * scale < 1e-6 { break }
             let m = (a + b) / 2
-            guard let pm = f.point(at: m) else { return nil }
+            guard let pm = eval(m) else { return nil }
             // 跳跃在差得多的那一半
             if abs(pm.y - ya) >= abs(yb - pm.y) { b = m; yb = pm.y } else { a = m; ya = pm.y }
         }
@@ -899,7 +1184,7 @@ struct SketchRenderer {
         case .polyline(let runs):
             guard let run = runs.first, !run.isEmpty else { return nil }
             return vp.toScreen(run[run.count * 3 / 4])
-        case .axes, .solid, .slider, .image, .undefined:
+        case .axes, .solid, .slider, .image, .ink, .button, .iterationCopies, .undefined:
             return nil
         }
     }
@@ -1024,14 +1309,17 @@ struct SketchRenderer {
             case .slider(let sg):
                 let (p0, len) = sliderTrack(sg, vp)
                 ob.boxes.append(.init(x: p0.x - 8, y: p0.y - 8, w: len + 16, h: 34))
+            case .button:
+                let r = buttonRect(o, sketch: sketch, active: false, viewport: vp)
+                ob.boxes.append(.init(x: r.minX, y: r.minY, w: r.width, h: r.height))
             case .axes:
                 guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: vp) else { break }
                 for l in plan.axes { path([l.a, l.b], weight: 0.5) }
                 for t in plan.texts { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.box.width, h: t.box.height)) }
-            case .text, .image, .fill, .undefined:
+            case .text, .image, .fill, .ink, .iterationCopies, .undefined:
                 break
             }
-            guard o.kind != .axes, o.kind != .image, o.label.visible || o.kind == .text else { continue }
+            guard o.kind != .axes, o.kind != .image, o.kind != .ink, o.kind != .button, o.kind != .iteration, o.label.visible || o.kind == .text else { continue }
             if o.label.auto, o.kind != .text {
                 let raw = DynamicText.substitute(o.labelLatex, context: context)
                 guard geo.isDefined, !raw.isEmpty, let anchor = labelAnchor(geo, vp) else { continue }
@@ -1143,6 +1431,14 @@ struct SketchRenderer {
                 for run in Self.sample(f, viewport) {
                     for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
                 }
+                if case .piecewise(let pw) = f.form, pw.showEndpoints,
+                   let range = f.visibleRange(viewport.worldMin, viewport.worldMax) {
+                    let r = CGFloat(max(3.5, obj.style.lineWidth * 1.25)) + 1
+                    for ep in pw.visibleEndpoints(in: range, variables: f.variables, map: f.map) {
+                        let p = viewport.toScreen(ep.point)
+                        if viewport.bounds.contains(p) { add(CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)) }
+                    }
+                }
             case .angle(let a):
                 let c = viewport.toScreen(a.vertex), r = a.radius + 8
                 add(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
@@ -1165,6 +1461,24 @@ struct SketchRenderer {
                 add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
             case .image(let a, let b):
                 add(CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b)))
+            case .ink(let pts):
+                let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
+                let pad = CGFloat(Self.inkStrokeWidth(obj.style, highlighter: hl) / 2 + 1)
+                for w in pts {
+                    let s = viewport.toScreen(w)
+                    add(CGRect(x: s.x - pad, y: s.y - pad, width: 2 * pad, height: 2 * pad))
+                }
+            case .button:
+                add(Self.buttonRect(obj, sketch: sketch, active: activeButtons.contains(obj.id), viewport: viewport))
+            case .iterationCopies:
+                let copies = Self.renderableCopies(of: geo)
+                let byId = Dictionary(sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                for copy in copies {
+                    for item in copy.items {
+                        let srcObj = byId[item.sourceID]
+                        addItemBounds(item.geometry, style: srcObj?.style ?? obj.style, add: add)
+                    }
+                }
             case .text, .undefined: break
             }
             if let lr = Self.labelRect(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) { add(lr) }
@@ -1172,13 +1486,54 @@ struct SketchRenderer {
         return rect
     }
 
+    private func addItemBounds(_ geo: Geometry, style st: Style, add: (CGRect) -> Void) {
+        switch geo {
+        case .point(let p):
+            let s = viewport.toScreen(p), r = st.pointSize + 1
+            add(CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r))
+        case .line(let l):
+            if let (a, b) = l.clipped(to: viewport.worldMin, viewport.worldMax) {
+                add(CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b)))
+            }
+        case .circle(let c, let r):
+            let s = viewport.toScreen(c), sr = r * viewport.scale
+            add(CGRect(x: s.x - sr, y: s.y - sr, width: 2 * sr, height: 2 * sr))
+        case .fill(let f):
+            for p in f.loops.first ?? [] { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
+        case .polygon(let pts):
+            for p in pts { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
+        case .function(let f):
+            for run in Self.sample(f, viewport) {
+                for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+            }
+        case .angle(let a):
+            let c = viewport.toScreen(a.vertex), r = a.radius + 8
+            add(CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        case .solid(let g):
+            for p in g.outlinePoints + g.fill { add(CGRect(origin: viewport.toScreen(p), size: .zero).insetBy(dx: -2, dy: -2)) }
+        case .conic(let k):
+            for run in k.samples(in: viewport.worldMin, viewport.worldMax, count: 120) {
+                for w in run {
+                    let p = viewport.toScreen(w)
+                    if viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+                }
+            }
+        case .arc(let a):
+            for i in 0...24 { add(CGRect(origin: viewport.toScreen(a.point(at: a.start + a.sweep * Double(i) / 24)), size: .zero)) }
+            if a.sector { add(CGRect(origin: viewport.toScreen(a.center), size: .zero)) }
+        case .polyline(let runs):
+            for run in runs { for w in run { add(CGRect(origin: viewport.toScreen(w), size: .zero)) } }
+        default: break
+        }
+    }
+
     /// 让所有有限对象适配到给定尺寸的视口
-    static func fittingView(for sketch: Sketch, geometry: [UUID: Geometry], size: CGSize, padding: CGFloat = 24, including extra: [Vec2] = []) -> ViewState? {
+    static func fittingView(for sketch: Sketch, geometry: [UUID: Geometry], size: CGSize, padding: CGFloat = 24, including extra: [Vec2] = [], showInk: Bool = true) -> ViewState? {
         var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)
         func add(_ p: Vec2) {
             lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y))
         }
-        for obj in sketch.objects where !obj.hidden {
+        for obj in sketch.objects where !obj.hidden && (obj.kind != .ink || showInk) {
             switch geometry[obj.id] {
             case .point(let p)?, .text(let p)?: add(p)
             case .circle(let c, let r)?: add(c - Vec2(r, r)); add(c + Vec2(r, r))
@@ -1195,7 +1550,30 @@ struct SketchRenderer {
                 for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
             case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
             case .slider(let sg)?: add(sg.position)
+            case .button(let bg)?: add(bg.position)
             case .image(let a, let b)?: add(a); add(b)
+            case .ink(let pts)?: pts.forEach(add)
+            case .iterationCopies(let ig)?:
+                func addGeom(_ g: Geometry) {
+                    switch g {
+                    case .point(let p), .text(let p): add(p)
+                    case .circle(let c, let r): add(c - Vec2(r, r)); add(c + Vec2(r, r))
+                    case .polygon(let pts): pts.forEach(add)
+                    case .fill(let f): f.loops.first?.forEach(add)
+                    case .line(let l) where l.kind.isFinite: add(l.p); add(l.q)
+                    case .solid(let sg): (sg.outlinePoints + sg.fill).forEach(add)
+                    case .angle(let a): add(a.vertex)
+                    case .conic(let k) where k.kind == .ellipse:
+                        k.samples(in: .zero, .zero, count: 72).flatMap { $0 }.forEach(add)
+                    case .conic(let k): add(k.center); k.foci.forEach(add)
+                    case .arc(let a): for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
+                    case .polyline(let runs): runs.flatMap { $0 }.forEach(add)
+                    default: break
+                    }
+                }
+                for copy in ig.visibleCopies {
+                    for item in copy.items { addGeom(item.geometry) }
+                }
             case .axes?:
                 guard case .axes(let spec) = obj.definition else { break }
                 if spec.xFinite { add(Vec2(spec.xMin, 0)); add(Vec2(spec.xMax, 0)) }

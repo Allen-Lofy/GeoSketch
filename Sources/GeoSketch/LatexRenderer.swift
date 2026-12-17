@@ -51,6 +51,17 @@ final class LatexRenderer {
     }
 
     private var cache: [Key: Item] = [:]
+    private var plainCache: [Key: Item] = [:]
+
+    /// 纯文本排版（操作按钮文字用：不经 LaTeX 解析，空格和符号原样显示）
+    func plain(_ text: String, size: Double, color: RGBA) -> Item {
+        let key = Key(latex: text, size: size, color: color, display: false)
+        if let hit = plainCache[key] { return hit }
+        if plainCache.count > 1000 { plainCache.removeAll() }
+        let item = Item(pieces: [textPiece(text, size: size, color: color)], errorText: nil, source: text)
+        plainCache[key] = item
+        return item
+    }
 
     func item(_ latex: String, size: Double, color: RGBA, display: Bool = false) -> Item {
         let key = Key(latex: latex, size: size, color: color, display: display)
