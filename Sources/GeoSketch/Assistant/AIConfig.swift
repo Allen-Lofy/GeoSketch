@@ -74,6 +74,8 @@ struct AIEndpoint: Equatable {
     var key: String
     var model: String
     var effort: String?
+    /// 在对话里显示思考过程：Responses 接口顺带要一份推理摘要
+    var showReasoning = false
 
     func url(_ path: String) -> URL? {
         var b = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -118,6 +120,12 @@ struct AIConfig: Codable, Equatable {
     var confirms = true
     /// 自己写的系统提示词（nil 或空为默认）。构造脚本的说明和工具的说明总会接在后面
     var customPrompt: String?
+    /// 在对话里显示模型的思考过程（nil 为不显示）
+    private var reasoningShown: Bool?
+    var showReasoning: Bool {
+        get { reasoningShown ?? false }
+        set { reasoningShown = newValue }
+    }
     private var figureStyle: FigureStyle?
     var style: FigureStyle {
         get { figureStyle ?? .auto }
@@ -134,7 +142,8 @@ struct AIConfig: Codable, Equatable {
     var endpoint: AIEndpoint {
         AIEndpoint(baseURL: provider == "custom" ? entry.baseURL : current.baseURL,
                    key: entry.key.trimmingCharacters(in: .whitespacesAndNewlines),
-                   model: entry.model.trimmingCharacters(in: .whitespacesAndNewlines), effort: entry.effort)
+                   model: entry.model.trimmingCharacters(in: .whitespacesAndNewlines), effort: entry.effort,
+                   showReasoning: showReasoning)
     }
 
     /// 还缺什么；nil 表示可以用了

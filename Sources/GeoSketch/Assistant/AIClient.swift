@@ -5,11 +5,16 @@ struct AIError: LocalizedError {
     let message: String
     /// 服务商说这个模型要用 /v1/responses
     var wantsResponses = false
+    /// 服务商不接受 reasoning.summary（组织没认证之类）
+    var summaryRejected = false
     var errorDescription: String? { message }
 }
 
 /// OpenAI 兼容接口（流式）。一般走 Chat Completions；模型要求新的 Responses 接口时自动换过去（见 ResponsesAPI）
 enum AIClient {
+    /// 回答还在生成时，把目前的正文和思考过程交给界面
+    typealias Progress = @Sendable (_ text: String, _ reasoning: String) async -> Void
+
     /// 模型的一次回答。raw 是要原样放回对话里的内容（思考过程、各家自己的附加字段）
     struct Reply: @unchecked Sendable {
         var text = ""
@@ -17,6 +22,8 @@ enum AIClient {
         var calls: [[String: Any]] = []
         /// Responses 接口的输出，下一轮原样传回（里面有加密的思考过程）
         var output: [[String: Any]] = []
+        /// 这次回答的 reasoning.summary 被拒了，已经去掉它重试（或者早就知道拿不到）
+        var summaryRejected = false
 
         var message: [String: Any] {
             var m: [String: Any] = ["role": "assistant", "content": text]
@@ -32,20 +39,20 @@ enum AIClient {
     private static let usesResponses = OSAllocatedUnfairLock(initialState: Set<String>())
 
     static func chat(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
-                     session: URLSession = .shared, onText: @escaping @Sendable (String) async -> Void) async throws -> Reply {
+                     session: URLSession = .shared, onProgress: @escaping Progress) async throws -> Reply {
         let id = endpoint.baseURL + "|" + endpoint.model
         if !usesResponses.withLock({ $0.contains(id) }) {
             do {
-                return try await completions(endpoint, messages: messages, tools: tools, session: session, onText: onText)
+                return try await completions(endpoint, messages: messages, tools: tools, session: session, onProgress: onProgress)
             } catch let e as AIError where e.wantsResponses {
                 usesResponses.withLock { _ = $0.insert(id) }
             }
         }
-        return try await ResponsesAPI.chat(endpoint, messages: messages, tools: tools, session: session, onText: onText)
+        return try await ResponsesAPI.chat(endpoint, messages: messages, tools: tools, session: session, onProgress: onProgress)
     }
 
     private static func completions(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
-                     session: URLSession = .shared, onText: @escaping @Sendable (String) async -> Void) async throws -> Reply {
+                     session: URLSession = .shared, onProgress: @escaping Progress) async throws -> Reply {
         let plain = messages.map { $0.filter { $0.key != outputKey } }
         var body: [String: Any] = ["model": endpoint.model, "messages": plain, "stream": true]
         if !tools.isEmpty { body["tools"] = tools }
@@ -53,9 +60,9 @@ enum AIClient {
         var reply = Reply()
         try await stream(endpoint, "chat/completions", body, session) { d in
             guard let delta = ((d["choices"] as? [[String: Any]])?.first)?["delta"] as? [String: Any] else { return }
-            let before = reply.text
+            let before = reply.text, thinking = reply.reasoning
             merge(delta, into: &reply)
-            if reply.text != before { await onText(reply.text) }
+            if reply.text != before || reply.reasoning != thinking { await onProgress(reply.text, reply.reasoning) }
         }
         for i in reply.calls.indices where (reply.calls[i]["id"] as? String ?? "").isEmpty { reply.calls[i]["id"] = "call_\(UUID().uuidString.prefix(8))" }
         return reply
@@ -149,7 +156,12 @@ enum AIClient {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let raw = try? JSONSerialization.jsonObject(with: data)
         let d = raw as? [String: Any] ?? (raw as? [[String: Any]])?.first
-        let detail = (d?["error"] as? [String: Any])?["message"] as? String ?? d?["message"] as? String ?? d?["error"] as? String
+        let e = d?["error"] as? [String: Any]
+        let detail = e?["message"] as? String ?? d?["message"] as? String ?? d?["error"] as? String
+        let param = e?["param"] as? String ?? d?["param"] as? String
+        let summaryRejected = param == "reasoning.summary"
+            || detail?.localizedCaseInsensitiveContains("reasoning summar") == true
+            || detail?.contains("推理摘要") == true
         let why: String
         switch code {
         case 401: why = "密钥不对"
@@ -162,6 +174,7 @@ enum AIClient {
         default: why = "请求失败（\(code)）"
         }
         return AIError(message: why + (detail.map { "：" + String($0.prefix(300)) } ?? ""),
-                       wantsResponses: (code == 400 || code == 404) && detail?.contains("/responses") == true)
+                       wantsResponses: (code == 400 || code == 404) && detail?.contains("/responses") == true,
+                       summaryRejected: summaryRejected)
     }
 }
