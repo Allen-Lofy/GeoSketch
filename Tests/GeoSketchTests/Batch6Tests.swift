@@ -3,6 +3,10 @@ import Testing
 import GeoKernel
 @testable import GeoSketch
 
+extension Array where Element == MenuEntry {
+    /// 连同子菜单一起摊平
+    var flattened: [MenuEntry] { flatMap { e -> [MenuEntry] in if case .submenu(let s) = e.kind { return [e] + s.flattened }; return [e] } }
+}
 @MainActor private func sub(_ m: [MenuEntry], _ t: String) -> [MenuEntry] { if case .submenu(let s)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { return s }; return [] }
 @MainActor private func fire(_ m: [MenuEntry], _ t: String) { if case .action(let f)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { f() } else { Issue.record("没有 \(t)：\(m.map(\.title))") } }
 
@@ -54,7 +58,7 @@ import GeoKernel
         let e = try makeEditor(script)
         e.marqueeSelect(-4, -4, 4, 4)                                           // 连点带边一起选
         let m = e.contextMenu(at: e.point(3, 0))
-        fire(m, "挖空填充")
+        fire(sub(m, "填充"), "挖空填充")
         let f = e.sketch.objects.last!
         #expect(f.definition == .fillArea(op: .difference, shapes: [e.id("k"), e.id("p")]) && e.selection == [f.id])
         #expect(e.sketch[e.id("k")]!.style.fillOpacity == 0 && e.sketch[e.id("p")]!.style.fillOpacity == 0)   // 挖掉的地方是空的
@@ -70,7 +74,7 @@ import GeoKernel
     @Test func needsTwoClosedShapes() throws {
         let e = try makeEditor(script)
         e.selection = [e.id("k"), e.id("A")]
-        #expect(!e.contextMenu(at: e.point(3, 0)).contains { $0.title.hasPrefix("挖空") })
+        #expect(!e.contextMenu(at: e.point(3, 0)).flattened.contains { $0.title.hasPrefix("挖空") })
         e.run(EditorCommand.fillHoles)
         #expect(e.sketch.objects.count == 8 && e.status.message!.contains("至少两个"))
     }
@@ -269,7 +273,7 @@ import GeoKernel
         e.marqueeSelect(-9, -7, 9, 7)
         let m = e.contextMenu(at: e.point(-1.5, -3))                             // 三角形里面的空白处
         #expect(e.selection.count == 9)
-        fire(m, "填充公共部分")
+        fire(sub(m, "填充"), "填充公共部分")
         let f = e.sketch.objects.last!
         guard case .fillArea(.intersection, let ids) = f.definition, case .fill(let g)? = e.geometry[f.id] else { Issue.record(); return }
         let helper = ids.first { $0 != e.id("k") }!
@@ -278,13 +282,13 @@ import GeoKernel
         // 再填一次不再建新的辅助多边形
         let n = e.sketch.objects.count
         e.marqueeSelect(-9, -7, 9, 7)
-        fire(e.contextMenu(at: e.point(-8, 6)), "挖空填充：k 挖去 ABC")
+        fire(sub(e.contextMenu(at: e.point(-8, 6)), "填充"), "挖空填充：k 挖去 ABC")
         #expect(e.sketch.objects.count == n + 1)
         guard case .fillArea(.difference, let d) = e.sketch.objects.last!.definition else { Issue.record(); return }
         #expect(d.first == e.id("k"))
         // 反过来
         e.selection = Set(["a", "b", "c", "k"].map(e.id))
-        fire(e.contextMenu(at: e.point(-8, 6)), "挖空填充：ABC 挖去 k")
+        fire(sub(e.contextMenu(at: e.point(-8, 6)), "填充"), "挖空填充：ABC 挖去 k")
         guard case .fillArea(.difference, let r) = e.sketch.objects.last!.definition, case .fill(let h)? = e.geometry[e.sketch.objects.last!.id] else { Issue.record(); return }
         #expect(r.last == e.id("k") && abs(h.area + g.area - 14) < 1e-6)          // 三角形面积 14
         // 拖动顶点跟着变
@@ -296,7 +300,7 @@ import GeoKernel
     @Test func oneOpenChainIsNotEnough() throws {
         let e = try makeEditor(script)
         e.selection = Set(["a", "b", "k"].map(e.id))                             // 少一条边
-        #expect(!e.contextMenu(at: e.point(-8, 6)).contains { $0.title.hasPrefix("挖空") })
+        #expect(!e.contextMenu(at: e.point(-8, 6)).flattened.contains { $0.title.hasPrefix("挖空") })
         e.selection = Set(["a", "b", "c"].map(e.id))                             // 只有一个图形
         #expect(e.fillableCount == 1)
     }
@@ -305,9 +309,9 @@ import GeoKernel
         let e = try makeEditor("O = (0, 0)\nK = (5, 0)\nk = circle(O, K)\nA = (0, 1)\nB = (-1, -1)\nC = (1, -1)\nc = segment(A, B)\na = segment(B, C)\nb = segment(C, A)")
         e.selection = Set(["a", "b", "c", "k"].map(e.id))
         let before = e.sketch
-        #expect(e.contextMenu(at: e.point(-8, 6)).filter { $0.title.hasPrefix("挖空") }.count == 1)
+        #expect(sub(e.contextMenu(at: e.point(-8, 6)), "填充").filter { $0.title.hasPrefix("挖空") }.count == 1)
         #expect(e.sketch == before)                                              // 只打开菜单不会建东西
-        fire(e.contextMenu(at: e.point(-8, 6)), "挖空填充")
+        fire(sub(e.contextMenu(at: e.point(-8, 6)), "填充"), "挖空填充")
         #expect(e.hitTest(e.point(3, 2)) == e.sketch.objects.last!.id && e.hitTest(e.point(0, 0.1), kinds: [.polygon]) == nil)
     }
 }

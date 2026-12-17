@@ -105,6 +105,12 @@ struct ContentView: View {
                     Button { toggle(.assistant) } label: { Label("AI 助手", systemImage: "sparkles") }
                         .help("AI 助手：用一句话作图、改图" + hint(.assistant))
                 }
+                if settings.value.toolbarAxes {
+                    Button { editor.run(.toggleAxes) } label: {
+                        Label("坐标系", systemImage: editor.hasVisibleAxes ? "chart.xyaxis.line" : "plus.viewfinder")
+                    }
+                    .help(editor.sketch.objects.contains { $0.kind == .axes } ? "显示 / 隐藏坐标系" : "插入坐标系")
+                }
                 if settings.value.toolbarExport {
                     Menu {
                         Button("导出 PDF…") { Exporter.exportPDF(editor) }
@@ -366,6 +372,7 @@ struct EditorCommands: Commands {
             item(.assistant)
             item(.toggleInspector)
             item(.motionConsole, title: editor?.showMotionConsole == true ? "隐藏运动控制台" : "显示运动控制台")
+            item(.toggleAxes, title: editor?.hasVisibleAxes == true ? "隐藏坐标系" : (editor?.sketch.objects.contains { $0.kind == .axes } == true ? "显示坐标系" : "插入坐标系"))
             Divider()
             item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
             Divider()

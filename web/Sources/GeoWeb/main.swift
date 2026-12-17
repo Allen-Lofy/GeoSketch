@@ -149,7 +149,7 @@ final class WebApp {
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
                      assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
-                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "side": SettingsStore.shared.value.toolbarInspector],
+                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
         state.paused = !editor.pausedAnimations.isEmpty
         state.videoRequest = videoRequest
@@ -408,6 +408,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "zoomStep": e.zoomStep(r.f == true); return done()              // 放大、缩小一档
     case "stopAnimations": e.stopAllAnimations(); return done()
     case "motionConsole": e.showMotionConsole.toggle(); return done()
+    case "toggleAxes": e.toggleAxes(); return done()
     case "pauseAnimations": if e.animating.isEmpty { e.resumeAnimations() } else { e.pauseAnimations() }; return done()
     case "stepAnimations": e.stepAnimations(); return done()
     case "animationRate": e.animationRate = r.x ?? 1; return done()

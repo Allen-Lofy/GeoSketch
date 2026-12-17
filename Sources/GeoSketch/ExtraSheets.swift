@@ -223,8 +223,26 @@ struct ValuePromptSheet: View {
     let prompt: ValuePrompt
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    /// 角度用弧度写（存的时候换成度）
+    @State private var radians = false
+    /// 定角：用画板里已有的角
+    @State private var copy: EditorModel.KnownAngle?
+    @State private var clockwise = false
+    /// 定长线段：方向（度，可空）
+    @State private var direction = ""
+    @State private var dirRadians = false
+    private var isLength: Bool { if case .length = prompt { return true }; return false }
+    private var directionExpression: String? {
+        let t = direction.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? nil : EditorModel.degreesExpression(t, radians: dirRadians)
+    }
 
     private var isSides: Bool { if case .sides = prompt { return true }; return false }
+    private var newAngle: (side: UUID, vertex: UUID)? { if case .angle(let a, let v) = prompt { return (a, v) }; return nil }
+    private var expression: String { isAngle ? EditorModel.degreesExpression(text, radians: radians) : text }
+    private var degreesValue: Double? {
+        (try? ExprParser.parse(expression)).flatMap { try? $0.evaluate(EvalContext(variables: editor.solved.variables)) }
+    }
 
     private var isAngle: Bool {
         switch prompt { case .angle, .setAngle: return true; default: return false }
@@ -248,7 +266,13 @@ struct ValuePromptSheet: View {
             _ = n
             return nil
         }
-        guard let e = try? ExprParser.parse(text) else { return "表达式不正确" }
+        if copy != nil { return nil }
+        if let d = directionExpression {
+            guard let e = try? ExprParser.parse(d), let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else {
+                return "方向写不对（例如 30、-45；弧度如 pi/6）"
+            }
+        }
+        guard let e = try? ExprParser.parse(expression) else { return "表达式不正确" }
         guard let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return "无法计算（滑块名字写对了吗？）" }
         if case .setAngle = prompt { return v > 0 && v < 180 ? nil : "角度应在 0° 和 180° 之间" }
         if isAngle { return v != 0 ? nil : "角度不能为 0" }
@@ -257,14 +281,65 @@ struct ValuePromptSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline)
-            TextField(isSides ? "例如 3、4、6" : (isAngle ? "例如 60、-45、2a" : "例如 3、sqrt(2)、2a"), text: $text)
-                .font(.system(.body, design: .monospaced))
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
-            HStack(spacing: 6) {
-                ForEach(isSides ? ["3", "4", "5", "6", "8"] : (isAngle ? (fixed != nil ? ["30", "45", "60", "90", "120"] : ["30", "45", "60", "90", "120", "-60"]) : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]), id: \.self) { v in
-                    Button(isSides ? ["3": "正三角形", "4": "正方形", "5": "五边形", "6": "六边形", "8": "八边形"][v]! : (isAngle ? v + "°" : v)) { text = v }
-                        .controlSize(.small)
+            HStack {
+                Text(isAngle ? (newAngle != nil ? "角度" : title.replacingOccurrences(of: "（°）", with: "")) : title).font(.headline)
+                Spacer()
+                if isAngle && copy == nil {
+                    Picker("", selection: $radians) {
+                        Text("度").tag(false)
+                        Text("弧度").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 110)
+                }
+            }
+            if let k = copy {
+                HStack {
+                    Text("等于 \(k.title)（现在 \(AxesLayoutFormat.format(k.degrees, decimals: 2))°）").font(.body.monospacedDigit())
+                    Spacer()
+                    Button("改为输入数值") { copy = nil }.controlSize(.small)
+                }
+                Picker("方向", selection: $clockwise) {
+                    Text("逆时针").tag(false)
+                    Text("顺时针").tag(true)
+                }
+                .pickerStyle(.segmented)
+            } else {
+                TextField(isSides ? "例如 3、4、6" : (isAngle ? (radians ? "例如 pi/6、arcsin(1/3)、2a" : "例如 60、-45、2a") : "例如 3、sqrt(2)、2a"), text: $text)
+                    .font(.system(.body, design: .monospaced))
+                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                else if isAngle && radians, let d = degreesValue { Text("= \(AxesLayoutFormat.format(d, decimals: 3))°").font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: 6) {
+                    ForEach(presets, id: \.self) { v in
+                        Button(isSides ? ["3": "正三角形", "4": "正方形", "5": "五边形", "6": "六边形", "8": "八边形"][v]!
+                               : (isAngle ? (radians ? v.replacingOccurrences(of: "pi", with: "π") : v + "°") : v)) { text = v }
+                            .controlSize(.small)
+                    }
+                }
+            }
+            if isLength {
+                HStack(spacing: 8) {
+                    Text("方向")
+                    TextField(dirRadians ? "可空，例如 pi/6" : "可空，例如 30、-45", text: $direction)
+                        .font(.system(.body, design: .monospaced))
+                    Picker("", selection: $dirRadians) {
+                        Text("度").tag(false)
+                        Text("弧度").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 100)
+                }
+                Text(direction.trimmingCharacters(in: .whitespaces).isEmpty
+                     ? "方向空着：终点可以绕起点转动。写了方向（从 x 轴正方向逆时针量）：终点固定在这个方向上（极坐标）。"
+                     : "终点由极坐标确定：从起点出发，这个长度、这个方向；之后在右侧属性里可以改。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if newAngle != nil, copy == nil, !known.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("或者等于已有的角（它变，新角跟着变）：").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(known) { k in
+                            Button("\(k.title) \(AxesLayoutFormat.format(k.degrees, decimals: 1))°") { copy = k }.controlSize(.small)
+                        }
+                    }
                 }
             }
             Text(fixed?.note ?? (isSides
@@ -277,7 +352,13 @@ struct ValuePromptSheet: View {
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("确定") {
-                    editor.commitValuePrompt(prompt, value: text.trimmingCharacters(in: .whitespaces))
+                    if let k = copy, let n = newAngle {
+                        editor.commitCopiedAngle(side: n.side, vertex: n.vertex, from: k, clockwise: clockwise)
+                    } else if case .length(let a) = prompt {
+                        editor.commitFixedSegment(start: a, length: expression.trimmingCharacters(in: .whitespaces), direction: directionExpression)
+                    } else {
+                        editor.commitValuePrompt(prompt, value: expression.trimmingCharacters(in: .whitespaces))
+                    }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -285,8 +366,25 @@ struct ValuePromptSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 380)
-        .onAppear { text = fixed?.value ?? (isSides ? "4" : (isAngle ? "60" : "3")) }
+        .frame(width: 400)
+        .onAppear {
+            let start = fixed?.value ?? (isSides ? "4" : (isAngle ? "60" : "3"))
+            (text, radians) = isAngle ? EditorModel.splitRadians(start) : (start, false)
+        }
+        .onChange(of: radians) { _, r in
+            // 切换单位时把常用值换过去
+            let pairs = [("30", "pi/6"), ("45", "pi/4"), ("60", "pi/3"), ("90", "pi/2"), ("120", "2pi/3"), ("-60", "-pi/3")]
+            if let p = pairs.first(where: { (r ? $0.0 : $0.1) == text.trimmingCharacters(in: .whitespaces) }) { text = r ? p.1 : p.0 }
+        }
+    }
+
+    private var known: [EditorModel.KnownAngle] { editor.knownAngles().prefix(5).map { $0 } }
+
+    private var presets: [String] {
+        if isSides { return ["3", "4", "5", "6", "8"] }
+        if !isAngle { return ["1", "2", "3", "sqrt(2)", "sqrt(3)"] }
+        if radians { return fixed != nil ? ["pi/6", "pi/4", "pi/3", "pi/2", "2pi/3"] : ["pi/6", "pi/4", "pi/3", "pi/2", "2pi/3", "-pi/3"] }
+        return fixed != nil ? ["30", "45", "60", "90", "120"] : ["30", "45", "60", "90", "120", "-60"]
     }
 }
 

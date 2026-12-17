@@ -130,6 +130,8 @@ public enum ConstructionScript {
             if s.showArrows != d.showArrows { kw.append("arrows=\(s.showArrows)") }
             if s.tickStep != d.tickStep { kw.append("tickStep=\(num(s.tickStep))") }
             if s.xPiTicks { kw.append("piTicks=true") }
+            if s.polar { kw.append("polar=true") }
+            if s.polar, !s.xFinite, s.xMax != d.xMax { kw.append("radius=\(num(s.xMax))") }
             if s.xLabel != d.xLabel { kw.append("xLabel=\(quote(s.xLabel))") }
             if s.yLabel != d.yLabel { kw.append("yLabel=\(quote(s.yLabel))") }
             if s.showOrigin != d.showOrigin { kw.append("origin=\(s.showOrigin)") }
@@ -147,6 +149,11 @@ public enum ConstructionScript {
             if let hi { a.append("xMax=\(num(hi))") }
             return ("function", a)
         case .parametric(let x, let y, let lo, let hi): return ("parametric", [quote(x), quote(y), num(lo), num(hi)])
+        case .polarCurve(let e, let lo, let hi): return ("polar", [quote(e)] + (lo == 0 && abs(hi - 2 * .pi) < 1e-12 ? [] : [num(lo), num(hi)]))
+        case .polarPoint(let o, let rr, let a): return ("polarPoint", (o.map { [r($0)] } ?? []) + [quote(rr), quote(a)])
+        case .harmonicPoint(let a, let b, let c): return ("harmonic", [r(a), r(b), r(c)])
+        case .harmonicLine(let a, let b, let c): return ("harmonicLine", [r(a), r(b), r(c)])
+        case .curvePiece(let c, let f, let t, let h0, let h1): return ("piece", [r(c), f.map(r) ?? "none", t.map(r) ?? "none", num(h0), num(h1)])
         case .pointOnCurve(let c, let t): return ("pointOnCurve", [r(c), num(t)])
         case .angleMark(let a, let v, let c, let rad):
             return ("angleMark", [r(a), r(v), r(c)] + (rad == 20 ? [] : ["radius=\(num(rad))"]))
@@ -185,6 +192,8 @@ public enum ConstructionScript {
             case .reflectLine(let l): return ("reflect", [r(src), r(l)])
             case .reflectPoint(let c): return ("reflectPoint", [r(src), r(c)])
             case .dilate(let c, let k): return ("dilate", [r(src), r(c), quote(k)])
+            case .rotateByAngle(let o, let a, let v, let c, let cw):
+                return ("rotateByAngle", [r(src), r(o), r(a), r(v), r(c)] + (cw ? ["clockwise=true"] : []))
             }
         case .slider(let v, let lo, let hi, let st, let x, let y):
             return ("slider", [num(v), num(lo), num(hi), num(st), num(x), num(y)])
@@ -202,13 +211,16 @@ public enum ConstructionScript {
         if s.marks != d.marks { a.append("marks=\(s.marks)") }
         if s.showDot != d.showDot { a.append("dot=\(s.showDot)") }
         if s.arrowSize != d.arrowSize { a.append("arrow=\(num(s.arrowSize))") }
+        if s.pattern != d.pattern { a.append("pattern=\(s.pattern.rawValue)") }
+        if let r = s.rightAngle, r != d.rightAngle { a.append("right=\(r)") }
         return a
     }
 
     static func labelAttrs(_ l: LabelSpec, default d: LabelSpec) -> [String] {
         var a: [String] = []
         if l.text != d.text, let t = l.text { a.append("label=\(quote(t))") }
-        if l.visible != d.visible { a.append("showLabel=\(l.visible)") }
+        // 写了 label 却没写 showLabel 时读回来是显示：隐藏的要明写
+        if l.visible != d.visible || (!l.visible && l.text != d.text && l.text != nil) { a.append("showLabel=\(l.visible)") }
         if l.offset.x != d.offset.x { a.append("labelDx=\(num(l.offset.x))") }
         if l.offset.y != d.offset.y { a.append("labelDy=\(num(l.offset.y))") }
         if l.fontSize != d.fontSize { a.append("fontSize=\(num(l.fontSize))") }
@@ -634,6 +646,27 @@ public enum ConstructionScript {
                 }
                 return .region(upper: upper, lower: nil, a: try a.expression(1), b: try a.expression(2))
             case "circleRadius": return .circleRadius(center: try a.ref(0, kinds: [.point]), radius: try a.expression(1))
+            case "polarPoint":
+                // polarPoint(A, "3", "30") 或 polarPoint("3", "30")（从原点出发）
+                if a.positionalCount >= 3 {
+                    return .polarPoint(origin: try a.ref(0, kinds: [.point]), r: try a.expression(1), angle: try a.expression(2))
+                }
+                return .polarPoint(origin: nil, r: try a.expression(0), angle: try a.expression(1))
+            case "polar":
+                return .polarCurve(expr: try a.expression(0), tMin: try a.number(1, default: 0), tMax: try a.number(2, default: 2 * .pi))
+            case "harmonic":
+                return .harmonicPoint(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]))
+            case "piece":
+                // piece(k, X, Y, t0, t1)：曲线 k 从 X 到 Y 的一段；none 表示到曲线的端点
+                let c = try a.ref(0, kinds: [.function, .conic])
+                func end(_ i: Int) throws -> UUID? {
+                    if a.positional.count > i, a.positional[i] == "none" { _ = a.pos(i); return nil }
+                    return try a.ref(i, kinds: [.point])
+                }
+                let f = try end(1), t = try end(2)
+                return .curvePiece(curve: c, from: f, to: t, hintFrom: try a.number(3, default: 0), hintTo: try a.number(4, default: 0))
+            case "harmonicLine":
+                return .harmonicLine(a: try a.ref(0, kinds: [.line]), b: try a.ref(1, kinds: [.line]), c: try a.ref(2, kinds: [.line]))
             case "foot":
                 return .footPoint(p: try a.ref(0, kinds: [.point]), a: try a.ref(1, kinds: [.point]), b: try a.ref(2, kinds: [.point]))
             case "division":
@@ -681,6 +714,9 @@ public enum ConstructionScript {
                 s.showArrows = try a.bool("arrows", default: s.showArrows)
                 s.tickStep = try a.number("tickStep", default: s.tickStep)
                 s.xPiTicks = try a.bool("piTicks", default: s.xPiTicks)
+                s.polar = try a.bool("polar", default: s.polar)
+                let radius = try a.number("radius", default: 0)
+                if radius > 0 { s.xMax = radius }
                 s.xLabel = try a.string("xLabel", default: s.xLabel)
                 s.yLabel = try a.string("yLabel", default: s.yLabel)
                 s.showOrigin = try a.bool("origin", default: s.showOrigin)
@@ -770,7 +806,7 @@ public enum ConstructionScript {
             case "arc":
                 return .arc(center: try a.ref(0, kinds: [.point]), start: try a.ref(1, kinds: [.point]), end: try a.ref(2, kinds: [.point]),
                             sector: try a.bool("sector", default: false))
-            case "translate", "rotate", "reflect", "reflectPoint", "dilate":
+            case "translate", "rotate", "reflect", "reflectPoint", "dilate", "rotateByAngle":
                 let src = try a.ref(0)
                 guard let srcObj = sketch[src], Sketch.isTransformable(srcObj) else {
                     throw fail("\(a.raw.first?.text ?? "") 不能作变换（坐标轴、文本、函数、滑块不行）")
@@ -781,6 +817,9 @@ public enum ConstructionScript {
                 case "rotate": t = .rotate(center: try a.ref(1, kinds: [.point]), angle: try a.expression(2))
                 case "reflect": t = .reflectLine(line: try a.ref(1, kinds: [.line]))
                 case "reflectPoint": t = .reflectPoint(center: try a.ref(1, kinds: [.point]))
+                case "rotateByAngle":
+                    t = .rotateByAngle(center: try a.ref(1, kinds: [.point]), a: try a.ref(2, kinds: [.point]), vertex: try a.ref(3, kinds: [.point]),
+                                       c: try a.ref(4, kinds: [.point]), clockwise: try a.bool("clockwise", default: false))
                 default: t = .dilate(center: try a.ref(1, kinds: [.point]), factor: try a.expression(2))
                 }
                 return .transformed(source: src, transform: t, kind: srcObj.kind)
@@ -852,6 +891,12 @@ public enum ConstructionScript {
                 case "marks": style.marks = Int(max(0, min(20, try number(v, key).rounded(.towardZero))))
                 case "dot": style.showDot = try bool(v, key)
                 case "arrow": style.arrowSize = try number(v, key)
+                case "pattern":
+                    guard let p = FillPattern(rawValue: ConstructionScript.unquote(v) ?? v) else {
+                        throw fail("pattern 应为 " + FillPattern.allCases.map(\.rawValue).joined(separator: "、"))
+                    }
+                    style.pattern = p
+                case "right": style.rightAngle = try bool(v, key)
                 case "label": label.text = try str(v, key)
                 case "showLabel": label.visible = try bool(v, key)
                 case "labelDx": label.offset.x = try number(v, key)
@@ -863,7 +908,7 @@ public enum ConstructionScript {
                 case "locked": locked = try bool(v, key)
                 case "animDir", "animSpeed", "animOnce", "animFrom", "animTo", "autoplay": break   // 见 animation(_:base:)
                 default:
-                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill marks dot arrow label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
+                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill pattern marks dot arrow right label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
                 }
             }
             // 写了 label 却没说显示与否：默认显示

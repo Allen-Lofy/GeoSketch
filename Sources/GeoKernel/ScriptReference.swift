@@ -39,8 +39,13 @@ extension ConstructionScript {
     c = circleRadius(O, "2")             圆心 + 半径（表达式，可写滑块名字，例如 "r"、"2a"）
     c = compass(O, A, B)                 圆规：以 O 为圆心、|AB| 为半径（随 A、B 变化）
     I = triangleCenter(A, B, C, incenter)  三角形的心：circumcenter 外心、incenter 内心、centroid 重心、orthocenter 垂心
+    B = polarPoint(A, "3", "30")         极坐标给点：从 A 出发、长 3、方向 30°（从 x 轴正方向逆时针，度）；省略 A 为原点 polarPoint("2", "45")。长度、角度可写滑块
+    D = harmonic(A, B, C)                调和点：直线 AB 上的 D，使 (A, B; C, D) = −1
+    d = harmonicLine(a, b, c)            调和线：共点直线 a、b、c 的第四调和线
+    p = piece(k, X, Y, 0.5, 2)           曲线 k（函数图像、参数曲线、极坐标曲线、圆锥曲线）从点 X 到点 Y 的一段（修剪留下的）；none 表示到端点，后两个数是作的时候的参数
     k = incircle(A, B, C)                内切圆（外接圆用 circle3(A, B, C)）
-    定角：A′ = rotate(A, V, "60")（A 绕顶点 V 逆时针转 60°），再 angleMark(A, V, A′)
+    定角：A′ = rotate(A, V, "60")（A 绕顶点 V 逆时针转 60°），再 angleMark(A, V, A′)；弧度写 "(pi/6)*180/pi"
+    作一个角等于已知角 ∠PQR：A′ = rotateByAngle(A, V, P, Q, R)（逆时针；顺时针加 clockwise=true），∠PQR 变它跟着变
     定长线段 AB（长 3，B 可绕 A 转动）：  k = circleRadius(A, "3") [hidden]
                                          B = pointOnCircle(k, 0)
                                          s = segment(A, B)
@@ -57,11 +62,13 @@ extension ConstructionScript {
 
     ## 坐标轴、函数、圆锥曲线
     ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
+                                         只要网格：axes(xAxis=false, yAxis=false)；极坐标系（同心圆网格 + 极轴）：axes(polar=true, radius=4)（radius 为网格半径，默认 5）
                                          tickStep=1、piTicks=true（横轴按 π/2、π 标刻度）、xLabel="x"、yLabel="y"
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
     g = parametric("cos(t)", "sin(t)", 0, 2*pi)  参数方程 (x(t), y(t))，t 的范围
+    h = polar("2*cos(theta)")            极坐标方程 r = f(θ)（θ 写 theta 或 θ，弧度）；可加范围 polar("theta", 0, 4*pi)
     Z = functionPoint(f, zero, 0)        函数图像的第 0 个零点（按 x 从小到大）；extremum 为极值点
     S = region(f, "0", "2")              f 与 x 轴之间、x 从 0 到 2 的区域（填充）；region(f, g, "a", "b") 为两条曲线之间
     e = ellipse(F1, F2, P)               两焦点 + 曲线上一点
@@ -104,7 +111,8 @@ extension ConstructionScript {
     ## 属性（方括号里，都可省略）
     color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）
     width=2   dash=dashed|dotted|solid   size=4（点的大小）   fill=0.2（填充透明度）
-    marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
+    pattern=hatch|backHatch|crossHatch|horizontal|vertical|dots|solid（填充样式：斜线、反斜线、交叉线、横线、竖线、点、纯色；图案时 fill 控制线的深浅，0.25 以上为实线）
+    right=false（角标记 90° 时不画直角符号；right=true 总画）  marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
     label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
     autoLabel  hidden  locked  name="真实名字"
     动画（滑块、线上 / 圆上 / 曲线上 / 棱上的点；写了任何一个就加进运动控制台，只写 anim 为默认设置）：animDir=bounce|forward|backward（往返 / 正向 / 反向，圆上默认逆时针绕圈）

@@ -20,7 +20,9 @@ public enum FillOp: String, Codable, Sendable, CaseIterable {
 public struct FillGeom: Equatable, Sendable {
     public var op: FillOp
     public var loops: [[Vec2]]
-    public init(op: FillOp, loops: [[Vec2]]) { self.op = op; self.loops = loops }
+    /// 填充工具：边界只由直线和圆组成时算出的精确面积（折线面积只是近似）
+    public var exactArea: Double?
+    public init(op: FillOp, loops: [[Vec2]], exactArea: Double? = nil) { self.op = op; self.loops = loops; self.exactArea = exactArea }
 
     public func contains(_ p: Vec2) -> Bool {
         if op == .region { return loops.reduce(false) { $0 != GeoMath.polygonContains($1, p) } }
@@ -58,6 +60,7 @@ public struct FillGeom: Equatable, Sendable {
 
     /// 按水平带切开逐带相加；带的边界取所有顶点和边的交点，所以对折线是精确的
     public var area: Double {
+        if let exactArea { return abs(exactArea) }
         guard let first = loops.first, !first.isEmpty else { return 0 }
         struct Edge { var a: Vec2, b: Vec2, loop: Int }
         var edges: [Edge] = []

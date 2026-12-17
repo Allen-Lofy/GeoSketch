@@ -14,6 +14,10 @@
   &nbsp;·&nbsp; macOS 14 及以上（Apple 芯片 / Intel 通用）&nbsp;·&nbsp; Windows 10/11 测试版 &nbsp;·&nbsp; 免费 &nbsp;·&nbsp; <a href="docs/入门指南.md">入门指南</a>
 </p>
 
+<p align="center">
+  交流、反馈 QQ 群：<b>972442239</b>
+</p>
+
 ![GeoSketch 主界面：三角形的外接圆，标注里的正弦定理随图形实时计算](docs/images/main.jpg)
 
 GeoSketch 是一个几何画板，专门为写数学讲义、出题、备课设计：Mac 上是原生应用，Windows 有测试版。和几何画板、GeoGebra 一样可以动态作图，又补上了做讲义时最需要的几样：**标注直接写 LaTeX**，**立体几何好画**，**图能原样导出成 TikZ** 粘贴进 LaTeX 文档。

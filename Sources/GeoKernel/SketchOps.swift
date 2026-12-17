@@ -365,6 +365,11 @@ extension Sketch {
         case .text: return "文本"
         case .function(let e, _, _): return "函数 y = \(MathText.plain(e))"
         case .parametric(let x, let y, _, _): return "参数曲线 (\(x), \(y))"
+        case .polarCurve(let e, _, _): return "极坐标曲线 r = \(MathText.plain(e))"
+        case .polarPoint(let o, let r, let a): return "从 \(o.map(n) ?? "原点") 出发、长 \(MathText.plain(r))、方向 \(MathText.plain(a))° 的点"
+        case .harmonicPoint(let a, let b, let c): return "\(n(c)) 关于 \(n(a))、\(n(b)) 的调和点"
+        case .harmonicLine(let a, let b, let c): return "\(n(c)) 关于 \(n(a))、\(n(b)) 的调和线"
+        case .curvePiece(let c, let f, let t, _, _): return "\(n(c)) 从 \(f.map(n) ?? "端点") 到 \(t.map(n) ?? "端点") 的一段"
         case .pointOnCurve(let c, _): return "\(n(c)) 上的点"
         case .angleMark(let a, let v, let c, _): return "∠\(n(a))\(n(v))\(n(c))"
         case .solid(let spec): return spec.kind.title

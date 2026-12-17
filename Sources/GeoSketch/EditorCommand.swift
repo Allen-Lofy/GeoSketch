@@ -12,7 +12,7 @@ enum EditorCommand: String, CaseIterable {
     case markCenters, divide, fillHoles, fillCommon, rotate
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
-    case zoomIn, zoomOut, zoomFit, toggleShowHidden, assistant, toggleInspector, help, motionConsole
+    case zoomIn, zoomOut, zoomFit, toggleShowHidden, assistant, toggleInspector, help, motionConsole, toggleAxes
 
     enum Group: String, CaseIterable {
         case file = "文件", operate = "操作", view = "显示与帮助"
@@ -21,7 +21,7 @@ enum EditorCommand: String, CaseIterable {
     var group: Group {
         switch self {
         case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ, .exportVideo: return .file
-        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help, .motionConsole: return .view
+        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
         default: return .operate
         }
     }
@@ -62,6 +62,7 @@ enum EditorCommand: String, CaseIterable {
         case .toggleInspector: return "显示 / 隐藏检查器"
         case .help: return "GeoSketch 使用说明"
         case .motionConsole: return "显示 / 隐藏运动控制台"
+        case .toggleAxes: return "显示 / 隐藏坐标系"
         }
     }
 
@@ -120,6 +121,7 @@ extension EditorModel {
             if let t = divideTarget { activeSheet = .divide(t) } else { status.message = "先选中一条线段、圆弧、圆，或两个点" }
         case .fillHoles: fill(.difference)
         case .fillCommon: fill(.intersection)
+        case .toggleAxes: toggleAxes()
         case .rotate:
             guard !selection.isEmpty else { return needSelection() }
             tool = .rotate

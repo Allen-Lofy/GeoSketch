@@ -63,6 +63,7 @@ struct AppSettings: Codable, Equatable {
     var toolbarHelp = true
     var toolbarInspector = true
     var toolbarMotion = true
+    var toolbarAxes = true
     var showCoordinates = true
     /// 状态栏里输入构造脚本的输入栏
     var showCommandInput = false
@@ -76,9 +77,13 @@ struct AppSettings: Codable, Equatable {
     var labelAuto = true
     /// 函数图像的标注跟着画面移动（缩放、平移时总留在画面里）；默认固定在曲线上的一点
     var functionLabelsFollowView = false
+    /// 90° 的角标记自动画成直角符号（单个角标记可以在属性栏里另外设）
+    var rightAngleSymbol = true
     // 变换
     var rotateKeepsOriginal = true
     var rotateMarksAngle = false
+    /// ⌘ / Ctrl 拖端点延长线段时，延长出来的部分用什么线型（默认虚线）
+    var extensionDash: DashStyle = .dashed
     /// 新插入的立体图形（含模板里的）保形：拖动只改大小
     var solidKeepsShape = false
     // 坐标系：新插入的坐标系有限延伸
@@ -116,6 +121,7 @@ struct AppSettings: Codable, Equatable {
         ("toolbarHelp", "顶栏显示说明按钮（true / false）"),
         ("toolbarInspector", "顶栏显示检查器按钮（true / false）"),
         ("toolbarMotion", "顶栏显示运动控制台按钮（true / false）"),
+        ("toolbarAxes", "顶栏显示坐标系按钮（true / false）"),
         ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
         ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
         ("labelPoints", "新建的点显示标签（true / false）"),
@@ -125,8 +131,10 @@ struct AppSettings: Codable, Equatable {
         ("labelAngles", "新建的角标记显示度数（true / false）"),
         ("labelAuto", "新建对象的标签自动避让（true / false）"),
         ("functionLabelsFollowView", "函数图像的标注跟着画面移动、总留在画面里（true / false；默认固定在曲线上）"),
+        ("rightAngleSymbol", "90° 的角标记自动画成直角符号（true / false）"),
         ("rotateKeepsOriginal", "旋转时保留原图形（true / false）"),
         ("rotateMarksAngle", "旋转后标出旋转角（true / false）"),
+        ("extensionDash", "⌘ / Ctrl 拖端点延长线段时延长部分的线型（dashed 虚线 / solid 实线 / dotted 点线）"),
         ("solidKeepsShape", "新插入的立体图形保形，拖动只改大小（true / false）"),
         ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
         ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
@@ -184,6 +192,7 @@ final class SettingsStore: ObservableObject {
     @Published var value: AppSettings {
         didSet {
             SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
+            SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
             guard value != oldValue else { return }
             defaults.set(try? JSONEncoder().encode(value), forKey: Self.key)
         }
@@ -193,6 +202,7 @@ final class SettingsStore: ObservableObject {
         self.defaults = defaults
         value = Self.stored(defaults)
         SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
+        SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
     }
 
     /// 别的进程改过之后重新读取

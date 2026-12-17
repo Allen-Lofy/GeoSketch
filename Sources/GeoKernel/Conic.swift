@@ -323,6 +323,12 @@ extension GeoMath {
             return g.isFinite && g > 1e-300 ? abs(v) / g : (v == 0 ? 0 : .infinity)
         }
         for dom in p.domains {
+            // 有界曲线的两个端点正好在另一条线上（例如修剪剩下的一段，端点就是交点）：两边没有变号，要单独看
+            if p.bounded {
+                for t in [dom.lowerBound, dom.upperBound] {
+                    if let q = p.point(t), gap(q) < 1e-9 * max(1, q.length) { found.append(q) }
+                }
+            }
             let n = p.samples
             var prevT = dom.lowerBound
             var prevV: Double? = p.point(prevT).map(f.value)
@@ -374,7 +380,92 @@ extension GeoMath {
         if let pa, let fb {
             return numericIntersections(pa, fb)
         }
+        // 两条参数曲线（含极坐标曲线）：折线求交，再用牛顿法在两个参数上修正
+        if let pa, let pb, pa.bounded, pb.bounded {
+            return paramParamIntersections(pa, pb)
+        }
         return []
+    }
+
+    static func paramParamIntersections(_ a: Param, _ b: Param) -> [Vec2?] {
+        struct Pt { var t: Double, p: Vec2 }
+        func runs(_ c: Param) -> [[Pt]] {
+            var out: [[Pt]] = []
+            for dom in c.domains {
+                let n = min(c.samples, 1200)
+                var cur: [Pt] = []
+                for i in 0...n {
+                    let t = dom.lowerBound + (dom.upperBound - dom.lowerBound) * Double(i) / Double(n)
+                    if let p = c.point(t), p.x.isFinite, p.y.isFinite { cur.append(Pt(t: t, p: p)) } else if cur.count > 1 { out.append(cur); cur = [] } else { cur = [] }
+                }
+                if cur.count > 1 { out.append(cur) }
+            }
+            return out
+        }
+        let ra = runs(a), rb = runs(b)
+        guard !ra.isEmpty, !rb.isEmpty else { return Array(repeating: nil, count: 8) }
+        // b 的线段放进网格
+        var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)
+        for r in ra + rb { for q in r { lo = Vec2(min(lo.x, q.p.x), min(lo.y, q.p.y)); hi = Vec2(max(hi.x, q.p.x), max(hi.y, q.p.y)) } }
+        let span = max(hi.x - lo.x, hi.y - lo.y, 1e-9), cells = 64, cw = span / Double(cells) + 1e-12
+        func cell(_ v: Double, _ o: Double) -> Int { min(cells - 1, max(0, Int((v - o) / cw))) }
+        var grid: [Int: [(Pt, Pt)]] = [:]
+        for r in rb {
+            for i in 0..<(r.count - 1) {
+                let s = r[i], e = r[i + 1]
+                // 跳过断开处（渐近线）
+                if s.p.distance(to: e.p) > span * 0.25 { continue }
+                for x in cell(min(s.p.x, e.p.x), lo.x)...cell(max(s.p.x, e.p.x), lo.x) {
+                    for y in cell(min(s.p.y, e.p.y), lo.y)...cell(max(s.p.y, e.p.y), lo.y) { grid[x * cells + y, default: []].append((s, e)) }
+                }
+            }
+        }
+        var found: [Vec2] = []
+        /// 牛顿法：解 a(t) = b(u)。每步 da·dt − db·du = −f，f = a(t) − b(u)
+        func refine(_ t0: Double, _ u0: Double) -> Vec2? {
+            var t = t0, u = u0
+            for _ in 0..<30 {
+                guard let pa = a.point(t), let pb = b.point(u) else { return nil }
+                let f = pa - pb
+                if f.length < 1e-13 * max(1, pa.length) { return pa }
+                let h = 1e-7 * max(1, abs(t)), k = 1e-7 * max(1, abs(u))
+                guard let ta = a.point(t + h), let ub = b.point(u + k) else { return nil }
+                let da = (ta - pa) / h, db = (ub - pb) / k
+                let det = da.cross(db * -1)
+                guard abs(det) > 1e-14 else { return nil }
+                let r = f * -1
+                t += r.cross(db * -1) / det
+                u += da.cross(r) / det
+            }
+            guard let pa = a.point(t), let pb = b.point(u), pa.distance(to: pb) < 1e-8 * max(1, pa.length) else { return nil }
+            return pa
+        }
+        for r in ra {
+            for i in 0..<(r.count - 1) {
+                let s = r[i], e = r[i + 1]
+                if s.p.distance(to: e.p) > span * 0.25 { continue }
+                var seen = Set<Int>()
+                for x in cell(min(s.p.x, e.p.x), lo.x)...cell(max(s.p.x, e.p.x), lo.x) {
+                    for y in cell(min(s.p.y, e.p.y), lo.y)...cell(max(s.p.y, e.p.y), lo.y) {
+                        for (k, seg) in (grid[x * cells + y] ?? []).enumerated() {
+                            guard seen.insert((x * cells + y) &* 100_003 &+ k).inserted else { continue }
+                            let (c, d) = seg
+                            let p = e.p - s.p, q = d.p - c.p, den = p.cross(q)
+                            guard abs(den) > 1e-300 else { continue }
+                            let w = c.p - s.p
+                            let ta = w.cross(q) / den, tb = w.cross(p) / den
+                            guard ta >= -1e-9, ta <= 1 + 1e-9, tb >= -1e-9, tb <= 1 + 1e-9 else { continue }
+                            let guess = s.p + p * ta
+                            let q2 = refine(s.t + (e.t - s.t) * ta, c.t + (d.t - c.t) * tb).flatMap { $0.distance(to: guess) < span * 0.01 ? $0 : nil } ?? guess
+                            if !found.contains(where: { $0.distance(to: q2) < 1e-7 * max(1, span) }) { found.append(q2) }
+                        }
+                    }
+                }
+            }
+        }
+        var out: [Vec2?] = Array(found.prefix(8))
+        while out.count < 8 { out.append(nil) }
+        return out
     }
 
     /// 直线与圆锥曲线：代入得到关于 t 的二次方程（精确）

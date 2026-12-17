@@ -114,11 +114,7 @@ struct SketchRenderer {
             let path = CGMutablePath()
             path.addLines(between: pts.map { viewport.toScreen($0) })
             path.closeSubpath()
-            if st.fillOpacity > 0 {
-                ctx.addPath(path)
-                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                ctx.fillPath()
-            }
+            if st.fillOpacity > 0 { paintFill(path, style: st, in: ctx) }
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
 
         case .fill(let f):
@@ -132,9 +128,7 @@ struct SketchRenderer {
                 // 填充工具：几块面（含洞）按奇偶规则一起填
                 let all = CGMutablePath()
                 for p in paths { all.addPath(p) }
-                ctx.addPath(all)
-                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                ctx.fillPath(using: .evenOdd)
+                paintFill(all, rule: .evenOdd, style: st, in: ctx)
             } else if st.fillOpacity > 0, let first = paths.first {
                 let all = paths.reduce(viewport.bounds) { $0.union($1.boundingBoxOfPath) }.insetBy(dx: -10, dy: -10)
                 ctx.saveGState()
@@ -145,8 +139,13 @@ struct SketchRenderer {
                     ctx.addPath(p)
                     ctx.clip(using: .evenOdd)
                 }
-                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                ctx.fill(all)
+                if st.pattern == .solid {
+                    ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+                    ctx.fill(all)
+                } else {
+                    // 结果总在第一个图形里面，图案只铺到它的范围
+                    drawPattern(st, in: first.boundingBoxOfPath, ctx: ctx)
+                }
                 ctx.restoreGState()
             }
             if selected || hovered || st.lineWidth > 0 {
@@ -158,11 +157,7 @@ struct SketchRenderer {
             let sr = r * viewport.scale
             let rect = CGRect(x: sc.x - sr, y: sc.y - sr, width: 2 * sr, height: 2 * sr)
             let path = CGPath(ellipseIn: rect, transform: nil)
-            if st.fillOpacity > 0 {
-                ctx.addPath(path)
-                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                ctx.fillPath()
-            }
+            if st.fillOpacity > 0 { paintFill(path, style: st, in: ctx) }
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
 
         case .line(let l):
@@ -237,15 +232,15 @@ struct SketchRenderer {
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
 
         case .angle(let a):
-            drawAngle(a, style: st, selected: selected, extra: extra, in: ctx)
+            drawAngle(Self.rightAngleShown(a, st), style: st, selected: selected, extra: extra, in: ctx)
 
         case .solid(let g):
             let spec: SolidSpec? = { if case .solid(let sp) = obj.definition { return sp }; return nil }()
             if !g.fill.isEmpty, st.fillOpacity > 0 {
-                ctx.addLines(between: g.fill.map { viewport.toScreen($0) })
-                ctx.closePath()
-                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                ctx.fillPath()
+                let path = CGMutablePath()
+                path.addLines(between: g.fill.map { viewport.toScreen($0) })
+                path.closeSubpath()
+                paintFill(path, style: st, in: ctx)
             }
             drawSolid(g, dashHidden: spec?.dashHidden ?? true, style: st, selected: selected, extra: extra, in: ctx)
 
@@ -261,11 +256,7 @@ struct SketchRenderer {
                     path.addLines(between: run.map { viewport.toScreen($0) })
                 }
             }
-            if k.kind == .ellipse, st.fillOpacity > 0 {
-                ctx.addPath(path)
-                ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                ctx.fillPath()
-            }
+            if k.kind == .ellipse, st.fillOpacity > 0 { paintFill(path, style: st, in: ctx) }
             stroke(path, style: st, selected: selected, extra: extra, in: ctx)
 
         case .arc(let a):
@@ -276,11 +267,7 @@ struct SketchRenderer {
                 path.addLine(to: viewport.toScreen(a.startPoint))
                 path.addArc(center: c, radius: r, startAngle: a.start, endAngle: a.start + a.sweep, clockwise: false)
                 path.closeSubpath()
-                if st.fillOpacity > 0 {
-                    ctx.addPath(path)
-                    ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
-                    ctx.fillPath()
-                }
+                if st.fillOpacity > 0 { paintFill(path, style: st, in: ctx) }
             } else {
                 path.move(to: viewport.toScreen(a.startPoint))
                 path.addArc(center: c, radius: r, startAngle: a.start, endAngle: a.start + a.sweep, clockwise: false)
@@ -486,6 +473,107 @@ struct SketchRenderer {
         return (Vec2(a, ya), Vec2(b, yb))
     }
 
+    // MARK: 填充（纯色或图案）
+
+    /// 填一块区域。纯色直接填；斜线、交叉线、点等图案先按区域裁剪，再在范围里画线。
+    /// 图案的线固定在画布原点上，拖动、平移时不会“游动”；“填充”透明度控制线的深浅（0.25 以上为实线）
+    private func paintFill(_ path: CGPath, rule: CGPathFillRule = .winding, style st: Style, in ctx: some DrawingSurface) {
+        if st.pattern == .solid {
+            ctx.addPath(path)
+            ctx.setFillColor(st.color.withAlpha(st.fillOpacity))
+            ctx.fillPath(using: rule)
+            return
+        }
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip(using: rule)
+        drawPattern(st, in: path.boundingBoxOfPath, ctx: ctx)
+        ctx.restoreGState()
+    }
+
+    /// 图案线条的间距（屏幕点）
+    static let patternSpacing: CGFloat = 6
+
+    private func drawPattern(_ st: Style, in rect: CGRect, ctx: some DrawingSurface) {
+        let o = viewport.toScreen(.zero)
+        let r = rect.intersection(viewport.bounds.insetBy(dx: -20, dy: -20))
+        guard !r.isNull, r.width > 0, r.height > 0 else { return }
+        let color = st.color.withAlpha(Self.patternAlpha(st.fillOpacity))
+        let pieces = Self.patternSegments(st.pattern, in: r, origin: o)
+        for seg in pieces {
+            switch seg {
+            case .line(let a, let b):
+                ctx.move(to: a); ctx.addLine(to: b)
+            case .dot:
+                break
+            }
+        }
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setLineCap(.butt)
+        ctx.setStrokeColor(color)
+        ctx.setLineWidth(Self.patternLineWidth)
+        ctx.strokePath()
+        ctx.setFillColor(color)
+        for seg in pieces {
+            if case .dot(let p) = seg {
+                let d = Self.patternDotRadius
+                ctx.fillEllipse(in: CGRect(x: p.x - d, y: p.y - d, width: 2 * d, height: 2 * d))
+            }
+        }
+    }
+
+    static let patternLineWidth: CGFloat = 0.7
+    static let patternDotRadius: CGFloat = 0.9
+
+    /// 图案的深浅：默认的 0.25 及以上画成实线，更小时按比例变淡
+    static func patternAlpha(_ fillOpacity: Double) -> CGFloat { CGFloat(min(1, max(0, fillOpacity) * 4)) }
+
+    enum PatternPiece { case line(CGPoint, CGPoint), dot(CGPoint) }
+
+    /// 铺满矩形 r 的图案线（画板的屏幕坐标，y 向上），以 origin 为基准对齐
+    static func patternSegments(_ p: FillPattern, in r: CGRect, origin o: CGPoint) -> [PatternPiece] {
+        let s = patternSpacing
+        var out: [PatternPiece] = []
+        func family(_ dx: CGFloat, _ dy: CGFloat) {
+            let len = hypot(dx, dy), d = CGPoint(x: dx / len, y: dy / len)
+            let n = CGPoint(x: -d.y, y: d.x)
+            let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                           CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
+            let proj = corners.map { ($0.x - o.x) * n.x + ($0.y - o.y) * n.y }
+            let lo = Int((proj.min()! / s).rounded(.down)), hi = Int((proj.max()! / s).rounded(.up))
+            guard hi - lo < 4000 else { return }
+            let c = CGPoint(x: r.midX, y: r.midY), half = hypot(r.width, r.height) / 2 + 1
+            for k in lo...hi {
+                let b = CGPoint(x: o.x + n.x * CGFloat(k) * s, y: o.y + n.y * CGFloat(k) * s)
+                let t = (c.x - b.x) * d.x + (c.y - b.y) * d.y
+                let m = CGPoint(x: b.x + d.x * t, y: b.y + d.y * t)
+                out.append(.line(CGPoint(x: m.x - d.x * half, y: m.y - d.y * half),
+                                 CGPoint(x: m.x + d.x * half, y: m.y + d.y * half)))
+            }
+        }
+        switch p {
+        case .solid: break
+        case .hatch: family(1, 1)           // ／（画板坐标 y 向上）
+        case .backHatch: family(1, -1)      // ＼
+        case .crossHatch: family(1, 1); family(1, -1)
+        case .horizontal: family(1, 0)
+        case .vertical: family(0, 1)
+        case .dots:
+            // 错开排列的点
+            let i0 = Int(((r.minX - o.x) / s).rounded(.down)) - 1, i1 = Int(((r.maxX - o.x) / s).rounded(.up)) + 1
+            let j0 = Int(((r.minY - o.y) / s).rounded(.down)) - 1, j1 = Int(((r.maxY - o.y) / s).rounded(.up)) + 1
+            guard (i1 - i0) * (j1 - j0) < 40000 else { break }
+            for j in j0...j1 {
+                let shift: CGFloat = j % 2 == 0 ? 0 : s / 2
+                for i in i0...i1 {
+                    let q = CGPoint(x: o.x + CGFloat(i) * s + shift, y: o.y + CGFloat(j) * s)
+                    if r.insetBy(dx: -2, dy: -2).contains(q) { out.append(.dot(q)) }
+                }
+            }
+        }
+        return out
+    }
+
     private func drawAngle(_ a: AngleGeom, style st: Style, selected: Bool, extra: CGFloat, in ctx: some DrawingSurface) {
         let c = viewport.toScreen(a.vertex)
         let r = CGFloat(a.radius)
@@ -653,6 +741,9 @@ struct SketchRenderer {
         ctx.setStrokeColor(st.color.withAlpha(0.2))
         ctx.setLineWidth(0.6)
         lines(plan.majorGrid)
+        for c in plan.circles {
+            ctx.strokeEllipse(in: CGRect(x: c.center.x - c.radius, y: c.center.y - c.radius, width: 2 * c.radius, height: 2 * c.radius))
+        }
 
         let color = selected ? Self.accent.cgColor : st.color.cgColor
         ctx.setStrokeColor(color)
@@ -685,6 +776,16 @@ struct SketchRenderer {
     }
 
     /// 标注锚点（屏幕坐标）
+    /// 设置：90° 的角自动画直角符号（见 AppSettings.rightAngleSymbol）
+    nonisolated(unsafe) static var rightAngleSymbol = true
+
+    /// 按设置和角标记自己的选择决定 90° 的角画不画成直角符号
+    static func rightAngleShown(_ a: AngleGeom, _ st: Style) -> AngleGeom {
+        var a = a
+        a.isRight = a.isRight && (st.rightAngle ?? rightAngleSymbol)
+        return a
+    }
+
     /// 设置：函数图像的标注跟着画面移动（见 AppSettings.functionLabelsFollowView）
     nonisolated(unsafe) static var functionLabelsFollowView = false
 

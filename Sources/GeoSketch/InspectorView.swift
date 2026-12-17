@@ -163,6 +163,7 @@ private struct ObjectSection: View {
             switch obj.definition {
             case .freePoint:
                 CoordinateFields(editor: editor, id: obj.id)
+                PolarFields(editor: editor, id: obj.id)
             case .pointOnLine, .pointOnCircle, .pointOnCurve:
                 CoordinateFields(editor: editor, id: obj.id)
                 Button("变为自由点") { editor.detach(obj.id) }
@@ -173,8 +174,17 @@ private struct ObjectSection: View {
             case .function:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
                 DerivativeRow(editor: editor, obj: obj)
-            case .parametric:
+            case .parametric, .polarCurve:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
+            case .polarPoint(let o, let r, let a):
+                LabeledContent("长度") {
+                    LiveField(value: r) { editor.editPolarPoint(obj.id, r: $0, angle: nil) }.multilineTextAlignment(.trailing).id("pr-\(obj.id)")
+                }
+                LabeledContent("方向（°）") {
+                    LiveField(value: a) { editor.editPolarPoint(obj.id, r: nil, angle: $0) }.multilineTextAlignment(.trailing).id("pa-\(obj.id)")
+                }
+                Text("从 \(o.flatMap { editor.sketch[$0]?.name } ?? "原点") 出发；方向从 x 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
+                    .font(.caption).foregroundStyle(.secondary)
             case .conicEquation:
                 Button("编辑方程…") { editor.curveInput = CurveInput(editing: obj.id) }
             default:
@@ -218,6 +228,33 @@ private struct CoordinateFields: View {
             LiveField(value: current(1)) { apply(1, $0) }
         }
         .id(id)
+    }
+}
+
+/// 自由点的极坐标（相对原点）：长度 r、方向 θ（度）
+private struct PolarFields: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+
+    private func value(_ s: String) -> Double? {
+        guard editor.evaluates(s), let e = try? ExprParser.parse(s) else { return nil }
+        return try? e.evaluate(EvalContext(variables: editor.solved.variables))
+    }
+
+    var body: some View {
+        let pc = editor.polarCoordinates(of: id)
+        HStack {
+            Text("r").foregroundStyle(.secondary)
+            LiveField(value: pc.map { AxesLayoutFormat.format($0.r, decimals: 4) } ?? "") { t in
+                if let r = value(t), let pc { editor.setPolar(id, r: r, degrees: pc.degrees) }
+            }
+            Text("θ°").foregroundStyle(.secondary)
+            LiveField(value: pc.map { AxesLayoutFormat.format($0.degrees, decimals: 3) } ?? "") { t in
+                if let d = value(t), let pc { editor.setPolar(id, r: pc.r, degrees: d) }
+            }
+        }
+        .help("极坐标：到原点的距离 r，方向 θ（从 x 轴正方向逆时针，度）")
+        .id("polar-\(id)")
     }
 }
 
@@ -315,6 +352,12 @@ private struct StyleSection: View {
             if !kinds.isDisjoint(with: [.circle, .polygon, .angle]) {
                 NumberField(title: "填充", value: editor.binding(\.style.fillOpacity, fallback: 0, action: "填充"),
                             range: 0...1, step: 0.05)
+            }
+            if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
+                Picker("填充样式", selection: editor.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false)) {
+                    ForEach(FillPattern.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .help("斜线、交叉线等适合黑白讲义。图案时“填充”控制线的深浅（0.25 以上为实线）")
             }
         }
     }
@@ -424,19 +467,26 @@ private struct AxisRangeRows: View {
 private struct AxesSection: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
+    private var isPolar: Bool { if case .axes(let s)? = editor.sketch[id]?.definition { return s.polar }; return false }
 
     var body: some View {
         Section("坐标轴") {
             Toggle("x 轴", isOn: editor.axesBinding(id, \.showXAxis, fallback: true))
             Toggle("y 轴", isOn: editor.axesBinding(id, \.showYAxis, fallback: true))
-            AxisRangeRows(editor: editor, id: id, axis: 0)
-            AxisRangeRows(editor: editor, id: id, axis: 1)
+            if isPolar {
+                TextField("极坐标网格半径", value: editor.axesBinding(id, \.xMax, fallback: 5), format: .number.precision(.fractionLength(0...3)))
+                    .help("同心圆画到这个半径，角度标在最外圈外面；平移、缩放时不变")
+            } else {
+                AxisRangeRows(editor: editor, id: id, axis: 0)
+                AxisRangeRows(editor: editor, id: id, axis: 1)
+            }
             Toggle("网格", isOn: editor.axesBinding(id, \.showGrid, fallback: true))
             Toggle("刻度", isOn: editor.axesBinding(id, \.showTicks, fallback: true))
             Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
             Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
             Toggle("原点标注", isOn: editor.axesBinding(id, \.showOrigin, fallback: true))
             Toggle("横轴按 π 标刻度（π/2、π、3π/2…）", isOn: editor.axesBinding(id, \.xPiTicks, fallback: false))
+            Toggle("极坐标网格（同心圆 + 射线）", isOn: editor.axesBinding(id, \.polar, fallback: false))
             TextField("刻度间距（0 为自动）", value: editor.axesBinding(id, \.tickStep, fallback: 0),
                       format: .number.precision(.fractionLength(0...4)))
             TextField("x 轴名称（LaTeX）", text: editor.axesBinding(id, \.xLabel, fallback: "x"))
@@ -525,7 +575,12 @@ private struct AngleSection: View {
                     }
                 }
             ), range: 8...60, step: 1, limits: 4...200, decimals: 0)
-            Text("角度为 90° 时自动画成直角符号。").font(.caption).foregroundStyle(.secondary)
+            Picker("90° 时", selection: editor.binding(\.style.rightAngle, fallback: nil, action: "直角符号", coalesce: false)) {
+                Text("跟随设置").tag(Bool?.none)
+                Text("画直角符号").tag(Bool?.some(true))
+                Text("画圆弧").tag(Bool?.some(false))
+            }
+            Text("跟随设置：设置 → 标签里的“90° 的角自动画直角符号”（默认画）。").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

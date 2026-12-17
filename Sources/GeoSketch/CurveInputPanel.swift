@@ -13,13 +13,14 @@ struct CurveInputPanel: View {
     @ObservedObject var editor: EditorModel
     let editing: UUID?
 
-    enum Mode: Hashable { case graph, parametric, conic }
+    enum Mode: Hashable { case graph, parametric, polar, conic }
 
     @StateObject private var focus = MathFocus()
     @State private var mode: Mode = .graph
     @State private var expr = "x^2-2x"
     @State private var xExpr = "cos(t)"
     @State private var yExpr = "sin(t)"
+    @State private var rExpr = #"2\cos\theta "#
     @State private var minText = ""
     @State private var maxText = ""
     @State private var autoLabel = SettingsStore.shared.value.labelFunctions
@@ -39,11 +40,12 @@ struct CurveInputPanel: View {
                     Picker("", selection: $mode) {
                         Text("y = f(x)").tag(Mode.graph)
                         Text("参数方程").tag(Mode.parametric)
+                        Text("极坐标").tag(Mode.polar)
                         Text("圆锥曲线").tag(Mode.conic)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 290)
+                    .frame(width: 360)
                     .disabled(editing != nil)
                     Spacer(minLength: 0)
                     Text(editing == nil ? "新建曲线" : "编辑曲线").font(.callout).foregroundStyle(.secondary)
@@ -59,7 +61,7 @@ struct CurveInputPanel: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
             Divider()
-            MathKeypad(focus: focus, variable: mode == .parametric ? "t" : "x",
+            MathKeypad(focus: focus, variable: mode == .parametric ? "t" : (mode == .polar ? "θ" : "x"),
                        sliders: editor.solved.variables.keys.sorted())
                 .padding(10)
         }
@@ -82,6 +84,9 @@ struct CurveInputPanel: View {
             row("x(t) =") { MathField(text: $xExpr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
             row("y(t) =") { MathField(text: $yExpr, focus: focus, onSubmit: commit, onCancel: cancel) }
             domainRow("t 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")])
+        case .polar:
+            row("ρ =") { MathField(text: $rExpr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
+            domainRow("θ 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)])
         case .conic:
             HStack(spacing: 8) {
                 Picker("", selection: $conicKind) {
@@ -192,6 +197,11 @@ struct CurveInputPanel: View {
                 _ = try ExprParser.parse(yExpr).evaluate(EvalContext(variables: v))
                 guard let a = number(minText.isEmpty ? "0" : minText), let b = number(maxText.isEmpty ? "2pi" : maxText),
                       let lo = a, let hi = b, hi > lo else { return "参数范围不正确" }
+            case .polar:
+                var v = variables; v["theta"] = 0.5; v["t"] = 0.5
+                _ = try ExprParser.parse(rExpr).evaluate(EvalContext(variables: v))
+                guard let a = number(minText.isEmpty ? "0" : minText), let b = number(maxText.isEmpty ? "2pi" : maxText),
+                      let lo = a, let hi = b, hi > lo else { return "θ 的范围不正确" }
             case .graph:
                 var v = variables; v["x"] = 0.5
                 _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
@@ -232,6 +242,8 @@ struct CurveInputPanel: View {
             return "\\left\\{\\begin{matrix}x=\(tex(xExpr))\\\\y=\(tex(yExpr))\\end{matrix}\\right."
         case .graph:
             return "y=" + tex(expr)
+        case .polar:
+            return "\\rho=" + tex(rExpr)
         case .conic:
             let (u, w) = vertical ? ("y", "x") : ("x", "y")
             let (cu, cw) = vertical ? (kText, hText) : (hText, kText)
@@ -256,13 +268,17 @@ struct CurveInputPanel: View {
             return .parametric(x: xExpr, y: yExpr, tMin: lo, tMax: hi)
         case .graph:
             return .function(expr: expr, xMin: number(minText) ?? nil, xMax: number(maxText) ?? nil)
+        case .polar:
+            let lo = (number(minText.isEmpty ? "0" : minText) ?? nil) ?? 0
+            let hi = (number(maxText.isEmpty ? "2pi" : maxText) ?? nil) ?? 2 * .pi
+            return .polarCurve(expr: rExpr, tMin: lo, tMax: hi)
         case .conic:
             return .conicEquation(kind: conicKind, a: aText, b: bText, h: hText, k: kText, vertical: vertical)
         }
     }
 
     private var previewKey: String {
-        [String(describing: mode), expr, xExpr, yExpr, minText, maxText, conicKind.rawValue, "\(vertical)",
+        [String(describing: mode), expr, xExpr, yExpr, rExpr, minText, maxText, conicKind.rawValue, "\(vertical)",
          aText, bText, hText, kText].joined(separator: "\u{1}")
     }
 
@@ -282,6 +298,8 @@ struct CurveInputPanel: View {
             mode = .graph; expr = e; minText = fmt(a); maxText = fmt(b)
         case .parametric(let x, let y, let a, let b):
             mode = .parametric; xExpr = x; yExpr = y; minText = fmt(a); maxText = fmt(b)
+        case .polarCurve(let e, let a, let b):
+            mode = .polar; rExpr = e; minText = a == 0 ? "" : fmt(a); maxText = abs(b - 2 * .pi) < 1e-12 ? "" : fmt(b)
         case .conicEquation(let k, let a, let b, let h, let kk, let v):
             mode = .conic; conicKind = k; aText = a; bText = b; hText = h; kText = kk; vertical = v
         default: break

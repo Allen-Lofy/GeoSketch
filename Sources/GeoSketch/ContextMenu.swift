@@ -87,8 +87,34 @@ extension EditorModel {
             m.append(style("点大小", \.pointSize, 4, stroke: false, [2, 3, 4, 5, 6, 8].map { (AxesLayoutFormat.format($0), $0) }))
             m.append(style("圆点", \.showDot, true, stroke: false, [("显示", true), ("不画（仍可拖动）", false)]))
         }
+        // 填充：深浅、样式，以及几个图形之间的挖空 / 公共部分
+        var fillItems: [MenuEntry] = []
         if !kinds.isDisjoint(with: [.circle, .polygon, .angle, .conic, .arc]) {
-            m.append(style("填充", \.fillOpacity, 0, stroke: false, [("无", 0), ("10%", 0.1), ("20%", 0.2), ("35%", 0.35), ("50%", 0.5), ("100%", 1)]))
+            let b = styleBinding(\.fillOpacity, fallback: 0, action: "填充", stroke: false, coalesce: false)
+            fillItems += [("无", 0), ("10%", 0.1), ("20%", 0.2), ("35%", 0.35), ("50%", 0.5), ("100%", 1)].map { name, v in
+                .item(name, checked: b.wrappedValue == v) { b.wrappedValue = v }
+            }
+        }
+        if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
+            let b = styleBinding(\.pattern, fallback: .solid, action: "填充样式", stroke: false, coalesce: false)
+            let o = styleBinding(\.fillOpacity, fallback: 0, action: "填充", stroke: false, coalesce: false)
+            fillItems.append(.submenu("样式", FillPattern.allCases.map { p in
+                .item(p.title, checked: b.wrappedValue == p) {
+                    b.wrappedValue = p
+                    if o.wrappedValue == 0 { o.wrappedValue = p == .solid ? 0.2 : 0.25 }   // 还没填充的，选了样式就填上
+                }
+            }))
+        }
+        if fillableCount >= 2 {
+            if !fillItems.isEmpty { fillItems.append(.separator) }
+            if let t = fillHolesTitles {
+                fillItems += [command(.fillHoles, t.0), .item(t.1) { [weak self] in self?.fill(.difference, reversed: true) }]
+            } else { fillItems.append(command(.fillHoles)) }
+            fillItems.append(command(.fillCommon))
+        }
+        if !fillItems.isEmpty {
+            fillItems += [.separator, .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
+            m.append(.submenu("填充", fillItems))
         }
         if m.count > styleCount { m.append(.separator) }
 
@@ -133,17 +159,11 @@ extension EditorModel {
         let fixes = fixedValueMenu()
         if !fixes.isEmpty { m += fixes + [.separator] }
 
-        // 等分、填充、变换
+        // 等分、变换（填充在上面的“填充”子菜单里）
         let extra = m.count
         if let t = divideTarget {
             m.append(.submenu("等分", [2, 3, 4, 5, 6, 8].map { n in .item("\(n) 等分") { [weak self] in self?.divide(t, into: n) } }
                 + [.separator, command(.divide, "其他…")]))
-        }
-        if fillableCount >= 2 {
-            if let t = fillHolesTitles {
-                m += [command(.fillHoles, t.0), .item(t.1) { [weak self] in self?.fill(.difference, reversed: true) }]
-            } else { m.append(command(.fillHoles)) }
-            m.append(command(.fillCommon))
         }
         if objs.contains(where: Sketch.isTransformable) {
             m += [command(.rotate, "旋转…"),

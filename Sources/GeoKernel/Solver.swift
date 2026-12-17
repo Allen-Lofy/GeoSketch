@@ -517,6 +517,51 @@ struct SolverContext {
         }
     }
 
+    /// 表达式里的变量改名（极坐标方程的 θ → t）
+    static func renaming(_ e: Expr, _ from: Set<String>, to: String) -> Expr {
+        switch e {
+        case .number: return e
+        case .variable(let n): return from.contains(n) ? .variable(to) : e
+        case .negate(let a): return .negate(renaming(a, from, to: to))
+        case .binary(let op, let a, let b): return .binary(op, renaming(a, from, to: to), renaming(b, from, to: to))
+        case .call(let f, let args): return .call(f, args.map { renaming($0, from, to: to) })
+        }
+    }
+
+    /// C 关于 A、B 的调和共轭点 D：A = 0、B = 1 时 C = c，D = c / (2c − 1)。C 是中点时 D 在无穷远
+    static func harmonicConjugate(_ a: Vec2, _ b: Vec2, _ c: Vec2) -> Vec2? {
+        let d = b - a, l2 = d.lengthSquared
+        guard l2 > geoEpsilon * geoEpsilon else { return nil }
+        let t = (c - a).dot(d) / l2, den = 2 * t - 1
+        guard abs(den) > 1e-9, abs(t / den) < 1e6 else { return nil }
+        return a + d * (t / den)
+    }
+
+    /// 第四调和线：c 的方向写成 αu + βv（u、v 为 a、b 的方向），d 的方向是 αu − βv，过 a、b 的交点。
+    /// a、b 平行时 d 也平行，按到 a 的距离取调和共轭
+    static func harmonicLine(_ a: LineGeom, _ b: LineGeom, _ c: LineGeom) -> LineGeom? {
+        let u = a.direction.normalized, v = b.direction.normalized, w = c.direction.normalized
+        guard u.length > 0.5, v.length > 0.5, w.length > 0.5 else { return nil }
+        let den = u.cross(v)
+        if abs(den) < 1e-9 {
+            // 平行线：沿法线方向的位置 0、1、t → t/(2t − 1)
+            let n = Vec2(-u.y, u.x)
+            let sb = (b.p - a.p).dot(n), sc = (c.p - a.p).dot(n)
+            guard abs(w.cross(u)) < 1e-9, abs(sb) > geoEpsilon else { return nil }
+            let t = sc / sb, k = 2 * t - 1
+            guard abs(k) > 1e-9 else { return nil }
+            let p = a.p + n * (sb * t / k)
+            return LineGeom(p: p, q: p + u, kind: .line)
+        }
+        // a、b 的交点
+        let s = (b.p - a.p).cross(v) / den
+        let o = a.p + u * s
+        let alpha = w.cross(v) / den, beta = u.cross(w) / den
+        let d = u * alpha - v * beta
+        guard d.length > 1e-9 else { return nil }
+        return LineGeom(p: o, q: o + d.normalized, kind: .line)
+    }
+
     func similarity(_ t: TransformSpec) -> Similarity? {
         switch t {
         case .translate(let a, let b):
@@ -534,6 +579,12 @@ struct SolverContext {
         case .dilate(let c, let s):
             guard let pc = pt(c), let k = number(s), k != 0 else { return nil }
             return .homothety(center: pc, factor: k)
+        case .rotateByAngle(let o, let a, let v, let c, let cw):
+            guard let po = pt(o), let pa = pt(a), let pv = pt(v), let pc = pt(c) else { return nil }
+            let u = pa - pv, w = pc - pv
+            guard u.length > geoEpsilon, w.length > geoEpsilon else { return nil }
+            let ang = atan2(abs(u.cross(w)), u.dot(w))
+            return .rotation(about: po, radians: cw ? -ang : ang)
         }
     }
 
@@ -687,6 +738,60 @@ struct SolverContext {
         case .function(let src, let xMin, let xMax):
             guard let e = try? DynamicText.cachedParse(src) else { return .undefined }
             return .function(FunctionGeom(form: .graph(e), tMin: xMin, tMax: xMax, variables: variables))
+
+        case .polarCurve(let src, let tMin, let tMax):
+            // r = f(θ)：x = f(θ)cos θ，y = f(θ)sin θ，按参数曲线算（参数名换成 t）
+            guard let e = try? DynamicText.cachedParse(src), tMax > tMin else { return .undefined }
+            let f = Self.renaming(e, ["theta", "θ"], to: "t"), t = Expr.variable("t")
+            return .function(FunctionGeom(form: .parametric(.binary("*", f, .call("cos", [t])), .binary("*", f, .call("sin", [t]))),
+                                          tMin: tMin, tMax: tMax, variables: variables))
+
+        case .polarPoint(let o, let rs, let angle):
+            let base: Vec2
+            if let o { guard let p = pt(o) else { return .undefined }; base = p } else { base = .zero }
+            guard let r = number(rs), let deg = number(angle) else { return .undefined }
+            let a = deg * .pi / 180
+            return .point(base + Vec2(cos(a), sin(a)) * r)
+
+        case .curvePiece(let cid, let from, let to, let h0, let h1):
+            var f: FunctionGeom
+            switch g(cid) {
+            case .function(let x): f = x
+            case .conic(let k):
+                // 双曲线：看端点的参数在哪一支（cos t ≥ 0 为右支）
+                let hint = from != nil ? h0 : (to != nil ? h1 : h0)
+                f = .conic(k, branch: k.kind == .hyperbola && cos(hint) < 0 ? 1 : 0)
+            default: return .undefined
+            }
+            let period = f.closedPeriod()
+            // 端点在曲线上的参数：几处都经过时取离作图时最近的一处
+            func param(_ id: UUID?, _ hint: Double) -> Double?? {
+                guard let id else { return .some(nil) }
+                guard let p = pt(id) else { return nil }
+                let ts = f.parameters(of: p)
+                guard !ts.isEmpty else { return nil }
+                return ts.min { abs($0 - hint) < abs($1 - hint) }
+            }
+            guard let lo0 = param(from, h0), let hi0 = param(to, h1) else { return .undefined }
+            var lo = lo0 ?? f.tMin, hi = hi0 ?? f.tMax
+            if let per = period, let base = f.tMin {
+                // 封闭曲线：只用一圈，从 from 逆着参数走到 to，跨过起点时往后接一圈
+                lo = lo ?? base; hi = hi ?? base + per
+                if let l = lo, let h = hi, h <= l { hi = h + per }
+            } else if let l = lo, let h = hi, h < l {
+                (lo, hi) = (h, l)
+            }
+            if let l = lo, let h = hi, h - l < 1e-12 { return .undefined }
+            f.tMin = lo; f.tMax = hi
+            return .function(f)
+
+        case .harmonicPoint(let a, let b, let c):
+            guard let pa = pt(a), let pb = pt(b), let pc = pt(c) else { return .undefined }
+            return Self.harmonicConjugate(pa, pb, pc).map { .point($0) } ?? .undefined
+
+        case .harmonicLine(let a, let b, let c):
+            guard let la = g(a).asLine, let lb = g(b).asLine, let lc = g(c).asLine else { return .undefined }
+            return Self.harmonicLine(la, lb, lc).map { .line($0) } ?? .undefined
 
         case .parametric(let sx, let sy, let tMin, let tMax):
             guard let ex = try? DynamicText.cachedParse(sx), let ey = try? DynamicText.cachedParse(sy),

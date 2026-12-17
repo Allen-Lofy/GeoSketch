@@ -136,6 +136,88 @@ public struct FunctionGeom: Equatable, Sendable {
         }
     }
 
+    /// 圆锥曲线写成参数曲线（修剪时用）：椭圆 t ∈ [0, 2π]；双曲线 branch 0 为右支、1 为左支；抛物线 t 为纵向坐标，取 ±200
+    public static func conic(_ k: ConicGeom, branch: Int = 0) -> FunctionGeom {
+        let t = Expr.variable("t")
+        func n(_ v: Double) -> Expr { .number(v) }
+        func mul(_ a: Expr, _ b: Expr) -> Expr { .binary("*", a, b) }
+        func add(_ a: Expr, _ b: Expr) -> Expr { .binary("+", a, b) }
+        // 世界坐标 = center + axis·X + normal·Y
+        func world(_ X: Expr, _ Y: Expr) -> (Expr, Expr) {
+            (add(n(k.center.x), add(mul(n(k.axis.x), X), mul(n(k.normal.x), Y))),
+             add(n(k.center.y), add(mul(n(k.axis.y), X), mul(n(k.normal.y), Y))))
+        }
+        let (x, y): (Expr, Expr)
+        let lo: Double, hi: Double
+        switch k.kind {
+        case .ellipse:
+            (x, y) = world(mul(n(k.a), .call("cos", [t])), mul(n(k.b), .call("sin", [t])))
+            (lo, hi) = (0, 2 * .pi)
+        case .hyperbola:
+            (x, y) = world(.binary("/", n(k.a), .call("cos", [t])), mul(n(k.b), .call("tan", [t])))
+            let e = 1e-3
+            (lo, hi) = branch == 0 ? (-Double.pi / 2 + e, Double.pi / 2 - e) : (Double.pi / 2 + e, 3 * Double.pi / 2 - e)
+        case .parabola:
+            (x, y) = world(.binary("/", mul(t, t), n(4 * k.a)), t)
+            (lo, hi) = (-200, 200)
+        }
+        return FunctionGeom(form: .parametric(x, y), tMin: lo, tMax: hi)
+    }
+
+    /// 首尾相接的参数曲线的真正周期：ρ = 2cos θ 在 [0, 2π] 上走了两圈，周期是 π。不封闭（或是函数图像）时为 nil
+    public func closedPeriod() -> Double? {
+        guard !isBaseGraph, let a = tMin, let b = tMax, b > a, let p = point(at: a), let q = point(at: b) else { return nil }
+        let L = b - a
+        var size = 0.0
+        for i in 0..<16 { if let r = point(at: a + L * Double(i) / 16) { size = max(size, r.distance(to: p)) } }
+        let tol = 1e-7 * max(1, size)
+        guard size > 0, p.distance(to: q) < tol else { return nil }
+        // 走了 k 圈：每隔 L/k 回到同一点
+        for k in stride(from: 6, through: 2, by: -1) {
+            let per = L / Double(k)
+            let same = (0..<12).allSatisfy { i in
+                let t = a + per * (Double(i) + 0.37) / 12
+                guard let u = point(at: t), let v = point(at: t + per) else { return false }
+                return u.distance(to: v) < tol * 10
+            }
+            if same { return per }
+        }
+        return L
+    }
+
+    /// 曲线经过 p 的所有参数（函数图像只有一个）。参数曲线在 [tMin, tMax]（封闭时在一个周期）里找
+    public func parameters(of p: Vec2) -> [Double] {
+        if isBaseGraph {
+            let x = (map?.inverse ?? .identity).apply(p).x
+            if let a = tMin, x < a - 1e-9 { return [] }
+            if let b = tMax, x > b + 1e-9 { return [] }
+            return [x]
+        }
+        guard let a = tMin, let b0 = tMax, b0 > a else { return [] }
+        let b = a + (closedPeriod() ?? (b0 - a))
+        let n = 2000, h = (b - a) / Double(n)
+        var d: [Double] = []
+        var size = 1.0
+        for i in 0...n {
+            let q = point(at: a + h * Double(i))
+            d.append(q.map { $0.distance(to: p) } ?? .infinity)
+            if let q { size = max(size, q.length) }
+        }
+        var out: [Double] = []
+        for i in 0...n where d[i].isFinite && (i == 0 || d[i] <= d[i - 1]) && (i == n || d[i] <= d[i + 1]) {
+            // 三分法细化
+            var lo = max(a, a + h * Double(i - 1)), hi = min(b, a + h * Double(i + 1))
+            for _ in 0..<60 {
+                let m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3
+                let f1 = point(at: m1)?.distance(to: p) ?? .infinity, f2 = point(at: m2)?.distance(to: p) ?? .infinity
+                if f1 < f2 { hi = m2 } else { lo = m1 }
+            }
+            let t = (lo + hi) / 2
+            if let q = point(at: t), q.distance(to: p) < 1e-6 * size, !out.contains(where: { abs($0 - t) < h * 0.5 }) { out.append(t) }
+        }
+        return out
+    }
+
     /// 曲线上离 w 最近的参数（screenTolerance 用世界单位）
     public func closestParameter(to w: Vec2, near range: ClosedRange<Double>, samples: Int = 200) -> (t: Double, distance: Double)? {
         var best: (Double, Double)?
@@ -200,7 +282,8 @@ public enum Geometry: Equatable, Sendable {
     public var isCurve: Bool {
         switch self {
         case .line, .circle, .conic, .arc: return true
-        case .function(let f): return f.isBaseGraph
+        // 参数曲线（含极坐标曲线）有参数范围：和直线、圆、圆锥曲线、函数图像都能数值求交（两条参数曲线之间不行）
+        case .function(let f): return f.isBaseGraph || (f.tMin != nil && f.tMax != nil)
         default: return false
         }
     }

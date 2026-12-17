@@ -145,6 +145,49 @@ public enum ExactValue {
         return best?.latex ?? root(v)
     }
 
+    /// 面积里常见的 bπ + d√k + a（如透镜形 2π/3 − √3/2）：b、d、a 是分母不大的分数。
+    /// 候选比 latex(_:) 多，只用于已知算得很准的值（填充工具的精确面积）；先试 latex(_:)
+    public static func latexPiRoot(_ v: Double) -> String? {
+        if let one = latex(v) { return one }
+        guard v.isFinite, abs(v) < 1e6 else { return nil }
+        let key = v.bitPattern ^ 2
+        lock.lock()
+        if let hit = cache[key] { lock.unlock(); return hit }
+        lock.unlock()
+        let r = identifyPiRoot(v)
+        lock.lock()
+        cache[key] = r
+        lock.unlock()
+        return r
+    }
+
+    private static func identifyPiRoot(_ v: Double) -> String? {
+        let tol = 1e-10 * max(1, abs(v))
+        let roots: [(Int, Double)] = [2, 3, 5, 6, 7].map { ($0, Double($0).squareRoot()) }
+        for den in [1, 2, 3, 4, 6, 8, 12, 24] {
+            let w = v * Double(den), t = tol * Double(den)
+            for mb in 1...(8 * den) {
+                for b in [mb, -mb] {
+                    let r = w - Double(b) * .pi
+                    for (k, s) in roots {
+                        for me in 1...(4 * den) {
+                            for e in [me, -me] {
+                                let x = r - Double(e) * s
+                                let a = x.rounded()
+                                guard abs(x - a) <= t, abs(a) <= Double(200 * den) else { continue }
+                                let terms = [scaled(b / gcd(abs(b), den), den / gcd(abs(b), den), "\\pi"),
+                                             scaled(e / gcd(abs(e), den), den / gcd(abs(e), den), "\\sqrt{\(k)}")]
+                                    + (a == 0 ? [] : [fraction(Int(a) / gcd(abs(Int(a)), den), den / gcd(abs(Int(a)), den))])
+                                return terms.dropFirst().reduce(terms[0]) { $0 + ($1.hasPrefix("-") ? "" : "+") + $1 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
     /// 一般的平方根 a√b/c：长度、距离里常见（√10、√13/2……）
     private static func root(_ v: Double) -> String? {
         for c in 1...60 {

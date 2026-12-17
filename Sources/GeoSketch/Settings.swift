@@ -6,7 +6,7 @@ import GeoKernel
 // MARK: - 设置窗口
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general = "常规", labels = "标签", axes = "坐标系", transform = "变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区", assistant = "AI 助手"
+    case general = "常规", labels = "标签", axes = "坐标系", transform = "作图与变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区", assistant = "AI 助手"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -139,6 +139,7 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("AI 助手", isOn: $settings.value.toolbarAssistant)
+                Toggle("坐标系", isOn: $settings.value.toolbarAxes)
                 Toggle("导出", isOn: $settings.value.toolbarExport)
                 Toggle("运动控制台", isOn: $settings.value.toolbarMotion)
                 Toggle("说明", isOn: $settings.value.toolbarHelp)
@@ -179,6 +180,12 @@ struct SettingsView: View {
                 Text("关闭（默认）：标注固定在曲线上的一点，缩放、平移时不动，可能移出画面。打开：缩放、平移时标注沿曲线移动，总留在画面右上方。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("90° 的角自动画直角符号", isOn: $settings.value.rightAngleSymbol)
+            } footer: {
+                Text("关掉后 90° 的角也画成圆弧。单个角标记可以在右侧属性里另外设。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -200,6 +207,18 @@ struct SettingsView: View {
             Section("旋转") {
                 Toggle("保留原图形", isOn: $settings.value.rotateKeepsOriginal)
                 Toggle("标出旋转角", isOn: $settings.value.rotateMarksAngle).disabled(!settings.value.rotateKeepsOriginal)
+            }
+            Section {
+                Picker("延长部分的线型", selection: $settings.value.extensionDash) {
+                    Text("虚线").tag(DashStyle.dashed)
+                    Text("实线").tag(DashStyle.solid)
+                    Text("点线").tag(DashStyle.dotted)
+                }
+            } header: {
+                Text("延长线段")
+            } footer: {
+                Text("按住 ⌘（Windows 上 Ctrl）拖线段的端点往外拉时，延长出来的那段的线型。已经画好的在右侧属性里改。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("立体图形") {
                 Toggle("新插入的立体图形保形（拖动只改大小）", isOn: $settings.value.solidKeepsShape)
@@ -285,12 +304,12 @@ struct SettingsView: View {
         switch nav.pane {
         case .general:
             reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
-            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion)
+            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
-            reset(\.functionLabelsFollowView)
+            reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol)
         case .axes: reset(\.axesFinite)
-        case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape)
+        case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash)
         case .canvas: reset(\.newBackground); reset(\.exportBackground); reset(\.copyFormat)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)

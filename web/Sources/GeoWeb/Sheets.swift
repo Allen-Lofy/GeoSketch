@@ -80,21 +80,63 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
         case .setAngle: isAngle = true; title = fixed?.title ?? ""
         case .setLength: title = fixed?.title ?? ""
         }
-        var t = fixed?.value ?? (sides ? "4" : isAngle ? "60" : "3")
+        var (t, radians) = isAngle ? EditorModel.splitRadians(fixed?.value ?? "60") : (fixed?.value ?? (sides ? "4" : "3"), false)
+        var copy: EditorModel.KnownAngle?, clockwise = false
+        var dir = "", dirRadians = false
+        var lengthStart: UUID?
+        if case .length(let a) = vp { lengthStart = a }
+        func dirExpr() -> String? { let d = dir.trimmingCharacters(in: .whitespaces); return d.isEmpty ? nil : EditorModel.degreesExpression(d, radians: dirRadians) }
+        var newAngle: (UUID, UUID)?
+        if case .angle(let a, let v) = vp { newAngle = (a, v) }
+        let known = newAngle != nil ? Array(e.knownAngles().prefix(5)) : []
+        func expr() -> String { isAngle ? EditorModel.degreesExpression(t, radians: radians) : t }
         func error() -> String? {
+            if copy != nil { return nil }
+            if let d = dirExpr(), value(d) == nil { return "方向写不对（例如 30、-45；弧度如 pi/6）" }
             if sides { if let n = Int(t.trimmingCharacters(in: .whitespaces)), n >= 3, n <= 60 { return nil }; return "边数应为 3～60 的整数" }
-            if let x = problem(t) { return x }
-            let v = value(t) ?? 0
+            if let x = problem(expr()) { return x }
+            let v = value(expr()) ?? 0
             if fixed != nil && isAngle { return v > 0 && v < 180 ? nil : "角度应在 0° 和 180° 之间" }
             return isAngle ? (v != 0 ? nil : "角度不能为 0") : (v > 0 ? nil : "需要大于 0")
         }
-        return SheetModel(s.id, title, close: close, build: { p in
-            p.field(sides ? "边数" : isAngle ? "角度" : "数值", t, live: true) { t = $0 }
-            if let x = error() { p.warn(x) }
+        return SheetModel(s.id, isAngle && newAngle != nil ? "角度" : title.replacingOccurrences(of: "（°）", with: ""), close: close, build: { p in
+            if let k = copy {
+                p.text("等于 \(k.title)", "现在 \(AxesLayoutFormat.format(k.degrees, decimals: 2))°")
+                p.picker("方向", ["逆时针", "顺时针"], clockwise ? 1 : 0, segmented: true) { clockwise = $0 == 1 }
+                p.buttons([("改为输入数值", { copy = nil })])
+                return
+            }
+            if isAngle {
+                p.picker("单位", ["度", "弧度"], radians ? 1 : 0, segmented: true) { i in
+                    let r = i == 1
+                    let pairs = [("30", "pi/6"), ("45", "pi/4"), ("60", "pi/3"), ("90", "pi/2"), ("120", "2pi/3"), ("-60", "-pi/3")]
+                    if r != radians, let q = pairs.first(where: { (r ? $0.0 : $0.1) == t.trimmingCharacters(in: .whitespaces) }) { t = r ? q.1 : q.0 }
+                    radians = r
+                }
+            }
+            p.field(sides ? "边数" : isAngle ? (radians ? "弧度" : "角度（°）") : "数值", t, live: true) { t = $0 }
+            if let x = error() { p.warn(x) } else if isAngle && radians, let d = value(expr()) { p.caption("= " + AxesLayoutFormat.format(d, decimals: 3) + "°") }
+            let deg = fixed != nil ? ["30", "45", "60", "90", "120"] : ["30", "45", "60", "90", "120", "-60"]
+            let rad = fixed != nil ? ["pi/6", "pi/4", "pi/3", "pi/2", "2pi/3"] : ["pi/6", "pi/4", "pi/3", "pi/2", "2pi/3", "-pi/3"]
             p.buttons(sides ? [("正三角形", { t = "3" }), ("正方形", { t = "4" }), ("五边形", { t = "5" }), ("六边形", { t = "6" }), ("八边形", { t = "8" })]
-                            : (isAngle ? (fixed != nil ? ["30", "45", "60", "90", "120"] : ["30", "45", "60", "90", "120", "-60"]) : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]).map { v in (isAngle ? v + "°" : v, { t = v }) })
+                            : (isAngle ? (radians ? rad : deg) : ["1", "2", "3", "sqrt(2)", "sqrt(3)"]).map { v in
+                                (isAngle ? (radians ? v.replacingOccurrences(of: "pi", with: "π") : v + "°") : v, { t = v }) })
+            if lengthStart != nil {
+                p.field(dirRadians ? "方向（弧度，可空）" : "方向（°，可空）", dir, live: true) { dir = $0 }
+                p.picker("方向单位", ["度", "弧度"], dirRadians ? 1 : 0, segmented: true) { dirRadians = $0 == 1 }
+                p.caption(dir.trimmingCharacters(in: .whitespaces).isEmpty ? "方向空着：终点可以绕起点转动。写了方向（从 x 轴正方向逆时针量）：终点固定在这个方向上（极坐标）。"
+                                                                         : "终点由极坐标确定：从起点出发，这个长度、这个方向；之后在右侧属性里可以改。")
+            }
+            if !known.isEmpty {
+                p.caption("或者等于已有的角（它变，新角跟着变）：")
+                p.buttons(known.map { k in ("\(k.title) \(AxesLayoutFormat.format(k.degrees, decimals: 1))°", { copy = k }) })
+            }
             p.caption(fixed?.note ?? (sides ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。" : isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。" : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。"))
-        }, enabled: { error() == nil }, ok: { e.commitValuePrompt(vp, value: t.trimmingCharacters(in: .whitespaces)) })
+        }, enabled: { error() == nil }, ok: {
+            if let k = copy, let (a, v) = newAngle { e.commitCopiedAngle(side: a, vertex: v, from: k, clockwise: clockwise) }
+            else if let a = lengthStart { e.commitFixedSegment(start: a, length: expr().trimmingCharacters(in: .whitespaces), direction: dirExpr()) }
+            else { e.commitValuePrompt(vp, value: expr().trimmingCharacters(in: .whitespaces)) }
+        })
     case .region(let u, let l):
         var (a, b) = e.suggestedBounds(upper: u, lower: l)
         return SheetModel(s.id, "\(name(u)) 与 \(l.map(name) ?? "x 轴") 之间的区域", close: close, build: { p in
@@ -231,9 +273,9 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
 
 @MainActor
 final class CurveModel {
-    enum Mode: Int { case graph, parametric, conic }
+    enum Mode: Int { case graph, parametric, polar, conic }
     let e: EditorModel, editing: UUID?, id: UUID
-    var mode = Mode.graph, expr = "x^2-2x", x = "cos(t)", y = "sin(t)", lo = "", hi = ""
+    var mode = Mode.graph, expr = "x^2-2x", x = "cos(t)", y = "sin(t)", r = #"2\cos\theta "#, lo = "", hi = ""
     var label: Bool
     var kind = ConicKind.ellipse, vertical = false, a = "3", b = "2", h = "0", k = "0"
 
@@ -246,6 +288,7 @@ final class CurveModel {
             switch o.definition {
             case .function(let s, let p, let q): expr = s; lo = f(p); hi = f(q)
             case .parametric(let s, let t, let p, let q): mode = .parametric; x = s; y = t; lo = f(p); hi = f(q)
+            case .polarCurve(let s, let p, let q): mode = .polar; r = s; lo = p == 0 ? "" : f(p); hi = abs(q - 2 * .pi) < 1e-12 ? "" : f(q)
             case .conicEquation(let kk, let p, let q, let s, let t, let v): mode = .conic; kind = kk; a = p; b = q; h = s; k = t; vertical = v
             default: break
             }
@@ -266,6 +309,10 @@ final class CurveModel {
                 var v = vars; v["t"] = 0.5
                 _ = try ExprParser.parse(x).evaluate(EvalContext(variables: v)); _ = try ExprParser.parse(y).evaluate(EvalContext(variables: v))
                 guard let p = number(lo.isEmpty ? "0" : lo), let q = number(hi.isEmpty ? "2pi" : hi), let s = p, let t = q, t > s else { return "参数范围不正确" }
+            case .polar:
+                var v = vars; v["theta"] = 0.5; v["t"] = 0.5
+                _ = try ExprParser.parse(r).evaluate(EvalContext(variables: v))
+                guard let p = number(lo.isEmpty ? "0" : lo), let q = number(hi.isEmpty ? "2pi" : hi), let s = p, let t = q, t > s else { return "θ 的范围不正确" }
             case .graph:
                 var v = vars; v["x"] = 0.5
                 _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
@@ -292,6 +339,7 @@ final class CurveModel {
         switch mode {
         case .parametric: return "\\left\\{\\begin{matrix}x=\(tex(x))\\\\y=\(tex(y))\\end{matrix}\\right."
         case .graph: return "y=" + tex(expr)
+        case .polar: return "\\rho=" + tex(r)
         case .conic:
             let (u, w) = vertical ? ("y", "x") : ("x", "y"), (cu, cw) = vertical ? (k, h) : (h, k)
             if kind == .parabola {
@@ -306,6 +354,7 @@ final class CurveModel {
         switch mode {
         case .parametric: return .parametric(x: x, y: y, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
         case .graph: return .function(expr: expr, xMin: number(lo) ?? nil, xMax: number(hi) ?? nil)
+        case .polar: return .polarCurve(expr: r, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
         case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
         }
     }
@@ -319,7 +368,7 @@ final class CurveModel {
         let p = Panel("c" + id.uuidString)
         p.section("")
         p.text(editing == nil ? "新建曲线" : "编辑曲线", "")
-        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "圆锥曲线"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
+        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
         func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.field(s, v, live: true) { set($0); self.push() } }
         let range: [(String, () -> Void)]
         switch mode {
@@ -330,6 +379,9 @@ final class CurveModel {
             f("x(t) =", x) { self.x = $0 }
             f("y(t) =", y) { self.y = $0 }
             range = [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
+        case .polar:
+            f("ρ =", r) { self.r = $0 }
+            range = [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
         case .conic:
             p.picker("曲线", ConicKind.allCases.map(\.title), ConicKind.allCases.firstIndex(of: kind)!, segmented: true) { self.kind = ConicKind.allCases[$0]; self.push() }
             p.picker("方向", kind == .parabola ? ["开口沿 x 轴", "开口沿 y 轴"] : ["焦点在 x 轴", "焦点在 y 轴"], vertical ? 1 : 0) { self.vertical = $0 == 1; self.push() }
@@ -338,13 +390,13 @@ final class CurveModel {
             range = []
         }
         if !range.isEmpty {
-            p.fields([(mode == .graph ? "x 从" : "t 从", lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
+            p.fields([(mode == .graph ? "x 从" : (mode == .polar ? "θ 从" : "t 从"), lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
             p.buttons(range, label: "常用范围")
         }
         if let x = error { p.warn(x) } else { p.latex(latex) }
         p.caption(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
         if mode != .parametric { p.toggle("方程作为标注", label) { self.label = $0 } }
-        p.keys(MathKeys.rows(mode == .parametric ? "t" : "x").flatMap { $0 } + e.solved.variables.keys.sorted().prefix(6).map { ($0, $0, "滑块 \($0)") }, target: "focus")
+        p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar ? "θ" : "x")).flatMap { $0 } + e.solved.variables.keys.sorted().prefix(6).map { ($0, $0, "滑块 \($0)") }, target: "focus")
         return p
     }
 }

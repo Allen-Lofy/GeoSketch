@@ -205,3 +205,72 @@ struct RegionTests {
         #expect(abs(z.area - x.area) < 1e-9)
     }
 }
+
+/// 精确面积：边界只有直线和圆
+struct RegionExactAreaTests {
+    private func fill(_ script: String, _ name: String = "S") throws -> FillGeom {
+        let objs = try ConstructionScript.parse(script)
+        let g = Solver.evaluate(Sketch(objects: objs))
+        guard let id = objs.first(where: { $0.name == name })?.id, case .fill(let f)? = g[id] else { throw CancellationError() }
+        return f
+    }
+
+    @Test func lensIsExact() throws {
+        let f = try fill("""
+            A = (0, 0)
+            B = (1, 0)
+            c = circleRadius(A, "1")
+            d = circleRadius(B, "1")
+            S = fillRegion(c, d, 0.5, 0)
+            """)
+        let lens = 2 * Double.pi / 3 - 3.0.squareRoot() / 2
+        #expect(try #require(f.exactArea).magnitude - lens < 1e-12)
+        #expect(abs(f.area - lens) < 1e-12)
+        #expect(ExactValue.latexPiRoot(f.area) == "\\frac{2\\pi}{3}-\\frac{\\sqrt{3}}{2}")
+    }
+
+    @Test func bowAndSquareWithHole() throws {
+        // 单位圆被弦 x = 0.5 切下的弓形：π/3 − √3/4
+        let bow = try fill("""
+            O = (0, 0)
+            c = circleRadius(O, "1")
+            P = (0.5, -2)
+            Q = (0.5, 2)
+            l = line(P, Q)
+            S = fillRegion(c, l, 0.8, 0)
+            """)
+        #expect(abs(bow.area - (Double.pi / 3 - 3.0.squareRoot() / 4)) < 1e-12)
+        #expect(ExactValue.latexPiRoot(bow.area) == "\\frac{\\pi}{3}-\\frac{\\sqrt{3}}{4}")
+        // 正方形挖掉圆：16 − 1.44π
+        let ring = try fill("""
+            A = (-2, -2)
+            B = (2, -2)
+            C = (2, 2)
+            D = (-2, 2)
+            p = polygon(A, B, C, D)
+            O = (0, 0)
+            c = circleRadius(O, "1.5")
+            S = fillRegion(p, c, 1.8, 1.8)
+            """)
+        #expect(abs(ring.area - (16 - 2.25 * .pi)) < 1e-12)
+        #expect(ExactValue.latexPiRoot(ring.area) == "16-\\frac{9\\pi}{4}")
+    }
+
+    @Test func curvesFallBackToApproximation() throws {
+        let f = try fill("""
+            f = function("x^2")
+            P = (-2, 1)
+            Q = (2, 1)
+            l = line(P, Q)
+            S = fillRegion(f, l, 0, 0.5)
+            """)
+        #expect(f.exactArea == nil)
+        #expect(abs(f.area - 4.0 / 3) < 2e-3)
+    }
+
+    @Test func piRootRecognizer() {
+        #expect(ExactValue.latexPiRoot(.pi / 4 - 0.5) == ExactValue.latex(.pi / 4 - 0.5))
+        #expect(ExactValue.latexPiRoot(.pi - 2 * 2.0.squareRoot() + 1) == "\\pi-2\\sqrt{2}+1")
+        #expect(ExactValue.latexPiRoot(1.2345678912345) == nil)
+    }
+}

@@ -12,12 +12,15 @@ public enum TransformSpec: Codable, Equatable, Sendable {
     case reflectPoint(center: UUID)
     /// 以 center 为位似中心、factor 为位似比（表达式）
     case dilate(center: UUID, factor: String)
+    /// 绕 center 旋转 ∠a·vertex·c 那么大（0～180°，逆时针；clockwise 为顺时针）：作一个角等于已知角，原来的角变它跟着变
+    case rotateByAngle(center: UUID, a: UUID, vertex: UUID, c: UUID, clockwise: Bool)
 
     public var dependencies: [UUID] {
         switch self {
         case .translate(let a, let b): return [a, b]
         case .rotate(let c, _), .reflectPoint(let c), .dilate(let c, _): return [c]
         case .reflectLine(let l): return [l]
+        case .rotateByAngle(let o, let a, let v, let c, _): return [o, a, v, c]
         }
     }
 
@@ -29,13 +32,14 @@ public enum TransformSpec: Codable, Equatable, Sendable {
         case .reflectLine(let l): return .reflectLine(line: r(l))
         case .reflectPoint(let c): return .reflectPoint(center: r(c))
         case .dilate(let c, let s): return .dilate(center: r(c), factor: s)
+        case .rotateByAngle(let o, let a, let v, let c, let cw): return .rotateByAngle(center: r(o), a: r(a), vertex: r(v), c: r(c), clockwise: cw)
         }
     }
 
     public var title: String {
         switch self {
         case .translate: return "平移"
-        case .rotate: return "旋转"
+        case .rotate, .rotateByAngle: return "旋转"
         case .reflectLine: return "轴对称"
         case .reflectPoint: return "中心对称"
         case .dilate: return "位似"

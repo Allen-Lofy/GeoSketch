@@ -33,7 +33,13 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         p.text("类型", e.sketch.describe(o))
         if o.kind != .axes { p.field("名称", o.name) { if !e.rename(o.id, to: $0) { app.uiDirty = true } } }
         switch o.definition {
-        case .freePoint: p.fields([live(o.id, 0), live(o.id, 1)])
+        case .freePoint:
+            p.fields([live(o.id, 0), live(o.id, 1)])
+            if let pc = e.polarCoordinates(of: o.id) {
+                func v(_ t: String) -> Double? { e.evaluates(t) ? (try? ExprParser.parse(t)).flatMap { try? $0.evaluate(EvalContext(variables: e.solved.variables)) } : nil }
+                p.fields([("r", AxesLayoutFormat.format(pc.r, decimals: 4), { t in if let r = v(t) { e.setPolar(o.id, r: r, degrees: pc.degrees) } }),
+                          ("θ°", AxesLayoutFormat.format(pc.degrees, decimals: 3), { t in if let d = v(t) { e.setPolar(o.id, r: pc.r, degrees: d) } })])
+            }
         case .pointOnLine, .pointOnCircle, .pointOnCurve:
             p.fields([live(o.id, 0), live(o.id, 1)])
             p.button("变为自由点", tip: "解除附着，之后可以自由拖动") { e.detach(o.id) }
@@ -46,7 +52,11 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 p.button("作导函数图像", tip: "作出导函数的图像，并标注它的表达式") { e.createDerivative(of: o.id) }
             case .failure(let x): p.caption(x.description)
             }
-        case .parametric: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+        case .parametric, .polarCurve: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+        case .polarPoint(let origin, let r, let a):
+            p.field("长度", r, live: true) { e.editPolarPoint(o.id, r: $0, angle: nil) }
+            p.field("方向（°）", a, live: true) { e.editPolarPoint(o.id, r: nil, angle: $0) }
+            p.caption("从 \(origin.flatMap { e.sketch[$0]?.name } ?? "原点") 出发；方向从 x 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
         case .conicEquation: p.button("编辑方程…") { e.curveInput = CurveInput(editing: o.id) }
         default: break
         }
@@ -141,13 +151,20 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     if !kinds.isDisjoint(with: [.circle, .polygon, .angle, .conic, .arc]) {
         p.number("填充", e.binding(\.style.fillOpacity, fallback: 0, action: "填充"), 0...1, step: 0.05)
     }
+    if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
+        p.picker("填充样式", FillPattern.allCases.map { ($0.title, $0) }, e.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false))
+    }
 }
 
 @MainActor private func axes(_ p: Panel, _ e: EditorModel, _ id: UUID) {
     p.section("坐标轴")
     p.toggle("x 轴", e.axesBinding(id, \.showXAxis, fallback: true))
     p.toggle("y 轴", e.axesBinding(id, \.showYAxis, fallback: true))
-    if case .axes(let s)? = e.sketch[id]?.definition {
+    if case .axes(let s)? = e.sketch[id]?.definition, s.polar {
+        let r = e.axesBinding(id, \.xMax, fallback: 5)
+        p.field("极坐标网格半径", AxesLayoutFormat.format(r.wrappedValue)) { if let v = Double($0), v > 0, v.isFinite { r.wrappedValue = v } }
+        p.caption("同心圆画到这个半径，角度标在最外圈外面；平移、缩放时不变。")
+    } else if case .axes(let s)? = e.sketch[id]?.definition {
         for a in 0...1 {
             let finite = a == 0 ? s.xFinite : s.yFinite, lo = a == 0 ? s.xMin : s.yMin, hi = a == 0 ? s.xMax : s.yMax
             p.picker(a == 0 ? "x 轴延伸" : "y 轴延伸", ["无限", "有限"], finite ? 1 : 0, segmented: true) { e.setAxisFinite(id, axis: a, $0 == 1) }
@@ -163,6 +180,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
     p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
     p.toggle("横轴按 π 标刻度（π/2、π、3π/2…）", e.axesBinding(id, \.xPiTicks, fallback: false))
+    p.toggle("极坐标网格（同心圆 + 射线）", e.axesBinding(id, \.polar, fallback: false))
     let step = e.axesBinding(id, \.tickStep, fallback: 0)
     p.field("刻度间距（0 为自动）", AxesLayoutFormat.format(step.wrappedValue)) { if let v = Double($0), v >= 0, v.isFinite { step.wrappedValue = v } }
     let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
@@ -182,7 +200,9 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.number("大小", r, 8...60, step: 1, limits: 4...200, decimals: 0) { v in
         e.edit([o.id], action: "角标记大小", coalesce: true) { if case .angleMark(let a, let b, let c, _) = $0.definition { $0.definition = .angleMark(a: a, vertex: b, c: c, radius: v) } }
     }
-    p.caption("角度为 90° 时自动画成直角符号。")
+    p.picker("90° 时", [("跟随设置", Bool?.none), ("直角符号", Bool?.some(true)), ("圆弧", Bool?.some(false))],
+             e.binding(\.style.rightAngle, fallback: nil, action: "直角符号", coalesce: false), segmented: true)
+    p.caption("跟随设置：设置 → 标签里的“90° 的角自动画直角符号”（默认画）。")
 }
 
 @MainActor private func slider(_ p: Panel, _ e: EditorModel, _ o: GeoObject) {

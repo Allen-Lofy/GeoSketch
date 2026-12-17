@@ -373,7 +373,132 @@ extension RegionArrangement {
             seen.append(f)
             loops += f.loops
         }
-        return loops.isEmpty ? nil : FillGeom(op: .region, loops: loops)
+        guard !loops.isEmpty else { return nil }
+        var g = FillGeom(op: .region, loops: loops)
+        let used = seen.reduce(into: Set<UUID>()) { $0.formUnion($1.curves) }
+        g.exactArea = exactArea(loops, curves: curves.filter { used.contains($0.0) }.map(\.1))
+        return g
+    }
+
+    // MARK: 精确面积
+
+    /// 直线或圆：边界只由这两种组成时，面积可以精确算出来
+    enum Prim {
+        case line(Vec2, Vec2)          // 点、单位方向
+        case circle(Vec2, Double)
+
+        func same(_ o: Prim, _ tol: Double) -> Bool {
+            switch (self, o) {
+            case (.line(let p, let d), .line(let q, let e)): return abs(d.cross(e)) < 1e-12 && abs((q - p).cross(d)) < tol
+            case (.circle(let c, let r), .circle(let k, let s)): return c.distance(to: k) < tol && abs(r - s) < tol
+            default: return false
+            }
+        }
+    }
+
+    static func prims(_ g: Geometry) -> [Prim]? {
+        func line(_ a: Vec2, _ b: Vec2) -> Prim? { let d = b - a; return d.length > 0 ? .line(a, d.normalized) : nil }
+        switch g {
+        case .line(let l): return line(l.p, l.q).map { [$0] } ?? []
+        case .polygon(let p): return p.indices.compactMap { line(p[$0], p[($0 + 1) % p.count]) }
+        case .circle(let c, let r): return r > 0 ? [.circle(c, r)] : []
+        case .arc(let a):
+            var out: [Prim] = [.circle(a.center, a.radius)]
+            if a.sector { out += [line(a.center, a.startPoint), line(a.center, a.point(at: a.start + a.sweep))].compactMap { $0 } }
+            return out
+        case .solid(let sg): return sg.arcs.isEmpty ? sg.segments.compactMap { line($0.a, $0.b) } : nil
+        default: return nil
+        }
+    }
+
+    /// 两条直线 / 圆的交点里离 near 最近的
+    static func meet(_ a: Prim, _ b: Prim, near v: Vec2) -> Vec2? {
+        var cands: [Vec2] = []
+        func lineCircle(_ p: Vec2, _ d: Vec2, _ c: Vec2, _ r: Double) {
+            let f = p - c, t0 = -f.dot(d), h = r * r - (f.lengthSquared - t0 * t0)
+            guard h > -1e-9 * r * r else { return }
+            let s = max(0, h).squareRoot()
+            cands += [p + d * (t0 - s), p + d * (t0 + s)]
+        }
+        switch (a, b) {
+        case (.line(let p, let d), .line(let q, let e)):
+            let den = d.cross(e)
+            guard abs(den) > 1e-14 else { return nil }
+            cands = [p + d * ((q - p).cross(e) / den)]
+        case (.line(let p, let d), .circle(let c, let r)), (.circle(let c, let r), .line(let p, let d)):
+            lineCircle(p, d, c, r)
+        case (.circle(let c, let r), .circle(let k, let s)):
+            let w = k - c, L = w.length
+            guard L > 0 else { return nil }
+            let x = (L * L + r * r - s * s) / (2 * L), h2 = r * r - x * x
+            guard h2 > -1e-9 * r * r else { return nil }
+            let u = w / L, n = Vec2(-u.y, u.x), h = max(0, h2).squareRoot()
+            cands = [c + u * x + n * h, c + u * x - n * h]
+        }
+        return cands.min { $0.distance(to: v) < $1.distance(to: v) }
+    }
+
+    /// 由直线和圆围成的几圈边的面积（带符号相加：外圈为正、洞为负）。
+    /// 每条边认出它在哪条直线或哪个圆上，交接处的顶点换成两条曲线的精确交点，
+    /// 再用格林公式：直线段贡献 ½ P×Q，圆弧贡献 ½[c×(Q−P) + r²φ]。有别的曲线（圆锥曲线、函数）时返回 nil。
+    static func exactArea(_ loops: [[Vec2]], curves: [Geometry]) -> Double? {
+        var all: [Prim] = []
+        for g in curves { guard let p = prims(g) else { return nil }; all += p }
+        guard !all.isEmpty else { return nil }
+        var lo = loops[0][0], hi = lo
+        for l in loops { for p in l { lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y)) } }
+        let scale = max(1, (hi - lo).length)
+        let lt = 1e-8 * scale
+        func on(_ p: Prim, _ v: Vec2) -> Bool {
+            switch p {
+            case .line(let q, let d): return abs((v - q).cross(d)) <= lt
+            case .circle(let c, let r): return abs(v.distance(to: c) - r) <= 2e-5 * r + lt
+            }
+        }
+        var total = 0.0, approx = 0.0
+        for loop in loops {
+            let n = loop.count
+            guard n >= 3 else { return nil }
+            // 1. 每条边在哪条直线 / 哪个圆上（两者都像时取直线：圆上的弦和直线重合）
+            var edge: [Prim] = []
+            for i in 0..<n {
+                let a = loop[i], b = loop[(i + 1) % n]
+                if let l = all.first(where: { if case .line = $0 { return on($0, a) && on($0, b) }; return false }) {
+                    edge.append(l)
+                } else if let c = all.first(where: { p in
+                    if case .circle(_, let r) = p { return a.distance(to: b) <= 0.1 * r && on(p, a) && on(p, b) }
+                    return false
+                }) {
+                    edge.append(c)
+                } else { return nil }
+            }
+            // 2. 顶点：两边在同一条曲线上时只把圆上的点拉回圆上；否则换成精确交点
+            var v = loop
+            for i in 0..<n {
+                let a = edge[(i - 1 + n) % n], b = edge[i]
+                if a.same(b, lt) {
+                    if case .circle(let c, let r) = b, v[i] != c { v[i] = c + (v[i] - c).normalized * r }
+                } else {
+                    guard let p = meet(a, b, near: v[i]), p.distance(to: v[i]) <= 1e-3 * scale else { return nil }
+                    v[i] = p
+                }
+            }
+            // 3. 格林公式
+            for i in 0..<n {
+                let p = v[i], q = v[(i + 1) % n]
+                approx += loop[i].cross(loop[(i + 1) % n]) / 2
+                switch edge[i] {
+                case .line: total += p.cross(q) / 2
+                case .circle(let c, let r):
+                    let u = p - c, w = q - c
+                    let phi = atan2(u.cross(w), u.dot(w))
+                    total += (c.cross(q - p) + r * r * phi) / 2
+                }
+            }
+        }
+        // 和折线面积差得太多：说明认错了边，不用
+        guard abs(total - approx) <= 1e-3 * max(abs(approx), 1e-9) + 1e-9 else { return nil }
+        return total
     }
 
     /// 求解时用的框：有界的曲线和直线上的定点都放得下，再放大一圈

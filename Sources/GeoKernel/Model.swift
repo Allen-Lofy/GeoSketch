@@ -180,17 +180,28 @@ public enum Definition: Codable, Equatable, Sendable {
     case image(ImageSpec)
     /// 过三点的平面截多面体得到的截面
     case section(a: UUID, b: UUID, c: UUID)
+    /// 极坐标给出的点：从 origin（nil 为坐标原点）出发，长 r、方向 angle 度（从 x 轴正方向逆时针）。r、angle 是表达式
+    case polarPoint(origin: UUID?, r: String, angle: String)
+    /// 极坐标方程 r = f(θ)，θ ∈ [tMin, tMax]（弧度）
+    case polarCurve(expr: String, tMin: Double, tMax: Double)
+    /// 调和点：直线 AB 上的 D，使 (A, B; C, D) = −1（C 不在 AB 上时取它在 AB 上的投影）
+    case harmonicPoint(a: UUID, b: UUID, c: UUID)
+    /// 调和线：共点直线 a、b、c 的第四调和线 d，(a, b; c, d) = −1
+    case harmonicLine(a: UUID, b: UUID, c: UUID)
+    /// 曲线（函数图像、参数曲线、极坐标曲线）从点 from 到点 to 的一段（修剪留下的部分）。nil 表示到曲线的端点；
+    /// hintFrom、hintTo 是作的时候两点的参数，曲线自交、走好几圈时用来认出是哪一处
+    case curvePiece(curve: UUID, from: UUID?, to: UUID?, hintFrom: Double, hintTo: Double)
 
     public var kind: ObjectKind {
         switch self {
-        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint, .triangleCenter, .divisionPoint, .curveDivision, .footPoint: return .point
-        case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent: return .line
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint, .triangleCenter, .divisionPoint, .curveDivision, .footPoint, .polarPoint, .harmonicPoint: return .point
+        case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent, .harmonicLine: return .line
         case .tangentPoint: return .point
         case .circle, .circle3, .circleRadius, .incircle, .compassCircle: return .circle
         case .polygon, .region, .fillArea, .fillRegion: return .polygon
         case .axes: return .axes
         case .text: return .text
-        case .function, .parametric: return .function
+        case .function, .parametric, .polarCurve, .curvePiece: return .function
         case .angleMark: return .angle
         case .solid: return .solid
         case .ellipse, .hyperbola, .parabola, .conicEquation: return .conic
@@ -205,7 +216,10 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image: return []
+        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve: return []
+        case .polarPoint(let o, _, _): return o.map { [$0] } ?? []
+        case .harmonicPoint(let a, let b, let c), .harmonicLine(let a, let b, let c): return [a, b, c]
+        case .curvePiece(let c, let f, let t, _, _): return [c] + [f, t].compactMap { $0 }
         case .ellipse(let a, let b, let c), .hyperbola(let a, let b, let c), .arc(let a, let b, let c, _), .section(let a, let b, let c):
             return [a, b, c]
         case .parabola(let f, let d): return [f, d]
@@ -253,7 +267,11 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image: return self
+        case .freePoint, .axes, .text, .function, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve: return self
+        case .polarPoint(let o, let rr, let a): return .polarPoint(origin: o.map(r), r: rr, angle: a)
+        case .harmonicPoint(let a, let b, let c): return .harmonicPoint(a: r(a), b: r(b), c: r(c))
+        case .harmonicLine(let a, let b, let c): return .harmonicLine(a: r(a), b: r(b), c: r(c))
+        case .curvePiece(let c, let f, let t, let h0, let h1): return .curvePiece(curve: r(c), from: f.map(r), to: t.map(r), hintFrom: h0, hintTo: h1)
         case .ellipse(let a, let b, let c): return .ellipse(f1: r(a), f2: r(b), through: r(c))
         case .hyperbola(let a, let b, let c): return .hyperbola(f1: r(a), f2: r(b), through: r(c))
         case .parabola(let f, let d): return .parabola(focus: r(f), directrix: r(d))
@@ -338,6 +356,8 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var showOrigin: Bool = true
     /// 横轴按 π 标刻度（π/2、π、3π/2……），三角函数用
     public var xPiTicks: Bool = false
+    /// 极坐标系：网格画成同心圆和每 15° 一条的射线，只画极轴（x 轴正半轴），圆周外标角度
+    public var polar: Bool = false
     public var showXAxis: Bool = true
     public var showYAxis: Bool = true
     /// 有限延伸：轴只画到 [min, max]（数学单位），端点可以拖动；否则一直画到画面边缘
@@ -378,6 +398,23 @@ public enum DashStyle: String, Codable, Sendable, CaseIterable {
     case solid, dashed, dotted
 }
 
+/// 填充样式：纯色，或黑白讲义常用的线条图案。图案时“填充”透明度控制线的深浅
+public enum FillPattern: String, Codable, Sendable, CaseIterable {
+    case solid, hatch, backHatch, crossHatch, horizontal, vertical, dots
+
+    public var title: String {
+        switch self {
+        case .solid: return "纯色"
+        case .hatch: return "斜线 ／"
+        case .backHatch: return "斜线 ＼"
+        case .crossHatch: return "交叉线"
+        case .horizontal: return "横线"
+        case .vertical: return "竖线"
+        case .dots: return "点"
+        }
+    }
+}
+
 public struct Style: Codable, Equatable, Sendable {
     public var color: RGBA
     public var lineWidth: Double = 1.5
@@ -392,20 +429,24 @@ public struct Style: Codable, Equatable, Sendable {
     public var showDot: Bool = true
     /// 向量箭头的大小（倍数）
     public var arrowSize: Double = 1
+    /// 填充样式（纯色、斜线、交叉线……）
+    public var pattern: FillPattern = .solid
+    /// 角标记：90° 时画不画直角符号；nil 为跟随设置
+    public var rightAngle: Bool? = nil
 
     public init(color: RGBA, lineWidth: Double = 1.5, dash: DashStyle = .solid,
                 pointSize: Double = 4, fillOpacity: Double = 0, marks: Int = 0,
-                showDot: Bool = true, arrowSize: Double = 1) {
+                showDot: Bool = true, arrowSize: Double = 1, pattern: FillPattern = .solid) {
         self.color = color; self.lineWidth = lineWidth; self.dash = dash
         self.pointSize = pointSize; self.fillOpacity = fillOpacity; self.marks = marks
-        self.showDot = showDot; self.arrowSize = arrowSize
+        self.showDot = showDot; self.arrowSize = arrowSize; self.pattern = pattern
     }
 
     public static func `default`(for def: Definition) -> Style {
         switch def {
         case .freePoint, .pointOnLine, .pointOnCircle:
             return Style(color: .blue, pointSize: 4)
-        case .midpoint, .intersection, .tangentPoint, .regularVertex, .divisionPoint, .curveDivision, .footPoint:
+        case .midpoint, .intersection, .tangentPoint, .regularVertex, .divisionPoint, .curveDivision, .footPoint, .harmonicPoint, .polarPoint:
             return Style(color: .gray, pointSize: 3.5)
         case .functionPoint:
             return Style(color: .red, pointSize: 3.5)
@@ -419,7 +460,7 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .gray, lineWidth: 1)
         case .text:
             return Style(color: .black)
-        case .function, .parametric:
+        case .function, .parametric, .polarCurve, .curvePiece:
             return Style(color: .blue, lineWidth: 2)
         case .pointOnCurve:
             return Style(color: .blue, pointSize: 4)

@@ -185,7 +185,7 @@ extension WebApp {
             p.caption("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
             p.section("顶栏按钮")
             if native { t("AI 助手", \.toolbarAssistant) }
-            t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
+            t("坐标系", \.toolbarAxes); t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
             p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
             p.section("窗口")
             t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
@@ -201,6 +201,9 @@ extension WebApp {
             p.section("")
             t("函数图像的标注跟着画面移动", \.functionLabelsFollowView)
             p.caption("关闭（默认）：标注固定在曲线上的一点，缩放、平移时不动，可能移出画面。打开：缩放、平移时标注沿曲线移动，总留在画面右上方。")
+            p.section("")
+            t("90° 的角自动画直角符号", \.rightAngleSymbol)
+            p.caption("关掉后 90° 的角也画成圆弧。单个角标记可以在右侧属性里另外设。")
         case 2:
             p.section("")
             t("新插入的坐标系有限延伸", \.axesFinite)
@@ -208,6 +211,10 @@ extension WebApp {
         case 3:
             p.section("旋转")
             t("保留原图形", \.rotateKeepsOriginal); t("标出旋转角", \.rotateMarksAngle, disabled: !st.value.rotateKeepsOriginal)
+            p.section("延长线段")
+            let dashes: [DashStyle] = [.dashed, .solid, .dotted]
+            p.picker("延长部分的线型", ["虚线", "实线", "点线"], dashes.firstIndex(of: st.value.extensionDash) ?? 0, segmented: true) { st.value.extensionDash = dashes[$0] }
+            p.caption("按住 Ctrl（Mac 上 ⌘）拖线段的端点往外拉时，延长出来的那段的线型。已经画好的在右侧属性里改。")
             p.section("立体图形")
             t("新插入的立体图形保形（拖动只改大小）", \.solidKeepsShape)
             p.caption("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
@@ -285,10 +292,10 @@ extension WebApp {
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
-            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion)
+            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes)
         case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
-        case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape)
+        case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash)
         case 4: r(\.newBackground); r(\.exportBackground); r(\.copyFormat)
         case 5:
             r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)

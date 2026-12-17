@@ -157,7 +157,7 @@ function refresh() {
   if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
-  const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
+  const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-axes').hidden = !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
@@ -183,7 +183,7 @@ function showTab(t) {
 for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab)
 $('b-side').onclick = () => { $('side').hidden = !$('side').hidden }
 const toggleHelp = () => showTab(tab === 'h' && !$('side').hidden ? lastTab : 'h')
-$('b-help').onclick = toggleHelp; $('b-motion').onclick = () => { call('motionConsole'); ui.changed() }; $('help-close').onclick = () => showTab(lastTab)
+$('b-help').onclick = toggleHelp; $('b-axes').onclick = () => { call('toggleAxes'); ui.changed() }; $('b-motion').onclick = () => { call('motionConsole'); ui.changed() }; $('help-close').onclick = () => showTab(lastTab)
 // AI 助手：只在桌面版里有（要经桌面程序联网）
 const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
@@ -256,7 +256,7 @@ $('curve-ok').onclick = () => { call('curveOK'); ui.changed(); ui.focusCanvas() 
 $('curve-cancel').onclick = () => { call('curveCancel'); ui.changed(); ui.focusCanvas() }
 $('b-settings').onclick = () => openPrefs(-1)
 function openPrefs(page) { if (page >= 0) call('settingsPage', { x: page }); $('prefs').hidden = false; ui.changed() }
-for (const [i, n] of ['常规', '标签', '坐标系', '变换', '画布与导出', '吸附', '快捷键', '工作区', ...(native ? ['AI 助手'] : [])].entries()) { const b = el('button', '', n); b.onclick = () => { stopRecording(); call('settingsPage', { x: i }); $('prefs-rows').scrollTop = 0; ui.changed() }; $('prefs-nav').append(b) }
+for (const [i, n] of ['常规', '标签', '坐标系', '作图与变换', '画布与导出', '吸附', '快捷键', '工作区', ...(native ? ['AI 助手'] : [])].entries()) { const b = el('button', '', n); b.onclick = () => { stopRecording(); call('settingsPage', { x: i }); $('prefs-rows').scrollTop = 0; ui.changed() }; $('prefs-nav').append(b) }
 // 左下角的版本号，形如 0.3.3 或 0.3.3-dev+47d4ed4.1206（见 windows/build.sh）
 if (native?.version) {
   const [v, dev] = String(native.version).split('-dev+')

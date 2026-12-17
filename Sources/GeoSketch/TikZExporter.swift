@@ -51,6 +51,7 @@ struct TikZExporter {
         var colorOrder: [(String, RGBA)] = []
         var needsCJK = false
         var needsAmsmath = false
+        var needsPatterns = false
         func add(_ s: String) { lines.append(s) }
     }
 
@@ -83,7 +84,7 @@ struct TikZExporter {
         let bg = sketch.background
         if options.background, bg != .white {
             out.add("% 底色")
-            out.add("\\fill[\(fillOptions(bg, opacity: 1, out: out))] \(pt(wMin)) rectangle \(pt(wMax));")
+            out.add("\\fill[\(fillOptions(Style(color: bg, fillOpacity: 1), out: out))] \(pt(wMin)) rectangle \(pt(wMax));")
         }
         let objs = sketch.objects.filter { !$0.hidden }
         for layer in -1..<4 {
@@ -118,6 +119,7 @@ struct TikZExporter {
         code.append("\\end{tikzpicture}")
 
         var pre = ["\\usepackage{tikz}"]
+        if out.needsPatterns { pre.append("\\usetikzlibrary{patterns}") }
         if out.needsAmsmath { pre.append("\\usepackage{amsmath}") }
         if out.needsCJK { pre.append("% 标注含中文：文档需支持中文（例如 \\usepackage{ctex}，或用 ctexart 等文档类）") }
         if !options.documentFontSize {
@@ -174,9 +176,28 @@ struct TikZExporter {
         return opts.joined(separator: ", ")
     }
 
-    private func fillOptions(_ c: RGBA, opacity: Double, out: Out) -> String {
-        let a = c.a * opacity
+    private func fillOptions(_ st: Style, out: Out) -> String {
+        let c = st.color
+        if let name = Self.tikzPattern(st.pattern) {
+            // 图案（patterns 库）：透明度控制线的深浅，和画板上一样
+            out.needsPatterns = true
+            let a = c.a * Double(SketchRenderer.patternAlpha(st.fillOpacity))
+            return "pattern=\(name), pattern color=\(color(c, out))" + (a < 1 ? ", fill opacity=\(num(a, 3))" : "")
+        }
+        let a = c.a * st.fillOpacity
         return "fill=\(color(c, out))" + (a < 1 ? ", fill opacity=\(num(a, 3))" : "")
+    }
+
+    static func tikzPattern(_ p: FillPattern) -> String? {
+        switch p {
+        case .solid: return nil
+        case .hatch: return "north east lines"
+        case .backHatch: return "north west lines"
+        case .crossHatch: return "crosshatch"
+        case .horizontal: return "horizontal lines"
+        case .vertical: return "vertical lines"
+        case .dots: return "crosshatch dots"
+        }
     }
 
     // MARK: - 折线（采样曲线）
@@ -238,7 +259,7 @@ struct TikZExporter {
         case .fill(let f) where f.op == .region:
             guard st.fillOpacity > 0 else { break }
             out.add("% \(obj.name)：填充")
-            out.add("\\fill[even odd rule, \(fillOptions(st.color, opacity: st.fillOpacity, out: out))] " + f.loops.map { worldPolyline($0) + " -- cycle" }.joined(separator: " ") + ";")
+            out.add("\\fill[even odd rule, \(fillOptions(st, out: out))] " + f.loops.map { worldPolyline($0) + " -- cycle" }.joined(separator: " ") + ";")
 
         case .fill(let f):
             guard st.fillOpacity > 0 else { break }
@@ -258,7 +279,7 @@ struct TikZExporter {
             for i in f.loops.indices {
                 out.add("  \\clip \(i > 0 && f.op == .difference ? frame + " " : "")\(path(i));")
             }
-            out.add("  \\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(frame);")
+            out.add("  \\fill[\(fillOptions(st, out: out))] \(frame);")
             out.add("\\end{scope}")
 
         case .polygon(let pts):
@@ -269,7 +290,7 @@ struct TikZExporter {
             // 区域等采样得到的多边形：简化后输出
             let path = (pts.count > 24 ? worldPolyline(pts) : refs.joined(separator: " -- ")) + " -- cycle"
             out.add("% \(obj.name)")
-            if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }
+            if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st, out: out))] \(path);") }
             if st.lineWidth > 0 { out.add("\\draw[\(strokeOptions(st, out: out))] \(path);") }
 
         case .circle(let c, let r):
@@ -279,7 +300,7 @@ struct TikZExporter {
             if case .compassCircle(let cid, _, _) = obj.definition { center = ref(cid, c) }
             let path = "\(center) circle[radius=\(num(r))]"
             out.add("% \(obj.name)")
-            if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }
+            if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st, out: out))] \(path);") }
             if st.lineWidth > 0 { out.add("\\draw[\(strokeOptions(st, out: out))] \(path);") }
 
         case .line(let l):
@@ -327,13 +348,13 @@ struct TikZExporter {
             }
 
         case .angle(let a):
-            drawAngle(a, style: st, out: out)
+            drawAngle(SketchRenderer.rightAngleShown(a, st), style: st, out: out)
 
         case .solid(let g):
             let spec: SolidSpec? = { if case .solid(let sp) = obj.definition { return sp }; return nil }()
             out.add("% \(obj.name)")
             if !g.fill.isEmpty, st.fillOpacity > 0 {
-                out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(g.fill.map(pt).joined(separator: " -- ")) -- cycle;")
+                out.add("\\fill[\(fillOptions(st, out: out))] \(g.fill.map(pt).joined(separator: " -- ")) -- cycle;")
             }
             drawSolid(g, dashHidden: spec?.dashHidden ?? true, style: st, out: out)
 
@@ -343,7 +364,7 @@ struct TikZExporter {
                 let deg = atan2(k.axis.y, k.axis.x) * 180 / .pi
                 let rot = abs(deg) < 1e-9 ? "" : "rotate around={\(num(deg, 3)):\(pt(k.center))}, "
                 let path = "\(pt(k.center)) ellipse[x radius=\(num(k.a)), y radius=\(num(k.b))]"
-                if st.fillOpacity > 0 { out.add("\\fill[\(rot)\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }
+                if st.fillOpacity > 0 { out.add("\\fill[\(rot)\(fillOptions(st, out: out))] \(path);") }
                 if st.lineWidth > 0 { out.add("\\draw[\(rot)\(strokeOptions(st, out: out))] \(path);") }
             } else if st.lineWidth > 0 {
                 for run in k.samples(in: vp.worldMin, vp.worldMax, count: 500) where run.count >= 2 {
@@ -363,7 +384,7 @@ struct TikZExporter {
             out.add("% \(obj.name)")
             if a.sector {
                 let path = "\(center) -- \(start) \(arc) -- cycle"
-                if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(path);") }
+                if st.fillOpacity > 0 { out.add("\\fill[\(fillOptions(st, out: out))] \(path);") }
                 if st.lineWidth > 0 { out.add("\\draw[\(strokeOptions(st, out: out))] \(path);") }
             } else if st.lineWidth > 0 {
                 out.add("\\draw[\(strokeOptions(st, out: out))] \(start) \(arc);")
@@ -388,6 +409,7 @@ struct TikZExporter {
         switch obj.definition {
         case .function(let e, _, _): return "：y = \(e)"
         case .parametric(let x, let y, _, _): return "：x = \(x), y = \(y)"
+        case .polarCurve(let e, _, _): return "：r = \(e)"
         default: return ""
         }
     }
@@ -425,14 +447,14 @@ struct TikZExporter {
             let u = Vec2(cos(a.start), sin(a.start)), w = Vec2(cos(a.start + a.sweep), sin(a.start + a.sweep))
             let p1 = v + u * s, p3 = v + w * s, p2 = p1 + w * s
             if st.fillOpacity > 0 {
-                out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(pt(v)) -- \(pt(p1)) -- \(pt(p2)) -- \(pt(p3)) -- cycle;")
+                out.add("\\fill[\(fillOptions(st, out: out))] \(pt(v)) -- \(pt(p1)) -- \(pt(p2)) -- \(pt(p3)) -- cycle;")
             }
             out.add("\\draw[\(strokeOptions(plain, out: out))] \(pt(p1)) -- \(pt(p2)) -- \(pt(p3));")
             return
         }
         let s = a.start * 180 / .pi, d = a.sweep * 180 / .pi
         if st.fillOpacity > 0 {
-            out.add("\\fill[\(fillOptions(st.color, opacity: st.fillOpacity, out: out))] \(pt(v)) -- \(pt(v + Vec2(cos(a.start), sin(a.start)) * r)) arc[start angle=\(num(s, 3)), delta angle=\(num(d, 3)), radius=\(num(r))] -- cycle;")
+            out.add("\\fill[\(fillOptions(st, out: out))] \(pt(v)) -- \(pt(v + Vec2(cos(a.start), sin(a.start)) * r)) arc[start angle=\(num(s, 3)), delta angle=\(num(d, 3)), radius=\(num(r))] -- cycle;")
         }
         var parts: [String] = []
         for i in 0..<max(1, st.marks) {
@@ -511,6 +533,11 @@ struct TikZExporter {
         let c = color(st.color, out)
         draw(plan.minorGrid, "\(c), draw opacity=\(num(0.07 * st.color.a, 3)), line width=\(bp(0.5))", separator: "\n    ")
         draw(plan.majorGrid, "\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))", separator: "\n    ")
+        if !plan.circles.isEmpty {
+            out.add("\\draw[\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))]" + plan.circles.map {
+                "\n    \(W($0.center)) circle[radius=\(num(Double($0.radius) / viewport.scale))]"
+            }.joined() + ";")
+        }
         let axisStyle = "\(c), line width=\(bp(st.lineWidth))"
         draw(plan.axes, axisStyle)
         for a in plan.arrows {

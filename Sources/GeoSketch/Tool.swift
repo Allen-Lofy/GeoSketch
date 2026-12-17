@@ -4,10 +4,10 @@ enum Tool: String, CaseIterable, Identifiable {
     case select, point, segment, fixedSegment, line, ray, vector, circle, circleRadius, circle3, arc, polygon, regularPolygon
     case vectorAt
     case midpoint, divide, intersection, perpendicular, parallel, perpBisector, angleBisector
-    case triangleCenters, angleWithSize, compass
+    case triangleCenters, angleWithSize, compass, harmonic
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
     case translate, rotate, reflect, centralSymmetry, dilate
-    case angleMark, fill, slider, locus
+    case angleMark, fill, trim, slider, locus
     case solid, section, text
 
     var id: String { rawValue }
@@ -15,10 +15,10 @@ enum Tool: String, CaseIterable, Identifiable {
     static let groups: [[Tool]] = [
         [.select, .point, .segment, .fixedSegment, .line, .ray, .vector, .vectorAt, .circle, .circleRadius, .circle3, .arc, .polygon, .regularPolygon],
         [.midpoint, .divide, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
-         .triangleCenters, .angleWithSize, .compass],
+         .triangleCenters, .angleWithSize, .compass, .harmonic],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
         [.translate, .rotate, .reflect, .centralSymmetry, .dilate],
-        [.angleMark, .fill, .slider, .locus, .text],
+        [.angleMark, .fill, .trim, .slider, .locus, .text],
         [.solid, .section],
     ]
 
@@ -39,6 +39,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .polygon: return "多边形"
         case .arc: return "圆弧 / 扇形"
         case .midpoint: return "中点"
+        case .trim: return "修剪（删掉交点之间的一段）"
+        case .harmonic: return "调和点 / 调和线"
         case .divide: return "n 等分点"
         case .intersection: return "交点"
         case .perpendicular: return "垂线"
@@ -112,6 +114,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .arc: return ["选择圆心", "选择圆弧起点（决定半径）", "选择终点方向（逆时针）"][min(step, 2)]
         case .divide: return step == 0 ? "选择一条线段、圆弧或圆，或依次选两个点，然后输入份数" : "选择第二个点"
         case .midpoint: return step == 0 ? "选择一条线段，或选择第一个点" : "选择第二个点"
+        case .harmonic: return ["依次选择 A、B、C 三个点（作 C 关于 A、B 的调和点），或三条共点直线 a、b、c（作第四调和线）",
+                                "选择第二个（B 或 b）", "选择第三个（C 或 c）"][min(step, 2)]
         case .perpBisector: return step == 0 ? "选择一条线段，或选择第一个点" : "选择第二个点"
         case .intersection: return step == 0 ? "单击两条线的交叉处，或选择第一个对象" : "选择第二个对象"
         case .perpendicular, .parallel: return "选择一条线和一个点（顺序不限）"
@@ -135,6 +139,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .centralSymmetry: return "选择对称中心"
         case .dilate: return "选择位似中心，然后输入位似比"
         case .angleMark: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)] + "（90° 自动画成直角符号）"
+        case .trim: return "单击线段、直线、射线、圆、圆弧、椭圆、双曲线、抛物线、函数图像、参数曲线在两个交点之间的那一段，把它删掉（红色虚线是要删的部分）"
         case .fill: return "单击由线、圆、曲线围起来的区域，把它填上颜色；按住 ⇧ 单击别的区域加进同一个填充，再点一次去掉"
         case .slider: return "单击放置参数滑块；滑块的名字可以在函数、方程、旋转角中当变量用"
         case .locus: return step == 0 ? "选择要描出轨迹的点（例如中点、交点）" : "选择驱动它运动的点（线上 / 圆上的点）或滑块"
@@ -155,6 +160,7 @@ enum Tool: String, CaseIterable, Identifiable {
             return curves
         case .midpoint, .perpBisector, .perpendicular, .parallel, .parabola, .vectorAt, .compass: return [.point, .line]
         case .divide: return [.point, .line, .arc, .circle]
+        case .harmonic: return [.point, .line]
         case .triangleCenters: return [.point, .polygon]
         case .angleWithSize: return [.point]
         case .intersection: return [.line, .circle, .function, .conic, .arc]
@@ -166,6 +172,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .locus: return [.point, .slider]
         case .section: return [.point]
         case .text, .function, .solid, .slider, .fill: return []
+        case .trim: return [.line, .circle, .arc, .function, .conic]
         }
     }
 }

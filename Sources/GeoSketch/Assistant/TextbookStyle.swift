@@ -19,7 +19,7 @@ enum TextbookStyle {
                 continue
             }
             switch o.definition {
-            case .function, .parametric, .ellipse, .hyperbola, .parabola, .conicEquation, .locus:
+            case .function, .parametric, .polarCurve, .ellipse, .hyperbola, .parabola, .conicEquation, .locus:
                 if o.style.color == base.color { s.objects[i].style.color = .ink }
                 if o.style.lineWidth == base.lineWidth { s.objects[i].style.lineWidth = 1.6 }
             case .angleMark:

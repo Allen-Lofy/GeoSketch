@@ -19,7 +19,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         "midpoint", "divide", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
         "function", "tangent", "functionPoints", "region",
         "rotate", "reflect",
-        "angleMark", "fill", "slider", "text",
+        "angleMark", "fill", "trim", "slider", "text",
         "solid", "section",
     ])
 
@@ -28,17 +28,17 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         allTools,
         ToolWorkspace(id: "builtin.basic", name: "简洁", tools: [
             "point", "segment", "line", "circle", "polygon", "midpoint", "intersection",
-            "perpendicular", "parallel", "angleMark", "fill", "text",
+            "perpendicular", "parallel", "angleMark", "fill", "trim", "text",
         ]),
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
             "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
-            "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector",
-            "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "angleMark", "fill", "text",
+            "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector", "harmonic",
+            "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "angleMark", "fill", "trim", "text",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
             "point", "segment", "line", "vector", "vectorAt", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
             "ellipse", "hyperbola", "parabola", "function", "tangent", "functionPoints", "region",
-            "angleMark", "fill", "slider", "locus", "text",
+            "angleMark", "fill", "trim", "slider", "locus", "text",
         ]),
         ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: [
             "point", "segment", "line", "polygon", "midpoint", "intersection", "perpendicular",

@@ -887,6 +887,31 @@ final class EditorModel: ObservableObject {
 
         for obj in sketch.objects where !obj.hidden {
             guard case .axes(let spec) = obj.definition else { continue }
+            if spec.polar {
+                // 极坐标网格：同心圆和每 15° 一条射线的交点 12px；否则吸到最近的圆（沿半径方向）或射线 6px
+                let R = AxesPlan.polarRadius(spec), step = AxesLayout.step(spec, scale: scale)
+                let rho = w.length
+                if spec.showGrid && prefs.snapGrid && rho <= R + 6 / scale {
+                    let unit = Double.pi / 12
+                    let th = atan2(w.y, w.x)
+                    let rr = min((rho / step).rounded() * step, R), tt = (th / unit).rounded() * unit
+                    let node = rr < 1e-12 ? Vec2.zero : Vec2(cos(tt), sin(tt)) * rr
+                    if node.distance(to: w) * scale <= 12 * k { r.point = node; r.snapped = true; return r }
+                    // 最近的圆（含最外圈）
+                    let ring = abs(rho - R) < abs(rho - rr) ? R : rr
+                    let onRing = rho > 1e-12 ? w * (ring / rho) : w
+                    // 最近的射线
+                    let dir = Vec2(cos(tt), sin(tt)), along = max(0, w.dot(dir))
+                    let onRay = dir * along
+                    let dRing = onRing.distance(to: w), dRay = onRay.distance(to: w)
+                    if ring > 0, dRing <= dRay, dRing * scale <= 6 * k { r.point = onRing; r.snapped = true; return r }
+                    if dRay * scale <= 6 * k { r.point = onRay; r.snapped = true; return r }
+                }
+                // 极轴（x 轴正半轴）、y 轴
+                if spec.showXAxis && prefs.snapAxes && w.x >= 0 { yCands.append((0, 8, false)) }
+                if spec.showYAxis && prefs.snapAxes { xCands.append((0, 8, false)) }
+                continue
+            }
             // 有限的网格外面不吸附到网格
             let onGrid = (!spec.xFinite || (w.x >= spec.xMin && w.x <= spec.xMax)) && (!spec.yFinite || (w.y >= spec.yMin && w.y <= spec.yMax))
             if spec.showGrid && prefs.snapGrid && onGrid {
@@ -1009,7 +1034,7 @@ final class EditorModel: ObservableObject {
     private(set) var smart: SmartSnap.Result?
 
     private static let smartTools: Set<Tool> = [.point, .segment, .line, .ray, .vector, .circle, .circleRadius, .circle3, .arc, .polygon,
-                                                .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize]
+                                                .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize, .harmonic]
     private static let directionTools: Set<Tool> = [.segment, .line, .ray, .vector, .polygon]
 
     /// 点 p 处的智能吸附；没按键、这个工具用不上、或者正指着已有的点时为 nil
@@ -1278,6 +1303,339 @@ final class EditorModel: ObservableObject {
         return arr
     }
 
+    // MARK: - 修剪（像 AutoCAD 的 TRIM：按交点切开，点哪段删哪段）
+
+    /// 修剪的一刀：在目标上的参数（直线为 p→q 的比例，圆、弧为角度）、交点、和谁相交、第几个交点
+    struct TrimCut: Equatable { var param: Double; var point: Vec2; var cutter: UUID; var branch: Int }
+
+    /// 鼠标下面要删掉的那一段
+    struct TrimPlan {
+        /// curve 的 branch：双曲线点到的那一支（另一支整支留下）
+        enum Shape { case line(LineGeom), circle(Vec2, Double), arc(ArcGeom), curve(FunctionGeom, period: Double?, branch: Int?) }
+        var target: UUID
+        var shape: Shape
+        /// 删掉的那段两头的交点；nil 表示一直到目标的端点（直线、射线为无穷远）
+        var lower: TrimCut?, upper: TrimCut?
+        /// 删掉的那段（世界坐标折线），预览用
+        var removed: [Vec2]
+        /// 没有交点（封闭曲线只有一个交点）：整条删掉，和 AutoCAD 一样
+        var whole = false
+    }
+
+    private(set) var trimPreview: [Vec2]?
+
+    /// 当作刀口的曲线：所有看得见的线、圆、弧、圆锥曲线、函数图像（坐标轴显示时含两条轴）
+    private func trimCutters(excluding target: UUID) -> [(UUID, Geometry)] {
+        let axesShown = sketch.objects.contains { o in if case .axes = o.definition { return !o.hidden }; return false }
+        return sketch.objects.compactMap { o in
+            guard o.id != target else { return nil }
+            let isAxis: Bool = { if case .axisLine = o.definition { return true }; return false }()
+            guard isAxis ? axesShown : (!o.hidden && o.style.lineWidth > 0), let g = geometry[o.id] else { return nil }
+            switch g {
+            case .line, .circle, .arc, .conic, .function: return (o.id, g)
+            default: return nil
+            }
+        }
+    }
+
+    /// 鼠标 p 下面的目标和要删的那段；没有交点时 plan 为 nil，message 说明原因
+    func trimPlan(at p: CGPoint) -> (plan: TrimPlan?, message: String?) {
+        guard let id = hitTest(p, kinds: [.line, .circle, .arc, .function, .conic]), let obj = sketch[id], let geo = geometry[id] else { return (nil, nil) }
+        if case .axisLine = obj.definition { return (nil, "坐标轴不能修剪") }
+        let w = viewport.toWorld(p), sc = viewport.scale
+        var cuts: [TrimCut] = []
+        func add(_ param: Double, _ x: Vec2, _ c: UUID, _ k: Int, close: (Double, Double) -> Bool) {
+            if !cuts.contains(where: { close($0.param, param) }) { cuts.append(TrimCut(param: param, point: x, cutter: c, branch: k)) }
+        }
+        let cutters = trimCutters(excluding: id)
+        switch geo {
+        case .line(let l):
+            guard l.kind != .vector else { return (nil, "向量不能修剪") }
+            let d = l.q - l.p, l2 = d.lengthSquared
+            guard l2 > 0 else { return (nil, nil) }
+            let px = 0.5 / (l2.squareRoot() * sc)          // 半个像素对应的参数
+            let lo = l.kind == .line ? -Double.infinity : 0, hi = l.kind == .segment ? 1 : Double.infinity
+            for (c, g) in cutters {
+                for (k, x) in GeoMath.intersections(geo, g).enumerated() {
+                    guard let x else { continue }
+                    let t = (x - l.p).dot(d) / l2
+                    guard t > lo + px, t < hi - px else { continue }
+                    add(t, x, c, k) { abs($0 - $1) < px }
+                }
+            }
+            let tc = (w - l.p).dot(d) / l2
+            let lower = cuts.filter { $0.param < tc }.max { $0.param < $1.param }
+            let upper = cuts.filter { $0.param > tc }.min { $0.param < $1.param }
+            // 预览：无穷远的一头画到画面外
+            let far = (viewport.worldMax - viewport.worldMin).length * 2 / l2.squareRoot() + abs(tc)
+            let a = lower?.param ?? (lo.isFinite ? lo : tc - far), b = upper?.param ?? (hi.isFinite ? hi : tc + far)
+            return (TrimPlan(target: id, shape: .line(l), lower: lower, upper: upper, removed: [l.point(at: a), l.point(at: b)],
+                             whole: lower == nil && upper == nil), nil)
+
+        case .circle, .arc:
+            var arc: ArcGeom?
+            let o: Vec2, r: Double
+            switch geo {
+            case .circle(let c, let rr): (o, r) = (c, rr)
+            case .arc(let a):
+                guard !a.sector else { return (nil, "扇形不能修剪") }
+                arc = a; (o, r) = (a.center, a.radius)
+            default: return (nil, nil)
+            }
+            let px = 0.5 / max(r * sc, 1e-9)
+            func angle(_ x: Vec2) -> Double {
+                var a = atan2(x.y - o.y, x.x - o.x) - (arc?.start ?? 0)
+                a = a.truncatingRemainder(dividingBy: 2 * .pi)
+                return a < 0 ? a + 2 * .pi : a
+            }
+            for (c, g) in cutters {
+                for (k, x) in GeoMath.intersections(geo, g).enumerated() {
+                    guard let x else { continue }
+                    let t = angle(x)
+                    if let arc { guard t > px, t < arc.sweep - px else { continue } }
+                    add(t, x, c, k) { d, e in let z = abs(d - e); return min(z, 2 * .pi - z) < px }
+                }
+            }
+            let tc = angle(w)
+            let base = arc?.start ?? 0
+            func pts(_ a: Double, _ b: Double) -> [Vec2] {
+                let n = max(4, Int((b - a) / (.pi / 90)))
+                return (0...n).map { o + Vec2(cos(base + a + (b - a) * Double($0) / Double(n)), sin(base + a + (b - a) * Double($0) / Double(n))) * r }
+            }
+            if let arc {
+                let lower = cuts.filter { $0.param < tc }.max { $0.param < $1.param }
+                let upper = cuts.filter { $0.param > tc }.min { $0.param < $1.param }
+                return (TrimPlan(target: id, shape: .arc(arc), lower: lower, upper: upper,
+                                 removed: pts(lower?.param ?? 0, upper?.param ?? arc.sweep), whole: lower == nil && upper == nil), nil)
+            }
+            guard cuts.count >= 2 else {
+                return (TrimPlan(target: id, shape: .circle(o, r), lower: nil, upper: nil, removed: pts(0, 2 * .pi), whole: true), nil)
+            }
+            let sorted = cuts.sorted { $0.param < $1.param }
+            // 圆是首尾相接的：tc 落在最后一个交点和第一个交点之间时跨过 0°
+            let lower = sorted.last { $0.param < tc } ?? sorted.last!
+            let upper = sorted.first { $0.param > tc } ?? sorted.first!
+            var b = upper.param
+            if b <= lower.param { b += 2 * .pi }
+            return (TrimPlan(target: id, shape: .circle(o, r), lower: lower, upper: upper, removed: pts(lower.param, b)), nil)
+
+        case .function, .conic:
+            // 函数图像、参数曲线、极坐标曲线、圆锥曲线：按参数切开。曲线自交、走好几圈时一个交点对应几个参数，都算一刀
+            let f: FunctionGeom
+            var branch: Int?
+            switch geo {
+            case .function(let x): f = x
+            case .conic(let k):
+                if k.kind == .hyperbola { branch = cos(k.closestParameter(to: w)) >= 0 ? 0 : 1 }
+                f = .conic(k, branch: branch ?? 0)
+            default: return (nil, nil)
+            }
+            let period = f.closedPeriod()
+            let lo = f.tMin ?? -.infinity
+            let hi = period.map { lo + $0 } ?? (f.tMax ?? .infinity)
+            let vis = f.visibleRange(viewport.worldMin, viewport.worldMax)
+            let span = hi.isFinite && lo.isFinite ? hi - lo : (vis.map { $0.upperBound - $0.lowerBound } ?? 10)
+            let px = span * 1e-6
+            for (c, g) in cutters {
+                for (k, x) in GeoMath.intersections(geo, g).enumerated() {
+                    guard let x else { continue }
+                    for t in f.parameters(of: x) where period != nil || (t > lo + px && t < hi - px) {
+                        add(t, x, c, k) { d, e in
+                            let z = abs(d - e)
+                            return (period.map { min(z, $0 - z) } ?? z) < px * 10
+                        }
+                    }
+                }
+            }
+            // 鼠标对应的参数
+            let tc: Double
+            if f.isBaseGraph {
+                let x = (f.map?.inverse ?? .identity).apply(w).x, r = 30 / sc
+                guard let best = f.closestParameter(to: w, near: (x - r)...(x + r), samples: 400) else { return (nil, nil) }
+                tc = best.t
+            } else {
+                guard lo.isFinite, hi.isFinite, let rough = f.closestParameter(to: w, near: lo...hi, samples: 2000) else { return (nil, nil) }
+                let h = (hi - lo) / 2000
+                tc = f.closestParameter(to: w, near: (rough.t - h)...(rough.t + h), samples: 100)?.t ?? rough.t
+            }
+            func samples(_ a: Double, _ b: Double) -> [Vec2] {
+                var a = a, b = b
+                if let v = vis { if !a.isFinite { a = v.lowerBound }; if !b.isFinite { b = v.upperBound } }
+                guard a.isFinite, b.isFinite, b > a else { return [] }
+                return (0...240).compactMap { f.point(at: a + (b - a) * Double($0) / 240) }
+            }
+            if let per = period {
+                guard cuts.count >= 2 else {
+                    return (TrimPlan(target: id, shape: .curve(f, period: per, branch: branch), lower: nil, upper: nil,
+                                     removed: samples(lo, lo + per), whole: true), nil)
+                }
+                func norm(_ t: Double) -> Double { var u = (t - lo).truncatingRemainder(dividingBy: per); if u < 0 { u += per }; return u }
+                let sorted = cuts.sorted { norm($0.param) < norm($1.param) }
+                let c = norm(tc)
+                let lower = sorted.last { norm($0.param) < c } ?? sorted.last!
+                let upper = sorted.first { norm($0.param) > c } ?? sorted.first!
+                var b = lo + norm(upper.param)
+                let a = lo + norm(lower.param)
+                if b <= a { b += per }
+                return (TrimPlan(target: id, shape: .curve(f, period: per, branch: branch), lower: lower, upper: upper, removed: samples(a, b)), nil)
+            }
+            let lower = cuts.filter { $0.param < tc }.max { $0.param < $1.param }
+            let upper = cuts.filter { $0.param > tc }.min { $0.param < $1.param }
+            return (TrimPlan(target: id, shape: .curve(f, period: nil, branch: branch), lower: lower, upper: upper,
+                             removed: samples(lower?.param ?? lo, upper?.param ?? hi), whole: lower == nil && upper == nil), nil)
+
+        default:
+            return (nil, nil)
+        }
+    }
+
+    private func updateTrimPreview(at p: CGPoint) {
+        let new = tool == .trim ? trimPlan(at: p).plan?.removed : nil
+        if new != trimPreview {
+            trimPreview = new
+            canvasChanged.send()
+        }
+    }
+
+    /// 交点用哪个点对象：已有的同一交点、刀口自己的定义点（例如中线的端点 M）优先，否则新建一个隐藏的交点
+    private func trimPoint(_ c: TrimCut, target: UUID, in s: inout Sketch) -> UUID {
+        let g = Solver.evaluate(s)
+        let tol = 1e-9 * max(1, c.point.length)
+        let cutterDeps = Set(s[c.cutter]?.definition.dependencies ?? [])
+        for o in s.objects where o.kind == .point {
+            guard let q = g[o.id]?.asPoint, q.distance(to: c.point) < tol else { continue }
+            switch o.definition {
+            case .intersection(let a, let b, _) where Set([a, b]) == Set([target, c.cutter]): return o.id
+            default:
+                let deps = Set(o.definition.dependencies)
+                if cutterDeps.contains(o.id) || deps.contains(target) || deps.contains(c.cutter) { return o.id }
+            }
+        }
+        return s.add(.intersection(a: target, b: c.cutter, branch: c.branch), hidden: true)
+    }
+
+    /// 修剪：删掉鼠标下面那段。原来的对象隐藏起来（依赖它的对象照常），剩下的部分作成新的线段、射线或圆弧
+    func trim(at p: CGPoint) {
+        let (planOpt, msg) = trimPlan(at: p)
+        guard let plan = planOpt, let obj = sketch[plan.target] else {
+            status.message = msg ?? "单击要删掉的那一段（线段、直线、射线、圆、圆弧，在两个交点之间的部分）"
+            return
+        }
+        if plan.whole {
+            // 没有刀口：整条删掉。有别的对象依赖它时只隐藏，依赖它的照常
+            var hiddenEnds: [String] = []
+            perform("修剪") { s in
+                let ends: [UUID] = {
+                    switch obj.definition {
+                    case .lineThrough(let a, let b, let k): return k == .segment ? [a, b] : (k == .ray ? [a] : [])
+                    case .arc(_, let a, let b, _): return [a, b]
+                    default: return []
+                    }
+                }()
+                if s.descendants(of: [plan.target]).isEmpty { _ = s.remove([plan.target]) } else { s[plan.target]?.hidden = true }
+                for p in ends where s[p]?.kind == .point && !(s[p]?.hidden ?? true) {
+                    let used = s.objects.contains { !$0.hidden && $0.kind != .point && $0.definition.dependencies.contains(p) }
+                    if !used { s[p]?.hidden = true; hiddenEnds.append(s[p]?.name ?? "") }
+                }
+            }
+            selection = []
+            trimPreview = nil
+            let note = hiddenEnds.isEmpty ? "" : "；端点 \(hiddenEnds.joined(separator: "、")) 不再用到，已隐藏"
+            status.message = "\(obj.name) 没有和别的线相交，整条删掉了" + note + "；⌘Z 撤销"
+            return
+        }
+        // 圆：要有圆心点
+        var center: UUID?
+        var centerDef: Definition?
+        if case .circle = plan.shape {
+            switch obj.definition {
+            case .circle(let c, _), .circleRadius(let c, _), .compassCircle(let c, _, _): center = c
+            case .circle3(let a, let b, let c): centerDef = .triangleCenter(a: a, b: b, c: c, kind: .circumcenter)
+            case .incircle(let a, let b, let c): centerDef = .triangleCenter(a: a, b: b, c: c, kind: .incenter)
+            default:
+                status.message = "这个圆没有圆心点，暂时不能修剪（可以先作出圆心）"
+                return
+            }
+        }
+        let style = obj.style
+        var made: [UUID] = []
+        var hiddenEnds: [String] = []
+        perform("修剪") { s in
+            let lo = plan.lower.map { trimPoint($0, target: plan.target, in: &s) }
+            let hi = plan.upper.map { trimPoint($0, target: plan.target, in: &s) }
+            func add(_ d: Definition) { made.append(s.add(d, style: style, label: LabelSpec(visible: false))) }
+            switch plan.shape {
+            case .line(let l):
+                // 目标上 t = 0、t = 1 的两个点：两点式直线就是它的两个定义点，否则作隐藏的线上点
+                let (p0, p1): (UUID, UUID) = {
+                    if case .lineThrough(let a, let b, _) = obj.definition { return (a, b) }
+                    return (s.add(.pointOnLine(line: plan.target, t: 0), hidden: true), s.add(.pointOnLine(line: plan.target, t: 1), hidden: true))
+                }()
+                // 从 x 沿方向 from→to 的射线：方向点 = x 平移 (to − from)，交点怎么动方向都不会反
+                func ray(_ x: UUID, _ from: UUID, _ to: UUID) {
+                    let q = s.add(.transformed(source: x, transform: .translate(from: from, to: to), kind: .point), hidden: true)
+                    add(.lineThrough(a: x, b: q, kind: .ray))
+                }
+                if let lo {
+                    if l.kind == .line { ray(lo, p1, p0) } else { add(.lineThrough(a: p0, b: lo, kind: .segment)) }
+                }
+                if let hi {
+                    if l.kind == .segment { add(.lineThrough(a: hi, b: p1, kind: .segment)) } else { ray(hi, p0, p1) }
+                }
+            case .circle:
+                let c = center ?? s.add(centerDef!, hidden: true)
+                // 留下从 upper 逆时针到 lower 的弧
+                if let lo, let hi { add(.arc(center: c, start: hi, end: lo, sector: false)) }
+            case .arc:
+                guard case .arc(let c, let a, let b, _) = obj.definition else { return }
+                if let lo { add(.arc(center: c, start: a, end: lo, sector: false)) }
+                if let hi { add(.arc(center: c, start: hi, end: b, sector: false)) }
+            case .curve(let f, let period, let branch):
+                // 到端点的那头：参数取这一支的中间（双曲线靠它认出是哪一支）
+                let mid = ((f.tMin ?? 0) + (f.tMax ?? 0)) / 2
+                let t0 = plan.lower?.param ?? mid, t1 = plan.upper?.param ?? mid
+                if let branch {
+                    // 双曲线：另一支整支留下
+                    let other = branch == 0 ? Double.pi : 0
+                    add(.curvePiece(curve: plan.target, from: nil, to: nil, hintFrom: other, hintTo: other))
+                }
+                if period != nil {
+                    // 封闭曲线：留下从 upper 沿参数走到 lower 的那段
+                    if let lo, let hi { add(.curvePiece(curve: plan.target, from: hi, to: lo, hintFrom: t1, hintTo: t0)) }
+                } else {
+                    if let lo { add(.curvePiece(curve: plan.target, from: nil, to: lo, hintFrom: t0, hintTo: t0)) }
+                    if let hi { add(.curvePiece(curve: plan.target, from: hi, to: nil, hintFrom: t1, hintTo: t1)) }
+                }
+                // 函数的标注（例如 y = x²）留给第一段
+                if let first = made.first {
+                    var l = obj.label
+                    if l.text?.isEmpty ?? true { l.text = obj.labelLatex }   // 原来显示的是名字：照样显示原来的名字
+                    s[first]?.label = l
+                }
+            }
+            s[plan.target]?.hidden = true
+            // 被删的那段一直到端点：端点没有别的看得见的线、圆用它了，就一起隐藏（像 AutoCAD 一样不留孤零零的点）
+            var ends: [UUID] = []
+            switch obj.definition {
+            case .lineThrough(let a, let b, let k):
+                if plan.lower == nil, k != .line { ends.append(a) }
+                if plan.upper == nil, k == .segment { ends.append(b) }
+            case .arc(_, let a, let b, _):
+                if plan.lower == nil { ends.append(a) }
+                if plan.upper == nil { ends.append(b) }
+            default: break
+            }
+            for p in ends where s[p]?.kind == .point && !(s[p]?.hidden ?? true) {
+                let used = s.objects.contains { !$0.hidden && $0.kind != .point && $0.definition.dependencies.contains(p) }
+                if !used { s[p]?.hidden = true; hiddenEnds.append(s[p]?.name ?? "") }
+            }
+        }
+        selection = []
+        trimPreview = nil
+        let note = hiddenEnds.isEmpty ? "" : "；端点 \(hiddenEnds.joined(separator: "、")) 不再用到，已隐藏（显示隐藏对象可以找回）"
+        status.message = (made.isEmpty ? "\(obj.name) 已整段删掉" : "已修剪 \(obj.name)") + note + "；⌘Z 撤销"
+    }
+
     private func updateFillPreview(at p: CGPoint) {
         let new = tool == .fill ? fillArrangement().face(at: viewport.toWorld(p))?.loops : nil
         if new != fillPreview {
@@ -1375,6 +1733,10 @@ final class EditorModel: ObservableObject {
         case .select:
             break
 
+        case .trim:
+            trim(at: p)
+            finishedConstruction = false
+
         case .fill:
             fillClick(at: p)
 
@@ -1408,6 +1770,28 @@ final class EditorModel: ObservableObject {
                 default: def = .perpendicularBisector(a: a, b: b)
                 }
                 create(def, action: tool.title)
+            }
+
+        case .harmonic:
+            // 三个点 → 调和点；三条直线 → 调和线（由第一下点到的是点还是线决定）
+            let lines = pending.first.map { sketch[$0]?.kind == .line } ?? (hitTest(p, kinds: [.point]) == nil && hitTest(p, kinds: [.line]) != nil)
+            let id: UUID
+            if lines {
+                guard let l = hitTest(p, kinds: [.line]) else { status.message = "再选一条直线（三条线要交于一点）"; return }
+                id = l
+            } else {
+                id = resolvePoint(at: p)
+            }
+            if pending.contains(id) { return }
+            pending.append(id)
+            if pending.count == 3 {
+                let (a, b, c) = (pending[0], pending[1], pending[2])
+                pending = []
+                create(lines ? .harmonicLine(a: a, b: b, c: c) : .harmonicPoint(a: a, b: b, c: c), action: lines ? "调和线" : "调和点")
+                if case .undefined? = geometry[selection.first ?? UUID()] {
+                    status.message = lines ? "这三条线作不出调和线（要有两条相交，或三条都平行）"
+                                           : "C 在 AB 的中点（或 A、B 重合），调和点在无穷远，暂时不画；拖动 C 就会出现"
+                }
             }
 
         case .arc, .ellipse, .hyperbola:
@@ -1883,6 +2267,11 @@ final class EditorModel: ObservableObject {
             status.message = "沿 \(names) 的方向拖出延长线，松手完成"
             return
         }
+        // 没选中线段也行：⌘ 按在某条线段的端点上，等拖动方向出来再决定（顺着线段往外拖就是延长，单击仍是多选）
+        pendingExtend = nil
+        if command, !shift, let pid = pointHit, !segments(withEndpoint: pid).isEmpty {
+            pendingExtend = (pid, p, selection)
+        }
         let labelHit = pointHit == nil ? hitLabel(p) : nil
         let objHit = (pointHit == nil && labelHit == nil) ? hitTest(p) : nil
 
@@ -1980,6 +2369,37 @@ final class EditorModel: ObservableObject {
     private var press: (point: CGPoint, multi: Bool, moved: Bool)?
     private var lastClick: CGPoint?
     private var deselectOnUp: UUID?
+    /// ⌘ 按在线段端点上、还没拖动：拖动方向顺着某条线段往外时变成延长
+    private var pendingExtend: (point: UUID, start: CGPoint, selection: Set<UUID>)?
+
+    /// 以 endpoint 为端点的可见线段：(线段, 另一端, 样式)
+    private func segments(withEndpoint endpoint: UUID) -> [(id: UUID, other: UUID, style: Style)] {
+        sketch.objects.compactMap { o in
+            guard !o.hidden, case .lineThrough(let a, let b, .segment) = o.definition, a == endpoint || b == endpoint else { return nil }
+            return (o.id, a == endpoint ? b : a, o.style)
+        }
+    }
+
+    /// 刚开始拖：方向和哪条线段的“往外”方向夹角小于 50°，就从那条线段延长
+    private func startPendingExtension(to p: CGPoint) -> Bool {
+        guard let pe = pendingExtend, pe.start.distance(to: p) >= 4 else { return false }
+        pendingExtend = nil
+        guard let from = geometry[pe.point]?.asPoint else { return false }
+        let dir = (viewport.toWorld(p) - viewport.toWorld(pe.start)).normalized
+        let best = segments(withEndpoint: pe.point).compactMap { s -> (UUID, Style, Double)? in
+            guard let o = geometry[s.other]?.asPoint else { return nil }
+            let u = (from - o).normalized
+            return u == .zero ? nil : (s.other, s.style, u.dot(dir))
+        }.max { $0.2 < $1.2 }
+        guard let best, best.2 > cos(50 * Double.pi / 180) else { return false }
+        // 按下时的多选不算
+        selection = pe.selection
+        deselectOnUp = nil
+        selectOnlyOnUp = nil
+        drag = .extend(from: pe.point, other: best.0, style: best.1, base: sketch, made: nil)
+        status.message = "沿 \([best.0, pe.point].compactMap { sketch[$0]?.name }.joined()) 的方向拖出延长线，松手完成"
+        return true
+    }
     private var selectOnlyOnUp: UUID?
 
     func mouseDragged(to p: CGPoint) {
@@ -1989,6 +2409,7 @@ final class EditorModel: ObservableObject {
             if pr.multi, pr.point.distance(to: p) < 4 { return }
             press?.moved = true
         }
+        if pendingExtend != nil { _ = startPendingExtension(to: p) }
         switch drag {
         case .none:
             break
@@ -2128,7 +2549,7 @@ final class EditorModel: ObservableObject {
                 let ray = s.add(.lineThrough(a: other, b: from, kind: .ray), hidden: true)
                 let pt = s.add(.pointOnLine(line: ray, t: t))
                 var dashed = st
-                dashed.dash = .dashed
+                dashed.dash = prefs.extensionDash
                 let seg = s.add(.lineThrough(a: from, b: pt, kind: .segment), style: dashed)
                 m = Extension(ray: ray, point: pt, segment: seg)
                 drag = .extend(from: from, other: other, style: st, base: base, made: m)
@@ -2318,6 +2739,7 @@ final class EditorModel: ObservableObject {
     }
 
     func mouseUp(at p: CGPoint) {
+        pendingExtend = nil
         defer {
             if !heldAnimations.isEmpty {
                 let ids = heldAnimations.filter { sketch.contains($0) }
@@ -2397,6 +2819,7 @@ final class EditorModel: ObservableObject {
         }
         if h != hover { hover = h }
         updateFillPreview(at: p)
+        updateTrimPreview(at: p)
         refreshSmart()
         if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
     }
@@ -2455,6 +2878,17 @@ final class EditorModel: ObservableObject {
             ctx.setLineWidth(1.8)
             ctx.setLineJoin(.round)
             ctx.addLines(between: pts.map { vp.toScreen($0) })
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        // 修剪：鼠标下面要删掉的那段（红色虚线）
+        if tool == .trim, let pts = trimPreview, pts.count >= 2 {
+            ctx.saveGState()
+            ctx.addLines(between: pts.map { vp.toScreen($0) })
+            ctx.setStrokeColor(RGBA(0.9, 0.2, 0.2).withAlpha(0.85))
+            ctx.setLineWidth(3)
+            ctx.setLineCap(.round)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
             ctx.strokePath()
             ctx.restoreGState()
         }
@@ -2728,6 +3162,21 @@ final class EditorModel: ObservableObject {
     func insertTemplate(_ t: SketchTemplate) {
         cancelSession()
         tool = .select
+        // 只有坐标系的模板（坐标系、网格、极坐标系、数轴），画板上已经有坐标系：换掉原来坐标系的样子，不叠第二个
+        if let spec = t.objects.compactMap({ o -> AxesSpec? in if case .axes(let s) = o.definition { return s }; return nil }).first,
+           t.objects.allSatisfy({ if case .axes = $0.definition { return true }; if case .axisLine = $0.definition { return true }; return false }),
+           let old = sketch.objects.first(where: { $0.kind == .axes }) {
+            perform("插入模板") { s in
+                guard case .axes(let o)? = s[old.id]?.definition else { return }
+                var n = spec
+                (n.xFinite, n.yFinite, n.xMin, n.xMax, n.yMin, n.yMax) = (o.xFinite, o.yFinite, o.xMin, o.xMax, o.yMin, o.yMax)
+                s[old.id]?.definition = .axes(n)
+                s[old.id]?.hidden = false
+            }
+            selection = [old.id]
+            status.message = "已把坐标系换成“\(t.name)”"
+            return
+        }
         let wasEmpty = sketch.objects.isEmpty
         let hasAxes = t.objects.contains { $0.kind == .axes }
         var delta: Vec2?
@@ -3014,6 +3463,132 @@ final class EditorModel: ObservableObject {
         status.message = op == .difference ? "已填充 \(name) 挖去其余图形后的部分；颜色和透明度在右侧或右键里改" : "已填充公共部分；颜色和透明度在右侧或右键里改"
     }
 
+    // MARK: - 极坐标
+
+    /// 定长线段。没给方向：和 GeoGebra 一样，终点在以起点为圆心、长度为半径的（隐藏）圆上，拖动时绕起点转动、长度不变；
+    /// 给了方向（度，表达式）：终点用极坐标定在起点的这个方向上，长度、方向都固定（跟着起点走）
+    func commitFixedSegment(start a: UUID, length: String, direction: String?) {
+        var seg: UUID?
+        let dir = direction?.trimmingCharacters(in: .whitespaces)
+        perform("定长线段") { s in
+            let b: UUID
+            if let dir, !dir.isEmpty {
+                b = s.add(.polarPoint(origin: a, r: length, angle: dir))
+            } else {
+                let c = s.add(.circleRadius(center: a, radius: length), hidden: true)
+                b = s.add(.pointOnCircle(circle: c, angle: 0))
+            }
+            seg = s.add(.lineThrough(a: a, b: b, kind: .segment))
+        }
+        if let seg { selection = [seg] }
+    }
+
+    /// 改极坐标点的长度 / 方向（表达式）
+    func editPolarPoint(_ id: UUID, r: String?, angle: String?) {
+        guard r.map(evaluates) ?? true, angle.map(evaluates) ?? true else { return }
+        edit([id], action: "修改极坐标", coalesce: true) { o in
+            guard case .polarPoint(let origin, let r0, let a0) = o.definition else { return }
+            o.definition = .polarPoint(origin: origin, r: r ?? r0, angle: angle ?? a0)
+        }
+    }
+
+    /// 自由点相对原点的极坐标 (r, θ°)
+    func polarCoordinates(of id: UUID) -> (r: Double, degrees: Double)? {
+        guard let p = geometry[id]?.asPoint else { return nil }
+        var deg = atan2(p.y, p.x) * 180 / .pi
+        if deg < 0 { deg += 360 }
+        return (p.length, deg)
+    }
+
+    /// 按极坐标把自由点放到 (r cos θ, r sin θ)
+    func setPolar(_ id: UUID, r: Double, degrees: Double) {
+        guard r.isFinite, degrees.isFinite, case .freePoint? = sketch[id]?.definition else { return }
+        let a = degrees * .pi / 180
+        edit([id], action: "极坐标", coalesce: true) { $0.definition = .freePoint(x: r * cos(a), y: r * sin(a)) }
+    }
+
+    // MARK: - 坐标系按钮
+
+    /// 有坐标系就显示 / 隐藏它，没有就插入一个（顶栏的“坐标系”按钮）
+    func toggleAxes() {
+        if let ax = sketch.objects.first(where: { $0.kind == .axes }) {
+            let hide = !ax.hidden
+            perform(hide ? "隐藏坐标系" : "显示坐标系") { s in s[ax.id]?.hidden = hide }
+            status.message = hide ? "坐标系已隐藏；再点一次显示" : "坐标系已显示"
+        } else if let objs = try? ConstructionScript.parse("ax = axes()") {
+            insertTemplate(SketchTemplate(name: "坐标系", category: "坐标系", objects: objs, view: nil))
+            status.message = "已插入坐标系；网格、刻度、范围在右侧属性里改，再点一次隐藏"
+        }
+    }
+
+    var hasVisibleAxes: Bool { sketch.objects.contains { $0.kind == .axes && !$0.hidden } }
+
+    // MARK: - 定角：弧度、用已有的角
+
+    /// 弧度写的角度换成度的表达式（存进构造的都是度）
+    static func degreesExpression(_ text: String, radians: Bool) -> String {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        return radians ? "(\(t))*180/pi" : t
+    }
+
+    /// 反过来：认出 degreesExpression 写的弧度，重新打开时还原成弧度显示
+    static func splitRadians(_ s: String) -> (text: String, radians: Bool) {
+        let suffix = ")*180/pi"
+        guard s.hasPrefix("("), s.hasSuffix(suffix), s.count > suffix.count + 1 else { return (s, false) }
+        let inner = String(s.dropFirst().dropLast(suffix.count))
+        // 括号要配对：(a)*(b)*180/pi 这种不是
+        var depth = 0
+        for c in inner { if c == "(" { depth += 1 } else if c == ")" { depth -= 1; if depth < 0 { return (s, false) } } }
+        return depth == 0 ? (inner, true) : (s, false)
+    }
+
+    /// 画板里已有的角（角标记），定角时可以直接拿来用
+    struct KnownAngle: Identifiable, Hashable {
+        let a: UUID, vertex: UUID, c: UUID
+        let title: String
+        let degrees: Double
+        var id: String { "\(a)-\(vertex)-\(c)" }
+    }
+
+    func knownAngles(excluding vertex: UUID? = nil) -> [KnownAngle] {
+        var out: [KnownAngle] = []
+        for o in sketch.objects.reversed() where !o.hidden {
+            guard case .angleMark(let a, let v, let c, _) = o.definition, let pa = geometry[a]?.asPoint,
+                  let pv = geometry[v]?.asPoint, let pc = geometry[c]?.asPoint else { continue }
+            let u = pa - pv, w = pc - pv
+            guard u.length > 0, w.length > 0 else { continue }
+            let deg = atan2(abs(u.cross(w)), u.dot(w)) * 180 / .pi
+            let names = [a, v, c].map { sketch[$0]?.name ?? "?" }
+            out.append(KnownAngle(a: a, vertex: v, c: c, title: "∠" + names.joined(), degrees: deg))
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+
+    /// 定角：A 绕顶点 V 转过已有的 ∠PQR，原来的角变，新角跟着变
+    func commitCopiedAngle(side a: UUID, vertex v: UUID, from k: KnownAngle, clockwise: Bool) {
+        var mark: UUID?
+        perform("作等角") { s in
+            let want = (s[a]?.name ?? "A") + "'"
+            let name = s.objects.contains { $0.name == want } ? s.nextName(for: .point) : want
+            let a2 = s.add(.transformed(source: a, transform: .rotateByAngle(center: v, a: k.a, vertex: k.vertex, c: k.c, clockwise: clockwise), kind: .point),
+                           name: name, style: Style.default(for: .freePoint(x: 0, y: 0)))
+            let hasSide = s.objects.contains {
+                if case .lineThrough(let x, let y, _) = $0.definition { return Set([x, y]) == Set([a, v]) }
+                return false
+            }
+            if !hasSide { s.add(.lineThrough(a: v, b: a, kind: .segment)) }
+            s.add(.lineThrough(a: v, b: a2, kind: .segment))
+            mark = s.add(clockwise ? .angleMark(a: a2, vertex: v, c: a, radius: 20) : .angleMark(a: a, vertex: v, c: a2, radius: 20),
+                         label: LabelSpec(visible: false, offset: .zero, fontSize: 14))
+        }
+        if let mark {
+            setAngleValueShown(mark, true)
+            selection = [mark]
+        }
+        status.message = "已作出等于 \(k.title) 的角；拖动 \(k.title) 的点，新角跟着变"
+    }
+
     // MARK: - 定长线段 / 圆心半径 / 正多边形
 
     func commitValuePrompt(_ prompt: ValuePrompt, value: String) {
@@ -3045,14 +3620,7 @@ final class EditorModel: ObservableObject {
             perform("圆（圆心 + 半径）") { s in id = s.add(.circleRadius(center: c, radius: value)) }
             if let id { selection = [id] }
         case .length(let a):
-            // 和 GeoGebra 一样：终点在以起点为圆心、长度为半径的（隐藏）圆上，拖动时绕起点转动、长度不变
-            var seg: UUID?
-            perform("定长线段") { s in
-                let c = s.add(.circleRadius(center: a, radius: value), hidden: true)
-                let b = s.add(.pointOnCircle(circle: c, angle: 0))
-                seg = s.add(.lineThrough(a: a, b: b, kind: .segment))
-            }
-            if let seg { selection = [seg] }
+            commitFixedSegment(start: a, length: value, direction: nil)
         case .sides(let a, let b):
             guard let n = Int(value.trimmingCharacters(in: .whitespaces)), n >= 3, n <= 60 else { return }
             var poly: UUID?
@@ -4013,7 +4581,11 @@ final class EditorModel: ObservableObject {
                 m("面积", "area(\(c))", text: "S={{area(\(c))}}"),
             ].compactMap { $0 }
         case .fillArea, .fillRegion:
-            return [m("面积", "area(\(obj.name))", text: "S={{area(\(obj.name))}}")].compactMap { $0 }
+            guard var a = m("面积", "area(\(obj.name))", text: "S={{area(\(obj.name))}}") else { return [] }
+            // 填充工具：边界只有直线和圆时面积是精确算的，可以认 2π/3 − √3/2 这样两个无理数的形式
+            // （候选多，拖动、播放动画时不认）
+            if !changingContinuously, case .fill(let f)? = geometry[obj.id], f.exactArea != nil { a.symbolic = ExactValue.latexPiRoot(a.value) }
+            return [a]
         case .polygon(let pts):
             let label = pts.map(n).joined()
             return [

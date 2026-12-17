@@ -23,7 +23,7 @@ extension GeoObject {
 }
 
 extension Style {
-    enum CodingKeys: String, CodingKey { case color, lineWidth, dash, pointSize, fillOpacity, marks, showDot, arrowSize }
+    enum CodingKeys: String, CodingKey { case color, lineWidth, dash, pointSize, fillOpacity, marks, showDot, arrowSize, pattern, rightAngle }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         color = try c.decodeIfPresent(RGBA.self, forKey: .color) ?? .ink
@@ -34,6 +34,8 @@ extension Style {
         marks = try c.decodeIfPresent(Int.self, forKey: .marks) ?? 0
         showDot = try c.decodeIfPresent(Bool.self, forKey: .showDot) ?? true
         arrowSize = try c.decodeIfPresent(Double.self, forKey: .arrowSize) ?? 1
+        pattern = (try? c.decodeIfPresent(FillPattern.self, forKey: .pattern)) ?? .solid
+        rightAngle = try? c.decodeIfPresent(Bool.self, forKey: .rightAngle)
     }
 }
 
@@ -53,7 +55,7 @@ extension LabelSpec {
 extension AxesSpec {
     enum CodingKeys: String, CodingKey {
         case showGrid, showTicks, showNumbers, showArrows, tickStep, xLabel, yLabel, showOrigin, showXAxis, showYAxis
-        case xFinite, yFinite, xMin, xMax, yMin, yMax, xPiTicks
+        case xFinite, yFinite, xMin, xMax, yMin, yMax, xPiTicks, polar
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +77,7 @@ extension AxesSpec {
         yMin = try c.decodeIfPresent(Double.self, forKey: .yMin) ?? yMin
         yMax = try c.decodeIfPresent(Double.self, forKey: .yMax) ?? yMax
         xPiTicks = try c.decodeIfPresent(Bool.self, forKey: .xPiTicks) ?? xPiTicks
+        polar = try c.decodeIfPresent(Bool.self, forKey: .polar) ?? polar
     }
 }
 

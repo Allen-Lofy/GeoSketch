@@ -124,6 +124,18 @@ extension Tool {
             ctx.stroke(p, with: shading, lineWidth: 1.5)
         case .midpoint:
             line(P(0.1, 0.8), P(0.9, 0.2)); dot(P(0.1, 0.8), 2); dot(P(0.9, 0.2), 2); dot(P(0.5, 0.5), 3.5)
+        case .trim:
+            // 两条交叉的线，其中一条中间被剪掉（虚线）
+            line(P(0.08, 0.5), P(0.38, 0.5)); line(P(0.68, 0.5), P(0.92, 0.5))
+            line(P(0.38, 0.12), P(0.38, 0.88)); line(P(0.68, 0.12), P(0.68, 0.88))
+            var cut = Path(); cut.move(to: P(0.38, 0.5)); cut.addLine(to: P(0.68, 0.5))
+            ctx.stroke(cut, with: .color(.red.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
+        case .harmonic:
+            // 直线上四点 A C B D，(A, B; C, D) = −1
+            line(P(0.04, 0.62), P(0.96, 0.62))
+            dot(P(0.1, 0.62), 2.6); dot(P(0.38, 0.62), 2.6); dot(P(0.56, 0.62), 2.6); dot(P(0.9, 0.62), 3.4)
+            var arc = Path(); arc.move(to: P(0.38, 0.5)); arc.addQuadCurve(to: P(0.9, 0.5), control: P(0.64, 0.12))
+            ctx.stroke(arc, with: shading, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
         case .divide:
             line(P(0.05, 0.8), P(0.95, 0.2))
             for k in 0...4 { dot(P(0.05 + 0.225 * Double(k), 0.8 - 0.15 * Double(k)), k == 0 || k == 4 ? 1.8 : 2.8) }
