@@ -13,12 +13,22 @@ final class Assistant: ObservableObject {
             case error(String)
             /// 录好的动画（canvas_record）：对话里可以播放、保存
             case video(URL)
+            /// 模型的思考过程（思维链）
+            case reasoning(String)
+            /// 拿不到思考过程时的说明
+            case reasoningNote(String)
         }
         let id = UUID()
         var kind: Kind
         /// 这次提问改完之后的画板：画板还是这样时可以整体撤销
         var after: [GeoObject]?
         var isReply: Bool { if case .reply = kind { return true }; return false }
+        var isReasoning: Bool {
+            switch kind {
+            case .reasoning, .reasoningNote: return true
+            default: return false
+            }
+        }
     }
 
     /// 改模板、设置、文件之前的询问
@@ -32,6 +42,8 @@ final class Assistant: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var activity = ""
     @Published private(set) var ask: Ask?
+    /// 这次提问已经说过“拿不到思考过程”
+    private var reasoningNoticeShown = false
     /// 还没发出去的内容：切到别的页再回来还在
     @Published var draft = ""
     @Published var images: [Data] = []
@@ -45,7 +57,7 @@ final class Assistant: ObservableObject {
     private var mcp: MCPClient?
     private var mcpTools: [MCPClient.Tool] = []
 
-    typealias Chat = (_ messages: [[String: Any]], _ tools: [[String: Any]], _ onText: @escaping @Sendable (String) async -> Void) async throws -> AIClient.Reply
+    typealias Chat = (_ messages: [[String: Any]], _ tools: [[String: Any]], _ onProgress: @escaping @Sendable (String, String) async -> Void) async throws -> AIClient.Reply
     private let store: AIConfigStore
     private let mcpURL: URL?
     /// 测试时换成假的模型
@@ -66,6 +78,7 @@ final class Assistant: ObservableObject {
         draft = ""
         images = []
         for i in items.indices { items[i].after = nil }
+        reasoningNoticeShown = false
         items.append(Item(kind: .user(text, images: pictures)))
         busy = true
         activity = "正在思考…"
@@ -103,6 +116,9 @@ final class Assistant: ObservableObject {
 
     func canUndo(_ item: Item, _ editor: EditorModel) -> Bool { item.after != nil && item.after == editor.sketch.objects && editor.undoManager?.canUndo == true }
 
+    /// 这条消息现在是否显示（思考过程可以关掉）
+    func shows(_ item: Item) -> Bool { store.value.showReasoning || !item.isReasoning }
+
     func undo(_ item: Item, _ editor: EditorModel) {
         guard canUndo(item, editor) else { return }
         editor.undoManager?.undo()
@@ -119,7 +135,7 @@ final class Assistant: ObservableObject {
     /// 一次提问：来回调用工具，直到模型不再调用
     private func turn(_ text: String, _ pictures: [Data], _ editor: EditorModel) async {
         let config = store.value, endpoint = config.endpoint
-        let call = chat ?? { try await AIClient.chat(endpoint, messages: $0, tools: $1, onText: $2) }
+        let call = chat ?? { try await AIClient.chat(endpoint, messages: $0, tools: $1, onProgress: $2) }
         let board = canvas(for: editor)
         board.style = config.style
         // 换了模型：各家的思考过程互不相认，之前的对话只带文字
@@ -128,7 +144,7 @@ final class Assistant: ObservableObject {
                 switch $0.kind {
                 case .user(let t, _): return "用户：" + t
                 case .reply(let t): return "助手：" + t
-                case .step, .error, .video: return nil
+                case .step, .error, .video, .reasoning, .reasoningNote: return nil
                 }
             }.joined(separator: "\n"), [])]
             board.forget()
@@ -141,11 +157,16 @@ final class Assistant: ObservableObject {
             for round in 0..<40 {
                 if round == 39 { throw AIError(message: "步骤太多，先停下了。可以说“继续”") }
                 try Task.checkCancellation()
-                let reply = try await call([["role": "system", "content": Self.instructions(custom: config.customPrompt)]] + messages, tools) { [weak self] t in
-                    await self?.show(t)
+                let reply = try await call([["role": "system", "content": Self.instructions(custom: config.customPrompt)]] + messages, tools) { [weak self] t, r in
+                    await self?.show(t, reasoning: r)
                 }
-                if !reply.text.isEmpty { show(reply.text) }
-                streaming = nil
+                show(reply.text, reasoning: reply.reasoning, force: true)
+                if reply.summaryRejected, store.value.showReasoning, !reasoningNoticeShown {
+                    let note = Item(kind: .reasoningNote("这个账号拿不到思考过程"))
+                    if let s = streaming, let i = items.firstIndex(where: { $0.id == s }) { items.insert(note, at: i) } else { items.append(note) }
+                    reasoningNoticeShown = true
+                }
+                resetStreaming()
                 messages.append(reply.message)
                 if reply.calls.isEmpty {
                     // 画了不少东西却没看过：让它看一眼再交
@@ -162,19 +183,43 @@ final class Assistant: ObservableObject {
             stopped()
         } catch {
             if Task.isCancelled { stopped() } else {
-                streaming = nil
+                resetStreaming()
                 items.append(Item(kind: .error(error.localizedDescription)))
                 // 没得到回答的这一问留在对话里没有意义，重发时会再带上
                 if messages.last?["role"] as? String == "user" { messages.removeLast(); board.forget() }
             }
         }
-        if board.end(), let i = items.indices.last { items[i].after = editor.sketch.objects }
+        if board.end(), let i = items.lastIndex(where: { !$0.isReasoning }) { items[i].after = editor.sketch.objects }
     }
 
     private var streaming: UUID?
+    private var reasoningStreaming: UUID?
+    private var reasoningShown = ""
+    private var reasoningUpdatedAt: TimeInterval = 0
+    var reasoningRefreshInterval: TimeInterval = 0.1
 
-    private func show(_ text: String) {
+    private func resetStreaming() {
+        streaming = nil; reasoningStreaming = nil
+        reasoningShown = ""; reasoningUpdatedAt = 0
+    }
+
+    private func show(_ text: String, reasoning: String = "", force: Bool = false) {
         guard busy else { return }
+        if !reasoning.isEmpty, store.value.showReasoning, reasoning != reasoningShown {
+            let now = ProcessInfo.processInfo.systemUptime
+            if force || reasoningStreaming == nil || now - reasoningUpdatedAt >= reasoningRefreshInterval {
+                if let i = items.firstIndex(where: { $0.id == reasoningStreaming }) {
+                    items[i].kind = .reasoning(reasoning)
+                } else {
+                    let item = Item(kind: .reasoning(reasoning))
+                    reasoningStreaming = item.id
+                    items.append(item)
+                }
+                reasoningShown = reasoning
+                reasoningUpdatedAt = now
+            }
+        }
+        guard !text.isEmpty else { return }
         if let i = items.firstIndex(where: { $0.id == streaming }) { items[i].kind = .reply(text); return }
         let item = Item(kind: .reply(text))
         streaming = item.id
@@ -182,7 +227,7 @@ final class Assistant: ObservableObject {
     }
 
     private func stopped() {
-        streaming = nil
+        resetStreaming()
         items.append(Item(kind: .step("已停止")))
         messages.append(["role": "assistant", "content": "（用户停止了这次回答）"])
     }

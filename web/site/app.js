@@ -279,7 +279,7 @@ $('palette').oncontextmenu = e => {
 }
 const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2] === '1', run: () => call('workspace', { v: w[0] }) })), { sep: 1 }, { t: '编辑工作区…', run: () => openPrefs(7) }]
 
-$('prefs-ok').onclick = () => { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); ui.changed() }   // 说明开着：快捷键可能改了
+$('prefs-ok').onclick = () => { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); if (tab === 'a') ai?.draw(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
 $('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }
 $('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }

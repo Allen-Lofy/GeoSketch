@@ -29,7 +29,7 @@ extension WebApp {
     struct AIEndpointState: Codable {
         var baseURL, key, model, effort, provider, missing: String, vision: Bool
         /// 还没配好时 AI 面板里的引导
-        var steps: [String], keyPage, note: String, needsKey: Bool
+        var steps: [String], keyPage, note: String, needsKey: Bool, showReasoning: Bool
     }
     struct AIResult: Codable { var text: String, png: String?, failed: Bool, steps: [String] }
 
@@ -40,7 +40,8 @@ extension WebApp {
             let c = aiConfig, e = c.endpoint   // baseURL 以 / 结尾
             return AIEndpointState(baseURL: e.url("x").map { String($0.absoluteString.dropLast(1)) } ?? "", key: e.key, model: e.model, effort: e.effort ?? "",
                                    provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
-                                   steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey)
+                                   steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey,
+                                   showReasoning: c.showReasoning)
         case "aiTools": return AssistantCanvas.tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
         case "aiInstructions": return AssistantCanvas.instructions(others: "list_templates、get_template 可以看模板库。", custom: aiConfig.customPrompt)
         case "aiBegin":
@@ -108,10 +109,11 @@ extension WebApp {
         }
         let efforts = [("服务商默认", ""), ("少（快）", "low"), ("多（难题更准）", "high")]
         p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiConfig; n.entry.effort = efforts[i].1; self.aiConfig = n }
+        p.toggle("在对话里显示思考过程", c.showReasoning) { v in var n = self.aiConfig; n.showReasoning = v; self.aiConfig = n }
         p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) }
         if let n = aiNote { if n.1 { p.warn(n.0) } else { p.caption(n.0) } }
         p.toggle("这个模型能看图", c.entry.vision) { v in var n = self.aiConfig; n.entry.vision = v; self.aiConfig = n }
-        p.caption("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。")
+        p.caption("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
         p.section("")
         p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiConfig; n.style = FigureStyle.allCases[i]; self.aiConfig = n }
         p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
