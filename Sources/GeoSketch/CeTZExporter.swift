@@ -1,0 +1,389 @@
+import AppKit
+import GeoKernel
+
+/// 导出 CeTZ（Typst 的画图包）：和 TikZ 导出同一套几何、尺寸规则，写成 `#cetz.canvas({ … })`。
+/// - 坐标用数学坐标，canvas 的 length = 画布缩放 × 比例系数（pt）；线宽、点、字号等屏幕尺寸乘同一个系数
+/// - 标注的 LaTeX 转成 Typst 数学写法（LatexToTypst），认不出的命令在结果里列出
+/// - CeTZ 没有任意形状的裁剪：挖空填充写成“外圈 + 洞”的一个多边形（锁孔连接），公共部分用凸多边形裁剪；
+///   斜线等图案用 Typst 的 tiling 填充
+@MainActor
+struct CeTZExporter {
+    struct Result {
+        var code: String
+        /// 认不出、按原样留下的 LaTeX 命令
+        var unknownCommands: [String]
+        /// 图的尺寸（cm）
+        var size: CGSize
+    }
+
+    let sketch: Sketch
+    let geometry: [UUID: Geometry]
+    let viewport: Viewport
+    /// 导出范围（屏幕坐标）
+    let rect: CGRect
+    var options = TikZExporter.Options()
+
+    private final class Out {
+        var lines: [String] = []
+        var unknown: [String] = []
+        func add(_ s: String) { lines.append("  " + s) }
+    }
+
+    func export() -> Result {
+        let out = Out()
+        let f = options.factor, vp = viewport
+        let wMin = vp.toWorld(CGPoint(x: rect.minX, y: rect.minY)), wMax = vp.toWorld(CGPoint(x: rect.maxX, y: rect.maxY))
+        let bg = sketch.background
+        if options.background, bg != .white {
+            out.add("rect(\(pt(wMin)), \(pt(wMax)), fill: \(color(bg)), stroke: none)")
+        }
+        let objs = sketch.objects.filter { !$0.hidden }
+        for layer in -1..<4 {
+            for obj in objs where SketchRenderer.layer(of: obj.kind) == layer { draw(obj, out: out, wMin: wMin, wMax: wMax) }
+        }
+        let context = EvalContext.of(sketch, geometry: geometry)
+        let layout = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context)
+        var first = true
+        for obj in objs {
+            guard let (item, origin) = SketchRenderer.labelPlacement(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) else { continue }
+            if first { out.add("// 标注"); first = false }
+            let isText = obj.kind == .text
+            let latex = DynamicText.substitute(isText ? (obj.label.text ?? "") : obj.labelLatex, context: context)
+            let c = isText ? obj.style.color : (obj.label.color ?? SketchRenderer.labelDefault)
+            out.add(content(latex, at: origin, size: item.size, fontSize: obj.label.fontSize, color: c, out: out))
+        }
+        var code = ["// GeoSketch 导出的 CeTZ（Typst）", "#import \"@preview/cetz:0.3.4\"", "",
+                    "#cetz.canvas(length: \(num(vp.scale * f))pt, {", "  import cetz.draw: *"]
+        code += out.lines
+        code.append("})")
+        let cm = 2.54 / 72
+        return Result(code: code.joined(separator: "\n"), unknownCommands: out.unknown,
+                      size: CGSize(width: rect.width * f * cm, height: rect.height * f * cm))
+    }
+
+    // MARK: - 格式
+
+    private func num(_ v: Double, _ digits: Int = 4) -> String {
+        var s = String(format: "%.\(digits)f", v)
+        if s.contains(".") {
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+        }
+        return s == "-0" ? "0" : s
+    }
+    private func pt(_ p: Vec2) -> String { "(\(num(p.x)), \(num(p.y)))" }
+    private func spt(_ p: CGPoint) -> String { pt(viewport.toWorld(p)) }
+    /// 屏幕尺寸（点）→ Typst 长度
+    private func len(_ v: Double) -> String { "\(num(v * options.factor, 3))pt" }
+    private func color(_ c: RGBA, alpha: Double = 1) -> String {
+        func h(_ v: Double) -> String { String(format: "%02x", Int((min(1, max(0, v)) * 255).rounded())) }
+        let a = c.a * alpha
+        return "rgb(\"#\(h(c.r))\(h(c.g))\(h(c.b))\(a < 1 ? h(a) : "")\")"
+    }
+
+    private func stroke(_ st: Style, width: Double? = nil, dash: DashStyle? = nil) -> String {
+        let w = width ?? st.lineWidth
+        var parts = ["paint: \(color(st.color))", "thickness: \(len(w))", "cap: \"round\"", "join: \"round\""]
+        let k = max(1, w / 1.5)
+        switch dash ?? st.dash {
+        case .solid: break
+        case .dashed: parts.append("dash: (\(len(6 * k)), \(len(4 * k)))")
+        case .dotted: parts.append("dash: (0pt, \(len(3.5 * k)))")
+        }
+        return "(" + parts.joined(separator: ", ") + ")"
+    }
+
+    /// 填充：纯色，或 Typst 的 tiling 图案
+    private func fill(_ st: Style) -> String {
+        let c = st.color
+        guard st.pattern != .solid else { return color(c, alpha: st.fillOpacity) }
+        let s = Double(SketchRenderer.patternSpacing) * options.factor, w = Double(SketchRenderer.patternLineWidth) * options.factor
+        let paint = "\(num(w, 3))pt + \(color(c, alpha: Double(SketchRenderer.patternAlpha(st.fillOpacity))))"
+        let S = num(s, 3)
+        func line(_ a: (String, String), _ b: (String, String)) -> String {
+            "std.place(std.line(start: (\(a.0)pt, \(a.1)pt), end: (\(b.0)pt, \(b.1)pt), stroke: \(paint)))"
+        }
+        let body: String
+        switch st.pattern {
+        case .solid: body = ""
+        case .hatch: body = line(("0", S), (S, "0"))
+        case .backHatch: body = line(("0", "0"), (S, S))
+        case .crossHatch: body = line(("0", S), (S, "0")) + " + " + line(("0", "0"), (S, S))
+        case .horizontal: body = line(("0", num(s / 2, 3)), (S, num(s / 2, 3)))
+        case .vertical: body = line((num(s / 2, 3), "0"), (num(s / 2, 3), S))
+        case .dots:
+            let r = num(Double(SketchRenderer.patternDotRadius) * options.factor, 3)
+            body = "std.place(dx: \(num(s / 2 - Double(SketchRenderer.patternDotRadius) * options.factor, 3))pt, dy: \(num(s / 2 - Double(SketchRenderer.patternDotRadius) * options.factor, 3))pt, std.circle(radius: \(r)pt, fill: \(color(c, alpha: Double(SketchRenderer.patternAlpha(st.fillOpacity))))))"
+        }
+        return "tiling(size: (\(S)pt, \(S)pt), \(body))"
+    }
+
+    // MARK: - 折线
+
+    private func simplify(_ pts: [Vec2]) -> [Vec2] {
+        guard pts.count > 2 else { return pts }
+        let tol = 0.08 / viewport.scale
+        var keep = [Bool](repeating: false, count: pts.count)
+        keep[0] = true; keep[pts.count - 1] = true
+        var stack = [(0, pts.count - 1)]
+        while let (a, b) = stack.popLast() {
+            guard b > a + 1 else { continue }
+            let p = pts[a], q = pts[b], d = q - p, l = max(d.length, 1e-12)
+            var best = -1.0, idx = a
+            for i in (a + 1)..<b {
+                let dist = l < 1e-9 ? pts[i].distance(to: p) : abs((pts[i] - p).cross(d)) / l
+                if dist > best { best = dist; idx = i }
+            }
+            if best > tol { keep[idx] = true; stack.append((a, idx)); stack.append((idx, b)) }
+        }
+        return pts.indices.filter { keep[$0] }.map { pts[$0] }
+    }
+
+    private func coords(_ pts: [Vec2]) -> String {
+        simplify(pts).enumerated().map { i, p in (i > 0 && i % 6 == 0 ? "\n    " : "") + pt(p) }.joined(separator: ", ")
+    }
+
+    private func polyline(_ pts: [Vec2], _ st: Style, close: Bool = false, fill f: String? = nil, strokeOn: Bool = true) -> String {
+        var a = [coords(pts)]
+        if close { a.append("close: true") }
+        if let f { a.append("fill: \(f)") }
+        a.append("stroke: " + (strokeOn ? stroke(st) : "none"))
+        return "line(" + a.joined(separator: ", ") + ")"
+    }
+
+    // MARK: - 洞：外圈和洞连成一个多边形（锁孔）
+
+    private static func signedArea(_ l: [Vec2]) -> Double { l.indices.reduce(0) { $0 + l[$1].cross(l[($1 + 1) % l.count]) } / 2 }
+
+    /// 外圈逆时针、洞顺时针，从外圈最近的点切一条缝连进每个洞
+    static func keyhole(_ outer: [Vec2], holes: [[Vec2]]) -> [Vec2] {
+        var poly = signedArea(outer) < 0 ? Array(outer.reversed()) : outer
+        for h0 in holes where h0.count >= 3 {
+            let h = signedArea(h0) > 0 ? Array(h0.reversed()) : h0
+            var best = (i: 0, j: 0, d: Double.infinity)
+            for (i, p) in poly.enumerated() { for (j, q) in h.enumerated() { let d = p.distance(to: q); if d < best.d { best = (i, j, d) } } }
+            let ring = Array(h[best.j...] + h[..<best.j]) + [h[best.j]]
+            poly = Array(poly[...best.i]) + ring + Array(poly[best.i...])
+        }
+        return poly
+    }
+
+    /// 凸多边形裁剪（Sutherland–Hodgman）：subject ∩ clip，clip 要是凸的
+    static func clipConvex(_ subject: [Vec2], by clip0: [Vec2]) -> [Vec2] {
+        let clip = signedArea(clip0) < 0 ? Array(clip0.reversed()) : clip0
+        var out = subject
+        for i in clip.indices {
+            let a = clip[i], b = clip[(i + 1) % clip.count]
+            let input = out
+            out = []
+            guard !input.isEmpty else { break }
+            func inside(_ p: Vec2) -> Bool { (b - a).cross(p - a) >= 0 }
+            func cut(_ p: Vec2, _ q: Vec2) -> Vec2 {
+                let d = q - p, e = b - a, den = d.cross(e)
+                return abs(den) < 1e-15 ? p : p + d * ((a - p).cross(e) / den)
+            }
+            for k in input.indices {
+                let p = input[k], q = input[(k + 1) % input.count]
+                if inside(q) { if !inside(p) { out.append(cut(p, q)) }; out.append(q) } else if inside(p) { out.append(cut(p, q)) }
+            }
+        }
+        return out
+    }
+
+    static func isConvex(_ l: [Vec2]) -> Bool {
+        guard l.count >= 3 else { return false }
+        var sign = 0.0
+        for i in l.indices {
+            let c = (l[(i + 1) % l.count] - l[i]).cross(l[(i + 2) % l.count] - l[(i + 1) % l.count])
+            if abs(c) < 1e-14 { continue }
+            if sign == 0 { sign = c } else if sign * c < 0 { return false }
+        }
+        return true
+    }
+
+    /// 填充对象要填的多边形（每个已经把洞连进去）
+    private func fillPolygons(_ g: FillGeom) -> [[Vec2]] {
+        switch g.op {
+        case .region:
+            // 外圈（逆时针）后面跟着它的洞（顺时针）
+            var out: [[Vec2]] = [], outer: [Vec2]?, holes: [[Vec2]] = []
+            for l in g.loops {
+                if Self.signedArea(l) > 0 {
+                    if let o = outer { out.append(Self.keyhole(o, holes: holes)) }
+                    outer = l; holes = []
+                } else { holes.append(l) }
+            }
+            if let o = outer { out.append(Self.keyhole(o, holes: holes)) }
+            return out
+        case .difference:
+            guard let first = g.loops.first else { return [] }
+            return [Self.keyhole(first, holes: Array(g.loops.dropFirst()).filter { $0.first.map { GeoMath.polygonContains(first, $0) } ?? false })]
+        case .intersection:
+            guard var r = g.loops.first else { return [] }
+            for l in g.loops.dropFirst() where Self.isConvex(l) { r = Self.clipConvex(r, by: l) }
+            return r.count >= 3 ? [r] : []
+        }
+    }
+
+    // MARK: - 对象
+
+    private func draw(_ obj: GeoObject, out: Out, wMin: Vec2, wMax: Vec2) {
+        guard let geo = geometry[obj.id] else { return }
+        let st = obj.style, vp = viewport
+        switch geo {
+        case .image:
+            out.add("// 图片 \(obj.name) 没有导出：另存图片后用 image(...) 放进来")
+
+        case .axes:
+            if case .axes(let spec) = obj.definition { drawAxes(spec, st, out) }
+
+        case .fill(let g):
+            guard st.fillOpacity > 0 else { break }
+            out.add("// \(obj.name)：\(g.op.title)")
+            for p in fillPolygons(g) { out.add(polyline(p, st, close: true, fill: fill(st), strokeOn: false)) }
+
+        case .polygon(let pts):
+            out.add("// \(obj.name)")
+            out.add(polyline(pts, st, close: true, fill: st.fillOpacity > 0 ? fill(st) : nil, strokeOn: st.lineWidth > 0))
+
+        case .circle(let c, let r):
+            out.add("circle(\(pt(c)), radius: \(num(r)), fill: \(st.fillOpacity > 0 ? fill(st) : "none"), stroke: \(st.lineWidth > 0 ? stroke(st) : "none")) // \(obj.name)")
+
+        case .line(let l):
+            if case .axisLine = obj.definition { return }
+            guard st.lineWidth > 0 else { return }
+            if l.kind == .vector, let head = SketchRenderer.vectorHead(from: vp.toScreen(l.p), to: vp.toScreen(l.q), width: st.lineWidth, scale: st.arrowSize) {
+                out.add("line(\(pt(l.p)), \(spt(head.shaftEnd)), stroke: \(stroke(st))) // \(obj.name)")
+                out.add("line(\(head.polygon.map(spt).joined(separator: ", ")), close: true, fill: \(color(st.color)), stroke: none)")
+            } else if l.kind == .segment {
+                out.add("line(\(pt(l.p)), \(pt(l.q)), stroke: \(stroke(st))) // \(obj.name)")
+            } else if let (a, b) = l.clipped(to: wMin, wMax) {
+                out.add("line(\(pt(a)), \(pt(b)), stroke: \(stroke(st))) // \(obj.name)")
+            }
+            if l.kind != .line, l.kind != .ray, st.marks > 0 { ticks(l, st, out) }
+
+        case .point(let p):
+            guard st.showDot else { return }
+            out.add("circle(\(pt(p)), radius: \(num(st.pointSize / vp.scale)), fill: \(color(st.color)), stroke: \(len(1)) + \(color(st.color.darker))) // \(obj.name)")
+            if obj.locked { out.add("circle(\(pt(p)), radius: \(num(st.pointSize * 0.45 / vp.scale)), fill: white, stroke: none)") }
+
+        case .function(let fg):
+            guard st.lineWidth > 0 else { return }
+            out.add("// \(obj.name)")
+            for run in SketchRenderer.sample(fg, vp) where run.count >= 2 { out.add(polyline(run.map { vp.toWorld($0) }, st)) }
+
+        case .angle(let a0):
+            let a = SketchRenderer.rightAngleShown(a0, st), v = a.vertex, r = a.radius / vp.scale
+            let plain = Style(color: st.color, lineWidth: st.lineWidth)
+            if a.isRight {
+                let s = r * 0.6, u = Vec2(cos(a.start), sin(a.start)), w = Vec2(cos(a.start + a.sweep), sin(a.start + a.sweep))
+                let p1 = v + u * s, p3 = v + w * s, p2 = p1 + w * s
+                if st.fillOpacity > 0 { out.add(polyline([v, p1, p2, p3], st, close: true, fill: fill(st), strokeOn: false)) }
+                out.add(polyline([p1, p2, p3], plain))
+                return
+            }
+            let s = num(a.start * 180 / .pi, 3), d = num(a.sweep * 180 / .pi, 3)
+            if st.fillOpacity > 0 {
+                out.add("arc(\(pt(v)), start: \(s)deg, delta: \(d)deg, radius: \(num(r)), anchor: \"origin\", mode: \"PIE\", fill: \(fill(st)), stroke: none)")
+            }
+            for i in 0..<max(1, st.marks) {
+                out.add("arc(\(pt(v)), start: \(s)deg, delta: \(d)deg, radius: \(num(r + Double(i) * 3.5 / vp.scale)), anchor: \"origin\", stroke: \(stroke(plain)))")
+            }
+
+        case .solid(let g):
+            out.add("// \(obj.name)")
+            if !g.fill.isEmpty, st.fillOpacity > 0 { out.add(polyline(g.fill, st, close: true, fill: fill(st), strokeOn: false)) }
+            let dashHidden: Bool = { if case .solid(let sp) = obj.definition { return sp.dashHidden }; return true }()
+            var hs = st
+            hs.dash = .dashed
+            hs.lineWidth = max(0.5, st.lineWidth * 0.85)
+            for s in g.segments where s.visible || dashHidden { out.add("line(\(pt(s.a)), \(pt(s.b)), stroke: \(stroke(s.visible ? st : hs)))") }
+            for a in g.arcs where a.visible || dashHidden {
+                let n = max(24, Int(abs(a.t1 - a.t0) / (2 * .pi) * 96))
+                out.add(polyline((0...n).map { a.point(a.t0 + (a.t1 - a.t0) * Double($0) / Double(n)) }, a.visible ? st : hs))
+            }
+
+        case .conic(let k):
+            out.add("// \(obj.name)")
+            if k.kind == .ellipse {
+                let n = 180
+                let pts = (0..<n).compactMap { k.point(at: 2 * .pi * Double($0) / Double(n)) }
+                out.add(polyline(pts, st, close: true, fill: st.fillOpacity > 0 ? fill(st) : nil, strokeOn: st.lineWidth > 0))
+            } else if st.lineWidth > 0 {
+                for run in k.samples(in: vp.worldMin, vp.worldMax, count: 500) where run.count >= 2 { out.add(polyline(run, st)) }
+            }
+
+        case .arc(let a):
+            out.add("arc(\(pt(a.center)), start: \(num(a.start * 180 / .pi, 3))deg, delta: \(num(a.sweep * 180 / .pi, 3))deg, radius: \(num(a.radius)), anchor: \"origin\""
+                    + (a.sector ? ", mode: \"PIE\", fill: \(st.fillOpacity > 0 ? fill(st) : "none")" : "")
+                    + ", stroke: \(st.lineWidth > 0 ? stroke(st) : "none")) // \(obj.name)")
+
+        case .polyline(let runs):
+            guard st.lineWidth > 0 else { return }
+            for run in runs where run.count >= 2 { out.add(polyline(run, st)) }
+
+        case .slider(let sg):
+            let (p0, l) = SketchRenderer.sliderTrack(sg, vp)
+            let knob = CGPoint(x: p0.x + l * CGFloat(sg.fraction), y: p0.y)
+            out.add("// 滑块 \(obj.name)")
+            out.add("line(\(spt(p0)), \(spt(CGPoint(x: p0.x + l, y: p0.y))), stroke: \(len(4)) + \(color(RGBA(0.75, 0.75, 0.78))))")
+            out.add("line(\(spt(p0)), \(spt(knob)), stroke: \(len(4)) + \(color(st.color)))")
+            out.add("circle(\(spt(knob)), radius: \(num(7 / vp.scale)), fill: white, stroke: \(len(2)) + \(color(st.color)))")
+
+        case .text, .undefined:
+            break
+        }
+    }
+
+    private func ticks(_ l: LineGeom, _ st: Style, _ out: Out) {
+        let vp = viewport, a = vp.toScreen(l.p), b = vp.toScreen(l.q)
+        let L = hypot(b.x - a.x, b.y - a.y)
+        guard L > 1 else { return }
+        let d = CGPoint(x: (b.x - a.x) / L, y: (b.y - a.y) / L), n = CGPoint(x: -d.y, y: d.x)
+        let m = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), k = min(st.marks, 4)
+        var s = st
+        s.dash = .solid
+        for i in 0..<k {
+            let off = (CGFloat(i) - CGFloat(k - 1) / 2) * 4
+            let c = CGPoint(x: m.x + d.x * off, y: m.y + d.y * off)
+            out.add("line(\(spt(CGPoint(x: c.x - n.x * 5, y: c.y - n.y * 5))), \(spt(CGPoint(x: c.x + n.x * 5, y: c.y + n.y * 5))), stroke: \(stroke(s, width: max(1, st.lineWidth * 0.9))))")
+        }
+    }
+
+    private func drawAxes(_ spec: AxesSpec, _ st: Style, _ out: Out) {
+        guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
+        out.add("// 坐标轴")
+        let minor = "\(len(0.5)) + \(color(st.color, alpha: 0.07))", major = "\(len(0.6)) + \(color(st.color, alpha: 0.2))"
+        for l in plan.minorGrid { out.add("line(\(spt(l.a)), \(spt(l.b)), stroke: \(minor))") }
+        for l in plan.majorGrid { out.add("line(\(spt(l.a)), \(spt(l.b)), stroke: \(major))") }
+        for c in plan.circles { out.add("circle(\(spt(c.center)), radius: \(num(Double(c.radius) / viewport.scale)), stroke: \(major))") }
+        let axis = "\(len(st.lineWidth)) + \(color(st.color))"
+        for l in plan.axes + plan.ticks { out.add("line(\(spt(l.a)), \(spt(l.b)), stroke: \(axis))") }
+        for a in plan.arrows {
+            out.add("line(\(AxesPlan.arrowShape(tip: a.tip, dir: a.dir).map(spt).joined(separator: ", ")), close: true, fill: \(color(st.color)), stroke: none)")
+        }
+        for t in plan.texts { out.add(content(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out)) }
+    }
+
+    /// 和画布上的标注框同心放置
+    private func content(_ latex: String, at origin: CGPoint, size: CGSize, fontSize: Double, color c: RGBA, out: Out) -> String {
+        let center = viewport.toWorld(CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2))
+        var body = ""
+        for seg in LatexRenderer.segments(latex) {
+            switch seg {
+            case .math(let m):
+                let r = LatexToTypst.convert(m)
+                for u in r.unknown where !out.unknown.contains(u) { out.unknown.append(u) }
+                body += "$" + r.typst + "$"
+            case .text(let t):
+                body += t.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "#", with: "\\#")
+                    .replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+            }
+        }
+        let fill = c != SketchRenderer.labelDefault ? ", fill: \(color(c))" : ""
+        let sizeArg = options.documentFontSize ? "" : "size: \(num(fontSize * options.factor, 2))pt"
+        let textArgs = [sizeArg, fill.isEmpty ? "" : String(fill.dropFirst(2))].filter { !$0.isEmpty }.joined(separator: ", ")
+        let inner = textArgs.isEmpty ? "[\(body)]" : "text(\(textArgs))[\(body)]"
+        return "content(\(pt(center)), \(inner))"
+    }
+}

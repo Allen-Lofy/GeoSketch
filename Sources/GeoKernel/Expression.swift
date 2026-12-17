@@ -7,6 +7,7 @@ public indirect enum Expr: Equatable, Sendable {
     case negate(Expr)
     case binary(Character, Expr, Expr)   // + - * / ^
     case call(String, [Expr])
+    case integral(variable: String, lower: Expr, upper: Expr, body: Expr)
 }
 
 public struct ExprError: Error, CustomStringConvertible, Equatable {
@@ -37,6 +38,7 @@ public enum ExprParser {
 
     enum Token: Equatable {
         case num(Double), ident(String), op(Character), lparen, rparen, comma, bar
+        case integral(Expr, Expr)
         /// ⌊ ⌋、⌈ ⌉、\{ \}（小数部分）
         case lfloor, rfloor, lceil, rceil, lfrac, rfrac
     }
@@ -147,6 +149,7 @@ public enum ExprParser {
             if close == " " {
                 var k = i + 1
                 if open.isASCIIDigit { while k < chars.count, chars[k].isASCIIDigit { k += 1 } }
+                if open == "\\" { while k < chars.count, chars[k].isASCII, chars[k].isLetter { k += 1 } }
                 defer { i = k }
                 return String(chars[i..<k])
             }
@@ -161,6 +164,21 @@ public enum ExprParser {
             return String(chars[(i + 1)..<k])
         }
         switch cmd {
+        case "int", "intop":
+            var lower: Expr?, upper: Expr?
+            for _ in 0..<2 {
+                skipSpaces()
+                guard i < chars.count, chars[i] == "_" || chars[i] == "^" else { break }
+                let subscripted = chars[i] == "_"
+                i += 1
+                let value = try group()
+                guard !value.contains("\\int") else { throw ExprError("曲线暂不支持嵌套积分") }
+                let bound = try parse(value)
+                if subscripted { lower = bound } else { upper = bound }
+            }
+            guard let lower, let upper else { throw ExprError("定积分需要上下限，例如 ∫₀ˣ t dt") }
+            out.append(.integral(lower, upper))
+        case "differentialD": out.append(.ident("d"))
         case "left", "right", "big", "Big", "bigg", "Bigg", "bigl", "bigr", "Bigl", "Bigr", "displaystyle":
             // \left. 之类的空定界符
             if (cmd == "left" || cmd == "right"), i < chars.count, chars[i] == "." { i += 1 }
@@ -229,6 +247,7 @@ public enum ExprParser {
             tokens[pos...].prefix(3).map { t -> String in
                 switch t {
                 case .num(let v): return AxesLayoutFormat.format(v)
+                case .integral: return "∫"
                 case .ident(let s): return s
                 case .op(let c): return String(c)
                 case .lparen: return "("
@@ -271,7 +290,7 @@ public enum ExprParser {
 
         func startsOperand(_ t: Token?) -> Bool {
             switch t {
-            case .num?, .ident?, .lparen?, .lfloor?, .lceil?, .lfrac?: return true
+            case .num?, .ident?, .integral?, .lparen?, .lfloor?, .lceil?, .lfrac?: return true
             default: return false
             }
         }
@@ -296,6 +315,8 @@ public enum ExprParser {
             switch t {
             case .num(let v):
                 return .number(v)
+            case .integral(let lower, let upper):
+                return try integral(lower, upper)
             case .lparen:
                 let e = try expression()
                 guard case .rparen? = next() else { throw ExprError("缺少右括号") }
@@ -355,6 +376,44 @@ public enum ExprParser {
             }
         }
 
+        /// 只在积分式里识别 dt、\mathrm{d}t、\differentialD t，保留普通滑块名 dt。
+        mutating func integral(_ lower: Expr, _ upper: Expr) throws -> Expr {
+            var body: [Token] = [], depth = 0
+            while let token = peek {
+                switch token {
+                case .integral: throw ExprError("曲线暂不支持嵌套积分")
+                case .lparen, .lfloor, .lceil, .lfrac: depth += 1
+                case .rparen, .rfloor, .rceil, .rfrac: depth -= 1
+                case .ident(let name) where depth == 0:
+                    var variable: String?
+                    if name == "d", pos + 1 < tokens.count, case .ident(let v) = tokens[pos + 1] {
+                        variable = v
+                        pos += 1
+                    } else if name.count >= 2, name.dropLast().last == "d" {
+                        // MathLive 常把 t dt 连写为 tdt。
+                        if name.count > 2 { body.append(.ident(String(name.dropLast(2)))) }
+                        variable = String(name.suffix(1))
+                    }
+                    if let variable {
+                        guard variable.count == 1 && variable.first?.isLetter == true || variable == "theta" else {
+                            throw ExprError("积分变量请用单个字母")
+                        }
+                        if body.isEmpty { body.append(.num(1)) } // ∫₀ˣ dt = x
+                        var parser = Parser(tokens: body)
+                        let integrand = try parser.expression()
+                        guard parser.pos == body.count else { throw ExprError("被积函数不完整") }
+                        pos += 1
+                        return .integral(variable: variable, lower: lower, upper: upper, body: integrand)
+                    }
+                default: break
+                }
+                if depth < 0 || (depth == 0 && token == .comma) { break }
+                body.append(token)
+                pos += 1
+            }
+            throw ExprError("请在被积函数后写积分变量，例如 dt")
+        }
+
         /// 函数的参数：括号里的整体，或紧跟的一个幂（\sqrt[3] x、\log_2 8）
         mutating func argument() throws -> Expr {
             if case .lparen? = peek { return try primary() }
@@ -411,6 +470,19 @@ extension Expr {
             return v
         case .variable(let name):
             return try Self.lookup(name, ctx)
+        case .integral(let variable, let lower, let upper, let body):
+            let a = try lower.evaluate(ctx), b = try upper.evaluate(ctx)
+            guard let f = CompiledExpr(body, variable: variable, vars: ctx.variables) else {
+                var local = ctx
+                local.variables[variable] = 0
+                _ = try body.evaluate(local) // 保留未知变量等具体错误
+                throw ExprError("被积函数请使用数值表达式")
+            }
+            // 每个曲线采样点都有独立预算，避免在奇点附近长时间阻塞画布。
+            return FunctionFeatures.adaptive({ t in
+                let y = f(t)
+                return y.isFinite ? y : nil
+            }, a, b, tol: 1e-9, maxEvaluations: 1024) ?? .nan
         case .negate(let e):
             return -(try e.evaluate(ctx))
         case .binary(let op, let l, let r):
@@ -617,6 +689,8 @@ extension Expr {
         case .number: return []
         case .variable(let n): return n == "pi" || n == "e" ? [] : [n]
         case .negate(let a): return a.variableNames
+        case .integral(let v, let a, let b, let f):
+            return a.variableNames.union(b.variableNames).union(f.variableNames.subtracting([v]))
         case .binary(_, let l, let r): return l.variableNames.union(r.variableNames)
         case .call(_, let args): return args.reduce(into: Set<String>()) { $0.formUnion($1.variableNames) }
         }
@@ -631,7 +705,7 @@ extension Expr {
     private var precedence: Int {
         switch self {
         case .number(let v): return v < 0 ? 1 : 9
-        case .variable, .call: return 9
+        case .variable, .call, .integral: return 9
         case .negate: return 3
         case .binary(let op, _, _):
             switch op {
@@ -645,6 +719,8 @@ extension Expr {
     private func latexString(parentPrec: Int) -> String {
         let s: String
         switch self {
+        case .integral(let v, let a, let b, let f):
+            s = "\\int_{\(a.latex)}^{\(b.latex)} \(f.latex)\\,\\mathrm{d}\(Expr.variable(v).latex)"
         case .number(let v):
             s = AxesLayoutFormat.format(v)
         case .variable(let n):

@@ -41,6 +41,19 @@ import GeoKernel
         }
     }
 
+    @Test func mathLiveAliasesRenderInLabels() throws {
+        for (alias, standard) in [(#"\dag"#, #"\dagger"#), (#"\ddag"#, #"\ddagger"#)] {
+            let item = r.item(alias, size: 28, color: .black)
+            #expect(item.errorText == nil)
+            #expect(try inkBounds(item) == inkBounds(r.item(standard, size: 28, color: .black)))
+        }
+        for s in [#"点 A^{\dag}、B^{\ddag}"#, #"x^{\doubleprime}+\backdoubleprime\mathellipsis"#,
+                  #"a\divides b\mvert c\mVert d\biconditional e\nor f\colonequals g"#,
+                  #"A\nsubset B\nsupset C"#, #"\differentialD x+\capitalDifferentialD y+\imaginaryJ"#] {
+            #expect(r.item(s, size: 16, color: .black).errorText == nil, "\(s)")
+        }
+    }
+
     @Test func errorsShowSource() {
         let item = r.item("\\frac{1}{", size: 16, color: .black)
         #expect(item.errorText != nil)

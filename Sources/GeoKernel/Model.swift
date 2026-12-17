@@ -356,7 +356,7 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var showOrigin: Bool = true
     /// 横轴按 π 标刻度（π/2、π、3π/2……），三角函数用
     public var xPiTicks: Bool = false
-    /// 极坐标系：网格画成同心圆和每 15° 一条的射线，只画极轴（x 轴正半轴），圆周外标角度
+    /// 极坐标系：网格画成同心圆和每 15° 一条的射线，圆周外标角度；只打开 x 轴时画正向极轴
     public var polar: Bool = false
     public var showXAxis: Bool = true
     public var showYAxis: Bool = true

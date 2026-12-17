@@ -741,7 +741,11 @@ struct SketchRenderer {
         ctx.setStrokeColor(st.color.withAlpha(0.2))
         ctx.setLineWidth(0.6)
         lines(plan.majorGrid)
-        for c in plan.circles {
+        for (index, c) in plan.circles.enumerated() {
+            if selected && index == plan.circles.count - 1 {
+                ctx.setStrokeColor(Self.accent.cgColor)
+                ctx.setLineWidth(st.lineWidth)
+            }
             ctx.strokeEllipse(in: CGRect(x: c.center.x - c.radius, y: c.center.y - c.radius, width: 2 * c.radius, height: 2 * c.radius))
         }
 

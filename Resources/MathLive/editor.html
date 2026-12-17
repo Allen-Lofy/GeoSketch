@@ -1,0 +1,91 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- GeoSketch Mac 版的可视化公式输入框（WKWebView 里加载）。MathLive 0.111.4，MIT 许可证，见 LICENSE.txt -->
+<link rel="stylesheet" href="mathlive-fonts.css">
+<style>
+:root { color-scheme: light dark }
+html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; height: 100% }
+body { display: flex; align-items: center }
+math-field { display: block; width: 100%; min-width: 0; max-height: 100%; box-sizing: border-box;
+  overflow: hidden auto; scrollbar-width: none; border: none; outline: none; background: transparent;
+  color: CanvasText; padding: 0 4px; font-size: var(--fs, 18px); --caret-color: AccentColor; --selection-background-color: Highlight }
+math-field:focus-within { outline: none }
+/* Mac 上每个输入框是独立的 WebView，弹出菜单不能越过它的边界。 */
+math-field::part(container) { vertical-align: top; padding: 0 }
+math-field::part(content) { min-width: 0; padding: 4px 2px; overflow: auto hidden; scrollbar-width: none }
+math-field::part(virtual-keyboard-toggle), math-field::part(menu-toggle) { display: none }
+/* 候选名、序号和预览由输入框外的 SwiftUI 控件显示，避免弹层被窄窗口裁切。 */
+#mathlive-suggestion-popover { display: none !important }
+</style>
+<script src="mathlive.min.js"></script>
+</head><body>
+<math-field id="m"></math-field>
+<script>
+MathfieldElement.soundsDirectory = null
+MathfieldElement.fontsDirectory = null
+const mf = document.getElementById('m')
+const post = o => window.webkit?.messageHandlers?.geo?.postMessage(o)
+mf.macros = { ...mf.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
+mf.mathVirtualKeyboardPolicy = 'manual'
+mf.smartFence = true
+mf.menuItems = []
+document.body.addEventListener('pointerdown', e => {
+  if (e.target === document.body) { e.preventDefault(); mf.focus() }
+})
+// MathLive 在补全时不把尚未提交的命令放入 getValue()，不能用这个残缺值覆盖原公式。
+function sync() {
+  if (mf.mode === 'latex') {
+    const items = Array.from(document.querySelectorAll('#mathlive-suggestion-popover li[data-command]'))
+    const index = items.findIndex(el => el.classList.contains('ML__popover__current'))
+    const item = items[index]
+    post({ t: 'command', v: item?.dataset.command ?? '', index, count: items.length,
+      symbol: item?.querySelector('.ML__popover__command')?.textContent.trim() ?? '',
+      standalone: !mf.getValue('latex').trim() })
+  } else {
+    post({ t: 'input', v: mf.getValue('latex') })
+  }
+}
+mf.addEventListener('input', () => queueMicrotask(sync))
+mf.addEventListener('mode-change', () => queueMicrotask(sync))
+// MathLive 会截断方向键事件。先在捕获阶段切换，再读取新候选，不能等冒泡。
+function step(direction) {
+  if (mf.mode !== 'latex') return
+  mf.executeCommand(direction > 0 ? 'nextSuggestion' : 'previousSuggestion')
+  sync()
+}
+window.addEventListener('keydown', e => {
+  if (mf.mode !== 'latex' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return
+  if (!['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)) return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if (e.key === 'Enter') { complete(); sync() }
+  else step(e.key === 'ArrowDown' ? 1 : -1)
+}, true)
+function complete() {
+  if (mf.mode === 'latex') mf.executeCommand(['complete', 'accept-all'])
+}
+mf.addEventListener('focusin', () => post({ t: 'focus' }))
+mf.addEventListener('keydown', e => {
+  if (mf.mode === 'latex' || e.isComposing) return
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); post({ t: 'input', v: mf.getValue('latex') }); post({ t: 'submit' }) }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); post({ t: 'cancel' }) }
+}, true)
+window.geo = {
+  set(v) { if (mf.getValue('latex') !== v) mf.setValue(v, { silenceNotifications: true }) },
+  step(direction) { mf.focus(); step(direction) },
+  useExample(v) {
+    if (mf.mode !== 'latex' || mf.getValue('latex').trim()) return
+    mf.executeCommand(['complete', 'reject'])
+    mf.setValue(v)
+    mf.focus()
+    sync()
+  },
+  complete() { mf.focus(); complete(); sync() },
+  insert(t) { mf.focus(); complete(); mf.insert(t, { insertionMode: 'replaceSelection', selectionMode: /#[0?]/.test(t) ? 'placeholder' : 'after', format: 'latex' }); post({ t: 'input', v: mf.getValue('latex') }) },
+  focus(all) { mf.focus(); if (all) mf.executeCommand('selectAll') },
+  size(px) { document.documentElement.style.setProperty('--fs', px + 'px') },
+  placeholder(s) { mf.placeholder = s },
+}
+post({ t: 'ready' })
+</script>
+</body></html>

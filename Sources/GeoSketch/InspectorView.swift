@@ -485,12 +485,14 @@ private struct AxesSection: View {
             Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
             Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
             Toggle("原点标注", isOn: editor.axesBinding(id, \.showOrigin, fallback: true))
-            Toggle("横轴按 π 标刻度（π/2、π、3π/2…）", isOn: editor.axesBinding(id, \.xPiTicks, fallback: false))
+            if !isPolar {
+                Toggle("横轴按 π 标刻度（π/2、π、3π/2…）", isOn: editor.axesBinding(id, \.xPiTicks, fallback: false))
+            }
             Toggle("极坐标网格（同心圆 + 射线）", isOn: editor.axesBinding(id, \.polar, fallback: false))
             TextField("刻度间距（0 为自动）", value: editor.axesBinding(id, \.tickStep, fallback: 0),
                       format: .number.precision(.fractionLength(0...4)))
-            TextField("x 轴名称（LaTeX）", text: editor.axesBinding(id, \.xLabel, fallback: "x"))
-            TextField("y 轴名称（LaTeX）", text: editor.axesBinding(id, \.yLabel, fallback: "y"))
+            LabeledContent("x 轴名称") { FormulaField(text: editor.axesBinding(id, \.xLabel, fallback: "x"), placeholder: "LaTeX") }
+            LabeledContent("y 轴名称") { FormulaField(text: editor.axesBinding(id, \.yLabel, fallback: "y"), placeholder: "LaTeX") }
         }
         Section("样式") {
             ColorField("颜色", color: Binding(

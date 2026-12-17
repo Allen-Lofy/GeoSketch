@@ -43,7 +43,7 @@
       <div id="p-h" class="panel" hidden><input id="help-q" type="text" placeholder="搜索工具或功能，例如 截面、滑块" aria-label="搜索说明"><button id="help-clear" class="icon" aria-label="清除搜索" hidden>✕</button><div id="help-now" hidden></div><div id="help-list"></div></div></aside>
   </main>
   <div id="modal" hidden><div class="sheet" role="dialog" aria-modal="true"><h2 id="sheet-title"></h2><div id="sheet-rows"></div><div class="foot"><button id="sheet-cancel">取消</button><button id="sheet-ok" class="primary">确定</button></div></div></div>
-  <div id="prefs" hidden><div class="sheet wide" role="dialog" aria-modal="true"><h2>设置</h2><div id="prefs-body"><nav id="prefs-nav" aria-label="设置分页"></nav><div id="prefs-rows"></div></div><div class="foot"><button id="prefs-import">导入设置…</button><button id="prefs-export">导出设置…</button><span class="sp"></span><span class="cap">改动立即生效</span><button id="prefs-reset">恢复本页默认</button><button id="prefs-ok" class="primary">完成</button></div></div></div>
+  <div id="prefs" hidden><div class="sheet wide" role="dialog" aria-modal="true"><h2>设置</h2><div id="prefs-body"><nav id="prefs-nav" aria-label="设置分页"></nav><div id="prefs-rows"></div></div><div class="foot"><button id="prefs-import">导入设置…</button><button id="prefs-export">导出设置…</button><span class="sp"></span><button id="prefs-reset">恢复本页默认</button><span class="cap" id="prefs-dirty"></span><button id="prefs-revert" hidden>还原</button><button id="prefs-close">关闭</button><button id="prefs-ok" class="primary">保存设置</button></div></div></div>
   <input id="file" type="file" hidden>
 </div>
 <div id="loading"><img src="icon.png" width="96" height="96" alt=""><p id="load-text">正在打开 GeoSketch…</p></div>

@@ -5,6 +5,7 @@ import Foundation
 public enum GiacSyntax {
     public static func string(_ e: Expr, variables: [String: Double]) -> String? {
         switch e {
+        case .integral: return nil
         case .number(let v):
             return number(v)
         case .variable(let n):

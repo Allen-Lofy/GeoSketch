@@ -170,7 +170,7 @@ extension WebApp {
     var unsupported: Set<EditorCommand> { native ? Self.unsupported : Self.unsupported.union([.assistant]) }
 
     func buildSettings() -> Panel {
-        let p = Panel("g\(settingsPage)"), st = SettingsStore.shared
+        let p = Panel("g\(settingsPage)"), st = settingsSession.settings   // 草稿：点“保存”才生效
         func t(_ s: String, _ kp: WritableKeyPath<AppSettings, Bool>, disabled: Bool = false) { p.toggle(s, st.value[keyPath: kp], disabled: disabled) { st.value[keyPath: kp] = $0 } }
         switch settingsPage {
         case 0:
@@ -183,6 +183,12 @@ extension WebApp {
             p.section("父子对象")
             p.picker("删除对象时，依赖它的子对象", ["一起删除", "尽量保留"], st.value.deleteKeepsChildren ? 1 : 0) { st.value.deleteKeepsChildren = $0 == 1 }
             p.caption("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
+            p.section("工具栏")
+            p.picker("左侧工具栏", ["展开（显示全部工具）", "折叠（每组一个，长按换）"], st.value.toolbarFolded ? 1 : 0) { st.value.toolbarFolded = $0 == 1 }
+            p.caption("折叠：同一组的工具收成一个图标，右下角有小三角，长按（触屏）或右键弹出同组的其他工具。分栏和分组在“工作区”里拖动调整。")
+            p.section("公式输入")
+            p.picker("标注、文本、曲线方程", ["可视化编辑（所见即所得）", "纯 LaTeX 源码"], st.value.visualFormula ? 0 : 1) { st.value.visualFormula = $0 == 0 }
+            p.caption(#"可视化：直接看到排好的公式，输入 / 变分式、^ 变上标，打 \ 开头的命令有补全，Tab 跳到下一个空位。纯 LaTeX：和以前一样直接写源码。"#)
             p.section("顶栏按钮")
             if native { t("AI 助手", \.toolbarAssistant) }
             t("坐标系", \.toolbarAxes); t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
@@ -244,7 +250,7 @@ extension WebApp {
             p.picker("吸附之后", ["建立几何关系", "只对齐位置"], st.value.smartRelations ? 0 : 1) { st.value.smartRelations = $0 == 0 }
             p.caption("建立几何关系：拖动之后中点仍是中点、平行的仍平行。选了别项正在用的键，两项会互换。")
         case 6:
-            let store = ShortcutStore.shared
+            let store = settingsSession.shortcuts
             p.section("")
             p.field("搜索", shortcutQuery, live: true, placeholder: "搜索工具、命令或按键") { self.shortcutQuery = $0 }
             p.button("全部恢复默认…", disabled: !store.hasChanges) { self.confirm("全部恢复默认快捷键？", "", "恢复默认") { store.restoreAll(); self.shortcutNotice = nil } }
@@ -263,7 +269,7 @@ extension WebApp {
             }
         case 8: buildAISettings(p)
         default:
-            let ws = WorkspaceStore.shared, w = ws.state[workspaceID] ?? ws.current, all = ws.all, i = all.firstIndex { $0.id == w.id } ?? 0
+            let ws = settingsSession.workspaces, w = ws.state[workspaceID] ?? ws.current, all = ws.all, i = all.firstIndex { $0.id == w.id } ?? 0
             func order(_ d: Int) { var ids = all.map(\.id); let j = i + d; guard ids.indices.contains(j) else { return }; ids.swapAt(i, j); ws.change { $0.order = ids } }
             p.section("工作区")
             for x in all { p.item((x.id == ws.currentID ? "✓ " : "　") + x.name, ws.state.isModified(x.id) ? "已改" : "", on: x.id == w.id) { self.workspaceID = x.id } }
@@ -272,27 +278,53 @@ extension WebApp {
             p.button("恢复自带…", disabled: !ws.state.builtinsChanged) { self.confirm("恢复自带工作区？", "自带工作区的改名、增减工具和删除都会还原；自己新建的工作区不受影响。", "恢复") { ws.change { $0.restoreBuiltins() } } }
             p.section("“\(w.name)”")
             p.field("名字", w.name) { n in if !n.trimmingCharacters(in: .whitespaces).isEmpty { ws.change { $0.update(w.id) { $0.name = n } } } }
-            if w.id == ws.currentID { p.text("✓ 正在使用", "") } else { p.button("使用这个工作区") { ws.currentID = w.id } }
+            if w.id == ws.currentID {
+                p.text(w.id == WorkspaceStore.shared.currentID ? "✓ 当前工作区" : "保存后启用", "")
+            } else { p.button("设为当前工作区") { ws.currentID = w.id } }
             func set(_ ids: [String], _ on: Bool) {
                 ws.change { $0.update(w.id) { w in var t = Set(w.tools); if on { t.formUnion(ids) } else { t.subtract(ids) }; w.tools = Tool.allCases.map(\.rawValue).filter(t.contains) } }
             }
-            for (n, g) in Tool.groups.enumerated() {
-                let ids = g.filter { $0 != .select }.map(\.rawValue), allOn = ids.allSatisfy(w.tools.contains)
-                p.section(Tool.groupTitles[n], link: allOn ? "全不选" : "全选") { set(ids, !allOn) }
-                for tool in g { p.check(tool.title, icon: tool.rawValue, w.contains(tool), disabled: tool == .select) { set([tool.rawValue], $0) } }
-            }
-            p.section("")
-            p.caption("改动立即生效。“选择 / 移动”始终显示；隐藏的工具快捷键仍然可用。")
+            _ = set
+            p.section("分栏与分组")
+            p.picker("左侧工具栏", ["展开", "折叠（每组一个，长按换）"], st.value.toolbarFolded ? 1 : 0, segmented: true) { st.value.toolbarFolded = $0 == 1 }
+            p.layout(w) { op in self.layoutOp(op, workspace: w.id) }
+            p.caption("一个虚线框是一组。拖动图标换组，拖到某个图标上插在它前面，拖到 + 另起一组；拖到右边“未用的工具”就从工具栏去掉（快捷键仍然可用）。鼠标停在图标上显示名字。点右下角“保存设置”后生效。")
         }
         return p
     }
 
+    /// 设置页分栏编辑的一条指令（网页里拖动、改名、增删分栏）
+    func layoutOp(_ json: String, workspace id: String) {
+        struct Op: Codable { var op: String, t: String?, kind: String?, s: Int?, g: Int?, before: String?, name: String?, d: Int? }
+        guard let o = try? JSONDecoder().decode(Op.self, from: Data(json.utf8)) else { return }
+        let ws = settingsSession.workspaces
+        if o.op == "reset" { ws.change { $0.update(id) { $0.sections = nil } }; return }
+        ws.change { st in
+            st.update(id) { w in
+                switch o.op {
+                case "move":
+                    guard let t = o.t else { return }
+                    switch o.kind {
+                    case "group": w.moveTool(t, to: .group(o.s ?? 0, o.g ?? 0, before: o.before))
+                    case "new": w.moveTool(t, to: .newGroup(o.s ?? 0))
+                    default: w.moveTool(t, to: .pool)
+                    }
+                case "rename": w.renameSection(o.s ?? 0, o.name ?? "")
+                case "moveSection": w.moveSection(o.s ?? 0, by: o.d ?? 0)
+                case "removeSection": w.removeSection(o.s ?? 0)
+                case "addSection": w.addSection()
+                default: break
+                }
+            }
+        }
+    }
+
     func resetSettingsPage() {
-        let d = AppSettings(), st = SettingsStore.shared
+        let d = AppSettings(), st = settingsSession.settings
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
-            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes)
+            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarFolded); r(\.visualFormula)
         case 1: r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
         case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash)
@@ -307,11 +339,11 @@ extension WebApp {
         guard let a = ShortcutAction.byID[id] else { return }
         let c = stored.map { KeyCombo(stored: $0) } ?? a.defaultCombo
         shortcutNotice = nil
-        switch ShortcutStore.shared.assign(c, to: a) {
+        switch settingsSession.shortcuts.assign(c, to: a) {
         case .done: if let c, case .overrides(let why) = c.verdict { shortcutNotice = (a.id, why, false) }
         case .forbidden(let why): shortcutNotice = (a.id, why, true)
         case .conflict(let o):
-            confirm("\(c?.display ?? "") 已经用于“\(o.title)”", "改过来之后，原来的动作就没有快捷键了。", "改给“\(a.title)”") { _ = ShortcutStore.shared.assign(c, to: a, replacing: true) }
+            confirm("\(c?.display ?? "") 已经用于“\(o.title)”", "改过来之后，原来的动作就没有快捷键了。", "改给“\(a.title)”") { _ = self.settingsSession.shortcuts.assign(c, to: a, replacing: true) }
         }
         uiDirty = true
     }

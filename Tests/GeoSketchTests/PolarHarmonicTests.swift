@@ -199,6 +199,10 @@ import GeoKernel
         py.showYAxis = true
         let yp = try #require(AxesPlan.make(py, style: Style(color: .gray), viewport: vp))
         #expect(yp.axes.count == 2 && yp.arrows.count == 2 && yp.texts.contains { $0.latex == "y" })
+        #expect(pp.axes.first?.a == o1)
+        #expect(yp.axes.first?.a == e.point(-4, 0) && yp.axes.last?.a == e.point(0, -4))
+        #expect(yp.ticks.count == 16 && yp.texts.filter { $0.latex == "-4" }.count == 2)
+        #expect(yp.ticks.allSatisfy { $0.b.x >= $0.a.x && $0.b.y >= $0.a.y })
         // 脚本、TikZ
         let objs = try ConstructionScript.parse("ax = axes(polar=true, yAxis=false)")
         guard case .axes(let s)? = objs.first?.definition else { Issue.record(); return }
@@ -214,6 +218,31 @@ import GeoKernel
         let all = x.sketch.objects.filter { $0.kind == .axes }
         guard all.count == 1, case .axes(let now) = all[0].definition else { Issue.record("坐标系叠了两个"); return }
         #expect(now.polar && !now.showYAxis)
+    }
+
+    @Test func polarMarqueeAndHitTesting() throws {
+        let e = try makeEditor("ax = axes(polar=true, tickStep=1)")
+        let id = e.id("ax")
+        #expect(e.hitTest(e.point(-3, 0)) == id)
+        #expect(e.hitTest(e.point(0, 5.6)) == id)
+        #expect(e.hitTest(e.point(6.5, 0)) == nil)
+        #expect(e.objects(in: CGRect(from: e.point(-3, -3), to: e.point(3, 3))).isEmpty)
+        // 框住外圆即可，正向箭头在框外。两个方向都走真实的鼠标拖动流程。
+        let a = e.point(-5, 5), b = e.point(5, -5)
+        for (start, end) in [(a, b), (b, a)] {
+            e.mouseDown(at: start, clickCount: 1, shift: false, panning: false)
+            e.mouseDragged(to: end)
+            e.mouseUp(at: end)
+            #expect(e.selection == [id])
+        }
+        let g = try makeEditor("ax = axes(polar=true, xAxis=false, yAxis=false)")
+        #expect(g.hitTest(g.point(3, 4)) == g.id("ax"))
+        #expect(g.objects(in: CGRect(from: a, to: b)) == [g.id("ax")])
+        g.viewSize = CGSize(width: 600, height: 400)
+        #expect(g.objects(in: CGRect(x: 50, y: 2, width: 500, height: 396)) == [g.id("ax")])
+        let ray = try makeEditor("ax = axes(polar=true, yAxis=false)")
+        #expect(ray.hitTest(ray.point(-3, 0)) == nil)
+        #expect(ray.hitTest(ray.point(3, 0)) == ray.id("ax"))
     }
 
     @Test func polarGridSnapping() throws {

@@ -136,6 +136,9 @@ public final class UserDefaults: @unchecked Sendable {
     public var storage: [String: String] = [:]
     public var onChange: ((String, String?) -> Void)?
     public init() {}
+    /// 只在内存里的一份（设置页的草稿用）：不接 onChange，不写进浏览器存储
+    public convenience init?(suiteName: String?) { self.init() }
+    public func removePersistentDomain(forName: String) { storage = [:] }
     private struct Box<T: Codable>: Codable { var v: T }
     private func get<T: Codable>(_ k: String) -> T? { storage[k].flatMap { try? JSONDecoder().decode(Box<T>.self, from: Data($0.utf8)).v } }
     private func put<T: Codable>(_ v: T?, _ k: String) {

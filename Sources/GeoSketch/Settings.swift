@@ -31,16 +31,48 @@ final class SettingsNavigation: ObservableObject {
 enum SettingsWindow {
     private static var window: NSWindow?
     private static let nav = SettingsNavigation()
+    /// 窗口里的改动先改在草稿上，点“保存”才生效
+    static let ai = AIConfigDraft()
+    static let session: SettingsSession = {
+        let s = SettingsSession()
+        s.extras = [ai]
+        return s
+    }()
+    private static let closer = CloseGuard()
+
+    /// 关窗口时还有没保存的改动：问一下
+    final class CloseGuard: NSObject, NSWindowDelegate {
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            MainActor.assumeIsolated {
+                sender.makeFirstResponder(nil)
+                guard SettingsWindow.session.dirty else { return true }
+                let a = NSAlert()
+                a.messageText = "设置有改动还没保存"
+                a.informativeText = "保存之后才会生效。"
+                a.addButton(withTitle: "保存")
+                a.addButton(withTitle: "不保存")
+                a.addButton(withTitle: "取消")
+                switch a.runModal() {
+                case .alertFirstButtonReturn: SettingsWindow.session.save(); return true
+                case .alertSecondButtonReturn: SettingsWindow.session.reload(); return true
+                default: return false
+                }
+            }
+        }
+    }
 
     static func show(_ pane: SettingsPane? = nil) {
         if let pane { nav.pane = pane }
+        // 重新打开时：没有没保存的改动，就按现在的设置重新拷一份
+        if !session.dirty { session.reload() }
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 560),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = "设置"
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(rootView: SettingsView(nav: nav))
-            w.setContentSize(NSSize(width: 800, height: 560))
+            w.contentViewController = NSHostingController(rootView: SettingsView(nav: nav, session: session, settings: session.settings))
+            w.delegate = closer
+            w.setContentSize(NSSize(width: 900, height: 600))
             w.contentMinSize = NSSize(width: 720, height: 440)
             w.center()
             window = w
@@ -61,8 +93,11 @@ enum AppVersion {
 
 struct SettingsView: View {
     @ObservedObject var nav: SettingsNavigation
-    @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject var session: SettingsSession
+    /// 草稿（session.settings）：点“保存”才写回真正的设置
+    @ObservedObject var settings: SettingsStore
     @State private var showFeedback = false
+    @State private var showSaved = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -87,9 +122,9 @@ struct SettingsView: View {
                     case .transform: transform
                     case .canvas: canvas
                     case .snapping: snapping
-                    case .shortcuts: ShortcutsPane()
-                    case .workspaces: WorkspacePane()
-                    case .assistant: AssistantPane()
+                    case .shortcuts: ShortcutsPane(store: session.shortcuts)
+                    case .workspaces: WorkspacePane(store: session.workspaces, settings: session.settings)
+                    case .assistant: AssistantPane(store: SettingsWindow.ai.store)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,12 +135,37 @@ struct SettingsView: View {
                 Button("导出设置…", action: exportFile)
                 Button("反馈问题…") { showFeedback = true }
                 Spacer()
-                Text("改动立即生效").font(.caption).foregroundStyle(.secondary)
                 if ![.shortcuts, .workspaces, .assistant].contains(nav.pane) {
                     Button("恢复本页默认") { resetPane() }
                 }
+                if session.dirty {
+                    Text("有改动未保存").font(.caption).foregroundStyle(.orange)
+                    Button("还原") {
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        session.reload()
+                    }
+                    .help("丢掉没保存的改动，回到现在在用的设置")
+                } else if showSaved {
+                    Label("已保存", systemImage: "checkmark")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .task {
+                            try? await Task.sleep(for: .seconds(2))
+                            showSaved = false
+                        }
+                }
+                Button("保存设置") {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    session.save()
+                    showSaved = !session.dirty
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
+                .disabled(!session.dirty)
+                .help("保存后生效（⌘S）")
             }
             .padding(10)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minWidth: 720, minHeight: 440)
         .sheet(isPresented: $showFeedback) { FeedbackSheet(sketch: EditorModel.current?.sketch) }
@@ -135,6 +195,28 @@ struct SettingsView: View {
                 Text("父子对象")
             } footer: {
                 Text("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("左侧工具栏", selection: $settings.value.toolbarFolded) {
+                    Text("展开（显示全部工具）").tag(false)
+                    Text("折叠（每组一个，长按换）").tag(true)
+                }
+            } header: {
+                Text("工具栏")
+            } footer: {
+                Text("折叠：同一组的工具收成一个图标，右下角有小三角，长按或右键弹出同组的其他工具（像 Photoshop）。分栏和分组在“工作区”里拖动调整。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("标注、文本、曲线方程", selection: $settings.value.visualFormula) {
+                    Text("可视化编辑（所见即所得）").tag(true)
+                    Text("纯 LaTeX 源码").tag(false)
+                }
+            } header: {
+                Text("公式输入")
+            } footer: {
+                Text(#"可视化：直接看到排好的公式，输入 / 变分式、^ 变上标，打 \ 开头的命令有补全，Tab 跳到下一个空位。纯 LaTeX：和以前一样直接写源码。"#)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -304,7 +386,7 @@ struct SettingsView: View {
         switch nav.pane {
         case .general:
             reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
-            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes)
+            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes); reset(\.toolbarFolded); reset(\.visualFormula)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
             reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol)
@@ -323,7 +405,8 @@ struct SettingsView: View {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "GeoSketch 设置.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try PreferencesFile.encode(settings: .shared, shortcuts: .shared, workspaces: .shared).write(to: url) }
+        // 导出窗口里看到的（含没保存的改动）
+        do { try PreferencesFile.encode(settings: session.settings, shortcuts: session.shortcuts, workspaces: session.workspaces).write(to: url) }
         catch { NSAlert(error: error).runModal() }
     }
 
@@ -331,7 +414,8 @@ struct SettingsView: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try PreferencesFile.apply(Data(contentsOf: url), settings: .shared, shortcuts: .shared, workspaces: .shared) }
+        // 导入到草稿里，点“保存”才生效
+        do { try PreferencesFile.apply(Data(contentsOf: url), settings: session.settings, shortcuts: session.shortcuts, workspaces: session.workspaces) }
         catch { NSAlert(error: error).runModal() }
     }
 }
@@ -339,7 +423,7 @@ struct SettingsView: View {
 // MARK: - 快捷键页
 
 struct ShortcutsPane: View {
-    @ObservedObject private var store = ShortcutStore.shared
+    @ObservedObject var store: ShortcutStore = .shared
     @State private var query = ""
     @State private var recording: ShortcutAction?
     @State private var pending: (action: ShortcutAction, combo: KeyCombo, other: ShortcutAction)?

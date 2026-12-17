@@ -1,6 +1,6 @@
 import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.js'
 import { hide, find } from './pixels.js'
-import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs } from './ui.js'
+import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst } from './ui.js'
 import { setupAssistant, checkModels } from './assistant.js'
 import { recordVideo } from './video.js'
 
@@ -128,11 +128,10 @@ function setCursor(c) {
 }
 function refresh() {
   state = call('state', { p: [tab === 't' ? 1 : 0, $('prefs').hidden ? 0 : 1] })
-  const sig = JSON.stringify([state.groups, localStorage.getItem(PRE + 'shortcuts')])
-  if (sig !== paletteSig) {
-    paletteSig = sig; const tips = call('tools'), P = $('palette'); P.replaceChildren()
-    for (const g of state.groups) { const d = el('div', 'g'); for (const t of g) { const b = el('button'); b.innerHTML = svg(t); b.dataset.t = t; b.title = keys(tips[t]); b.setAttribute('aria-label', tips[t]); b.onclick = () => { call('tool', { v: t }); ui.changed(); ui.focusCanvas() }; d.append(b) } P.append(d) }
-  }
+  // 折叠时显示的工具跟着当前工具变（用快捷键换工具时，它所在的组显示它）
+  if (state.folded) for (const sec of state.sections) for (const g of sec.groups) if (g.includes(state.tool)) foldShown[g[0]] = state.tool
+  const sig = JSON.stringify([state.sections, state.folded, state.folded ? foldShown : 0, localStorage.getItem(PRE + 'shortcuts')])
+  if (sig !== paletteSig) { paletteSig = sig; drawPalette() }
   for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
@@ -148,6 +147,7 @@ function refresh() {
     renderRows($('prefs-rows'), state.settings)
     for (const [i, b] of [...$('prefs-nav').children].entries()) b.classList.toggle('on', i === state.settingsPage)
     $('prefs-reset').hidden = state.settingsPage > 5
+    $('prefs-dirty').textContent = state.settingsDirty ? '有改动未保存' : ''; $('prefs-revert').hidden = !state.settingsDirty
   }
   $('banner').hidden = !state.banner
   if (state.banner) { $('banner-text').textContent = state.banner; $('banner-ok').textContent = state.bannerOK }
@@ -164,11 +164,11 @@ function refresh() {
     $('sheet-title').textContent = s.title; $('modal').firstElementChild.classList.toggle('wide', s.wide)
     $('sheet-ok').textContent = s.ok; $('sheet-ok').hidden = !s.hasOK; $('sheet-ok').disabled = !s.enabled
     renderRows($('sheet-rows'), s.rows)
-    if (s.id !== sheetID) { sheetID = s.id; const f = $('sheet-rows').querySelector('textarea,input[type=text]'); if (f) { f.focus(); f.select() } else $('sheet-ok').focus() }
+    if (s.id !== sheetID) { sheetID = s.id; if (!focusFirst($('sheet-rows'), 'textarea,input[type=text],math-field')) $('sheet-ok').focus() }
   } else if (sheetID) { sheetID = ''; ui.focusCanvas() }
   const c = state.curve, was = $('curve').hidden
   $('curve').hidden = !c
-  if (c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) { const f = $('curve-rows').querySelector('input[type=text]'); f?.focus(); f?.select() } }
+  if (c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) focusFirst($('curve-rows'), 'input[type=text],math-field') }
   autosave()
 }
 let lastTab = 'i'   // 关掉说明后回到原来的页
@@ -255,7 +255,7 @@ $('sheet-cancel').onclick = () => { call('sheetCancel'); ui.changed() }
 $('curve-ok').onclick = () => { call('curveOK'); ui.changed(); ui.focusCanvas() }
 $('curve-cancel').onclick = () => { call('curveCancel'); ui.changed(); ui.focusCanvas() }
 $('b-settings').onclick = () => openPrefs(-1)
-function openPrefs(page) { if (page >= 0) call('settingsPage', { x: page }); $('prefs').hidden = false; ui.changed() }
+function openPrefs(page) { if (page >= 0) call('settingsPage', { x: page }); call('openSettings'); $('prefs').hidden = false; ui.changed() }
 for (const [i, n] of ['常规', '标签', '坐标系', '作图与变换', '画布与导出', '吸附', '快捷键', '工作区', ...(native ? ['AI 助手'] : [])].entries()) { const b = el('button', '', n); b.onclick = () => { stopRecording(); call('settingsPage', { x: i }); $('prefs-rows').scrollTop = 0; ui.changed() }; $('prefs-nav').append(b) }
 // 左下角的版本号，形如 0.3.3 或 0.3.3-dev+47d4ed4.1206（见 windows/build.sh）
 if (native?.version) {
@@ -273,13 +273,54 @@ $('cmd').onkeydown = e => {
   if (e.key === 'Enter') { if (call('input', { v: $('cmd').value })) { $('cmd').value = ''; historyAt = -1 } ui.changed() }
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const h = call('inputHistory'); if (!h.length) return; e.preventDefault(); historyAt = Math.min(h.length, Math.max(0, (historyAt < 0 ? h.length : historyAt) + (e.key === 'ArrowUp' ? -1 : 1))); $('cmd').value = h[historyAt] ?? '' }
 }
-$('palette').oncontextmenu = e => {
-  e.preventDefault(); const t = e.target.closest('button')?.dataset.t, tips = call('tools')
-  popupMenu(e.clientX, e.clientY, [...(t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, { sep: 1 }] : []), ...workspaceMenu()])
+// 左侧工具栏：按分栏显示；折叠时每组一个工具，长按（触屏）或右键弹出同组的工具
+const foldShown = {}
+function pickTool(t) { call('tool', { v: t }); ui.changed(); ui.focusCanvas() }
+function groupMenu(x, y, g) {
+  const tips = call('tools')
+  popupMenu(x, y, g.map(t => ({ t: tips[t], on: t === state.tool, run: () => { foldShown[g[0]] = t; pickTool(t) } })))
 }
-const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2] === '1', run: () => call('workspace', { v: w[0] }) })), { sep: 1 }, { t: '编辑工作区…', run: () => openPrefs(7) }]
+function drawPalette() {
+  const tips = call('tools'), P = $('palette'); P.replaceChildren()
+  for (const sec of state.sections) {
+    const d = el('div', 'g'); d.setAttribute('role', 'group'); d.setAttribute('aria-label', sec.name)
+    for (const g of sec.groups) {
+      const fold = state.folded && g.length > 1
+      for (const t of fold ? [g.includes(foldShown[g[0]]) ? foldShown[g[0]] : g[0]] : g) {
+        const b = el('button'); b.innerHTML = svg(t); b.dataset.t = t; b.title = keys(tips[t]) + (fold ? '；长按或右键换成同组的工具' : ''); b.setAttribute('aria-label', tips[t])
+        if (fold) { b.append(el('span', 'tri')); b.dataset.group = g.join(',') }
+        let timer = 0, long = false
+        b.onpointerdown = e => { long = false; if (fold) timer = setTimeout(() => { long = true; const r = b.getBoundingClientRect(); groupMenu(r.right + 4, r.top, g) }, 380) }
+        b.onpointerup = b.onpointerleave = () => clearTimeout(timer)
+        b.onclick = () => { if (!long) pickTool(t) }
+        d.append(b)
+      }
+    }
+    P.append(d)
+  }
+}
+$('palette').oncontextmenu = e => {
+  e.preventDefault(); const btn = e.target.closest('button'), t = btn?.dataset.t, tips = call('tools')
+  const g = btn?.dataset.group ? btn.dataset.group.split(',') : null
+  popupMenu(e.clientX, e.clientY, [
+    ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { foldShown[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
+    ...(t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, { sep: 1 }] : []),
+    { t: '折叠工具栏（长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } }, { sep: 1 },
+    ...workspaceMenu()])
+}
+const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2] === '1', run: () => call('workspace', { v: w[0] }) })), { sep: 1 }, { t: '编辑工作区和分栏…', run: () => openPrefs(7) }]
 
-$('prefs-ok').onclick = () => { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); if (tab === 'a') ai?.draw(); ui.changed() }   // 说明开着：快捷键可能改了
+$('prefs-revert').onclick = () => { stopRecording(); call('revertSettings'); ui.changed() }
+// 关闭：有没保存的改动先问一下；保存：写回去再关
+$('prefs-close').onclick = () => { if (state.settingsDirty && !confirm('设置有改动还没保存，关闭会丢掉这些改动。确定关闭吗？')) return; call('revertSettings'); closePrefs() }
+$('prefs-ok').onclick = () => {
+  stopRecording()
+  // 用快捷键保存时输入框不会自动失焦，先提交正在编辑的名字、数值等。
+  if ($('prefs-rows').contains(document.activeElement)) document.activeElement.blur()
+  call('saveSettings')
+  closePrefs()
+}
+function closePrefs() { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); if (tab === 'a') ai?.draw(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
 $('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }
 $('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }
@@ -383,7 +424,7 @@ function combo(e) {
   const k = specials[e.key] || (/^F\d+$/.test(e.key) ? e.key.toLowerCase() : /^Key/.test(e.code) ? e.code.slice(3).toLowerCase() : /^Digit/.test(e.code) ? e.code.slice(5) : codes[e.code] || (e.key.length === 1 ? e.key.toLowerCase() : ''))
   return k && (ctrl ? 'ctrl+' : '') + (e.altKey ? 'opt+' : '') + (e.shiftKey ? 'shift+' : '') + (cmd ? 'cmd+' : '') + k
 }
-const typing = () => document.activeElement?.matches('input[type=text],textarea,select')
+const typing = () => document.activeElement?.matches('input[type=text],textarea,select,math-field')
 let recording = null
 const shownReset = () => renderRows($('prefs-rows'), [])
 function stopRecording() { if (recording) { recording = null; shownReset(); ui.changed() } }
@@ -405,7 +446,9 @@ addEventListener('keydown', e => {
   }
   const c = combo(e), t = typing(), modal = !$('modal').hidden || !$('prefs').hidden
   if (modal) {
-    if (e.key === 'Escape') { e.preventDefault(); if (!$('modal').hidden) $('sheet-cancel').click(); else $('prefs-ok').click() }
+    if (e.key === 'Escape') { e.preventDefault(); if (!$('modal').hidden) $('sheet-cancel').click(); else $('prefs-close').click() }
+    // 设置页：⌘S / Ctrl+S 保存
+    if (!$('prefs').hidden && $('modal').hidden && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); $('prefs-ok').click(); return }
     else if (e.key === 'Enter' && !$('modal').hidden && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON' && !$('sheet-ok').disabled) { e.preventDefault(); $('sheet-ok').click() }
     return
   }

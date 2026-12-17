@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// 密钥单独存成只有自己能读的文件：不进偏好设置，所以不会跟着“导出设置”或 MCP 出去。
@@ -5,7 +6,8 @@ import Foundation
 @MainActor
 final class AIConfigStore: ObservableObject {
     static let shared = AIConfigStore()
-    private let url: URL
+    /// nil：设置窗口里的草稿，不写文件
+    private let url: URL?
 
     @Published var value: AIConfig {
         didSet { if value != oldValue { save() } }
@@ -18,7 +20,14 @@ final class AIConfigStore: ObservableObject {
         value = (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(AIConfig.self, from: $0) } ?? AIConfig()
     }
 
+    /// 设置窗口的草稿：拷一份，不写文件
+    init(copying v: AIConfig) {
+        url = nil
+        value = v
+    }
+
     private func save() {
+        guard let url else { return }
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? e.encode(value) else { return }
@@ -29,4 +38,23 @@ final class AIConfigStore: ObservableObject {
         try? data.write(to: url)
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+}
+
+/// 设置窗口里 AI 助手那一页的草稿（系统提示词、模型、密钥……），点“保存”才生效
+@MainActor
+final class AIConfigDraft: SettingsDraftPart {
+    let store: AIConfigStore
+    private let live: AIConfigStore
+    private var base: AIConfig
+
+    init(live: AIConfigStore = .shared) {
+        self.live = live
+        base = live.value
+        store = AIConfigStore(copying: base)
+    }
+
+    var dirty: Bool { store.value != base }
+    var willChange: ObservableObjectPublisher { store.objectWillChange }
+    func reload() { base = live.value; store.value = base }
+    func save() { live.value = mergingChangedFields(base: base, edited: store.value, into: live.value) }
 }

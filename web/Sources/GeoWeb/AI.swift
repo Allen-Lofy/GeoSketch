@@ -11,6 +11,9 @@ extension WebApp {
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "aiConfig"); uiDirty = true }
     }
 
+    /// 设置页里改的先放在草稿里，点“保存”才生效
+    var aiDraft: WebAIDraft { settingsSession.extras.first as! WebAIDraft }
+
     var assistant: AssistantCanvas {
         if let a = aiCanvas { return a }
         let a = AssistantCanvas(editor)
@@ -37,7 +40,7 @@ extension WebApp {
         let a = assistant
         switch r.m {
         case "aiConfig":
-            let c = aiConfig, e = c.endpoint   // baseURL 以 / 结尾
+            let c = r.f == true ? aiDraft.value : aiConfig, e = c.endpoint   // baseURL 以 / 结尾；f：设置页里检查，用还没保存的草稿
             return AIEndpointState(baseURL: e.url("x").map { String($0.absoluteString.dropLast(1)) } ?? "", key: e.key, model: e.model, effort: e.effort ?? "",
                                    provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
                                    steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey,
@@ -82,7 +85,7 @@ extension WebApp {
 
     /// 设置 → AI 助手
     func buildAISettings(_ p: Panel) {
-        let c = aiConfig
+        let c = aiDraft.value
         if c.missing != nil {   // 还没配好：顶上先放第一次用的步骤
             p.section("第一次用：按下面几步配好 \(c.current.name)")
             for (i, s) in c.current.setupSteps.enumerated() { p.caption("\(i + 1). \(s)") }
@@ -92,40 +95,40 @@ extension WebApp {
         p.section("")
         p.picker("服务商", AIProvider.all.map { $0.name + (c.entries[$0.id]?.key.isEmpty == false ? "（已填）" : "") },
                  AIProvider.all.firstIndex { $0.id == c.provider } ?? 0) { i in
-            var n = self.aiConfig
+            var n = self.aiDraft.value
             n.provider = AIProvider.all[i].id
-            self.aiConfig = n
+            self.aiDraft.value = n
             self.aiModels = []; self.aiNote = nil
         }
-        if c.provider == "custom" { p.field("接口地址", c.entry.baseURL, placeholder: "https://…/v1") { v in var n = self.aiConfig; n.entry.baseURL = v; self.aiConfig = n } }
-        p.secret("密钥", c.entry.key, placeholder: c.current.needsKey ? "API key" : "不需要就空着") { v in var n = self.aiConfig; n.entry.key = v; self.aiConfig = n }
+        if c.provider == "custom" { p.field("接口地址", c.entry.baseURL, placeholder: "https://…/v1") { v in var n = self.aiDraft.value; n.entry.baseURL = v; self.aiDraft.value = n } }
+        p.secret("密钥", c.entry.key, placeholder: c.current.needsKey ? "API key" : "不需要就空着") { v in var n = self.aiDraft.value; n.entry.key = v; self.aiDraft.value = n }
         if c.missing == nil, let page = c.current.keyPage { p.link(c.current.keyPageTitle, url: page) }
-        p.field("模型", c.entry.model, placeholder: "模型的名字") { v in var n = self.aiConfig; n.entry.model = v; self.aiConfig = n }
+        p.field("模型", c.entry.model, placeholder: "模型的名字") { v in var n = self.aiDraft.value; n.entry.model = v; self.aiDraft.value = n }
         if !aiModels.isEmpty {
             p.picker("选择模型", ["—"] + aiModels, (aiModels.firstIndex(of: c.entry.model) ?? -1) + 1) { i in
                 guard i > 0 else { return }
-                var n = self.aiConfig; n.entry.model = self.aiModels[i - 1]; self.aiConfig = n
+                var n = self.aiDraft.value; n.entry.model = self.aiModels[i - 1]; self.aiDraft.value = n
             }
         }
         let efforts = [("服务商默认", ""), ("少（快）", "low"), ("多（难题更准）", "high")]
-        p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiConfig; n.entry.effort = efforts[i].1; self.aiConfig = n }
-        p.toggle("在对话里显示思考过程", c.showReasoning) { v in var n = self.aiConfig; n.showReasoning = v; self.aiConfig = n }
+        p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiDraft.value; n.entry.effort = efforts[i].1; self.aiDraft.value = n }
+        p.toggle("在对话里显示思考过程", c.showReasoning) { v in var n = self.aiDraft.value; n.showReasoning = v; self.aiDraft.value = n }
         p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) }
         if let n = aiNote { if n.1 { p.warn(n.0) } else { p.caption(n.0) } }
-        p.toggle("这个模型能看图", c.entry.vision) { v in var n = self.aiConfig; n.entry.vision = v; self.aiConfig = n }
+        p.toggle("这个模型能看图", c.entry.vision) { v in var n = self.aiDraft.value; n.entry.vision = v; self.aiDraft.value = n }
         p.caption("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
         p.section("")
-        p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiConfig; n.style = FigureStyle.allCases[i]; self.aiConfig = n }
+        p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiDraft.value; n.style = FigureStyle.allCases[i]; self.aiDraft.value = n }
         p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
         p.section("系统提示词")
         let custom = (c.customPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         p.area(custom.isEmpty ? AssistantCanvas.defaultPrompt : custom, lines: 14) { t in
-            var n = self.aiConfig
+            var n = self.aiDraft.value
             let v = t.trimmingCharacters(in: .whitespacesAndNewlines)
             n.customPrompt = v.isEmpty || v == AssistantCanvas.defaultPrompt ? nil : t
-            self.aiConfig = n
+            self.aiDraft.value = n
         }
-        p.buttons([("恢复默认", { var n = self.aiConfig; n.customPrompt = nil; self.aiConfig = n })], label: custom.isEmpty ? "现在用的是默认的" : "已经改过")
+        p.buttons([("恢复默认", { var n = self.aiDraft.value; n.customPrompt = nil; self.aiDraft.value = n })], label: custom.isEmpty ? "现在用的是默认的" : "已经改过")
         p.caption("告诉 AI 怎么画、怎么回答（例如固定的配色、讲解的详细程度、用英文回答）。构造脚本的语法说明、工具的说明会自动加在后面，不用写；改坏了点“恢复默认”。")
     }
 }
@@ -143,4 +146,17 @@ struct Maybe<T: Encodable>: Encodable {
     let v: T?
     init(_ v: T?) { self.v = v }
     func encode(to e: Encoder) throws { var c = e.singleValueContainer(); try c.encode(v) }
+}
+
+/// 网页 / Windows 版设置页 AI 助手那一页的草稿
+@MainActor
+final class WebAIDraft: ObservableObject, SettingsDraftPart {
+    unowned let app: WebApp
+    private var base = AIConfig()
+    @Published var value = AIConfig() { didSet { app.uiDirty = true } }
+    init(app: WebApp) { self.app = app; reload() }
+    var dirty: Bool { value != base }
+    var willChange: ObservableObjectPublisher { objectWillChange }
+    func reload() { base = app.aiConfig; value = base }
+    func save() { app.aiConfig = mergingChangedFields(base: base, edited: value, into: app.aiConfig) }
 }

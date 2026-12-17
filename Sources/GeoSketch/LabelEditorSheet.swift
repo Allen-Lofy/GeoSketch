@@ -9,6 +9,13 @@ struct LabelEditorSheet: View {
     @State private var text = ""
     @State private var fontSize = 16.0
     @FocusState private var focused: Bool
+    @StateObject private var focus = MathFocus()
+    @ObservedObject private var settings = SettingsStore.shared
+    @State private var done = false
+
+    @State private var visualOverride: Bool?
+    @State private var command: FormulaCandidate?
+    private var visual: Bool { (visualOverride ?? settings.value.visualFormula) && VisualMathField.available }
 
     private static let snippets = LabelSnippets.all
 
@@ -26,58 +33,103 @@ struct LabelEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline)
-
-            TextEditor(text: $text)
-                .font(.system(.body, design: .monospaced))
-                .frame(height: 70)
-                .focused($focused)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.3)))
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 10), spacing: 4) {
-                ForEach(Self.snippets, id: \.1) { s in
-                    Button(s.0) { text += s.1 }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .help(s.1)
+            HStack {
+                Text(title).font(.headline).lineLimit(1)
+                Spacer()
+                Menu("插入矩阵") {
+                    ForEach(2...3, id: \.self) { rows in
+                        ForEach(2...3, id: \.self) { columns in
+                            Button("\(rows) × \(columns)") { insertMatrix(rows, columns) }
+                        }
+                    }
+                }
+                .fixedSize()
+                if VisualMathField.available {
+                    Picker("输入方式", selection: Binding(get: { visual }, set: { visualOverride = $0 })) {
+                        Text("可视化").tag(true)
+                        Text("LaTeX 源码").tag(false)
+                    }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    .disabled(command != nil)
+                    .help("仅切换本次编辑的输入方式")
                 }
             }
 
-            Text("预览").font(.subheadline).foregroundStyle(.secondary)
-            LatexView(latex: DynamicText.substitute(previewText, context: editor.evalContext), fontSize: fontSize * 1.2)
-                .frame(maxWidth: .infinity, minHeight: 64)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+            Group {
+                if visual {
+                    VisualMathField(text: $text, fontSize: 22, autofocus: true, focus: focus,
+                                    onCommand: { command = $0 }, onSubmit: commit, onCancel: { dismiss() })
+                } else {
+                    TextEditor(text: $text)
+                        .font(.system(.body, design: .monospaced))
+                        .focused($focused)
+                        .onAppear { focused = true }
+                }
+            }
+            .frame(height: 84)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.secondary.opacity(0.3)))
 
-            HStack {
-                Text("字号")
-                Slider(value: $fontSize, in: 8...60, step: 1)
-                Text("\(Int(fontSize))").monospacedDigit().frame(width: 28)
+            if visual {
+                HStack {
+                    if let command {
+                        CandidateControls(item: command)
+                        Spacer()
+                        Text("↑ ↓ 切换，回车补全").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(#"/ 分式    ^ 上标    _ 下标    \ 命令补全    Tab 下一个空位"#)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }.frame(height: 26)
             }
 
-            Text("{{表达式}} 会显示实时数值，拖动图形时自动更新，例如 {{len(A,B)}}、{{angle(A,B,C)}}；写成 {{len(A,B):3}} 保留 3 位小数。")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if object?.kind != .text && object != nil {
-                Text("留空则使用对象名称 “\(object?.name ?? "")”。")
-                    .font(.caption).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 10), spacing: 5) {
+                ForEach(Self.snippets.prefix(20), id: \.1) { snippet($0) }
+            }
+            HStack(spacing: 6) {
+                Text("动态数值").font(.callout).foregroundStyle(.secondary)
+                    .help("拖动图形时数值自动更新。可在表达式后加 :3 保留三位小数，例如 {{len(A,B):3}}。")
+                ForEach(Self.snippets.dropFirst(20), id: \.1) { snippet($0) }
             }
 
+            Divider()
             HStack {
+                Text(command == nil ? "预览" : "命令预览").font(.subheadline.weight(.medium))
+                Spacer()
+                Text("字号").foregroundStyle(.secondary)
+                Slider(value: Binding(get: { fontSize }, set: { fontSize = $0.rounded() }), in: 8...60)
+                    .frame(width: 130)
+                Text("\(Int(fontSize))").monospacedDigit().frame(width: 24)
+            }
+            ZStack {
+                if let command {
+                    CandidatePreview(item: command, size: max(24, fontSize * 1.2))
+                } else {
+                    LatexView(latex: DynamicText.substitute(previewText, context: editor.evalContext),
+                              fontSize: fontSize * 1.2)
+                }
+            }
+            .frame(maxWidth: .infinity).frame(height: 84)
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.secondary.opacity(0.25)))
+
+            HStack {
+                if let object, object.kind != .text {
+                    Text("留空使用对象名称“\(object.name)”").lineLimit(1)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("确定") {
-                    editor.commitLabelEdit(request, text: text, fontSize: fontSize)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(command == nil ? .cancelAction : nil)
+                Button(command == nil ? "确定" : "补全命令", action: commit)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(visual ? nil : .defaultAction)
             }
         }
-        .padding(18)
-        .frame(width: 520)
+        .padding(20)
+        .frame(width: 568)
         .onAppear {
             switch request.target {
             case .newText:
@@ -87,8 +139,35 @@ struct LabelEditorSheet: View {
                 text = object?.label.text ?? ""
                 fontSize = object?.label.fontSize ?? 16
             }
-            focused = true
         }
+    }
+
+    private func insertMatrix(_ rows: Int, _ columns: Int) {
+        let row = Array(repeating: visual ? "#?" : "0", count: columns).joined(separator: " & ")
+        let cells = Array(repeating: row, count: rows).joined(separator: #" \\ "#)
+        let matrix = #"\begin{pmatrix}"# + cells + #"\end{pmatrix}"#
+        if visual { focus.visual?.insert(matrix) } else { text += matrix; focused = true }
+    }
+
+    private func snippet(_ s: (String, String)) -> some View {
+        Button {
+            if visual { focus.insert(template: s.1) } else { text += s.1; focused = true }
+        } label: {
+            Text(s.0).lineLimit(1).frame(maxWidth: .infinity, minHeight: 18)
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+        .focusable(false).help(s.1)
+    }
+
+    private func commit() {
+        guard !done else { return }
+        if let command {
+            command.field?.perform("geo.complete()")
+            return
+        }
+        done = true
+        editor.commitLabelEdit(request, text: text, fontSize: fontSize)
+        dismiss()
     }
 
     private var previewText: String {

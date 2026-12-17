@@ -1,4 +1,5 @@
 import Foundation
+import GeoKernel
 
 extension LatexRenderer {
     enum Segment: Equatable {
@@ -17,7 +18,9 @@ extension LatexRenderer {
 
     /// 把 LaTeX 切成“公式片段”和“中文片段”。
     /// 先把含中文的 \text{...} 拆开，再在顶层按中文切分；若中文出现在花括号内部（如 \frac{中}{文}），整体按公式处理。
-    static func segments(_ latex: String) -> [Segment] {
+    static func segments(_ source: String) -> [Segment] {
+        // 旧画板和纯 LaTeX 输入也走同一套符号转换，预览、画布、导出保持一致。
+        let latex = MathFieldLatex.standardSymbols(source)
         guard latex.contains(where: isCJK) else { return [.math(latex)] }
 
         // 1. \text{含中文} → 拆成 中文 / \text{非中文}

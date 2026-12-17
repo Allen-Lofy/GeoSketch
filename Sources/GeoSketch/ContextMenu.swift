@@ -51,10 +51,41 @@ extension EditorModel {
               command(.insertImage), .separator,
               .item("全选") { [weak self] in self?.selectAll() }, command(.selectAllPoints), .separator,
               command(.zoomFit), command(.resetLabels)]
+        // 填充：点在线围成的区域里
+        if fillArrangement().face(at: w) != nil {
+            m += [.separator, .item("填充这块区域") { [weak self] in self?.fillClick(at: p) },
+                  .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
+        }
+        m += [.separator, axesMenu()]
         if sketch.objects.contains(where: { $0.hidden && !SmartSnap.isHelper($0) }) {
             m += [.separator, command(.toggleShowHidden, showHidden ? "不显示隐藏对象" : "显示隐藏对象"), command(.showAllHidden)]
         }
         return m
+    }
+
+    /// 右键空白处的“坐标系”：没有就插入（直角、极坐标、只要网格），有了就开关 x 轴、y 轴、网格
+    private func axesMenu() -> MenuEntry {
+        guard let ax = sketch.objects.first(where: { $0.kind == .axes }), case .axes(let spec) = ax.definition else {
+            func insert(_ name: String) -> MenuEntry {
+                .item(name) { [weak self] in
+                    if let t = BuiltinTemplates.all.first(where: { $0.name == name }) { self?.insertTemplate(t) }
+                }
+            }
+            return .submenu("坐标系", [.item("插入坐标系") { [weak self] in self?.toggleAxes() }, insert("坐标系（网格）"), insert("网格（无坐标轴）"), insert("极坐标系")])
+        }
+        func flag(_ title: String, _ kp: WritableKeyPath<AxesSpec, Bool>) -> MenuEntry {
+            let on = spec[keyPath: kp]
+            return .item(title, checked: on) { [weak self] in
+                guard let self else { return }
+                if ax.hidden { self.toggleAxes() }
+                self.axesBinding(ax.id, kp, fallback: on).wrappedValue = !on
+            }
+        }
+        return .submenu("坐标系", [
+            .item(ax.hidden ? "显示坐标系" : "隐藏坐标系") { [weak self] in self?.toggleAxes() }, .separator,
+            flag(spec.polar ? "极轴" : "x 轴", \.showXAxis), flag("y 轴", \.showYAxis), flag("网格", \.showGrid), flag("极坐标网格", \.polar), .separator,
+            .item("坐标系设置…") { [weak self] in self?.selection = [ax.id] },
+        ])
     }
 
     private func objectMenu() -> [MenuEntry] {

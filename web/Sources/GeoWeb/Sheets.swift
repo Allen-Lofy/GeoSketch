@@ -222,6 +222,14 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
     case .tikz:
         let d = UserDefaults.standard
         var percent = d.string(forKey: "tikzFactor").flatMap(Double.init) ?? 60, doc = d.string(forKey: "tikzDocumentFont") == "1"
+        var cetz = d.string(forKey: "tikzFormat") == "cetz"
+        func cetzResult() -> CeTZExporter.Result? {
+            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
+            guard let rect = TikZExporter.exportRect(r) else { return nil }
+            var o = TikZExporter.Options()
+            o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
+            return CeTZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
+        }
         func result() -> TikZExporter.Result? {
             let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
             guard let rect = TikZExporter.exportRect(r) else { return nil }
@@ -229,7 +237,19 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
             return TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
         }
-        let m = SheetModel(s.id, "导出 TikZ", wide: true, close: close, build: { p in
+        let m = SheetModel(s.id, "导出 TikZ / CeTZ", wide: true, close: close, build: { p in
+            p.picker("格式", ["TikZ（LaTeX）", "CeTZ（Typst）"], cetz ? 1 : 0, segmented: true) { cetz = $0 == 1; d.set(cetz ? "cetz" : "tikz", forKey: "tikzFormat") }
+            if cetz {
+                guard let c = cetzResult() else { p.warn("画板是空的，没有可导出的内容"); return }
+                p.number("大小", percent, 20...150, step: 5, unit: "%", decimals: 0) { percent = $0; d.set("\($0)", forKey: "tikzFactor") }
+                p.caption("约 " + AxesLayoutFormat.format(c.size.width, decimals: 1) + " × " + AxesLayoutFormat.format(c.size.height, decimals: 1) + " cm。粘贴到 Typst 文档里即可；第一次编译时 Typst 会自己下载 cetz 包。标注已换成 Typst 的数学写法，图案用 tiling（Typst 0.13 以上）。")
+                p.toggle("标注字号跟随文档正文（不随大小缩放）", doc) { doc = $0; d.set($0 ? "1" : "0", forKey: "tikzDocumentFont") }
+                if !c.unknownCommands.isEmpty { p.warn("这些 LaTeX 命令没有对应的 Typst 写法，按原样留下了，可能要手改：" + c.unknownCommands.map { "\\" + $0 }.joined(separator: "、")) }
+                p.section("代码")
+                p.code(c.code)
+                p.buttons([("存储 .typ", { app.download("图形.typ", "text/plain", Data(("#set page(width: auto, height: auto, margin: 4pt)\n" + c.code + "\n").utf8)) })])
+                return
+            }
             guard let r = result() else { p.warn("画板是空的，没有可导出的内容"); return }
             p.number("大小", percent, 20...150, step: 5, unit: "%", decimals: 0) { percent = $0; d.set("\($0)", forKey: "tikzFactor") }
             p.caption("约 " + AxesLayoutFormat.format(r.size.width, decimals: 1) + " × " + AxesLayoutFormat.format(r.size.height, decimals: 1) + " cm。线宽、点的大小、标注字号和图形一起等比缩放；60% 时标注约为五号字。")
@@ -245,7 +265,10 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
                 let t = "% 用 \(r.needsCJK ? "xelatex" : "pdflatex") 编译\n\\documentclass[border=2pt]{standalone}\n" + pre.joined(separator: "\n") + "\n\\begin{document}\n" + r.code + "\n\\end{document}\n"
                 app.download("图形-standalone.tex", "text/plain", Data(t.utf8))
             }), ("存储 .tex", { app.download("图形.tex", "text/plain", Data((r.preamble.map { $0.hasPrefix("%") ? $0 : "% 导言区：" + $0 }.joined(separator: "\n") + "\n" + r.code + "\n").utf8)) })])
-        }, enabled: { result() != nil }, ok: { if let r = result() { app.copyText = r.code; e.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（导言区需要 \\usepackage{tikz}）" } })
+        }, enabled: { result() != nil }, ok: {
+            if cetz, let c = cetzResult() { app.copyText = c.code; e.status.message = "CeTZ 代码已拷贝，粘贴到 Typst 文档即可"; return }
+            if let r = result() { app.copyText = r.code; e.status.message = "TikZ 代码已拷贝，粘贴到文档正文即可（导言区需要 \\usepackage{tikz}）" }
+        })
         m.okTitle = "拷贝代码"
         return m
     }
@@ -259,7 +282,12 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
     if case .object(let id) = req.target { obj = e.sketch[id]; text = obj?.label.text ?? ""; size = obj?.label.fontSize ?? 16 }
     let title = obj == nil ? "新建 LaTeX 文本" : obj!.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(obj!.name)"
     return SheetModel("label" + req.id.uuidString, title, wide: true, close: { e.editRequest = nil }, build: { p in
-        p.area(text) { text = $0 }
+        if SettingsStore.shared.value.visualFormula {
+            p.math("", text, size: 24) { text = $0 }
+            p.caption(#"/ 变分式，^ 上标，_ 下标，打 \ 开头的命令有补全（如 \angle），Tab 跳到下一个空位；方框里是实时数值的表达式。设置 → 常规里可以换回纯 LaTeX 源码。"#)
+        } else {
+            p.area(text) { text = $0 }
+        }
         p.keys(LabelSnippets.all.map { ($0.0, $0.1, $0.1) }, target: "area")
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         p.latex(DynamicText.substitute(t.isEmpty ? obj?.name ?? "" : t, context: e.evalContext))
@@ -358,7 +386,7 @@ final class CurveModel {
         case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
         }
     }
-    func push() { if let d = definition { e.curvePreview = d } }
+    func push() { e.curvePreview = definition }
     func commit() {
         guard let d = definition else { return }
         e.commitFunction(edit: editing, definition: d, label: mode != .parametric && label ? latex : nil)
@@ -369,11 +397,14 @@ final class CurveModel {
         p.section("")
         p.text(editing == nil ? "新建曲线" : "编辑曲线", "")
         if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
-        func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.field(s, v, live: true) { set($0); self.push() } }
+        func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push() } }
         let range: [(String, () -> Void)]
         switch mode {
         case .graph:
             f("y =", expr) { self.expr = $0 }
+            if [#"\int"#, #"\intop"#].contains(expr) {
+                p.button("使用定积分示例 ∫₀ˣ t dt") { self.expr = MathKeys.integralExample; self.push() }
+            }
             range = [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
         case .parametric:
             f("x(t) =", x) { self.x = $0 }

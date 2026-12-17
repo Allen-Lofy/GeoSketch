@@ -393,7 +393,8 @@ private struct PasteImageMonitor: NSViewRepresentable {
 // MARK: - 设置页
 
 struct AssistantPane: View {
-    @ObservedObject private var store = AIConfigStore.shared
+    /// 设置窗口里传进来的是草稿（点“保存”才生效）
+    @ObservedObject var store: AIConfigStore = .shared
     @State private var models: [String] = []
     @State private var message: (text: String, bad: Bool)?
     @State private var loading = false

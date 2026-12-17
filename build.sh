@@ -20,6 +20,8 @@ cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
 cp -R Resources/Giac "$APP/Contents/Resources/"
 # 公式排版用的 MathJax 组件（见 MathJaxEngine）
 cp -R Resources/MathJax "$APP/Contents/Resources/MathJax"
+# 可视化公式输入（MathLive，MIT）：标注、曲线方程的输入框
+cp -R Resources/MathLive "$APP/Contents/Resources/MathLive"
 
 # 许可证和第三方声明（分发时要带上）
 cp LICENSE LICENSE-ADDITIONAL.md THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"

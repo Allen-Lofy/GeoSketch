@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import SwiftUI
 import Testing
 import GeoKernel
@@ -122,6 +123,12 @@ import GeoKernel
         #expect(!press("s", code: 1) && e.tool == .point)
         #expect(press("h", code: 4, .command))                             // 没选中：隐藏全部点
         #expect(e.sketch[e.id("B")]!.hidden)
+
+        // MathLive 的输入焦点在 WKWebView 中，输入 s 不能切到线段工具。
+        let formula = WKWebView(frame: NSRect(x: 0, y: 40, width: 180, height: 44))
+        root.addSubview(formula)
+        #expect(window.makeFirstResponder(formula))
+        #expect(!press("s", code: 1) && e.tool == .point)
 
         window.makeFirstResponder(canvas)
         ShortcutMonitor.recording = true

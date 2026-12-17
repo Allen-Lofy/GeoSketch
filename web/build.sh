@@ -9,7 +9,7 @@ D="../build/web-dist"
 mkdir -p "$D/vendor"
 llvm-objcopy --strip-all ../build/web-build/out/Products/Release-webassembly-wasm32/GeoWeb.wasm "$D/geo.wasm"
 cp site/* "$D/"
-cp vendor/* "$D/vendor/"
+rm -rf "$D/vendor/mathlive"; cp -RL vendor/* "$D/vendor/"; rm -f "$D/vendor/mathlive/editor.html"
 sips -z 512 512 ../Icon/icon_1024.png --out "$D/icon.png" >/dev/null
 cp ../LICENSE ../LICENSE-ADDITIONAL.md ../THIRD-PARTY-NOTICES.md "$D/"
 python3 single.py "$D"

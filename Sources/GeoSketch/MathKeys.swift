@@ -2,6 +2,7 @@ import Foundation
 
 /// 曲线输入的符号键：显示文字、插入的模板（# 是光标 / 选中文字的位置）、说明
 enum MathKeys {
+    static let integralExample = #"\int_{0}^{x}t\,\mathrm{d}t"#
     typealias Key = (label: String, template: String, help: String)
 
     static func rows(_ variable: String) -> [[Key]] {

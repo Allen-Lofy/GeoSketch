@@ -99,6 +99,7 @@ public enum Symbolic {
     /// 表达式里是否出现变量 v
     static func depends(_ e: Expr, _ v: String) -> Bool {
         switch e {
+        case .integral: return e.variableNames.contains(v)
         case .number: return false
         case .variable(let n): return n == v
         case .negate(let a): return depends(a, v)
@@ -118,6 +119,7 @@ public enum Symbolic {
     private static func d(_ e: Expr, _ v: String) throws -> Expr {
         if !depends(e, v) { return n(0) }
         switch e {
+        case .integral: throw DerivativeError(description: "暂不支持对定积分求符号导数")
         case .number: return n(0)
         case .variable(let name): return n(name == v ? 1 : 0)
         case .negate(let a): return .negate(try d(a, v))
@@ -207,7 +209,7 @@ public enum Symbolic {
     private static func simp(_ e: Expr) -> Expr {
         if let q = rational(e) { return expr(q) }
         switch e {
-        case .number, .variable:
+        case .number, .variable, .integral:
             return e
         case .negate:
             return sum(e)

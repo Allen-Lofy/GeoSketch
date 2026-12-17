@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 extension KeyCombo {
     @MainActor init?(_ e: NSEvent) {
@@ -65,13 +66,24 @@ enum ShortcutMonitor {
         !editingText || c.modifiers.contains(.command)
     }
 
+    // MathLive 的焦点可能在 WKWebView 本身或其内部的编辑视图上。
+    private static func editingText(in window: NSWindow) -> Bool {
+        if window.firstResponder is NSText { return true }
+        var view = window.firstResponder as? NSView
+        while let current = view {
+            if current is WKWebView { return true }
+            view = current.superview
+        }
+        return false
+    }
+
     /// 返回 true 表示已经处理
     static func handle(_ e: NSEvent, store: ShortcutStore? = nil) -> Bool {
         let store = store ?? .shared
         guard !recording, let window = e.window ?? NSApp?.keyWindow, window.attachedSheet == nil,
               let canvas = canvases.allObjects.first(where: { $0.window === window }),
               let combo = KeyCombo(e), let action = store.action(for: combo),
-              accepts(combo, editingText: window.firstResponder is NSText) else { return false }
+              accepts(combo, editingText: editingText(in: window)) else { return false }
         if !e.isARepeat || action.repeats { canvas.editor.run(action) }
         return true
     }

@@ -4,9 +4,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 import GeoKernel
 
+struct PaletteSection: Codable { var name: String, groups: [[String]] }
+
 @MainActor
 final class WebApp {
     let editor: EditorModel
+    /// 设置页的草稿：点“保存”才生效（见 SettingsSession）
+    lazy var settingsSession: SettingsSession = {
+        let s = SettingsSession()
+        s.extras = [WebAIDraft(app: self)]
+        return s
+    }()
     let undo = UndoManager()
     let templates = WebTemplates()
     var canvasDirty = true, uiDirty = true
@@ -106,9 +114,13 @@ final class WebApp {
         var tool, hint, coord: String, zoom: Int, undo, redo, smart, animating, traced: Bool, cursor: String, selected, objects: Int
         /// 动画控制条：有暂停的动画、全部动画的速度倍数
         var paused = false, rate = 1.0
+        /// 设置页有没保存的改动
+        var settingsDirty = false
         /// 运动控制台（打开时才有）
         var motion: [Row]? = nil
         var groups: [[String]], workspace: String, background: String
+        /// 工具栏的分栏（名字 + 分组）；folded：折叠，每组只显示一个
+        var sections: [PaletteSection] = [], folded = false
         var inspector: [Row], templates: [Row]?, settings: [Row]?, settingsPage: Int
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
         var sheet: SheetState?, curve: CurveState?, help: Int
@@ -152,6 +164,9 @@ final class WebApp {
                                "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
         state.paused = !editor.pausedAnimations.isEmpty
+        state.sections = w.layout.map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
+        state.folded = SettingsStore.shared.value.toolbarFolded
+        if gr != nil { state.settingsDirty = settingsSession.dirty }
         state.videoRequest = videoRequest
         if editor.showMotionConsole { let p = buildMotion(); panels["m"] = p; state.motion = p.rows } else { panels["m"] = nil }
         state.rate = editor.animationRate
@@ -383,15 +398,23 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "assign": app.assign(r.k ?? "", r.v); return done()
     case "settingsPage": app.settingsPage = Int(r.x ?? 0); app.shortcutNotice = nil; return done()
     case "resetPage": app.resetSettingsPage(); return done()
-    case "exportSettings": if let d = try? PreferencesFile.encode(settings: .shared, shortcuts: .shared, workspaces: .shared) { app.download("GeoSketch 设置.json", "application/json", d) }; return done()
+    case "openSettings": if !app.settingsSession.dirty { app.settingsSession.reload() }; return done()
+    case "saveSettings": app.settingsSession.save(); app.uiDirty = true; return done()
+    case "revertSettings": app.settingsSession.reload(); app.uiDirty = true; return done()
+    case "exportSettings":
+        let ss = app.settingsSession
+        if let d = try? PreferencesFile.encode(settings: ss.settings, shortcuts: ss.shortcuts, workspaces: ss.workspaces) { app.download("GeoSketch 设置.json", "application/json", d) }; return done()
     case "importSettings":
-        do { try PreferencesFile.apply(Data((r.v ?? "").utf8), settings: .shared, shortcuts: .shared, workspaces: .shared); _ = done(); return reply("") }
+        // 导入到草稿里，点“保存”才生效
+        let ss = app.settingsSession
+        do { try PreferencesFile.apply(Data((r.v ?? "").utf8), settings: ss.settings, shortcuts: ss.shortcuts, workspaces: ss.workspaces); _ = done(); return reply("") }
         catch { return reply("\((error as? PreferencesFile.Invalid)?.errorDescription ?? "读不了这个文件")") }
     case "bannerOK": app.saveEditedTemplate(); return done()
     case "bannerEnd": app.endTemplateEditing(); return done()
     case "input": let ok = e.runInput(r.v ?? ""); _ = done(); return reply(ok)
     case "inputHistory": return reply(e.inputHistory)
     case "hideTool": if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
+    case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
     case "transforms": return reply(Tool.allCases.filter(\.isTransform).map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
     case "delete": e.deleteSelection(); return done()

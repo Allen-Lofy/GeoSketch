@@ -1,15 +1,125 @@
 import SwiftUI
 import GeoKernel
 
+/// 工具栏的一栏：名字 + 若干组。展开时整栏的工具都显示；折叠时每组只显示一个，长按换成同组别的（像 Ps）
+struct ToolSection: Codable, Equatable, Identifiable {
+    var id: String
+    var name: String
+    var groups: [[String]]
+    var tools: [String] { groups.flatMap { $0 } }
+}
+
+extension Tool {
+    /// 默认的分栏（和 Tool.groups 对应）里的分组：同一组的工具折叠时收在一起
+    static let defaultFolds: [[[Tool]]] = [
+        [[.select], [.point], [.segment, .fixedSegment], [.line, .ray], [.vector, .vectorAt], [.circle, .circleRadius, .circle3], [.arc],
+         [.polygon, .regularPolygon]],
+        [[.midpoint, .divide], [.intersection], [.perpendicular, .parallel], [.perpBisector, .angleBisector], [.triangleCenters],
+         [.angleWithSize, .compass], [.harmonic]],
+        [[.ellipse, .hyperbola, .parabola], [.function], [.tangent], [.functionPoints], [.region]],
+        [[.translate, .rotate], [.reflect, .centralSymmetry], [.dilate]],
+        [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text]],
+        [[.solid], [.section]],
+    ]
+
+    /// 按默认分栏、分组排好的工具栏（只放 tools 里有的；“选择”总在）
+    static func defaultLayout(tools: Set<String>) -> [ToolSection] {
+        let folds = defaultFolds
+        return groups.indices.map { i in
+            let g = (i < folds.count ? folds[i] : groups[i].map { [$0] })
+                .map { $0.filter { $0 == .select || tools.contains($0.rawValue) }.map(\.rawValue) }
+                .filter { !$0.isEmpty }
+            return ToolSection(id: "s\(i)", name: groupTitles[i], groups: g)
+        }
+    }
+
+    /// 默认在第几栏
+    var defaultSection: Int { Tool.groups.firstIndex { $0.contains(self) } ?? 0 }
+}
+
 /// 工具栏工作区：只显示一部分工具（类似 Photoshop 的“窗口 → 工作区”）。
-/// 隐藏的工具快捷键仍然可用。
+/// 隐藏的工具快捷键仍然可用。sections 为 nil（旧数据、没改过排列的）时按默认分栏、分组排
 struct ToolWorkspace: Codable, Identifiable, Equatable {
     var id: String
     var name: String
     var tools: [String]
+    /// 自己排的分栏、分组（nil：默认排列）
+    var sections: [ToolSection]? = nil
     var builtin: Bool { id.hasPrefix("builtin.") }
 
     func contains(_ t: Tool) -> Bool { t == .select || tools.contains(t.rawValue) }
+
+    /// 工具栏实际的排列
+    var layout: [ToolSection] { sections ?? Tool.defaultLayout(tools: Set(tools)) }
+
+    /// 换一种排列：去掉空组、重复的工具，“选择”总在；显示的工具跟着排列走
+    mutating func setLayout(_ s: [ToolSection]) {
+        var seen = Set<String>()
+        var out = s.map { sec in
+            ToolSection(id: sec.id, name: sec.name, groups: sec.groups.map { $0.filter { seen.insert($0).inserted } }.filter { !$0.isEmpty })
+        }
+        if !seen.contains(Tool.select.rawValue) {
+            if out.isEmpty { out = [ToolSection(id: "s0", name: Tool.groupTitles[0], groups: [])] }
+            out[0].groups.insert([Tool.select.rawValue], at: 0)
+        }
+        sections = out
+        tools = out.flatMap(\.tools)
+    }
+
+    /// 拖工具的去处：某一栏的某一组（插在 before 前面，nil 放最后）、某一栏的新分组、不放进工具栏
+    enum LayoutTarget: Equatable { case group(Int, Int, before: String?), newGroup(Int), pool }
+
+    /// 拖动一个工具（设置里的分栏编辑，Mac 和网页共用）
+    mutating func moveTool(_ raw: String, to t: LayoutTarget) {
+        guard Tool(rawValue: raw) != nil else { return }
+        if raw == Tool.select.rawValue, t == .pool { return }   // “选择”总在
+        var secs = layout
+        for i in secs.indices { secs[i].groups = secs[i].groups.map { $0.filter { $0 != raw } } }
+        switch t {
+        case .group(let si, let gi, let before):
+            guard secs.indices.contains(si), secs[si].groups.indices.contains(gi) else { return }
+            if let b = before, let k = secs[si].groups[gi].firstIndex(of: b) { secs[si].groups[gi].insert(raw, at: k) }
+            else { secs[si].groups[gi].append(raw) }
+        case .newGroup(let si):
+            guard secs.indices.contains(si) else { return }
+            secs[si].groups.append([raw])
+        case .pool:
+            break
+        }
+        setLayout(secs)
+    }
+
+    mutating func editSections(_ body: (inout [ToolSection]) -> Void) {
+        var secs = layout
+        body(&secs)
+        setLayout(secs)
+    }
+
+    mutating func renameSection(_ i: Int, _ name: String) { editSections { if $0.indices.contains(i) { $0[i].name = name } } }
+    mutating func moveSection(_ i: Int, by d: Int) { editSections { if $0.indices.contains(i), $0.indices.contains(i + d) { $0.swapAt(i, i + d) } } }
+    mutating func removeSection(_ i: Int) { editSections { if $0.indices.contains(i) { $0.remove(at: i) } } }
+    mutating func addSection() {
+        editSections { $0.append(ToolSection(id: "c" + String(UUID().uuidString.prefix(8)), name: "新分栏 \($0.count + 1)", groups: [])) }
+    }
+
+    /// 勾选 / 隐藏了工具之后：自己排过的分栏跟着增减（新加的放回它默认的那一栏、那一组）
+    mutating func syncSections() {
+        guard var secs = sections else { return }
+        let want = Set(tools).union([Tool.select.rawValue])
+        for i in secs.indices { secs[i].groups = secs[i].groups.map { $0.filter(want.contains) }.filter { !$0.isEmpty } }
+        let have = Set(secs.flatMap(\.tools))
+        for raw in tools where !have.contains(raw) {
+            guard let t = Tool(rawValue: raw) else { continue }
+            let d = t.defaultSection
+            var si = secs.firstIndex { $0.id == "s\(d)" } ?? secs.firstIndex { $0.name == Tool.groupTitles[d] } ?? (secs.count - 1)
+            if si < 0 { secs.append(ToolSection(id: "s\(d)", name: Tool.groupTitles[d], groups: [])); si = secs.count - 1 }
+            // 和默认同组的工具已经在这栏里：并进那一组
+            let mates = Set(Tool.defaultFolds[d].first { $0.contains(t) }?.map(\.rawValue) ?? [])
+            if let gi = secs[si].groups.firstIndex(where: { !mates.isDisjoint(with: $0) }) { secs[si].groups[gi].append(raw) }
+            else { secs[si].groups.append([raw]) }
+        }
+        setLayout(secs)
+    }
 
     static let allTools = ToolWorkspace(id: "builtin.all", name: "全部工具", tools: Tool.allCases.map(\.rawValue))
 
@@ -77,19 +187,22 @@ struct WorkspaceState: Codable, Equatable {
         return "\(n) \(i)"
     }
 
-    mutating func create(name: String, tools: [String]) -> String {
-        let w = ToolWorkspace(id: "custom.\(UUID().uuidString)", name: uniqueName(name), tools: tools)
+    mutating func create(name: String, tools: [String], sections: [ToolSection]? = nil) -> String {
+        let w = ToolWorkspace(id: "custom.\(UUID().uuidString)", name: uniqueName(name), tools: tools, sections: sections)
         custom.append(w)
         return w.id
     }
 
     mutating func update(_ id: String, _ body: (inout ToolWorkspace) -> Void) {
         guard var w = self[id] else { return }
+        let before = w.tools
         body(&w)
+        if w.tools != before, w.sections != nil, Set(w.tools) != Set(w.sections!.flatMap(\.tools)) { w.syncSections() }
         w.id = id
         w.name = uniqueName(w.name, excluding: id)
         if let b = ToolWorkspace.builtins.first(where: { $0.id == id }) {
-            overrides[id] = (w.name == b.name && Set(w.tools) == Set(b.tools)) ? nil : w
+            let defaultOrder = w.sections == nil || w.sections == Tool.defaultLayout(tools: Set(w.tools))
+            overrides[id] = (w.name == b.name && Set(w.tools) == Set(b.tools) && defaultOrder) ? nil : w
         } else if let i = custom.firstIndex(where: { $0.id == id }) {
             custom[i] = w
         }
@@ -122,7 +235,12 @@ struct WorkspaceState: Codable, Equatable {
     /// 读取外部数据后：去掉不认识的工具、重复的 id，保证至少有一个工作区
     mutating func sanitize() {
         let known = Set(Tool.allCases.map(\.rawValue)), ids = Set(ToolWorkspace.builtins.map(\.id))
-        func clean(_ w: ToolWorkspace) -> ToolWorkspace { var w = w; w.tools = w.tools.filter(known.contains); return w }
+        func clean(_ w: ToolWorkspace) -> ToolWorkspace {
+            var w = w
+            w.tools = w.tools.filter(known.contains)
+            if let s = w.sections { w.setLayout(s.map { ToolSection(id: $0.id, name: $0.name, groups: $0.groups.map { $0.filter(known.contains) }) }) }
+            return w
+        }
         var seen = Set<String>()
         custom = custom.filter { !$0.builtin && seen.insert($0.id).inserted }.map(clean)
         overrides = Dictionary(uniqueKeysWithValues: overrides.compactMap { id, w in
@@ -185,6 +303,12 @@ final class WorkspaceStore: ObservableObject {
         if s[currentID] == nil { currentID = s.list[0].id }
         state = s
         if let data = try? JSONEncoder().encode(s) { defaults.set(data, forKey: Self.key) }
+    }
+
+    /// 设置窗口点“保存”：整个换成草稿里的
+    func replace(_ s: WorkspaceState, current: String) {
+        change { $0 = s }
+        if state[current] != nil, current != currentID { currentID = current }
     }
 
     /// 右键菜单“隐藏这个工具”

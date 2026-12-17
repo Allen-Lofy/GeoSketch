@@ -46,6 +46,7 @@ struct CompiledExpr: Sendable {
     }
     private mutating func emit(_ e: Expr, _ name: String, _ vars: [String: Double], _ d: inout Int) -> Bool {
         switch e {
+        case .integral: return false   // 外层按 Expr.evaluate 计算，内部编译被积函数
         case .number(let v): push(.const, v, &d, 1); return true
         case .variable(let s): return load(s, name, vars, &d)
         case .negate(let a):

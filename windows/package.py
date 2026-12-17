@@ -12,8 +12,11 @@ for n in ('app.js', 'assistant.js', 'host.js', 'pixels.js', 'ui.js', 'video.js',
     files['site/' + n] = os.path.join(site, n)
 for n in ('giac.wasm', 'giac-loader.js'):
     files['site/giac/' + n] = os.path.join(here, '..', 'Resources', 'Giac', n)
-for n in os.listdir(os.path.join(site, 'vendor')):
-    files['site/vendor/' + n] = os.path.join(site, 'vendor', n)
+vendor = os.path.join(site, 'vendor')
+for d, _, names in os.walk(vendor):   # 含 vendor/mathlive（可视化公式输入）和它的字体
+    for n in names:
+        p = os.path.join(d, n)
+        files['site/vendor/' + os.path.relpath(p, vendor).replace(os.sep, '/')] = p
 for n in ('LICENSE', 'LICENSE-ADDITIONAL.md', 'THIRD-PARTY-NOTICES.md'):
     files[n + ('' if '.' in n else '.txt')] = os.path.join(here, '..', n)
 pkg = os.path.join(B, 'nuget', 'microsoft.web.webview2')

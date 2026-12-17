@@ -10,17 +10,74 @@ const act = (k, v = '') => { call('act', { k, v: String(v) }); ui.changed() }
 export const ui = { changed() {}, focusCanvas() {}, record() {}, assign() {}, icon: () => '' }
 
 let lastField = null   // 符号键插到这里
-document.addEventListener('focusin', e => { if (e.target.matches('input[type=text],textarea')) lastField = e.target })
+document.addEventListener('focusin', e => { if (e.target.matches('input[type=text],textarea,math-field')) lastField = e.target })
 
-export function insertTemplate(t) {
+export function insertTemplate(t, visual) {
   const f = lastField
   if (!f || !f.isConnected) return
+  if (f.tagName === 'MATH-FIELD') {
+    const v = visual ?? t
+    f.focus(); f.insert?.(v, { insertionMode: 'replaceSelection', selectionMode: /#[0?]/.test(v) ? 'placeholder' : 'after', format: 'latex' })
+    f.dispatchEvent(new Event('input', { bubbles: true }))
+    return
+  }
   const a = f.selectionStart ?? f.value.length, b = f.selectionEnd ?? a, sel = f.value.slice(a, b)
   const i = t.indexOf('#'), s = i < 0 ? t : t.slice(0, i) + sel + t.slice(i + 1)
   f.setRangeText(s, a, b, 'end')
   const pos = i < 0 ? a + s.length : sel ? a + s.length : a + i
   f.focus(); f.setSelectionRange(pos, pos)
   f.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+// ---------- 可视化公式输入（MathLive，MIT；第一次用到时才加载） ----------
+let mathLive = null
+export function loadMathLive() {
+  if (!mathLive) mathLive = new Promise((ok, fail) => {
+    const s = document.createElement('script'), inline = document.getElementById('mathlive-src')
+    if (inline) { s.textContent = inline.textContent + '\n//# sourceURL=' + new URL('vendor/mathlive/mathlive.min.js', location.href); document.head.append(s); ok() }   // 单文件版：脚本、字体都内嵌（sourceURL 让它能算出自己的位置，不报错）
+    else { s.src = 'vendor/mathlive/mathlive.min.js'; s.onload = ok; s.onerror = fail; document.head.append(s) }
+  }).then(() => customElements.whenDefined('math-field')).then(() => { MathfieldElement.soundsDirectory = null })
+  return mathLive
+}
+const touch = matchMedia('(pointer: coarse)').matches
+function mathField(r) {
+  const m = el('math-field'); m.dataset.k = r.k; m.setAttribute('aria-label', r.s || 'LaTeX'); m.style.fontSize = (r.lo || 18) + 'px'
+  if (r.u) m.setAttribute('placeholder', r.u)
+  // 要等它放进页面（mount）后才能设置；还没放进去就被换掉的，什么也不做
+  const setup = () => {
+    m.macros = { ...m.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
+    m.mathVirtualKeyboardPolicy = touch ? 'auto' : 'manual'
+    m.smartFence = true
+    if (r.on) m.menuItems = []   // 曲线只接受标量表达式，去掉矩阵等排版菜单
+    m.setValue(r.v, { silenceNotifications: true })
+    m.dataset.ready = '1'
+    if (m.dataset.focus) { delete m.dataset.focus; m.focus(); m.executeCommand('selectAll') }
+  }
+  loadMathLive().then(() => { try { setup() } catch { m.addEventListener('mount', setup, { once: true }) } })
+  // 补全中的命令尚未进入公式值，避免用不完整的公式覆盖预览。
+  const sync = () => { if (m.mode !== 'latex') act(r.k, m.getValue('latex')) }
+  m.addEventListener('input', sync)
+  m.addEventListener('mode-change', () => queueMicrotask(sync))
+  // 回车确定；在打 \ 命令（补全列表开着）时，回车、Esc 留给输入框自己
+  let latex = false
+  m.addEventListener('keydown', e => {
+    latex = m.mode === 'latex'
+    if (latex || e.isComposing) return
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault(); e.stopPropagation(); act(r.k, m.getValue('latex'))
+      if (m.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (m.closest('#curve')) document.getElementById('curve-ok')?.click(); else { m.blur(); ui.focusCanvas() }
+    }
+  }, true)
+  m.addEventListener('keydown', e => { if (latex && e.key === 'Escape') e.stopPropagation() })
+  return m
+}
+/** 打开对话框时把焦点放到第一个输入框（可视化输入框加载好以后再聚焦） */
+export function focusFirst(box, sel) {
+  const f = box.querySelector(sel)
+  if (!f) return false
+  if (f.tagName === 'MATH-FIELD') { if (f.dataset.ready) { f.focus(); f.executeCommand('selectAll') } else f.dataset.focus = '1' }
+  else { f.focus(); f.select?.() }
+  return true
 }
 
 function textField(r, cls = '') {
@@ -41,6 +98,51 @@ const makers = {
   },
   check(r) { const d = el('label', 'chk-tool'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = r.s; d.append(i); d.insertAdjacentHTML('beforeend', ui.icon(r.u)); d.append(el('span', '', r.s)); return d },
   text(r) { const d = el('div', 'row'); d.append(el('span', 'lab', keys(r.s)), el('span', 'val', r.v)); return d },
+  // 工作区的分栏、分组：拖动工具换组、换栏、隐藏（HTML 拖放，iPad 上也能拖）
+  layout(r) {
+    // 左边是分栏（一个虚线框一组，只显示图标），右边单独一栏放没用到的工具
+    const L = JSON.parse(r.v), box = el('div', 'layout'), main = el('div', 'lmain'), side = el('div', 'lpool'), send = o => act(r.k, JSON.stringify(o))
+    const hint = el('div', 'lhint', '悬停查看工具名称')
+    const chip = (t, onDrop) => {
+      const c = el('span', 'lchip'); c.draggable = true; c.title = L.titles[t] ?? t; c.setAttribute('aria-label', c.title); c.insertAdjacentHTML('beforeend', ui.icon(t))
+      c.onpointerenter = () => { hint.textContent = c.title }
+      c.onpointerleave = () => { hint.textContent = '悬停查看工具名称' }
+      c.ondragstart = e => { e.dataTransfer.setData('text/plain', t); e.dataTransfer.effectAllowed = 'move' }
+      if (onDrop) { c.ondragover = e => e.preventDefault(); c.ondrop = e => { e.preventDefault(); e.stopPropagation(); const x = e.dataTransfer.getData('text/plain'); if (x && x !== t) onDrop(x) } }
+      return c
+    }
+    const zone = (cls, onDrop) => {
+      const z = el('div', 'lzone' + (cls ? ' ' + cls : ''))
+      z.ondragover = e => { e.preventDefault(); z.classList.add('over') }
+      z.ondragleave = () => z.classList.remove('over')
+      z.ondrop = e => { e.preventDefault(); z.classList.remove('over'); const x = e.dataTransfer.getData('text/plain'); if (x) onDrop(x) }
+      return z
+    }
+    L.sections.forEach((sec, s) => {
+      const h = el('div', 'lhead'), name = el('input'); name.type = 'text'; name.value = sec.name; name.dataset.k = r.k + '#name' + s; name.setAttribute('aria-label', '分栏名字')
+      name.onchange = () => send({ op: 'rename', s, name: name.value })
+      const btn = (txt, tip, o, off) => { const b = el('button', '', txt); b.title = tip; b.disabled = !!off; b.onclick = () => send(o); return b }
+      h.append(name, btn('↑', '上移这一栏', { op: 'moveSection', s, d: -1 }, s === 0), btn('↓', '下移这一栏', { op: 'moveSection', s, d: 1 }, s === L.sections.length - 1),
+        btn('删除', '删除这一栏（里面的工具挪到右边“未用的工具”）', { op: 'removeSection', s }))
+      const groups = el('div', 'lgroups')
+      sec.groups.forEach((g, gi) => {
+        const z = zone('', t => send({ op: 'move', t, kind: 'group', s, g: gi }))
+        for (const t of g) z.append(chip(t, x => send({ op: 'move', t: x, kind: 'group', s, g: gi, before: t })))
+        groups.append(z)
+      })
+      const n = zone('lnew', t => send({ op: 'move', t, kind: 'new', s })); n.textContent = '+'; n.title = '拖到这里另起一组'; groups.append(n)
+      main.append(h, groups)
+    })
+    const b = el('div', 'row btns'), add = el('button', '', '新建分栏'), reset = el('button', '', '恢复默认排列')
+    add.onclick = () => send({ op: 'addSection' }); reset.disabled = !L.custom; reset.onclick = () => send({ op: 'reset' }); reset.title = '按默认的分栏、分组重新排（显示哪些工具不变）'
+    b.append(add, reset); main.append(b)
+    side.append(hint, el('div', 'lhead', `未用的工具（${L.pool.length}）`))
+    const pool = zone('lall', t => send({ op: 'move', t, kind: 'pool' }))
+    for (const t of L.pool) pool.append(chip(t, x => send({ op: 'move', t: x, kind: 'pool' })))
+    side.append(pool)
+    box.append(main, side)
+    return box
+  },
   caption(r) { return el('p', 'cap', keys(r.s)) },
   link(r) { const d = el('div', 'row btns'), a = el('a', r.on ? 'btn primary' : 'btn', r.s); a.href = r.v; a.target = '_blank'; a.rel = 'noopener'; d.append(a); return d },
   warn(r) { return el('p', 'warn', keys(r.s)) },
@@ -75,7 +177,8 @@ const makers = {
   },
   item(r) { const d = el('button', r.on ? 'item on' : 'item'); d.append(el('b', '', r.s), el('span', '', r.v)); d.onclick = () => act(r.k); if (r.u) { d.onmouseenter = () => act(r.k + '!hover', true); d.onmouseleave = () => act(r.k + '!hover', false) } return d },
   area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
-  keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v); d.append(b) } return d },
+  keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v, o.u); d.append(b) } return d },
+  math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(el('span', 'lab', r.s), m); return d },
   code(r) { return el('pre', 'code', r.v) },
   card(r) {
     const d = el('div', 'card'), b = el('button', 'thumb'), c = el('canvas'); b.append(c); b.title = `插入“${r.s}”`; b.onclick = () => act(r.k); d.append(b)
@@ -122,7 +225,7 @@ export function renderRows(box, rows) {
   const sig = JSON.stringify(rows)
   if (shown.get(box) === sig) return
   shown.set(box, sig)
-  const f = document.activeElement, keep = f && box.contains(f) && f.dataset.k && f.matches('input:not([type=checkbox]),textarea') ? f : null
+  const f = document.activeElement, keep = f && box.contains(f) && f.dataset.k && f.matches('input:not([type=checkbox]),textarea,math-field') ? f : null
   const frag = document.createDocumentFragment()
   let group = null
   for (const r of rows) {

@@ -642,11 +642,20 @@ final class EditorModel: ObservableObject {
                 else if GeoMath.polygonContains(sp, p.vec) { cand = (2, 0) }
             case .axes:
                 if case .axes(let spec) = obj.definition {
-                    let o = vp.toScreen(.zero)
                     var d = Double.infinity
-                    let w = vp.toWorld(p), pad = 6 / vp.scale
-                    if spec.showXAxis, !spec.xFinite || (w.x > spec.xMin - pad && w.x < spec.xMax + pad) { d = min(d, Double(abs(p.y - o.y))) }
-                    if spec.showYAxis, !spec.yFinite || (w.y > spec.yMin - pad && w.y < spec.yMax + pad) { d = min(d, Double(abs(p.x - o.x))) }
+                    if spec.polar {
+                        let step = AxesLayout.step(spec, scale: vp.scale)
+                        guard let layout = AxesPlan.PolarLayout(spec, viewport: vp, step: step) else { continue }
+                        if spec.showGrid { d = abs(Double(layout.origin.distance(to: p) - layout.radius)) }
+                        for l in layout.axes {
+                            d = min(d, LineGeom(p: l.a.vec, q: l.b.vec, kind: .segment).distance(to: p.vec))
+                        }
+                    } else {
+                        let o = vp.toScreen(.zero)
+                        let w = vp.toWorld(p), pad = 6 / vp.scale
+                        if spec.showXAxis, !spec.xFinite || (w.x > spec.xMin - pad && w.x < spec.xMax + pad) { d = min(d, Double(abs(p.y - o.y))) }
+                        if spec.showYAxis, !spec.yFinite || (w.y > spec.yMin - pad && w.y < spec.yMax + pad) { d = min(d, Double(abs(p.x - o.x))) }
+                    }
                     if d <= 5 { cand = (3, d) }
                 }
             case .function(let f):
@@ -1664,7 +1673,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    private func fillClick(at p: CGPoint) {
+    func fillClick(at p: CGPoint) {
         let w = viewport.toWorld(p), arr = fillArrangement()
         guard let face = arr.face(at: w) else {
             status.message = "这里没有封闭的区域：要由线、圆、曲线完全围起来"
@@ -2836,7 +2845,7 @@ final class EditorModel: ObservableObject {
             guard let geo = g[obj.id] else { continue }
             if case .axes = geo {
                 if case .axes(let spec) = obj.definition, let plan = AxesPlan.make(spec, style: obj.style, viewport: vp),
-                   Self.encloses(rect, axes: plan) { result.insert(obj.id) }
+                   Self.encloses(rect, axes: plan, canvas: CGRect(origin: .zero, size: vp.size)) { result.insert(obj.id) }
                 continue
             }
             if case .slider(let sg) = geo {
@@ -2853,7 +2862,16 @@ final class EditorModel: ObservableObject {
     }
 
     /// 框住坐标轴：有限的两条轴线都在框里；无限延伸的框不全，看得见的部分有一半以上在框里就算（和函数图像一样）
-    private static func encloses(_ rect: CGRect, axes plan: AxesPlan) -> Bool {
+    private static func encloses(_ rect: CGRect, axes plan: AxesPlan, canvas: CGRect) -> Bool {
+        // 极坐标纸按可见外圆框选，不要求框住伸出去的箭头、角度和轴名。
+        if let (o, r) = plan.circles.last {
+            let dx = max(0, canvas.minX - o.x, o.x - canvas.maxX)
+            let dy = max(0, canvas.minY - o.y, o.y - canvas.maxY)
+            guard hypot(dx, dy) < r else { return false }
+            let w = sqrt(r * r - dy * dy), h = sqrt(r * r - dx * dx)
+            let visible = CGRect(x: o.x - w, y: o.y - h, width: 2 * w, height: 2 * h).intersection(canvas)
+            return !visible.isEmpty && rect.insetBy(dx: -5, dy: -5).contains(visible)
+        }
         guard !plan.axes.isEmpty else { return false }
         if plan.frame != nil { return plan.axes.allSatisfy { rect.contains($0.a) && rect.contains($0.b) } }
         let box = LabelLayout.Box(x: rect.minX, y: rect.minY, w: rect.width, h: rect.height)

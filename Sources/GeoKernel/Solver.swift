@@ -520,6 +520,15 @@ struct SolverContext {
     /// 表达式里的变量改名（极坐标方程的 θ → t）
     static func renaming(_ e: Expr, _ from: Set<String>, to: String) -> Expr {
         switch e {
+        case .integral(let v, let a, let b, let body):
+            // 极角改名为 t 时，避免把它误绑定到同名积分变量。
+            var local = v, f = body
+            if v == to && !body.variableNames.isDisjoint(with: from) {
+                while local == to || body.variableNames.contains(local) { local += "'" }
+                f = renaming(body, [v], to: local)
+            }
+            return .integral(variable: local, lower: renaming(a, from, to: to), upper: renaming(b, from, to: to),
+                             body: renaming(f, from.subtracting([v]), to: to))
         case .number: return e
         case .variable(let n): return from.contains(n) ? .variable(to) : e
         case .negate(let a): return .negate(renaming(a, from, to: to))

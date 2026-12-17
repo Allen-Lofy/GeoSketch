@@ -15,7 +15,13 @@ struct CurveInputPanel: View {
 
     enum Mode: Hashable { case graph, parametric, polar, conic }
 
+    @ObservedObject private var settings = SettingsStore.shared
+    private var visual: Bool { settings.value.visualFormula && VisualMathField.available }
+
     @StateObject private var focus = MathFocus()
+    @State private var candidates: [String: FormulaCandidate] = [:]
+    @State private var activeField = ""
+    private var candidate: FormulaCandidate? { candidates[activeField] ?? candidates.values.first }
     @State private var mode: Mode = .graph
     @State private var expr = "x^2-2x"
     @State private var xExpr = "cos(t)"
@@ -33,43 +39,66 @@ struct CurveInputPanel: View {
     @State private var kText = "0"
     @State private var loaded = false
 
+    @State private var showingKeypad = false
+
+    private var keypad: some View {
+        MathKeypad(focus: focus, variable: mode == .parametric ? "t" : (mode == .polar ? "θ" : "x"),
+                   sliders: editor.solved.variables.keys.sorted())
+            .padding(10)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 10) {
-                    Picker("", selection: $mode) {
-                        Text("y = f(x)").tag(Mode.graph)
-                        Text("参数方程").tag(Mode.parametric)
-                        Text("极坐标").tag(Mode.polar)
-                        Text("圆锥曲线").tag(Mode.conic)
+        GeometryReader { panel in
+            // 给公式、范围控件留出固定的最小空间。缩窄时只移动键盘，保持 WebView 和光标。
+            let docked = panel.size.width >= 720
+            HStack(alignment: .top, spacing: 0) {
+                GeometryReader { content in
+                    let width = content.size.width
+                    let previewWidth = min(250, width - (mode == .conic ? 368 : 316))
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack(spacing: 10) {
+                            Picker("", selection: $mode) {
+                                Text("y = f(x)").tag(Mode.graph)
+                                Text("参数方程").tag(Mode.parametric)
+                                Text("极坐标").tag(Mode.polar)
+                                Text("圆锥曲线").tag(Mode.conic)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: 360)
+                            .disabled(editing != nil)
+                            Spacer(minLength: 0)
+                            if docked || width >= 485 {
+                                Text(editing == nil ? "新建曲线" : "编辑曲线")
+                                    .font(.callout).foregroundStyle(.secondary).fixedSize()
+                            }
+                            if !docked {
+                                Button("符号") { showingKeypad.toggle() }
+                                    .popover(isPresented: $showingKeypad) { keypad }
+                            }
+                        }
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 6) { fields }
+                                .frame(maxWidth: .infinity)
+                            if previewWidth >= 86 { preview(width: previewWidth) }
+                        }
+                        footer(width: width, hasPreview: previewWidth >= 86)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 360)
-                    .disabled(editing != nil)
-                    Spacer(minLength: 0)
-                    Text(editing == nil ? "新建曲线" : "编辑曲线").font(.callout).foregroundStyle(.secondary)
                 }
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 7) { fields }
-                        .frame(maxWidth: .infinity)
-                    preview
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                if docked {
+                    Divider()
+                    keypad
                 }
-                footer
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity)
-            Divider()
-            MathKeypad(focus: focus, variable: mode == .parametric ? "t" : (mode == .polar ? "θ" : "x"),
-                       sliders: editor.solved.variables.keys.sorted())
-                .padding(10)
         }
         .frame(height: 206)
         .background(.bar)
         .onAppear { load(); push() }
         .onDisappear { editor.curvePreview = nil }
         .onChange(of: previewKey) { _, _ in push() }
+        .onChange(of: candidate) { _, _ in push() }
     }
 
     // MARK: 输入区
@@ -78,14 +107,14 @@ struct CurveInputPanel: View {
     private var fields: some View {
         switch mode {
         case .graph:
-            row("y =") { MathField(text: $expr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
+            row("y =", $expr, autofocus: true)
             domainRow("x 从", "不限", "不限", presets: [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)])
         case .parametric:
-            row("x(t) =") { MathField(text: $xExpr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
-            row("y(t) =") { MathField(text: $yExpr, focus: focus, onSubmit: commit, onCancel: cancel) }
+            row("x(t) =", $xExpr, autofocus: true)
+            row("y(t) =", $yExpr)
             domainRow("t 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")])
         case .polar:
-            row("ρ =") { MathField(text: $rExpr, focus: focus, autofocus: true, onSubmit: commit, onCancel: cancel) }
+            row("ρ =", $rExpr, autofocus: true)
             domainRow("θ 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)])
         case .conic:
             HStack(spacing: 8) {
@@ -113,38 +142,90 @@ struct CurveInputPanel: View {
         }
     }
 
-    private var preview: some View {
-        LatexView(latex: previewLatex, fontSize: 19)
-            .frame(width: 250, height: 74)
-            .background(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
-            .opacity(error == nil ? 1 : 0.35)
+    /// 空白函数框补全时可以试画示例。只有明确选用示例才写入输入框。
+    private var example: String? {
+        guard mode == .graph else { return nil }
+        if let candidate { return candidate.standalone ? candidate.example : nil }
+        return [#"\int"#, #"\intop"#].contains(expr) ? MathKeys.integralExample : nil
     }
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if let error {
+    private func preview(width: CGFloat) -> some View {
+        Group {
+            if let example {
+                LatexView(latex: "y=" + example, fontSize: 19)
+                    .overlay(alignment: .topLeading) {
+                        Text("示例").font(.caption2).foregroundStyle(Color.gray).padding(5)
+                    }
+            } else if let candidate {
+                CandidatePreview(item: candidate, size: 26)
+            } else {
+                LatexView(latex: previewLatex, fontSize: 19)
+            }
+        }
+        .frame(width: width, height: 74)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12)))
+    }
+
+    private func footer(width: CGFloat, hasPreview: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let candidate {
+                CandidateControls(item: candidate).layoutPriority(1)
+                if !hasPreview && !candidate.name.isEmpty {
+                    CandidatePreview(item: candidate, size: 17)
+                        .frame(width: 38, height: 23).background(.white, in: RoundedRectangle(cornerRadius: 4))
+                } else if width >= 500 {
+                    Text("↑ ↓ 切换，回车补全").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            } else if example != nil {
+                Text(width < 420 ? "补全积分或使用示例" : "请补全定积分，如 ∫₀ˣ t dt").font(.callout).lineLimit(1)
+            } else if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1)
             } else {
                 Text(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if mode != .parametric {
+            if let example {
+                Button("使用示例") {
+                    if let candidate { candidate.field?.useExample(example) } else { expr = example }
+                }
+                .help(example)
+            } else if mode != .parametric && candidate == nil {
                 Toggle("方程作为标注", isOn: $autoLabel).toggleStyle(.checkbox).font(.callout)
             }
             Button("取消", action: cancel)
-            Button("确定", action: commit)
-                .buttonStyle(.borderedProminent)
-                .disabled(error != nil)
+            if candidate == nil {
+                Button("确定", action: commit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(error != nil)
+            }
         }
     }
 
-    private func row<F: View>(_ title: String, @ViewBuilder _ field: () -> F) -> some View {
+    /// 方程的输入框：按设置用可视化编辑或纯 LaTeX
+    @ViewBuilder
+    private func exprField(_ name: String, _ text: Binding<String>, autofocus: Bool) -> some View {
+        if visual {
+            VisualMathField(text: text, expression: true, fontSize: 16, autofocus: autofocus, focus: focus,
+                            onCommand: { command in
+                                if command != nil { activeField = name }
+                                candidates[name] = command
+                            }, onSubmit: commit, onCancel: cancel)
+                .onDisappear { candidates[name] = nil }
+                .background(Color(nsColor: .textBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35)))
+        } else {
+            MathField(text: text, focus: focus, autofocus: autofocus, onSubmit: commit, onCancel: cancel)
+        }
+    }
+
+    private func row(_ title: String, _ text: Binding<String>, autofocus: Bool = false) -> some View {
         HStack(spacing: 8) {
             Text(title).font(.system(size: 15, design: .serif)).italic().frame(width: 52, alignment: .trailing)
-            field().frame(height: 26)
+            exprField(title, text, autofocus: autofocus).frame(maxWidth: .infinity).frame(height: visual ? 44 : 26)
         }
     }
 
@@ -160,10 +241,10 @@ struct CurveInputPanel: View {
         HStack(spacing: 6) {
             Text(title).font(.callout).frame(width: 52, alignment: .trailing)
             MathField(text: $minText, placeholder: lo, focus: focus, fontSize: 13, onSubmit: commit, onCancel: cancel)
-                .frame(width: 70, height: 24)
-            Text("到").font(.callout)
+                .frame(width: 66, height: 24)
+            Text("到").font(.callout).fixedSize()
             MathField(text: $maxText, placeholder: hi, focus: focus, fontSize: 13, onSubmit: commit, onCancel: cancel)
-                .frame(width: 70, height: 24)
+                .frame(width: 66, height: 24)
             Menu("常用范围") {
                 ForEach(presets, id: \.0) { p in
                     Button(p.0) { minText = p.1; maxText = p.2 }
@@ -282,10 +363,14 @@ struct CurveInputPanel: View {
          aText, bText, hText, kText].joined(separator: "\u{1}")
     }
 
-    /// 实时预览：能解析时更新画布；暂时打错时保留上一次的曲线，不闪
+    /// 示例仅用于预览，提交始终校验完整的输入。
     private func push() {
-        guard loaded, let d = definition else { return }
-        editor.curvePreview = d
+        guard loaded else { return }
+        if let example {
+            editor.curvePreview = .function(expr: example, xMin: number(minText) ?? nil, xMax: number(maxText) ?? nil)
+        } else {
+            editor.curvePreview = candidate == nil ? definition : nil
+        }
     }
 
     private func load() {
@@ -309,6 +394,7 @@ struct CurveInputPanel: View {
     private func cancel() { editor.closeCurveInput() }
 
     private func commit() {
+        guard candidate == nil else { return }
         guard let def = definition else { NSSound.beep(); return }
         let label: String? = (mode != .parametric && autoLabel) ? previewLatex : nil
         editor.commitFunction(edit: editing, definition: def, label: label)
@@ -335,10 +421,15 @@ struct MathKeypad: View {
             if !sliders.isEmpty {
                 HStack(spacing: 4) {
                     Text("滑块").font(.caption).foregroundStyle(.secondary)
-                    ForEach(sliders.prefix(6), id: \.self) { name in
-                        key((name, name, "滑块 \(name)"))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(sliders, id: \.self) { name in
+                                key((name, name, "滑块 \(name)"))
+                            }
+                        }
                     }
                 }
+                .frame(width: 266, height: 23)
             }
         }
     }
@@ -372,7 +463,9 @@ struct MathKeypad: View {
 /// 记住最近获得焦点的输入框和它的光标位置，符号键插入到那里
 @MainActor
 final class MathFocus: ObservableObject {
-    weak var field: NSTextField?
+    weak var field: NSTextField? { didSet { if field != nil { visual = nil } } }
+    /// 可视化输入框（最近获得焦点的是它时，符号键插到它里面）
+    weak var visual: VisualMathField.Coordinator? { didSet { if visual != nil { field = nil } } }
     var selection = NSRange(location: 0, length: 0)
 
     func remember(_ f: NSTextField) {
@@ -383,6 +476,7 @@ final class MathFocus: ObservableObject {
     /// 按模板插入：# 处放选中的文字。没有选中文字时光标停在 # 处；
     /// 有选中文字时光标跳到其后第一个空的 {} / () / []（例如 \frac{选中}{|}），没有就放到末尾。
     func insert(template: String) {
+        if let v = visual { v.insert(MathFieldLatex.template(template)); return }
         guard let f = field, let window = f.window else { return }
         if f.currentEditor() == nil {
             window.makeFirstResponder(f)

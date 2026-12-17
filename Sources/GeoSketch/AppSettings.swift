@@ -64,6 +64,10 @@ struct AppSettings: Codable, Equatable {
     var toolbarInspector = true
     var toolbarMotion = true
     var toolbarAxes = true
+    /// 左侧工具栏折叠：每组只显示一个工具，长按（或右键）换成同组别的（像 Ps）
+    var toolbarFolded = false
+    /// 公式输入：可视化（MathLive，所见即所得）或纯 LaTeX 源码
+    var visualFormula = true
     var showCoordinates = true
     /// 状态栏里输入构造脚本的输入栏
     var showCommandInput = false
@@ -122,6 +126,8 @@ struct AppSettings: Codable, Equatable {
         ("toolbarInspector", "顶栏显示检查器按钮（true / false）"),
         ("toolbarMotion", "顶栏显示运动控制台按钮（true / false）"),
         ("toolbarAxes", "顶栏显示坐标系按钮（true / false）"),
+        ("toolbarFolded", "左侧工具栏折叠：每组只显示一个工具，长按换成同组别的（true / false）"),
+        ("visualFormula", "公式输入用可视化编辑（true），或纯 LaTeX 源码（false）"),
         ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
         ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
         ("labelPoints", "新建的点显示标签（true / false）"),
@@ -188,21 +194,28 @@ final class SettingsStore: ObservableObject {
     static let shared = SettingsStore()
     nonisolated static let key = "appSettings"
     private let defaults: UserDefaults
+    /// 设置窗口里的草稿不是真正在用的设置：不影响画图（见 SettingsSession）
+    private let live: Bool
 
     @Published var value: AppSettings {
         didSet {
-            SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
-            SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
+            if live {
+                SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
+                SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
+            }
             guard value != oldValue else { return }
             defaults.set(try? JSONEncoder().encode(value), forKey: Self.key)
         }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, live: Bool = true) {
         self.defaults = defaults
+        self.live = live
         value = Self.stored(defaults)
-        SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
-        SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
+        if live {
+            SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
+            SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
+        }
     }
 
     /// 别的进程改过之后重新读取

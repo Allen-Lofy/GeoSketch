@@ -34,6 +34,18 @@ final class Panel {
         return k
     }
     func section(_ s: String) { scope = s; rows.append(Row(t: "section", s: s)) }
+
+    /// 工作区的分栏、分组编辑（网页里拖动工具）：v 是排列的 JSON，操作回调收到一条 JSON 指令（见 WebApp.layoutOp）
+    func layout(_ w: ToolWorkspace, _ f: @escaping (String) -> Void) {
+        struct Sec: Codable { var name: String, groups: [[String]] }
+        struct L: Codable { var sections: [Sec], pool: [String], titles: [String: String], custom: Bool }
+        let secs = w.layout
+        let shown = Set(secs.flatMap(\.tools))
+        let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: Tool.allCases.map(\.rawValue).filter { !shown.contains($0) },
+                  titles: Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title) }), custom: w.sections != nil)
+        let json = (try? JSONEncoder().encode(l)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        rows.append(Row(t: "layout", k: key("layout", f), v: json))
+    }
     /// 标题右边带一个小按钮
     func section(_ s: String, link: String, _ f: @escaping () -> Void) { scope = s; rows.append(Row(t: "section", k: key("link") { _ in f() }, s: s, v: link)) }
     /// 可以折叠的标题，右边是个数；collapsed 时下面不用再加内容
@@ -102,7 +114,17 @@ final class Panel {
     /// 多行输入；插入模板的符号键
     func area(_ v: String, lines: Int = 3, _ f: @escaping (String) -> Void) { rows.append(Row(t: "area", k: key("area", f), v: v, lo: Double(lines))) }
     func keys(_ list: [(String, String, String)], target: String) {
-        rows.append(Row(t: "keys", o: list.map { Row(t: "key", s: $0.0, v: $0.1, tip: $0.2) }, u: target))
+        rows.append(Row(t: "keys", o: list.map { Row(t: "key", s: $0.0, v: $0.1, u: MathFieldLatex.template($0.1), tip: $0.2) }, u: target))
+    }
+    /// 可视化公式输入框（MathLive）：v 是框里的写法，回调收到存的写法。expression 为曲线方程；size 是字号（像素）
+    func math(_ s: String, _ v: String, expression: Bool = false, size: Double = 18, placeholder: String = "", _ f: @escaping (String) -> Void) {
+        rows.append(Row(t: "math", k: key("math" + s) { f(MathFieldLatex.fromField($0, expression: expression)) }, s: s,
+                        v: MathFieldLatex.toField(v), lo: size, u: placeholder, on: expression))
+    }
+    /// 公式输入：按设置用可视化编辑或普通输入框
+    func formula(_ s: String, _ v: String, expression: Bool = false, size: Double = 16, placeholder: String = "", _ f: @escaping (String) -> Void) {
+        if SettingsStore.shared.value.visualFormula { math(s, v, expression: expression, size: size, placeholder: placeholder, f) }
+        else { field(s, v, live: true, placeholder: placeholder, f) }
     }
     func code(_ s: String) { rows.append(Row(t: "code", v: s)) }
     /// 菜单项

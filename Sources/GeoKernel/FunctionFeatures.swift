@@ -247,16 +247,15 @@ public enum FunctionFeatures {
     }
 
     /// 自适应辛普森积分：把区间分成 16 段，每段误差估计超出就继续细分（最多 50 层、40 万次求值）
-    public static func adaptive(_ f: (Double) -> Double?, _ a: Double, _ b: Double, tol: Double = 1e-13) -> Double? {
+    public static func adaptive(_ f: (Double) -> Double?, _ a: Double, _ b: Double, tol: Double = 1e-13, maxEvaluations: Int = 400_000) -> Double? {
         guard a.isFinite, b.isFinite else { return nil }
         if a == b { return 0 }
         var evals = 0
         func rec(_ a: Double, _ b: Double, _ fa: Double, _ fm: Double, _ fb: Double, _ whole: Double,
                  _ tol: Double, _ depth: Int) -> Double? {
             let m = (a + b) / 2, lm = (a + m) / 2, rm = (m + b) / 2
-            guard let flm = f(lm), let frm = f(rm) else { return nil }
+            guard evals + 2 <= maxEvaluations, let flm = f(lm), let frm = f(rm) else { return nil }
             evals += 2
-            if evals > 400_000 { return nil }
             let left = (m - a) / 6 * (fa + 4 * flm + fm)
             let right = (b - m) / 6 * (fm + 4 * frm + fb)
             let delta = left + right - whole
@@ -272,7 +271,8 @@ public enum FunctionFeatures {
             let x0 = a + (b - a) * Double(i) / Double(panels)
             let x1 = a + (b - a) * Double(i + 1) / Double(panels)
             let xm = (x0 + x1) / 2
-            guard let f0 = f(x0), let fm = f(xm), let f1 = f(x1) else { return nil }
+            guard evals + 3 <= maxEvaluations, let f0 = f(x0), let fm = f(xm), let f1 = f(x1) else { return nil }
+            evals += 3
             let whole = (x1 - x0) / 6 * (f0 + 4 * fm + f1)
             guard let v = rec(x0, x1, f0, fm, f1, whole, tol * scale / Double(panels), 50) else { return nil }
             total += v

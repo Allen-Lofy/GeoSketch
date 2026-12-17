@@ -131,20 +131,41 @@ struct AxesPlan {
     /// 极坐标系的半径（数学单位）：xMax，没设好时取 5
     static func polarRadius(_ spec: AxesSpec) -> Double { spec.xMax > 0 ? spec.xMax : 5 }
 
-    /// 极坐标系：像一张极坐标纸，大小固定在画板上（半径 R = xMax）。每个刻度一个同心圆、每 15° 一条射线（30° 的深一些），
-    /// 角度标在最外圈外面；极轴（x 轴正半轴）画到 R 外面一点，带刻度。打开 y 轴时再画一条竖直的 y 轴。
-    /// 平移、缩放时这些都跟着画板走，不会变来变去
+    /// 绘制和鼠标命中共用同一组有限轴线，避免沿用直角坐标系的无限延伸范围。
+    struct PolarLayout {
+        let origin: CGPoint
+        let radius: CGFloat
+        let spacing: CGFloat
+        let count: Int
+        var axes: [Line] = []
+
+        init?(_ spec: AxesSpec, viewport vp: Viewport, step: Double) {
+            let r = polarRadius(spec)
+            spacing = CGFloat(step * vp.scale)
+            guard spacing >= 6, r / step < 3000 else { return nil }
+            count = Int((r / step + 1e-9).rounded(.down))
+            guard count < 3000 else { return nil }
+            let o = vp.toScreen(.zero)
+            origin = o
+            radius = CGFloat(r * vp.scale)
+            let tip = radius + max(spacing * 0.8, 18)
+            if spec.showXAxis {
+                // 单独显示 x 轴时为正向极轴；叠加 y 轴时显示完整的直角坐标系。
+                let start = spec.showYAxis ? CGPoint(x: o.x - radius, y: o.y) : o
+                axes.append(Line(a: start, b: CGPoint(x: o.x + tip, y: o.y)))
+            }
+            if spec.showYAxis {
+                axes.append(Line(a: CGPoint(x: o.x, y: o.y - radius), b: CGPoint(x: o.x, y: o.y + tip)))
+            }
+        }
+    }
+
     @MainActor
     static func polar(_ spec: AxesSpec, style st: Style, viewport vp: Viewport, step: Double) -> AxesPlan? {
-        let o = vp.toScreen(.zero)
-        let sc = CGFloat(vp.scale)
-        let px = CGFloat(step) * sc
-        guard px >= 6 else { return nil }
-        let R = polarRadius(spec)
-        let rpx = CGFloat(R) * sc
-        let n = Int((R / step + 1e-9).rounded(.down))
-        guard n < 3000 else { return nil }
+        guard let layout = PolarLayout(spec, viewport: vp, step: step) else { return nil }
+        let o = layout.origin, rpx = layout.radius, px = layout.spacing, n = layout.count
         var plan = AxesPlan()
+        plan.axes = layout.axes
         let tex = LatexRenderer.shared
         func text(_ s: String, _ size: Double, _ color: RGBA, _ at: (CGSize) -> CGPoint) {
             let box = tex.item(s, size: size, color: color).size
@@ -152,7 +173,7 @@ struct AxesPlan {
         }
         if spec.showGrid {
             if n >= 1 { for k in 1...n { plan.circles.append((o, CGFloat(k) * px)) } }
-            if abs(Double(n) * step - R) > 1e-9 { plan.circles.append((o, rpx)) }      // 最外圈
+            if abs(Double(n) * step - polarRadius(spec)) > 1e-9 { plan.circles.append((o, rpx)) }      // 最外圈
             for i in 0..<24 {
                 let a = Double(i) * .pi / 12
                 let l = Line(a: o, b: CGPoint(x: o.x + rpx * cos(a), y: o.y + rpx * sin(a)))
@@ -169,34 +190,28 @@ struct AxesPlan {
                 }
             }
         }
-        let tipLen = rpx + max(px * 0.8, 18)
-        func ticks(_ dir: CGPoint, from k0: Int, numbers: Bool) {
+        func ticks(_ dir: CGPoint, from k0: Int) {
             guard n >= 1, k0 <= n else { return }
             for k in k0...n where k != 0 {
                 let x = o.x + dir.x * CGFloat(k) * px, y = o.y + dir.y * CGFloat(k) * px
                 if spec.showTicks { plan.ticks.append(Line(a: CGPoint(x: x, y: y), b: CGPoint(x: x + dir.y * 4, y: y + dir.x * 4))) }
-                guard numbers, spec.showNumbers else { continue }
+                guard spec.showNumbers else { continue }
                 let s = AxesLayout.format(Double(k) * step)
                 if dir.x != 0 { text(s, 12, numberColor) { CGPoint(x: x - $0.width / 2, y: y - 5 - $0.height) } }
                 else { text(s, 12, numberColor) { CGPoint(x: x - 6 - $0.width, y: y - $0.height / 2) } }
             }
         }
-        // 极轴
-        if spec.showXAxis {
-            let tip = CGPoint(x: o.x + tipLen, y: o.y)
-            plan.axes.append(Line(a: o, b: tip))
-            if spec.showArrows { plan.arrows.append((tip, CGPoint(x: 1, y: 0))) }
-            ticks(CGPoint(x: 1, y: 0), from: 1, numbers: true)
-            if !spec.xLabel.isEmpty { text(spec.xLabel, 16, st.color) { CGPoint(x: tip.x - $0.width - 2, y: o.y + 8) } }
-        }
-        // y 轴（可选）：竖直穿过极点
-        if spec.showYAxis {
-            let tip = CGPoint(x: o.x, y: o.y + tipLen)
-            plan.axes.append(Line(a: CGPoint(x: o.x, y: o.y - rpx), b: tip))
-            if spec.showArrows { plan.arrows.append((tip, CGPoint(x: 0, y: 1))) }
-            ticks(CGPoint(x: 0, y: 1), from: 1, numbers: true)
-            ticks(CGPoint(x: 0, y: -1), from: 1, numbers: false)
-            if !spec.yLabel.isEmpty { text(spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip.y - $0.height - 2) } }
+        for line in plan.axes {
+            let tip = line.b
+            let horizontal = line.a.y == tip.y
+            let dir = horizontal ? CGPoint(x: 1, y: 0) : CGPoint(x: 0, y: 1)
+            if spec.showArrows { plan.arrows.append((tip, dir)) }
+            ticks(dir, from: horizontal && !spec.showYAxis ? 1 : -n)
+            if horizontal {
+                if !spec.xLabel.isEmpty { text(spec.xLabel, 16, st.color) { CGPoint(x: tip.x - $0.width - 2, y: o.y + 8) } }
+            } else if !spec.yLabel.isEmpty {
+                text(spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip.y - $0.height - 2) }
+            }
         }
         if spec.showOrigin, spec.showXAxis || spec.showYAxis { text("O", 14, numberColor) { CGPoint(x: o.x - 5 - $0.width, y: o.y - 5 - $0.height) } }
 

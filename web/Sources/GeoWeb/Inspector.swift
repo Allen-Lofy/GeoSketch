@@ -179,13 +179,15 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.toggle("刻度数字", e.axesBinding(id, \.showNumbers, fallback: true))
     p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
     p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
-    p.toggle("横轴按 π 标刻度（π/2、π、3π/2…）", e.axesBinding(id, \.xPiTicks, fallback: false))
+    if case .axes(let s)? = e.sketch[id]?.definition, !s.polar {
+        p.toggle("横轴按 π 标刻度（π/2、π、3π/2…）", e.axesBinding(id, \.xPiTicks, fallback: false))
+    }
     p.toggle("极坐标网格（同心圆 + 射线）", e.axesBinding(id, \.polar, fallback: false))
     let step = e.axesBinding(id, \.tickStep, fallback: 0)
     p.field("刻度间距（0 为自动）", AxesLayoutFormat.format(step.wrappedValue)) { if let v = Double($0), v >= 0, v.isFinite { step.wrappedValue = v } }
     let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
-    p.field("x 轴名称（LaTeX）", xl.wrappedValue) { xl.wrappedValue = $0 }
-    p.field("y 轴名称（LaTeX）", yl.wrappedValue) { yl.wrappedValue = $0 }
+    p.formula("x 轴名称", xl.wrappedValue, placeholder: "LaTeX") { xl.wrappedValue = $0 }
+    p.formula("y 轴名称", yl.wrappedValue, placeholder: "LaTeX") { yl.wrappedValue = $0 }
     p.section("样式")
     p.color("颜色", e.sketch[id]?.style.color ?? .gray) { c in e.edit([id], action: "颜色", coalesce: true) { $0.style.color = c } }
     p.number("线宽", e.binding(\.style.lineWidth, fallback: 1, action: "线宽"), 0.5...4, step: 0.25, limits: 0.25...20)

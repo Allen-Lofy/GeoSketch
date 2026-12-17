@@ -186,7 +186,7 @@ const user = (text, images = []) => images.length
 
 /** 设置页“检查并取模型列表” */
 export async function checkModels() {
-  const c = call('aiConfig')
+  const c = call('aiConfig', { f: true })   // 设置页里检查：用还没保存的草稿
   try {
     if (!c.baseURL) throw new Error('接口地址不对')
     const r = await http(c.baseURL + 'models', { headers: auth(c) })
@@ -201,14 +201,14 @@ export async function checkModels() {
 // ---------- 对话 ----------
 
 const items = []          // {kind: user|reply|step|error, text, images, undo}
-let messages = [], busy = false, activity = '', controller = null, lastModel = '', images = []
+let messages = [], busy = false, activity = '', controller = null, lastModel = '', attached = []
 
 async function send() {
-  const box = $('ai-text'), text = box.value.trim(), pictures = images
+  const box = $('ai-text'), text = box.value.trim(), pictures = attached
   if (busy || !text && !pictures.length) return
   const c = call('aiConfig')
   if (c.missing) return openSettings()
-  box.value = ''; images = []; grow()
+  box.value = ''; attached = []; grow()
   for (const i of items) i.undo = false
   items.push({ kind: 'user', text, images: pictures })
   busy = true; activity = '正在思考…'; controller = new AbortController()
@@ -369,8 +369,8 @@ function draw() {
   }
   if (busy) L.append(el('div', 'ai-busy', activity))
   L.scrollTop = L.scrollHeight
-  $('ai-images').replaceChildren(...images.map((b, n) => { const s = el('span'); s.append(thumb(b)); const x = el('button', 'icon', '✕'); x.title = '去掉这张图'; x.onclick = () => { images.splice(n, 1); draw() }; s.append(x); return s }))
-  $('ai-images').hidden = !images.length
+  $('ai-images').replaceChildren(...attached.map((b, n) => { const s = el('span'); s.append(thumb(b)); const x = el('button', 'icon', '✕'); x.title = '去掉这张图'; x.onclick = () => { attached.splice(n, 1); draw() }; s.append(x); return s }))
+  $('ai-images').hidden = !attached.length
   $('ai-pic').hidden = !c.vision
   $('ai-send').hidden = busy; $('ai-stop').hidden = !busy
   $('ai-send').disabled = !!c.missing
@@ -385,7 +385,7 @@ async function addImage(blob) {
     const im = await createImageBitmap(blob), k = Math.min(1, 1600 / Math.max(im.width, im.height))
     const cv = el('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k)
     const x = cv.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(im, 0, 0, cv.width, cv.height)
-    images.push(cv.toDataURL('image/jpeg', 0.9).split(',')[1]); draw()
+    attached.push(cv.toDataURL('image/jpeg', 0.9).split(',')[1]); draw()
   } catch { }
 }
 
