@@ -126,3 +126,11 @@ math-field::part(menu-toggle){opacity:.45}
 .scene-add:hover{background:var(--hover-strong);color:var(--ink)}
 .vsep{width:1px;height:14px;background:var(--line);flex:none}
 .mea button:not(.icon){font-size:12px;padding:2px 8px;flex:none}.mea .val{font-family:ui-monospace,Menlo,Consolas,monospace;user-select:text}
+
+/* 显示 / 隐藏两种状态的按钮：隐藏时换成带小叉的图标 */
+.bar button:not(.on) .shown,.bar button.on .off{display:none}
+#z-home{display:inline-flex;align-items:center}#z-home svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* 自由变换的数值条 */
+#xform{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:calc(100% - 20px);padding:6px 10px;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 2px 10px rgba(0,0,0,.12);font-size:12px;white-space:nowrap}
+#xform label{display:flex;align-items:center;gap:4px;color:var(--dim)}#xform input{width:52px;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums;padding:2px 6px}
+#xform #xf-link{border:0;background:none;padding:2px;color:var(--dim);opacity:.6}#xform #xf-link.on{color:var(--accent);opacity:1}#xf-link svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}

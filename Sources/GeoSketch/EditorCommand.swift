@@ -9,10 +9,10 @@ enum EditorCommand: String, CaseIterable {
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
     case toggleLock
-    case markCenters, divide, fillHoles, fillCommon, rotate, clearInk
+    case markCenters, divide, fillHoles, fillCommon, freeTransform, rotate, clearInk
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
-    case zoomIn, zoomOut, zoomFit, toggleShowHidden, toggleShowInk, assistant, toggleInspector, help, motionConsole, toggleAxes
+    case zoomIn, zoomOut, standardView, zoomFit, toggleShowHidden, toggleShowInk, assistant, toggleInspector, help, motionConsole, toggleAxes
 
     enum Group: String, CaseIterable {
         case file = "文件", operate = "操作", view = "显示与帮助"
@@ -21,7 +21,7 @@ enum EditorCommand: String, CaseIterable {
     var group: Group {
         switch self {
         case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ, .exportVideo: return .file
-        case .zoomIn, .zoomOut, .zoomFit, .toggleShowHidden, .toggleShowInk, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
+        case .zoomIn, .zoomOut, .standardView, .zoomFit, .toggleShowHidden, .toggleShowInk, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
         default: return .operate
         }
     }
@@ -48,6 +48,7 @@ enum EditorCommand: String, CaseIterable {
         case .divide: return "n 等分点…"
         case .fillHoles: return "挖空填充"
         case .fillCommon: return "填充公共部分"
+        case .freeTransform: return "自由变换"
         case .rotate: return "旋转所选…"
         case .clearInk: return "清除所有手写批注"
         case .selectParents: return "选择父对象"
@@ -57,6 +58,7 @@ enum EditorCommand: String, CaseIterable {
         case .invertSelection: return "反选"
         case .zoomIn: return "放大"
         case .zoomOut: return "缩小"
+        case .standardView: return "标准视图"
         case .zoomFit: return "显示全部"
         case .toggleShowHidden: return "显示 / 不显示隐藏对象"
         case .toggleShowInk: return "显示 / 隐藏手写批注"
@@ -78,7 +80,9 @@ enum EditorCommand: String, CaseIterable {
         case .invertSelection: return KeyCombo("i", [.command, .shift])
         case .zoomIn: return KeyCombo("=", .command)
         case .zoomOut: return KeyCombo("-", .command)
-        case .zoomFit: return KeyCombo("0", .command)
+        case .standardView: return KeyCombo("0", .command)
+        case .zoomFit: return KeyCombo("0", [.command, .option])
+        case .freeTransform: return KeyCombo("t", .command)
         case .toggleShowHidden: return KeyCombo("h", [.command, .shift])
         case .assistant: return KeyCombo("k", .command)
         case .toggleInspector: return KeyCombo("i", [.command, .option])
@@ -124,6 +128,7 @@ extension EditorModel {
         case .fillHoles: fill(.difference)
         case .fillCommon: fill(.intersection)
         case .toggleAxes: toggleAxes()
+        case .freeTransform: toggleFreeTransform()
         case .rotate:
             guard !selection.isEmpty else { return needSelection() }
             tool = .rotate
@@ -140,6 +145,7 @@ extension EditorModel {
             selection = Set(sketch.objects.filter { isListed($0) }.map(\.id)).subtracting(selection)
         case .zoomIn: zoomStep(true)
         case .zoomOut: zoomStep(false)
+        case .standardView: standardView()
         case .zoomFit: zoomToFit()
         case .toggleShowHidden: showHidden.toggle()
         case .toggleShowInk: toggleShowInk()
@@ -251,5 +257,20 @@ extension EditorModel {
             return
         }
         selection = Set(usable.map(\.id))
+    }
+}
+
+extension SpaceEditorModel {
+    /// 三维画板里也能用的菜单命令（缩放、视图、坐标轴）。返回 false 表示不归它管
+    @discardableResult
+    func run(_ c: EditorCommand) -> Bool {
+        switch c {
+        case .zoomIn: zoom(by: 1.25)
+        case .zoomOut: zoom(by: 1 / 1.25)
+        case .standardView, .zoomFit: resetView()
+        case .toggleAxes: toggleAxes()
+        default: return false
+        }
+        return true
     }
 }

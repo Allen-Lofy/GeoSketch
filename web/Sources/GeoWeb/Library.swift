@@ -191,7 +191,7 @@ extension WebApp {
             p.caption(#"可视化：直接看到排好的公式，输入 / 变分式、^ 变上标，打 \ 开头的命令有补全，Tab 跳到下一个空位。纯 LaTeX：和以前一样直接写源码。"#)
             p.section("顶栏按钮")
             if native { t("AI 助手", \.toolbarAssistant) }
-            t("坐标系", \.toolbarAxes); t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
+            t("坐标系", \.toolbarAxes); t("自由变换", \.toolbarTransform); t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
             p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
             p.section("窗口")
             t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
@@ -340,7 +340,7 @@ extension WebApp {
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
-            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarFolded); r(\.visualFormula)
+            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarTransform); r(\.toolbarFolded); r(\.visualFormula)
         case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite)
         case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)

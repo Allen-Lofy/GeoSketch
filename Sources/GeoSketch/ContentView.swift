@@ -60,6 +60,7 @@ struct ContentView: View {
                 }
                 ZStack(alignment: .bottom) {
                     CanvasRepresentable(editor: editor)
+                        .overlay(alignment: .top) { FreeTransformBar(editor: editor) }
                     VStack(spacing: 0) {
                         if editor.showMotionConsole {
                             MotionConsole(editor: editor)
@@ -108,9 +109,13 @@ struct ContentView: View {
                 }
                 if settings.value.toolbarAxes {
                     Button { editor.run(.toggleAxes) } label: {
-                        Label("坐标系", systemImage: editor.hasVisibleAxes ? "chart.xyaxis.line" : "plus.viewfinder")
+                        Label("坐标系", icon: editor.hasVisibleAxes ? .axes : .axesOff)
                     }
-                    .help(editor.sketch.objects.contains { $0.kind == .axes } ? "显示 / 隐藏坐标系" : "插入坐标系")
+                    .help(editor.hasVisibleAxes ? "隐藏坐标系" : editor.sketch.objects.contains { $0.kind == .axes } ? "显示坐标系" : "插入坐标系")
+                }
+                if settings.value.toolbarTransform {
+                    Button { editor.run(.freeTransform) } label: { Label("自由变换", icon: .freeTransform) }
+                        .help("自由变换：缩放、拉伸、旋转所选的图形（没选时是整个图形）" + hint(.freeTransform))
                 }
                 if settings.value.toolbarExport {
                     Menu {
@@ -242,8 +247,10 @@ struct StatusBar: View {
                     Text("\(Int(editor.zoomPercent.rounded()))%").monospacedDigit().frame(minWidth: 42)
                 }
                 .help("回到 100%")
+                Button { editor.standardView() } label: { Image(systemName: "house") }
+                    .help("标准视图：回到 100%，图形放正中，放不下就缩小" + (ShortcutStore.shared.combo(.standardView).map { "（\($0.display)）" } ?? ""))
                 Button { editor.zoomToFit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
-                    .help("显示全部（⌘0）")
+                    .help("显示全部" + (ShortcutStore.shared.combo(.zoomFit).map { "（\($0.display)）" } ?? ""))
             }
             .buttonStyle(.borderless)
         }
@@ -305,6 +312,8 @@ struct NewSpaceBoardButton: View {
 
 struct EditorCommands: Commands {
     @FocusedObject var editor: EditorModel?
+    /// 前面的窗口是三维画板时：缩放、标准视图、坐标轴几项归它
+    @FocusedObject var space: SpaceEditorModel?
     @ObservedObject private var shortcuts = ShortcutStore.shared
 
     /// 菜单项。没有 ⌘ 的快捷键写在标题后面（见 KeyCombo.menuShortcut）
@@ -315,6 +324,17 @@ struct EditorCommands: Commands {
         return Button((title ?? c.title) + suffix) { editor?.run(c) }
             .keyboardShortcut(key)
             .disabled(editor == nil)
+    }
+
+    /// 二维、三维画板都能用的菜单项
+    private func viewItem(_ c: EditorCommand, title: String? = nil) -> some View {
+        let combo = shortcuts.combo(c)
+        let key = combo?.menuShortcut
+        return Button((title ?? c.title) + (combo != nil && key == nil ? "（\(combo!.display)）" : "")) {
+            if let editor { editor.run(c) } else { space?.run(c) }
+        }
+        .keyboardShortcut(key)
+        .disabled(editor == nil && space == nil)
     }
 
     private func free(_ c: KeyCombo) -> KeyboardShortcut? { shortcuts.action(for: c) == nil ? c.menuShortcut : nil }
@@ -364,6 +384,7 @@ struct EditorCommands: Commands {
             item(.selectAllPoints)
             item(.invertSelection)
             Divider()
+            item(.freeTransform)
             item(.toggleLock)
             item(.markCenters)
             item(.divide)
@@ -391,13 +412,14 @@ struct EditorCommands: Commands {
             }
         }
         CommandGroup(after: .toolbar) {
-            item(.zoomIn)
-            item(.zoomOut)
-            item(.zoomFit)
+            viewItem(.zoomIn)
+            viewItem(.zoomOut)
+            viewItem(.standardView)
+            viewItem(.zoomFit)
             item(.assistant)
             item(.toggleInspector)
             item(.motionConsole, title: editor?.showMotionConsole == true ? "隐藏运动控制台" : "显示运动控制台")
-            item(.toggleAxes, title: editor?.hasVisibleAxes == true ? "隐藏坐标系" : (editor?.sketch.objects.contains { $0.kind == .axes } == true ? "显示坐标系" : "插入坐标系"))
+            viewItem(.toggleAxes, title: space != nil ? "显示 / 隐藏坐标轴" : editor?.hasVisibleAxes == true ? "隐藏坐标系" : (editor?.sketch.objects.contains { $0.kind == .axes } == true ? "显示坐标系" : "插入坐标系"))
             Divider()
             item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
             Toggle(isOn: Binding(get: { editor?.showInk ?? true }, set: { _ in editor?.run(.toggleShowInk) })) {

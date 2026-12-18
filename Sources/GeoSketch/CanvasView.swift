@@ -29,6 +29,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         editor.focusCanvas = { [weak self] in
             DispatchQueue.main.async { self?.window?.makeFirstResponder(self) }
         }
+        editor.stopZooming = { [weak self] in self?.zoomLeft = 0; self?.zoomTimer?.invalidate(); self?.zoomTimer = nil }
         editor.objectWillChange
             .sink { [weak self] _ in self?.needsDisplay = true }
             .store(in: &cancellables)
@@ -175,8 +176,29 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func mouseExited(with e: NSEvent) { editor.mouseMoved(to: nil) }
     override func cursorUpdate(with event: NSEvent) { updateCursor() }
 
+    /// CSS 的光标名 → 系统光标
+    private static func cursor(_ name: String) -> NSCursor {
+        if #available(macOS 15, *) {
+            switch name {
+            case "ew-resize": return .frameResize(position: .right, directions: .all)
+            case "ns-resize": return .frameResize(position: .top, directions: .all)
+            case "nesw-resize": return .frameResize(position: .topRight, directions: .all)
+            case "nwse-resize": return .frameResize(position: .topLeft, directions: .all)
+            default: break
+            }
+        }
+        switch name {
+        case "ew-resize": return .resizeLeftRight
+        case "ns-resize": return .resizeUpDown
+        case "nesw-resize", "nwse-resize": return .crosshair
+        case "move", "grab": return .openHand
+        default: return .arrow
+        }
+    }
+
     private func updateCursor() {
         if spaceDown { NSCursor.openHand.set(); return }
+        if editor.freeTransform != nil { Self.cursor(editor.freeTransformCursor(at: editor.mouseScreen)).set(); return }
         switch editor.tool {
         case .select:
             if let h = editor.hover, let obj = editor.sketch[h], obj.kind == .button || (obj.kind != .axes && !obj.locked) {
@@ -237,12 +259,14 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         let mods = e.modifierFlags.intersection([.command, .option, .control])
         switch e.keyCode {
         case 36, 76: // return / keypad enter
+            if editor.freeTransform != nil { editor.finishFreeTransform(); return }
             if editor.confirmIterationSources() { return }
             break
         case 51, 117: // delete / forward delete
             editor.deleteSelection(); return
         case 53: // esc
-            if editor.rotating != nil { editor.cancelDragRotation() }
+            if editor.freeTransform != nil { editor.cancelFreeTransform() }
+            else if editor.rotating != nil { editor.cancelDragRotation() }
             else if !editor.pending.isEmpty || editor.iterationDraft != nil { editor.cancelSession() }
             else if editor.tool != .select { editor.tool = .select }
             else { editor.selection = [] }

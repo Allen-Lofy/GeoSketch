@@ -590,4 +590,77 @@ import Testing
         #expect(e.scene.objects.count == 2 * first && Set(e.scene.objects.map(\.name)).count == 2 * first)
         #expect(e.scene.objects.allSatisfy { e.geometry[$0.id] != .undefined })
     }
+
+    // MARK: 拖动时的强吸附
+
+    @Test func pointsStayInsideTheirFace() throws {
+        let e = editor()
+        let p = e.insertPatch(SpacePlanePatch())           // x ±1.5，y ±2
+        e.setAxes(SpaceAxes(showAxes: false))
+        e.tool = .point
+        click(e, Vec3(0.3, 0.4, 0))
+        let a = try #require(e.selection.first)
+        guard case .pointOnPlane(p, _, _) = e.object(a)?.definition else { Issue.record("没有附在面上"); return }
+        e.tool = .select
+        // 拖到面外：停在边上
+        drag(e, Vec3(0.3, 0.4, 0), Vec3(0.3, 5, 0))
+        var q = try #require(e.geometry[a]?.asPoint)
+        #expect(abs(q.y - 2) < 1e-6 && abs(q.x) <= 1.5 + 1e-9)
+        drag(e, q, Vec3(-6, -4, 0))
+        q = try #require(e.geometry[a]?.asPoint)
+        #expect(abs(q.x) <= 1.5 + 1e-9 && abs(q.y) <= 2 + 1e-9)
+        // 按住暂停键拖出去：变回自由点
+        e.modifiers = e.prefs.pauseKey.flag
+        drag(e, q, Vec3(0.2, 3.3, 0))
+        e.modifiers = []
+        guard case .point = e.object(a)?.definition else { Issue.record("没有脱离"); return }
+        #expect(e.geometry[a]!.asPoint!.distance(to: Vec3(0.2, 3.3, 0)) < 1e-5)
+        // 自由点拖回平面上：又附着上去
+        drag(e, e.geometry[a]!.asPoint!, Vec3(0.4, -1.2, 0))
+        guard case .pointOnPlane(p, _, _) = e.object(a)?.definition else { Issue.record("没有附着"); return }
+    }
+
+    @Test func freePointsAttachToLinesWhileDragging() throws {
+        let e = editor()
+        let a = e.create(.point(x: "0", y: "-2", z: "1"), action: "点"), b = e.create(.point(x: "0", y: "2", z: "1"), action: "点")
+        let l = e.create(.segment(a: a, b: b), action: "线")
+        let c = e.create(.point(x: "2", y: "3", z: "0"), action: "点")
+        let s = screen(e, Vec3(2, 3, 0)), m = offset(screen(e, Vec3(0, 0, 1)), 6, 5)
+        e.mouseDown(at: s); e.mouseDragged(to: m)
+        #expect(e.snapMark?.hint == "线段的中点")
+        e.mouseUp(at: m)
+        #expect(e.object(c)?.definition == .pointOnLine(line: l, t: 0.5) && e.snapMark == nil)
+        // 线的端点不会附到自己的线上
+        drag(e, Vec3(0, 2, 1), Vec3(0, 1.6, 1))
+        guard case .point = e.object(b)?.definition else { Issue.record("附到了自己的线上"); return }
+    }
+
+    @Test func commandKeySnapsDirections() throws {
+        for key in [\AppSettings.directionKey, \AppSettings.relationKey] {
+            let e = editor()
+            e.setAxes(SpaceAxes(showAxes: false))
+            let a = e.create(.point(x: "0", y: "-1", z: "0"), action: "点"), b = e.create(.point(x: "1", y: "1", z: "0.5"), action: "点")
+            e.create(.segment(a: a, b: b), action: "线")
+            let c = e.create(.point(x: "1.5", y: "-2", z: "0"), action: "点"), d = e.create(.point(x: "1.5", y: "0", z: "0"), action: "点")
+            e.create(.segment(a: c, b: d), action: "线")
+            // 用选择工具拖端点：偏得比较多也拉到平行方向
+            e.modifiers = e.prefs[keyPath: key].flag
+            let from = screen(e, Vec3(1.5, 0, 0)), to = offset(screen(e, Vec3(2.5, 0, 0.5)), 10, -6)
+            e.mouseDown(at: from); e.mouseDragged(to: to)
+            #expect(e.snapMark?.hint?.hasPrefix("平行于") == true)
+            e.mouseUp(at: to)
+            e.modifiers = []
+            let v = try #require(e.geometry[d]?.asPoint) - Vec3(1.5, -2, 0)
+            #expect(v.cross(Vec3(1, 2, 0.5)).length < 1e-4 * v.length)
+        }
+        // 没有别的线时：沿坐标轴方向
+        let e = editor()
+        e.tool = .segment
+        click(e, Vec3(1, 1, 0))
+        e.modifiers = e.prefs.directionKey.flag
+        click(e, at: offset(screen(e, Vec3(1, 1, 2)), 15, 5))
+        e.modifiers = []
+        let line = try #require(e.selection.first)
+        #expect(e.geometry[line] == .line(p: Vec3(1, 1, 0), d: Vec3(0, 0, 2), kind: .segment))
+    }
 }

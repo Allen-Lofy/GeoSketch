@@ -105,3 +105,7 @@ enum AxesLayout {
         return s
     }
 }
+
+extension Vec2 {
+    var cg: CGPoint { CGPoint(x: x, y: y) }
+}

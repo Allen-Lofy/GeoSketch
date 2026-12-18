@@ -149,7 +149,7 @@ function refresh() {
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').hidden = is3D; $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
-  $('z-slider').hidden = is3D; $('z-fit').hidden = is3D; $('z-reset3d').hidden = !is3D
+  $('z-slider').hidden = is3D; $('z-fit').hidden = is3D
   if (!is3D && !zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
   // 三维画板：顶栏视角预设/投影、坐标轴/网格开关、画布底部场景标签
   const sp = state.space
@@ -191,7 +191,7 @@ function refresh() {
   if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai && !is3D) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
-  const bar = state.toolbar; $('b-ai').hidden = is3D || !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = is3D || !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
+  const bar = state.toolbar; $('b-ai').hidden = is3D || !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = is3D || !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); $('b-transform').hidden = is3D || !bar.transform; $('b-transform').classList.toggle('on', !!state.transform); drawTransformBar(state.transform); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
@@ -351,7 +351,32 @@ for (const b of $('space-presets').children) b.onclick = () => { call('spacePres
 for (const b of $('space-proj').children) b.onclick = () => { call('spaceProjection', { v: b.dataset.proj }); ui.changed(); ui.focusCanvas() }
 $('b-3d-axes').onclick = () => { call('spaceToggleAxes'); ui.changed(); ui.focusCanvas() }
 $('b-3d-grid').onclick = () => { call('spaceToggleGrid'); ui.changed(); ui.focusCanvas() }
-$('z-reset3d').onclick = () => { call('spaceResetView'); ui.changed(); ui.focusCanvas() }
+// 自由变换：顶栏按钮、画布上方的数值条
+const runCommand = v => { zoomLeft = 0; call('run', { v }); ui.changed(); ui.focusCanvas() }
+$('b-transform').onclick = () => runCommand('cmd:freeTransform')
+$('z-home').onclick = () => runCommand('cmd:standardView')
+function drawTransformBar(t) {
+  $('xform').hidden = !t
+  if (!t) return
+  for (const k of ['w', 'h', 'a']) { const i = $('xf-' + k); i.dataset.v = t[k]; if (document.activeElement !== i) i.value = t[k] }
+  $('xf-rot').hidden = !t.canRotate
+  $('xf-link').classList.toggle('on', t.linked); $('xf-link').title = t.linked ? '宽高一起改；单击可以分开改' : '宽高分开改；单击后一起改'
+}
+const transformAct = (v, x) => { call('transform', { v, x }); ui.changed() }
+for (const k of ['w', 'h', 'a']) {
+  const i = $('xf-' + k)
+  const commit = () => { const n = Number(i.value.trim()); if (i.value !== i.dataset.v && i.value.trim() && Number.isFinite(n)) transformAct(k, n); else i.value = i.dataset.v }
+  i.onfocus = () => i.select()
+  i.onblur = commit
+  i.onkeydown = e => {
+    if (e.isComposing) return
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); i.blur(); ui.focusCanvas() }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); i.value = i.dataset.v; i.blur(); ui.focusCanvas() }
+  }
+}
+$('xf-link').onclick = () => transformAct('link')
+$('xf-cancel').onclick = () => { transformAct('cancel'); ui.focusCanvas() }
+$('xf-ok').onclick = () => { transformAct('ok'); ui.focusCanvas() }
 function startSceneRename(i) {
   renamingScene = i; sceneSig = ''; if (state.space) drawSceneTabs(state.space)
 }
@@ -412,14 +437,14 @@ $('prefs-ok').onclick = () => {
 function closePrefs() { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); if (tab === 'a') ai?.draw(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
 $('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }; $('b-iter-next').onclick = () => { call('iterNext'); ui.changed() }
-$('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { call('fit'); ui.changed() }
+$('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { zoomLeft = 0; call('fit'); ui.changed() }
 // 缩放划条：对数刻度，10%–1000%，100% 在正中；双击、点百分比回到 100%
 const zs = $('z-slider'), toPct = v => 10 ** (1 + 2 * v / 1000)
 zs.onpointerdown = () => { zsDragging = true }; zs.onpointerup = zs.onpointercancel = () => { zsDragging = false }
 zs.oninput = () => { call('zoomTo', { x: toPct(+zs.value) }); ui.changed() }
 zs.ondblclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
 $('zoom').onclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
-const run = v => () => { call('run', { v }); ui.changed() }
+const run = v => () => { zoomLeft = 0; call('run', { v }); ui.changed() }
 async function copySpaceTikZ() {
   const code = call('spaceExport', { v: 'tikz' }); ui.changed()
   if (!code) return
@@ -438,16 +463,16 @@ $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect()
 const menus = {
   文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '新建三维画板', k: native ? '⇧⌘N' : '', run: newSpaceDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, { sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : []), ...(state.is3D ? [] : [{ sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }]), { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
   编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, ...(state.is3D ? [] : [{ sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }])],
-  操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - toggleLock markCenters divide fillHoles fillCommon'),
+  操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - freeTransform toggleLock markCenters divide fillHoles fillCommon'),
     { t: '变换', sub: call('transforms').map(c => ({ t: c[1], k: c[2], run: run(c[0]) })) }, { sep: 1 }, { t: '设置快捷键…', run: () => openPrefs(6) }],
   显示: () => state.is3D
     ? [{ t: '放大', run: () => { call('zoomStep', { f: true }); ui.changed() } },
        { t: '缩小', run: () => { call('zoomStep', { f: false }); ui.changed() } },
-       { t: '回到斜二测', run: () => { call('spaceResetView'); ui.changed() } }, { sep: 1 },
+       ...commandMenu('standardView'), { sep: 1 },
        { t: '显示坐标轴', on: !!state.space?.showAxes, run: () => { call('spaceToggleAxes'); ui.changed() } },
        { t: '显示网格', on: !!state.space?.showGrid, run: () => { call('spaceToggleGrid'); ui.changed() } }, { sep: 1 },
        { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }]
-    : commandMenu('zoomIn zoomOut zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
+    : commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
   工作区: () => workspaceMenu(),
   帮助: () => state.is3D ? [{ t: '三维画板说明', run: () => showTab('h') }] : [{ t: '入门', run: showIntro }, ...commandMenu('help')],
 }
@@ -584,6 +609,7 @@ addEventListener('keydown', e => {
   if (e.key === ' ') { if (!e.repeat) { space = true; dirty |= 2 } return e.preventDefault() }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
   if (dir && !e.ctrlKey && !e.metaKey && !e.altKey) { const s = e.shiftKey ? 10 : 1; call('nudge', { x: dir[0] * s, y: dir[1] * s }); e.preventDefault(); return ui.changed() }
+  if (c?.includes('cmd+')) zoomLeft = 0   // 滚轮缩放的惯性别把刚回到的标准视图又推走
   if (c && call('key', { v: c, f: false })) { e.preventDefault(); ui.changed() }
 })
 addEventListener('keyup', e => { modsChanged(e); if (e.key === ' ') { space = false; dirty |= 2 } })

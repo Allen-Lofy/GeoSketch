@@ -124,6 +124,7 @@ extension EditorModel {
             ctx.strokeEllipse(in: rect)
             ctx.restoreGState()
         }
+        drawFreeTransform(in: ctx)
         if let r = smart { drawSmart(r, in: ctx) }
         if tool == .iterate, let draft = iterationDraft { drawIterationOverlay(draft, in: ctx) }
         guard !pending.isEmpty, let m = mouseScreen else { return }

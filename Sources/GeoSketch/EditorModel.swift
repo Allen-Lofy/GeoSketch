@@ -106,6 +106,7 @@ final class EditorModel: ObservableObject {
             guard oldValue != tool else { return }
             cancelSession()
             rotating = nil
+            finishFreeTransform()
             status.message = nil
             smart = nil
             status.smartHint = nil
@@ -166,7 +167,10 @@ final class EditorModel: ObservableObject {
     var animationTimer: Timer?
     var lastTick = Date()
     @Published var selection: Set<UUID> = [] {
-        didSet { syncSelectionOrder() }
+        didSet {
+            syncSelectionOrder()
+            if selection != oldValue { finishFreeTransform() }   // 换了选中的对象，变换就此结束
+        }
     }
     /// 所选对象的先后顺序（右键“移动 A 到 B”“合成系列按钮”按此顺序）
     private(set) var selectionOrder: [UUID] = []
@@ -288,6 +292,8 @@ final class EditorModel: ObservableObject {
         case marquee(start: CGPoint, base: Set<UUID>, toggle: Bool)
         case pan(last: CGPoint)
         case slider(id: UUID, base: Sketch)
+        /// 自由变换：from 是按下时的变换，base 是按下时的画板（撤销用）
+        case freeTransform(handle: FreeTransform.Handle, start: Vec2, from: FreeTransform, base: Sketch)
         /// 拖动图片的角：对角 anchor 不动，保持比例
         case imageCorner(id: UUID, anchor: Vec2, base: Sketch)
         /// 拖动立体图形的顶点、圆周来改形状（offset：它相对鼠标的偏移）
@@ -362,6 +368,8 @@ final class EditorModel: ObservableObject {
     var trimPreview: [Vec2]?
 
     @Published var rotating: DragRotation?
+    /// 正在自由变换（拖动时每帧都变，所以不用 @Published，画布跟着画板重画）
+    var freeTransform: FreeTransform?
     var shownDegrees = 0.0
 
     /// 输入过的内容（↑↓ 可以翻）
@@ -543,6 +551,9 @@ final class EditorModel: ObservableObject {
 
     var hint: String {
         if rotating != nil { return "在画布上按住拖动来旋转，松手确定；Esc 取消" }
+        if let ft = freeTransform {
+            return "拖角缩放（⇧ 不等比，⌥ 以中心为准），拖边拉伸，" + (ft.canRotate ? "拖圆点旋转，" : "") + "拖框内移动；回车完成，Esc 还原"
+        }
         if tool == .ink {
             switch prefs.inkMode {
             case .eraser:
@@ -589,6 +600,7 @@ final class EditorModel: ObservableObject {
             animationStates = animationStates.filter { animating.contains($0.key) }
         }
         coalesceKey = nil
+        if freeTransform != nil, action != Self.freeTransformAction { finishFreeTransform() }
         applyCreationDefaults(since: old)
         guard old.objects != document.sketch.objects || old.background != document.sketch.background else { return }
         undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(old, action: action) } }
@@ -616,6 +628,7 @@ final class EditorModel: ObservableObject {
         pending = pending.filter { s.contains($0) }
         sessionStart = nil
         coalesceKey = nil
+        refreshFreeTransform()
         undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(current, action: action) } }
         undoManager?.setActionName(action)
     }
@@ -729,6 +742,8 @@ final class EditorModel: ObservableObject {
 
     /// 让画布拿到键盘焦点（由画布设置）
     var focusCanvas: () -> Void = {}
+    /// 停下滚轮缩放还没走完的惯性（回到标准视图、显示全部之前）
+    var stopZooming: () -> Void = {}
 
     // MARK: - 视图
 
@@ -787,7 +802,23 @@ final class EditorModel: ObservableObject {
         zoomToFit()
     }
 
+    /// 标准视图（⌘0）：100%，有坐标系时原点在正中，没有时图形在正中；放不下就缩小到放得下
+    func standardView() {
+        stopZooming()
+        let axes = hasVisibleAxes
+        var v = ViewState()
+        if let fit = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60, including: axes ? [.zero] : [], showInk: showInk) {
+            v.scale = min(v.scale, fit.scale)
+            let b = SketchRenderer.worldBounds(for: sketch, geometry: geometry, showInk: showInk)
+            let half = Vec2(viewSize.width, viewSize.height) / (2 * v.scale)
+            let centered = b.map { max(abs($0.lo.x), abs($0.hi.x)) <= half.x && max(abs($0.lo.y), abs($0.hi.y)) <= half.y } ?? true
+            if !(axes && centered) { v.center = fit.center }
+        }
+        document.sketch.view = v
+    }
+
     func zoomToFit() {
+        stopZooming()
         if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60, showInk: showInk) {
             document.sketch.view = v
         } else {

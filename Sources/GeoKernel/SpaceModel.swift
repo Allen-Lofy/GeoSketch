@@ -135,6 +135,32 @@ public struct SpaceAxesRange: Equatable, Sendable {
 }
 
 extension SpaceScene {
+    /// 面画出来的边界：多边形的顶点、平面 α 的四个角；过点作的平面以决定它的几个点为中心，并且盖住它们
+    public func outline(of o: SpaceObject, _ geometry: [UUID: SpaceGeometry]) -> [Vec3] {
+        if case .planePatch(let s) = o.definition { return s.corners }
+        switch geometry[o.id] ?? .undefined {
+        case .polygon(let pts): return pts
+        case .plane(let p, _, let u, let v):
+            var pts: [Vec3] = []
+            for parent in o.definition.dependencies {
+                switch geometry[parent] ?? .undefined {
+                case .point(let q): pts.append(q)
+                case .line(let q, let d, let kind) where kind.isFinite: pts += [q, q + d]
+                default: break
+                }
+            }
+            if pts.isEmpty { pts = [p] }
+            func span(_ axis: Vec3) -> (Double, Double) {
+                let t = pts.map { ($0 - p).dot(axis) }, lo = t.min()!, hi = t.max()!
+                let half = Swift.max((hi - lo) / 2 + 0.5, axes.planeExtent)
+                return ((lo + hi) / 2 - half, (lo + hi) / 2 + half)
+            }
+            let (a0, a1) = span(u), (b0, b1) = span(v)
+            return [p + u * a0 + v * b0, p + u * a1 + v * b0, p + u * a1 + v * b1, p + u * a0 + v * b1]
+        default: return []
+        }
+    }
+
     public func axesRange(_ geometry: [UUID: SpaceGeometry]) -> SpaceAxesRange {
         var lo = Vec3(0, 0, 0), hi = Vec3(0, 0, 0)
         func add(_ p: Vec3) {

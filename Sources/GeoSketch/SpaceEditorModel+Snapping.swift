@@ -50,7 +50,7 @@ extension SpaceEditorModel {
         guard unitX > 1, unitY > 1 else { return r }
         let others = prefs.snapAlign ? anchors(excluding: excluding) : []
 
-        if let a = others.map({ ($0, gap(Vec3($0.point.x, $0.point.y, q.z), p)) }).filter({ $0.1 <= 8 * k }).min(by: { $0.1 < $1.1 }) {
+        if let a = others.map({ ($0, gap(Vec3($0.point.x, $0.point.y, q.z), p)) }).filter({ $0.1 <= 11 * k }).min(by: { $0.1 < $1.1 }) {
             r.point = Vec3(a.0.point.x, a.0.point.y, q.z)
             r.distance = a.1
             let dz = q.z - a.0.point.z
@@ -65,7 +65,7 @@ extension SpaceEditorModel {
         if grid {
             let node = Vec3((q.x / step).rounded() * step, (q.y / step).rounded() * step, q.z), d = gap(node, p)
             // 斜二测里纵深方向的格子很窄，范围不超过格子的三分之一，格子中间仍然放得下点
-            if d <= min(12 * k, step * min(unitX, unitY) * 0.35) {
+            if d <= min(14 * k, step * min(unitX, unitY) * 0.42) {
                 r.point = node
                 r.distance = d
                 return r
@@ -76,10 +76,10 @@ extension SpaceEditorModel {
             list.filter { abs($0.value - v) * unit <= $0.tolerance * k }.min { abs($0.value - v) < abs($1.value - v) }
         }
         let axes = scene.axes.showAxes && prefs.snapAxes && abs(q.z) < 1e-9
-        var xs: [Candidate] = others.map { ($0.point.x, 6, $0.point) }, ys: [Candidate] = others.map { ($0.point.y, 6, $0.point) }
-        if axes { xs.append((0, 7, nil)); ys.append((0, 7, nil)) }
+        var xs: [Candidate] = others.map { ($0.point.x, 8, $0.point) }, ys: [Candidate] = others.map { ($0.point.y, 8, $0.point) }
+        if axes { xs.append((0, 10, nil)); ys.append((0, 10, nil)) }
         if grid {
-            let w = min(5, step * min(unitX, unitY) * 0.2)
+            let w = min(7, step * min(unitX, unitY) * 0.25)
             xs.append(((q.x / step).rounded() * step, w, nil))
             ys.append(((q.y / step).rounded() * step, w, nil))
         }
@@ -103,7 +103,7 @@ extension SpaceEditorModel {
         var list: [(z: Double, from: Vec3?, name: String?)] = []
         if prefs.snapAlign { list += anchors(excluding: excluding).map { ($0.point.z, $0.point, $0.name) } }
         if prefs.snapGrid, step > 1e-6 { list.append(((q.z / step).rounded() * step, nil, nil)) }
-        guard let best = list.filter({ abs($0.z - q.z) * unit <= 7 * k }).min(by: { abs($0.z - q.z) < abs($1.z - q.z) }) else { return r }
+        guard let best = list.filter({ abs($0.z - q.z) * unit <= 10 * k }).min(by: { abs($0.z - q.z) < abs($1.z - q.z) }) else { return r }
         r.point.z = best.z
         r.distance = abs(best.z - q.z) * unit
         if let from = best.from, abs(best.z) > 1e-9 {
@@ -121,11 +121,11 @@ extension SpaceEditorModel {
         var q = Vec3.unitZ * t
         let d = gap(q, p)
         // 原点附近留给 xOy 平面上的点；z 轴正对屏幕（俯视）时也不吸
-        guard d <= 6 * k, gap(q, screen(.zero)) > 10, gap(.unitZ, screen(.zero)) > 4 else { return nil }
+        guard d <= 9 * k, gap(q, screen(.zero)) > 12, gap(.unitZ, screen(.zero)) > 4 else { return nil }
         let step = scene.axes.tickStep
         if prefs.snapGrid, step > 1e-6 {
             let z = (t / step).rounded() * step
-            if gap(.unitZ * z, p) <= 10 * k { q = .unitZ * z }
+            if gap(.unitZ * z, p) <= 14 * k { q = .unitZ * z }
         }
         return Snap(point: q, hint: "在 z 轴上", distance: gap(q, p))
     }
@@ -137,7 +137,7 @@ extension SpaceEditorModel {
         guard !snapPaused, prefs.snapAttach else { return (def, nil) }
         let k = prefs.snapStrength
         func ratio(_ t: Double, _ a: Vec3, _ d: Vec3) -> (t: Double, hint: String?) {
-            let marks: [(Double, Double, String?)] = [(0, 8, nil), (1, 8, nil), (0.5, 8, "中点"), (1.0 / 3, 6, "三等分点"), (2.0 / 3, 6, "三等分点")]
+            let marks: [(Double, Double, String?)] = [(0, 12, nil), (1, 12, nil), (0.5, 13, "中点"), (1.0 / 3, 9, "三等分点"), (2.0 / 3, 9, "三等分点")]
             // 线在屏幕上很短时，三等分点会把整条线占满
             let long = gap(a + d, screen(a)) > 60
             let best = marks.filter { (long || $0.2 != "三等分点") && gap(a + d * $0.0, p) <= $0.1 * k }
@@ -153,7 +153,7 @@ extension SpaceEditorModel {
                 if s > 0, s < 1 { nodes.append(s) }
             }
             let node = nodes.min { gap(a + d * $0, p) < gap(a + d * $1, p) }
-            if let node, gap(a + d * node, p) <= 5 * k { return (node, nil) }
+            if let node, gap(a + d * node, p) <= 8 * k { return (node, nil) }
             return (t, nil)
         }
         switch def {
@@ -179,13 +179,13 @@ extension SpaceEditorModel {
             }
             let q = a + e1 * u + e2 * v
             let center = f.reduce(.zero, +) * (1 / Double(f.count))
-            if gap(center, p) <= 9 * k { return made(center, m.surface == nil ? "面的中心" : "底面圆心") }
+            if gap(center, p) <= 13 * k { return made(center, m.surface == nil ? "面的中心" : "底面圆心") }
             if let node = gridNode(q, on: a, n.unitOrZero, p) { return made(node, nil) }
             // 平行四边形的两条中线
             if f.count == 4, (f[2] - f[1] - e2).length < 1e-9 * max(1, e2.length) {
                 let mu = a + e1 * 0.5 + e2 * v, mv = a + e1 * u + e2 * 0.5
-                if gap(mu, p) <= 5 * k { return made(mu, "面的中线") }
-                if gap(mv, p) <= 5 * k { return made(mv, "面的中线") }
+                if gap(mu, p) <= 8 * k { return made(mu, "面的中线") }
+                if gap(mv, p) <= 8 * k { return made(mv, "面的中线") }
             }
             return (def, nil)
         case .pointOnPlane(let id, _, _):
@@ -196,7 +196,7 @@ extension SpaceEditorModel {
             }
             if case .polygon(let pts) = g, pts.count > 2 {
                 let center = pts.reduce(.zero, +) * (1 / Double(pts.count))
-                if gap(center, p) <= 9 * k { return made(center, pts.count == 3 ? "三角形的重心" : "多边形的中心") }
+                if gap(center, p) <= 13 * k { return made(center, pts.count == 3 ? "三角形的重心" : "多边形的中心") }
             }
             if let node = gridNode(q, on: o, n, p) { return made(node, nil) }
             return (def, nil)
@@ -210,7 +210,7 @@ extension SpaceEditorModel {
         guard prefs.snapGrid, step > 1e-6 else { return nil }
         let node = Vec3((q.x / step).rounded() * step, (q.y / step).rounded() * step, (q.z / step).rounded() * step)
         guard abs((node - o).dot(n)) < 1e-9 * max(1, node.length) else { return nil }
-        return gap(node, p) <= 8 * prefs.snapStrength ? node : nil
+        return gap(node, p) <= 11 * prefs.snapStrength ? node : nil
     }
 
     /// 两条线真的在空间相交、交点就在鼠标下：直接取交点
@@ -220,7 +220,7 @@ extension SpaceEditorModel {
         var near: [UUID] = []
         for line in plan.lines where line.source == .line {
             guard let id = line.id, !near.contains(id) else { continue }
-            if line.segments.contains(where: { LineGeom(p: $0.a.vec, q: $0.b.vec, kind: .segment).distance(to: p.vec) <= 9 * k }) { near.append(id) }
+            if line.segments.contains(where: { LineGeom(p: $0.a.vec, q: $0.b.vec, kind: .segment).distance(to: p.vec) <= 13 * k }) { near.append(id) }
         }
         var best: (Double, SpaceDefinition)?
         for (i, a) in near.enumerated() {
@@ -228,7 +228,7 @@ extension SpaceEditorModel {
                 let def = SpaceDefinition.intersectLines(a: a, b: b)
                 guard let q = SpaceSolver.construct(def, { g[$0] ?? .undefined }).asPoint else { continue }
                 let d = gap(q, p)
-                if d <= 9 * k, d < best?.0 ?? .infinity { best = (d, def) }
+                if d <= 13 * k, d < best?.0 ?? .infinity { best = (d, def) }
             }
         }
         return best.map { ($0.1, "两线的交点") }
@@ -241,7 +241,7 @@ extension SpaceEditorModel {
         guard !snapPaused, prefs.snapAttach, let a = geometry[start]?.asPoint else { return nil }
         let g = geometryWith(target.added), def = SpaceDefinition.foot(point: start, target: target.id)
         guard let h = SpaceSolver.construct(def, { g[$0] ?? .undefined }).asPoint, h.distance(to: a) > 1e-6,
-              gap(h, p) <= 10 * prefs.snapStrength else { return nil }
+              gap(h, p) <= 18 * prefs.snapStrength else { return nil }
         // 线段、棱：垂足要落在它上面
         if case .line(let q, let d, let k)? = g[target.id] {
             let t = (h - q).dot(d) / d.dot(d)
@@ -251,53 +251,82 @@ extension SpaceEditorModel {
         return Input(id: o.id, added: target.added + [o], snap: Snap(point: h, hint: "垂足", distance: 0))
     }
 
-    /// 按住“中点、平行、垂足”键：从 start 出发，方向平行于某条线、棱，或垂直于某个平面
-    func snapDirection(from start: UUID, at p: CGPoint) -> Input? {
-        guard modifiers.contains(prefs.relationKey.flag), !snapPaused, let a = geometry[start]?.asPoint else { return nil }
-        let g = geometry, k = prefs.snapStrength
-        var best: (cost: Double, t: Double, d: Vec3, base: () -> (SpaceDefinition, [SpaceObject], String))?
-        func consider(_ d: Vec3, unit: Double?, _ base: @escaping () -> (SpaceDefinition, [SpaceObject], String)) {
-            guard d.length > 1e-9, gap(a + d.unitOrZero, screen(a)) > 6,
+    /// 二维里管平行、垂直的两个键（默认 ⌃、⌘）在三维里都可以
+    var directionKeyDown: Bool {
+        !snapPaused && !modifiers.isDisjoint(with: [prefs.relationKey.flag, prefs.directionKey.flag])
+    }
+
+    struct Direction {
+        var snap: Snap
+        /// 建立真实关系时用：方向线的定义、要一起加的隐藏对象、参数；沿坐标轴方向时没有
+        var line: (() -> (SpaceDefinition, [SpaceObject]))?
+        var t: Double
+    }
+
+    /// 从 a 出发，离鼠标最近的方向：平行于线、棱，垂直于平面，平行于坐标轴
+    func direction(from a: Vec3, start: UUID? = nil, at p: CGPoint, excluding: Set<UUID> = [], allow: (Vec3) -> Bool = { _ in true }) -> Direction? {
+        let g = geometry, k = prefs.snapStrength, length = gap(a, p)
+        guard length > 4 else { return nil }
+        var best: (cost: Double, t: Double, d: Vec3, hint: String, guide: SpaceGeometry?, line: (() -> (SpaceDefinition, [SpaceObject]))?)?
+        // 按着键就是想要方向：偏出 18° 以内都拉过去
+        let limit = max(24 * k, length * 0.32)
+        func consider(_ d: Vec3, unit: Double?, _ hint: String, guide: SpaceGeometry? = nil, penalty: Double = 0, line: (() -> (SpaceDefinition, [SpaceObject]))?) {
+            guard d.length > 1e-9, allow(d), gap(a + d.unitOrZero, screen(a)) > 6,
                   var t = view.nearestParameter(p, in: viewSize, p: a, d: d, kind: .line), abs(t) * d.length > 1e-6 else { return }
-            let cost = gap(a + d * t, p)
-            guard cost <= 14 * k, cost < (best?.cost ?? .infinity) - 0.5 else { return }
+            let on = screen(a + d * t), cost = gap(a + d * t, p) + penalty, old = t
+            guard cost - penalty <= limit, cost < (best?.cost ?? .infinity) - 0.5 else { return }
             // 长度：和原来的线一样长，或整格
             let marks: [Double] = unit.map { [$0 * (t / $0).rounded()] } ?? [1, -1, 0.5, -0.5, 2, -2]
-            let on = screen(a + d * t), old = t
-            let near = marks.filter { $0 != 0 && gap(a + d * $0, on) <= 9 * k }
+            let near = marks.filter { $0 != 0 && gap(a + d * $0, on) <= 12 * k }
             if let m = near.min(by: { abs($0 - old) < abs($1 - old) }) { t = m }
-            best = (cost, t, d, base)
+            best = (cost, t, d, hint, guide, line)
         }
-        for o in scene.objects where !o.hidden {
+        let step = max(scene.axes.tickStep, 1e-3)
+        for o in scene.objects where !o.hidden && !excluding.contains(o.id) {
             switch g[o.id] ?? .undefined {
-            case .line(_, let d, _) where !o.definition.dependencies.contains(start):
-                consider(d, unit: nil) { (.parallelLine(point: start, line: o.id), [], "平行于 \(o.name)") }
+            case .line(let q, let d, _) where start.map({ !o.definition.dependencies.contains($0) }) ?? true:
+                consider(d, unit: nil, "平行于 \(o.label.text ?? o.name)", guide: Self.guide(q, q + d),
+                         line: start.map { s in { (.parallelLine(point: s, line: o.id), []) } })
             case .plane(_, let n, _, _):
-                consider(n, unit: max(scene.axes.tickStep, 1e-3)) { (.perpendicularToPlane(point: start, plane: o.id), [], "垂直于平面") }
-            case .polygon(let pts) where pts.count > 2:
-                guard case .plane(_, let n, _, _) = SpaceGeometry.polygon(pts).supportingPlane else { continue }
-                consider(n, unit: max(scene.axes.tickStep, 1e-3)) { (.perpendicularToPlane(point: start, plane: o.id), [], "垂直于 \(o.name) 所在的平面") }
+                consider(n, unit: step, "垂直于平面", line: start.map { s in { (.perpendicularToPlane(point: s, plane: o.id), []) } })
+            case .polygon:
+                guard case .plane(_, let n, _, _)? = g[o.id]?.supportingPlane else { continue }
+                consider(n, unit: step, "垂直于平面", line: start.map { s in { (.perpendicularToPlane(point: s, plane: o.id), []) } })
             case .solid(let m) where m.surface == nil:
                 for e in m.edges {
-                    consider(m.vertices[e.b] - m.vertices[e.a], unit: nil) { [self] in
+                    let q = m.vertices[e.a], d = m.vertices[e.b] - q
+                    consider(d, unit: nil, "平行于棱", guide: Self.guide(q, q + d), line: start.map { s in { [self] in
                         var added: [SpaceObject] = []
                         let line = edgeLine(o.id, e, into: &added)
-                        return (.parallelLine(point: start, line: line), added, "平行于棱")
-                    }
+                        return (.parallelLine(point: s, line: line), added)
+                    } })
                 }
             default: break
             }
         }
+        for (axis, name) in [(Vec3.unitZ, "z 轴（竖直）"), (.unitX, "x 轴"), (.unitY, "y 轴")] {
+            // 图里的线、面优先于坐标轴方向
+            consider(axis, unit: step, "平行于 " + name, penalty: 8, line: nil)
+        }
         guard let best else { return nil }
-        let (def, extra, hint) = best.base()
-        var added = extra
-        let guideLine = hiddenObject(def, into: &added)
-        // 平行线的方向就是原来那条线的方向；垂线的方向是单位法向
-        let point = SpaceDefinition.pointOnLine(line: guideLine, t: best.t)
-        let o = SpaceObject(name: scene.nextName(for: point, excluding: Set(added.map(\.name))), definition: point)
-        added.append(o)
         let q = a + best.d * best.t
-        return Input(id: o.id, added: added, snap: Snap(point: q, hint: hint, guides: [Self.guide(a, q)], distance: 0))
+        return Direction(snap: Snap(point: q, hint: best.hint, guides: [best.guide, Self.guide(a, q)].compactMap { $0 }, distance: 0), line: best.line, t: best.t)
+    }
+
+    /// 画线的第二个点：按住方向键，并建立平行、垂直关系
+    func snapDirection(from start: UUID, at p: CGPoint) -> Input? {
+        guard directionKeyDown, let a = geometry[start]?.asPoint, let s = direction(from: a, start: start, at: p) else { return nil }
+        var added: [SpaceObject] = []
+        let point: SpaceDefinition
+        if let line = s.line {
+            let (def, extra) = line()
+            added = extra
+            point = .pointOnLine(line: hiddenObject(def, into: &added), t: s.t)
+        } else {
+            point = .point(x: Self.number(s.snap.point.x), y: Self.number(s.snap.point.y), z: Self.number(s.snap.point.z))
+        }
+        let o = SpaceObject(name: scene.nextName(for: point, excluding: Set(added.map(\.name))), definition: point)
+        return Input(id: o.id, added: added + [o], snap: s.snap)
     }
 
     /// 加上还没写进场景的对象以后的几何
@@ -383,6 +412,7 @@ extension SpaceEditorModel {
     /// 吸附的提示、参考线，吸住时给触控板一个轻微的震动
     func show(_ snap: Snap?) {
         dragGuides = snap?.guides ?? []
+        snapMark = snap.flatMap { $0.distance == nil ? nil : ($0.point, $0.hint) }
         if status.smartHint != snap?.hint { status.smartHint = snap?.hint }
         feedback(key: snap?.distance == nil ? nil : "\(snap!.point)")
     }
@@ -394,6 +424,6 @@ extension SpaceEditorModel {
     }
 }
 
-private extension Vec3 {
+extension Vec3 {
     var unitOrZero: Vec3 { length > 1e-12 ? self * (1 / length) : self }
 }

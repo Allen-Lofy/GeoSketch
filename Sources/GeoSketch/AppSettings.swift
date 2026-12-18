@@ -132,6 +132,7 @@ struct AppSettings: Codable, Equatable {
     var toolbarInspector = true
     var toolbarMotion = true
     var toolbarAxes = true
+    var toolbarTransform = true
     /// 左侧工具栏折叠：每组只显示一个工具，长按（或右键）换成同组别的（像 Ps）
     var toolbarFolded = false
     /// 公式输入：可视化（MathLive，所见即所得）或纯 LaTeX 源码
@@ -212,6 +213,7 @@ struct AppSettings: Codable, Equatable {
         ("toolbarInspector", "顶栏显示检查器按钮（true / false）"),
         ("toolbarMotion", "顶栏显示运动控制台按钮（true / false）"),
         ("toolbarAxes", "顶栏显示坐标系按钮（true / false）"),
+        ("toolbarTransform", "顶栏显示自由变换按钮（true / false）"),
         ("toolbarFolded", "左侧工具栏折叠：每组只显示一个工具，长按换成同组别的（true / false）"),
         ("visualFormula", "公式输入用可视化编辑（true），或纯 LaTeX 源码（false）"),
         ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),

@@ -115,7 +115,7 @@ extension SpaceEditorModel {
             guard case .solid(let m)? = g[o.id], m.surface == nil else { continue }
             for (i, q) in m.vertices.enumerated() {
                 let s = v.project(q, in: viewSize)
-                if s.point.distance(to: p) <= 6, s.depth > depth { best = (o.id, i, q); depth = s.depth }
+                if s.point.distance(to: p) <= 10, s.depth > depth { best = (o.id, i, q); depth = s.depth }
             }
         }
         return best

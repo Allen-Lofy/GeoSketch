@@ -89,13 +89,15 @@ struct SpacePresetSheet: View {
                 ForEach(SpacePreset.all) { p in
                     Button { editor.insertPreset(p); dismiss() } label: {
                         VStack(spacing: 6) {
-                            SpacePresetThumbnail(preset: p)
+                            Image(nsImage: p.thumbnail)
+                                .resizable()
                                 .frame(width: 176, height: 124)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8)
                                     .strokeBorder(hovered == p.id ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: hovered == p.id ? 2 : 1))
                             Text(p.title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .onHover { hovered = $0 ? p.id : (hovered == p.id ? nil : hovered) }
@@ -111,21 +113,24 @@ struct SpacePresetSheet: View {
     }
 }
 
-private struct SpacePresetThumbnail: NSViewRepresentable {
-    let preset: SpacePreset
-    final class Canvas: NSView {
-        var preset: SpacePreset?
-        override func draw(_ dirtyRect: NSRect) {
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-            ctx.setFillColor(NSColor.white.cgColor)
-            ctx.fill(bounds)
-            preset?.drawThumbnail(in: ctx, size: bounds.size)
-        }
-        /// 单击交给外面的按钮
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+extension SpacePreset {
+    @MainActor private static var images: [String: NSImage] = [:]
+    /// 画成图片：嵌一个 NSView 会把按钮的点击挡住
+    @MainActor var thumbnail: NSImage {
+        if let i = Self.images[id] { return i }
+        let size = CGSize(width: 176, height: 124), scale = 3.0
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return NSImage(size: size) }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        drawThumbnail(in: ctx, size: size)
+        guard let cg = ctx.makeImage() else { return NSImage(size: size) }
+        let image = NSImage(cgImage: cg, size: size)
+        Self.images[id] = image
+        return image
     }
-    func makeNSView(context: Context) -> Canvas { let v = Canvas(); v.preset = preset; return v }
-    func updateNSView(_ v: Canvas, context: Context) { v.preset = preset; v.needsDisplay = true }
 }
 
 struct SpaceExtrudeSheet: View {

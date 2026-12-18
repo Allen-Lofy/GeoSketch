@@ -1404,6 +1404,14 @@ struct SketchRenderer {
 
     /// 让所有有限对象适配到给定尺寸的视口
     static func fittingView(for sketch: Sketch, geometry: [UUID: Geometry], size: CGSize, padding: CGFloat = 24, including extra: [Vec2] = [], showInk: Bool = true) -> ViewState? {
+        guard let (lo, hi) = worldBounds(for: sketch, geometry: geometry, including: extra, showInk: showInk) else { return nil }
+        let w = max(hi.x - lo.x, 1e-6), h = max(hi.y - lo.y, 1e-6)
+        let scale = min((size.width - 2 * padding) / w, (size.height - 2 * padding) / h)
+        return ViewState(center: (lo + hi) / 2, scale: max(2, min(scale, 2000)))
+    }
+
+    /// 图形在世界坐标里的范围（不算无限长的线和函数图像）
+    static func worldBounds(for sketch: Sketch, geometry: [UUID: Geometry], including extra: [Vec2] = [], showInk: Bool = true) -> (lo: Vec2, hi: Vec2)? {
         var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)
         func add(_ p: Vec2) {
             lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y))
@@ -1474,8 +1482,6 @@ struct SketchRenderer {
         }
         extra.forEach(add)
         guard lo.x.isFinite, hi.x.isFinite else { return nil }
-        let w = max(hi.x - lo.x, 1e-6), h = max(hi.y - lo.y, 1e-6)
-        let scale = min((size.width - 2 * padding) / w, (size.height - 2 * padding) / h)
-        return ViewState(center: (lo + hi) / 2, scale: max(2, min(scale, 2000)))
+        return (lo, hi)
     }
 }

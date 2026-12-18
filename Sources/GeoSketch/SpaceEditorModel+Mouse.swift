@@ -11,10 +11,11 @@ extension SpaceEditorModel {
     func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil) -> UUID? { hit(p, kinds: kinds)?.id }
 
     /// 筛选工具允许的种类之后再比较距离，隐藏段和可见段都能命中。
-    func hit(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, solid: UUID? = nil) -> Hit? {
-        let frame = plan, g = geometry, tolerance = 6.0
+    /// 作图工具的范围比选择大一些，容易指中
+    func hit(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, solid: UUID? = nil, excluding: Set<UUID> = []) -> Hit? {
+        let frame = plan, g = geometry, tolerance = tool == .select ? 6.0 : 9.0
         func accepts(_ kind: ObjectKind) -> Bool { kinds?.contains(kind) ?? true }
-        if accepts(.point), let dot = frame.points.filter({ $0.position.distance(to: p) <= tolerance })
+        if accepts(.point), let dot = frame.points.filter({ $0.position.distance(to: p) <= tolerance && !excluding.contains($0.id) })
             .min(by: { a, b in
                 let x = a.position.distance(to: p), y = b.position.distance(to: p)
                 return x == y ? a.depth > b.depth : x < y
@@ -36,7 +37,7 @@ extension SpaceEditorModel {
         }
         var near: [ObjectKind: (distance: Double, hit: Hit)] = [:]
         for line in frame.lines {
-            guard let id = line.id, solid == nil || solid == id else { continue }
+            guard let id = line.id, solid == nil || solid == id, !excluding.contains(id) else { continue }
             let k = kind(id)
             guard accepts(k) else { continue }
             for part in line.segments {
@@ -54,7 +55,7 @@ extension SpaceEditorModel {
         for k in [ObjectKind.polygon, .solid] where accepts(k) {
             if let h = near[k]?.hit, k == .polygon || h.edge != nil { return h }
             var best: (distance: Double, hit: Hit)?
-            for f in frame.faces.reversed() where kind(f.id) == k && (solid == nil || solid == f.id) {
+            for f in frame.faces.reversed() where kind(f.id) == k && (solid == nil || solid == f.id) && !excluding.contains(f.id) {
                 if GeoMath.polygonContains(f.points.map(\.vec), p.vec) {
                     return Hit(id: f.id, face: f.index)
                 }
@@ -81,8 +82,10 @@ extension SpaceEditorModel {
             guard let t = view.nearestParameter(p, in: viewSize, p: a, d: d, kind: k) else { return nil }
             return .pointOnLine(line: id, t: t)
         case .plane, .polygon:
-            guard let uv = view.planeCoordinates(p, in: viewSize, on: g) else { return nil }
-            return .pointOnPlane(plane: id, u: uv.x, v: uv.y)
+            // 只在画出来的这块面里：拖到外面就停在边上
+            guard let o = object(id), let q = view.closestPoint(p, in: viewSize, outline: scene.outline(of: o, geometry)),
+                  case .plane(let a, _, let u, let v) = g.supportingPlane else { return nil }
+            return .pointOnPlane(plane: id, u: (q - a).dot(u), v: (q - a).dot(v))
         case .solid(let mesh):
             if let edge = h.edge, let i = mesh.edges.firstIndex(of: edge) {
                 if snapVertex, mesh.surface == nil {
@@ -179,7 +182,9 @@ extension SpaceEditorModel {
             for i in objects.indices {
                 guard let q = positions[objects[i].id] else { continue }
                 let target = CGPoint(view.project(q, in: viewSize).point.vec + delta)
-                if let def = movedDefinition(objects[i].definition, from: q, to: target, delta: delta, shift: shift) {
+                if positions.count == 1, let def = magnetDefinition(objects[i], from: q, to: target, shift: shift) {
+                    objects[i].definition = def
+                } else if let def = movedDefinition(objects[i].definition, from: q, to: target, delta: delta, shift: shift) {
                     objects[i].definition = def
                 }
             }
@@ -188,6 +193,62 @@ extension SpaceEditorModel {
         case .extrude, .patch: canvasChanged.send()
         case nil: break
         }
+    }
+
+    /// 单独拖一个点时的强吸附：按住方向键沿平行、垂直方向；自由点靠近线、棱，或本来就在某个面所在的平面上时附着上去
+    private func magnetDefinition(_ o: SpaceObject, from q: Vec3, to p: CGPoint, shift: Vec3?) -> SpaceDefinition? {
+        guard !dragShift, !snapPaused else { return nil }
+        let moving = followers(of: [o.id])
+        // 这个点是哪条线的端点：另一头当起点
+        if directionKeyDown {
+            let g = geometry
+            for line in scene.objects where !line.hidden {
+                let other: UUID
+                switch line.definition {
+                case .segment(let a, let b), .line(let a, let b), .ray(let a, let b), .vector(let a, let b):
+                    guard a == o.id || b == o.id else { continue }
+                    other = a == o.id ? b : a
+                default: continue
+                }
+                guard let a = g[other]?.asPoint else { continue }
+                switch o.definition {
+                case .point(let x, let y, let z) where Double(x) != nil && Double(y) != nil && Double(z) != nil:
+                    if let s = direction(from: a, at: p, excluding: moving) {
+                        show(s.snap)
+                        let c = s.snap.point
+                        return .point(x: Self.number(c.x), y: Self.number(c.y), z: Self.number(c.z))
+                    }
+                case .pointOnPlane(let id, _, _):
+                    guard case .plane(let base, let n, let u, let v)? = g[id]?.supportingPlane, let host = object(id),
+                          let s = direction(from: a, at: p, excluding: moving, allow: { abs($0.unitOrZero.dot(n)) < 1e-9 && abs((a - base).dot(n)) < 1e-6 }) else { continue }
+                    let c = s.snap.point
+                    guard view.closestPoint(view.project(c, in: viewSize).point, in: viewSize, outline: scene.outline(of: host, g))
+                        .map({ $0.distance(to: c) < 1e-6 }) == true else { continue }
+                    show(s.snap)
+                    return .pointOnPlane(plane: id, u: (c - base).dot(u), v: (c - base).dot(v))
+                default: break
+                }
+            }
+        }
+        guard prefs.snapAttach, case .point(let x, let y, let z) = o.definition,
+              Double(x) != nil, Double(y) != nil, Double(z) != nil else { return nil }
+        // 线、棱
+        if let h = hit(p, kinds: [.line, .solid], excluding: moving), h.edge != nil || geometry[h.id].map({ if case .line = $0 { return true }; return false }) == true,
+           let a = attachment(to: h, at: p, snapVertex: true) {
+            let s = snapAttachment(a, at: p), g = geometry
+            show(Snap(point: SpaceSolver.construct(s.definition) { g[$0] ?? .undefined }.asPoint ?? q, hint: s.hint ?? "附在\(h.edge == nil ? "线" : "棱")上", distance: 0))
+            return s.definition
+        }
+        // 面：点正好落在这块面上
+        if let shift, let h = hit(p, kinds: [.polygon], excluding: moving), let host = object(h.id) {
+            let dest = q + shift, g = geometry
+            if case .plane(let base, let n, _, _)? = g[h.id]?.supportingPlane, abs((dest - base).dot(n)) < 1e-6,
+               let a = attachment(to: h, at: view.project(dest, in: viewSize).point) {
+                show(Snap(point: dest, hint: "附在\(host.label.text == nil ? "面" : "平面")上", distance: 0))
+                return a
+            }
+        }
+        return nil
     }
 
     /// 自由点和立体一起平移多少：只对一个代表（离鼠标最近的）算吸附，其余跟着走，形状不变
@@ -228,11 +289,17 @@ extension SpaceEditorModel {
         func attached(_ h: Hit) -> SpaceDefinition? {
             guard let a = attachment(to: h, at: p) else { return nil }
             let s = snapAttachment(a, at: p)
-            show(Snap(point: q, hint: s.hint, distance: s.definition == a ? nil : 0))
+            let g = geometry, at = SpaceSolver.construct(s.definition) { g[$0] ?? .undefined }.asPoint
+            show(Snap(point: at ?? q, hint: s.hint, distance: s.definition == a ? nil : 0))
             return s.definition
         }
         switch def {
         case .pointOnLine(let id, _), .pointOnPlane(let id, _, _):
+            // 按住暂停键拖：从线、面上拿下来，变回自由点
+            if snapPaused, let free = view.unproject(p, in: viewSize, onPlane: q) {
+                show(Snap(point: free, hint: "已脱离，变成自由点"))
+                return .point(x: Self.number(free.x), y: Self.number(free.y), z: Self.number(free.z))
+            }
             return attached(Hit(id: id))
         case .pointOnSolid(let id, let on):
             guard case .solid(let mesh) = geometry[id] else { return nil }

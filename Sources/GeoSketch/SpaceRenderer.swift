@@ -397,5 +397,27 @@ extension SpaceEditorModel {
         r.context = evalContext
         r.memory = labelMemory
         r.draw(in: ctx)
+        drawSnapMark(in: ctx)
+    }
+
+    /// 吸住时：点外面一个圈，旁边一个小标签写吸到了什么
+    private func drawSnapMark(in ctx: some DrawingSurface) {
+        guard let mark = snapMark else { return }
+        let c = view.project(mark.point, in: viewSize).point, accent = SketchRenderer.accent
+        ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setStrokeColor(accent.cgColor)
+        ctx.setLineWidth(2)
+        ctx.strokeEllipse(in: CGRect(x: c.x - 9, y: c.y - 9, width: 18, height: 18))
+        guard let hint = mark.hint else { return }
+        let item = LatexRenderer.shared.plain(hint, size: 12, color: RGBA(1, 1, 1))
+        let w = item.size.width + 14, h = item.size.height + 8
+        // 放在右下方，不挡住正在画的线；靠边时翻到另一侧
+        var box = CGRect(x: c.x + 14, y: c.y - 14 - h, width: w, height: h)
+        if box.maxX > viewSize.width - 4 { box.origin.x = c.x - 14 - w }
+        if box.minY < 4 { box.origin.y = c.y + 14 }
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 5, cornerHeight: 5, transform: nil))
+        ctx.setFillColor(accent.cgColor)
+        ctx.fillPath(using: .winding)
+        LatexRenderer.shared.draw(item, at: CGPoint(x: box.minX + 7, y: box.minY + 4), in: ctx)
     }
 }

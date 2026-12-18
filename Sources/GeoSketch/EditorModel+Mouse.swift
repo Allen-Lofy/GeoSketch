@@ -10,7 +10,7 @@ extension EditorModel {
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
         EditorModel.current = self
         // 选择工具普通单击按钮时直接响应按钮，不打断正在播放的动画（否则动画按钮无法判断“正在播放 → 停止”）
-        if !panning, rotating == nil, tool == .select, !shift, !command,
+        if !panning, rotating == nil, freeTransform == nil, tool == .select, !shift, !command,
            let bid = hitTest(p, kinds: [.button]) {
             FieldCommit.flush()
             mouseScreen = p
@@ -37,6 +37,7 @@ extension EditorModel {
         selectOnlyOnUp = nil
         status.message = nil
         if panning { drag = .pan(last: p); return }
+        if freeTransform != nil { drag = .none; freeTransformMouseDown(at: p, clickCount: clickCount); return }
         if rotating != nil {
             drag = .none
             updateDragRotation(to: p)
@@ -241,6 +242,35 @@ extension EditorModel {
         return true
     }
 
+    /// 把附着在线、圆、曲线、立体上的点沿着它滑到离 mouse 最近的位置
+    func slide(_ id: UUID, in s: inout Sketch, geometry g: [UUID: Geometry], to mouse: Vec2) {
+        switch s[id]?.definition {
+        case .pointOnLine(let l, _)?:
+            if let lg = g[l]?.asLine { s[id]?.definition = .pointOnLine(line: l, t: lg.clamp(lg.parameter(of: mouse))) }
+        case .pointOnCircle(let c, _)?:
+            if let (center, _) = g[c]?.asCircle {
+                let d = mouse - center
+                s[id]?.definition = .pointOnCircle(circle: c, angle: atan2(d.y, d.x))
+            }
+        case .pointOnCurve(let c, _)?:
+            if case .function(let f)? = g[c], f.isGraph {
+                s[id]?.definition = .pointOnCurve(curve: c, t: f.clamp(mouse.x))
+            } else if let geo = g[c], let best = closestOnCurve(geo, to: mouse, viewport) {
+                s[id]?.definition = .pointOnCurve(curve: c, t: best.t)
+            }
+        case .solidEdgePoint(let sid, let i, let j, _)?:
+            if case .solid(let sg)? = g[sid], i < sg.points.count, j < sg.points.count {
+                let e = LineGeom(p: sg.points[i], q: sg.points[j], kind: .segment)
+                s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: e.clamp(e.parameter(of: mouse)))
+            }
+        case .solidSurfacePoint(let sid, let a, let t)?:
+            if case .solid(let spec)? = s[sid]?.definition {
+                s[id]?.definition = Self.dragSurfacePoint(spec, solid: sid, angle: a, t: t, to: mouse)
+            }
+        default: break
+        }
+    }
+
     func mouseDragged(to p: CGPoint) {
         mouseScreen = p
         if rotating != nil, case .none = drag { updateDragRotation(to: p); return }
@@ -304,36 +334,13 @@ extension EditorModel {
             }
             if !onObject.isEmpty {
                 let g = Solver.evaluate(s)
-                for id in onObject {
-                    switch s[id]?.definition {
-                    case .pointOnLine(let l, _)?:
-                        if let lg = g[l]?.asLine { s[id]?.definition = .pointOnLine(line: l, t: lg.clamp(lg.parameter(of: mouse))) }
-                    case .pointOnCircle(let c, _)?:
-                        if let (center, _) = g[c]?.asCircle {
-                            let d = mouse - center
-                            s[id]?.definition = .pointOnCircle(circle: c, angle: atan2(d.y, d.x))
-                        }
-                    case .pointOnCurve(let c, _)?:
-                        if case .function(let f)? = g[c], f.isGraph {
-                            s[id]?.definition = .pointOnCurve(curve: c, t: f.clamp(mouse.x))
-                        } else if let geo = g[c], let best = closestOnCurve(geo, to: mouse, viewport) {
-                            s[id]?.definition = .pointOnCurve(curve: c, t: best.t)
-                        }
-                    case .solidEdgePoint(let sid, let i, let j, _)?:
-                        if case .solid(let sg)? = g[sid], i < sg.points.count, j < sg.points.count {
-                            let e = LineGeom(p: sg.points[i], q: sg.points[j], kind: .segment)
-                            s[id]?.definition = .solidEdgePoint(solid: sid, i: i, j: j, t: e.clamp(e.parameter(of: mouse)))
-                        }
-                    case .solidSurfacePoint(let sid, let a, let t)?:
-                        if case .solid(let spec)? = s[sid]?.definition {
-                            s[id]?.definition = Self.dragSurfacePoint(spec, solid: sid, angle: a, t: t, to: mouse)
-                        }
-                    default: break
-                    }
-                }
+                for id in onObject { slide(id, in: &s, geometry: g, to: mouse) }
             }
             setSketchContinuously(s)
             recordTraces()
+
+        case .freeTransform(let h, let start, let from, _):
+            dragFreeTransform(h, start: start, from: from, to: p)
 
         case .slider(let id, _):
             setSliderValue(id, screenX: p.x)
@@ -465,7 +472,7 @@ extension EditorModel {
 
     /// 看得见的拖动把手：只选中立体图形（或它的一个顶点）时才有
     func visibleSolidHandles() -> [(id: UUID, handle: SolidHandle, at: Vec2)] {
-        guard tool == .select, let id = deformableSolid, let o = sketch[id], !o.locked, !o.hidden || showHidden else { return [] }
+        guard tool == .select, freeTransform == nil, let id = deformableSolid, let o = sketch[id], !o.locked, !o.hidden || showHidden else { return [] }
         return solidHandles(of: id).map { (id, $0.handle, $0.at) }
     }
 
@@ -476,7 +483,8 @@ extension EditorModel {
 
     /// 选中的图片的四个角（锁定的不能改）
     func imageCorners() -> [(id: UUID, point: CGPoint, opposite: Vec2)] {
-        selectedObjects.flatMap { o -> [(id: UUID, point: CGPoint, opposite: Vec2)] in
+        guard freeTransform == nil else { return [] }
+        return selectedObjects.flatMap { o -> [(id: UUID, point: CGPoint, opposite: Vec2)] in
             guard case .image(let s) = o.definition, !o.locked else { return [] }
             let a = s.lo, b = s.hi
             return [(a, b), (b, a), (Vec2(a.x, b.y), Vec2(b.x, a.y)), (Vec2(b.x, a.y), Vec2(a.x, b.y))].map { (o.id, viewport.toScreen($0.0), $0.1) }
@@ -485,7 +493,8 @@ extension EditorModel {
 
     /// 选中的坐标轴的端点（有限延伸时）
     func axisHandles() -> [(id: UUID, handle: AxesPlan.Handle)] {
-        selectedObjects.flatMap { o -> [(id: UUID, handle: AxesPlan.Handle)] in
+        guard freeTransform == nil else { return [] }
+        return selectedObjects.flatMap { o -> [(id: UUID, handle: AxesPlan.Handle)] in
             guard case .axes(let spec) = o.definition, !o.locked,
                   let plan = AxesPlan.make(spec, style: o.style, viewport: viewport) else { return [] }
             return plan.handles.map { (o.id, $0) }
@@ -555,6 +564,7 @@ extension EditorModel {
             } else {
                 registerUndo(from: base, action: "移动")
             }
+        case .freeTransform(_, _, _, let base): endFreeTransformDrag(base: base)
         case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
         case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
         case .imageCorner(_, _, let base): registerUndo(from: base, action: "缩放图片")
@@ -623,6 +633,7 @@ extension EditorModel {
             return
         }
         status.coordinate = viewport.toWorld(p)
+        if freeTransform != nil { hover = nil; return }
         let kinds = tool.hoverKinds
         var h: UUID?
         if kinds?.isEmpty != true {

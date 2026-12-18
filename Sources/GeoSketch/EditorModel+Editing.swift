@@ -20,6 +20,7 @@ extension EditorModel {
 
     /// 画布上需要高亮的对象：所选对象、构造中的输入、所选多边形的边
     var highlighted: Set<UUID> {
+        if freeTransform != nil { return [] }   // 变换时只看图形和变换框
         var h = selection.union(pending).union(transformSources)
         if let d = iterationDraft {
             h.formUnion(d.sources)
@@ -113,6 +114,7 @@ extension EditorModel {
     }
 
     func nudge(by d: CGSize) {
+        if freeTransform != nil { nudgeFreeTransform(by: Vec2(d.width, d.height) / sketch.view.scale); return }
         let handles = sketch.freeHandles(for: selection.filter { sketch[$0]?.locked == false })
         guard !handles.isEmpty else { return }
         let delta = Vec2(d.width, d.height) / sketch.view.scale

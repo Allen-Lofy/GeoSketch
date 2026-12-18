@@ -69,7 +69,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .point: return "单击放点；按住往上拖，点就抬到空中（在平面上时垂直于平面）"
         case .segment, .line, .ray, .vector:
             return step == 0 ? "第一个点：单击放下，按住往上拖可以抬高"
-                             : "第二个点：指向线、面会吸到垂足；按住 \(SettingsStore.stored().relationKey.name) 吸到平行、垂直方向；按住往上拖抬高"
+                             : "第二个点：指向线、面会吸到垂足；按住 \(SettingsStore.stored().directionKey.name) 吸到平行、垂直、坐标轴方向；按住往上拖抬高"
         case .polygon: return "依次选择顶点（按住往上拖可以抬高），再点第一个顶点闭合"
         case .planePatch: return "单击放一块平面 α，或在地面上拖出它的大小；直线穿过它时，被挡住的部分画虚线"
         case .plane: return "依次选择三个点（\(step)/3）"

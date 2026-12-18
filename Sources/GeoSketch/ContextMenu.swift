@@ -50,7 +50,7 @@ extension EditorModel {
         m += [.item("拷贝整个画板") { [weak self] in if let self { Clipboard.copy(self) } },
               command(.insertImage), .separator,
               .item("全选") { [weak self] in self?.selectAll() }, command(.selectAllPoints), .separator,
-              command(.zoomFit), command(.resetLabels)]
+              command(.standardView), command(.zoomFit), command(.resetLabels)]
         // 填充：点在线围成的区域里
         if fillArrangement().face(at: w) != nil {
             m += [.separator, .item("填充这块区域") { [weak self] in self?.fillClick(at: p) },
@@ -208,7 +208,7 @@ extension EditorModel {
                 + [.separator, command(.divide, "其他…")]))
         }
         if objs.contains(where: Sketch.isTransformable) {
-            m += [command(.rotate, "旋转…"),
+            m += [command(.freeTransform), command(.rotate, "旋转…"),
                   .submenu("其他变换", Tool.allCases.filter { $0.isTransform && $0 != .rotate }.map { t in .item(t.title + "…") { [weak self] in self?.tool = t } })]
         }
         if !objs.isEmpty && objs.allSatisfy({ $0.kind == .point }) {

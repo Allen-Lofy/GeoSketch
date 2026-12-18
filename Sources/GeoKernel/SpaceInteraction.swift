@@ -30,6 +30,22 @@ extension SpaceView {
         return Vec2((hit - p).dot(u), (hit - p).dot(v))
     }
 
+    /// 面上离鼠标最近的点：拖到面外时停在边上
+    public func closestPoint(_ screen: CGPoint, in size: CGSize, outline f: [Vec3]) -> Vec3? {
+        let n = spaceAreaVector(f).unit
+        guard f.count > 2, n != .zero else { return nil }
+        if let hit = unproject(screen, in: size, onPlane: f[0], normal: n), spaceContains(f, hit) { return hit }
+        var best: (error: Double, point: Vec3)?
+        for i in f.indices {
+            let p = f[i], d = f[(i + 1) % f.count] - p
+            guard let t = nearestParameter(screen, in: size, p: p, d: d, kind: .segment) else { continue }
+            let q = p + d * t, s = project(q, in: size).point
+            let error = Vec2(s.x - screen.x, s.y - screen.y).lengthSquared
+            if best == nil || error < best!.error { best = (error, q) }
+        }
+        return best?.point
+    }
+
     /// 面内的两条基边不一定垂直。拖出边界时吸附到最近的边，避免产生未定义点。
     public func faceAttachment(_ screen: CGPoint, in size: CGSize, mesh: SpaceMesh, index: Int) -> SpaceAttachment? {
         guard mesh.faces.indices.contains(index) else { return nil }

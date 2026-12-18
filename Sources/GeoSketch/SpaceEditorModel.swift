@@ -61,6 +61,8 @@ final class SpaceEditorModel: ObservableObject {
     /// 拖动时的对齐参考线
     var dragGuides: [SpaceGeometry] = []
     var lastSnapKey: String?
+    /// 吸住的位置和说明：画布上画一个圈，旁边写吸到了什么
+    var snapMark: (point: Vec3, hint: String?)?
     let labelMemory = SpaceRenderer.LabelMemory()
     var hint: String { tool.hint(step: pending.count) }
     var highlighted: Set<UUID> { selection.union(pending) }

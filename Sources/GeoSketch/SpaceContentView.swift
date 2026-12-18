@@ -41,11 +41,11 @@ struct SpaceContentView: View {
             ToolbarItem(placement: .principal) { SpaceViewControls(editor: editor) }
             ToolbarItemGroup {
                 Button { editor.toggleAxes() } label: {
-                    Label("坐标轴", systemImage: "move.3d")
+                    Label("坐标轴", icon: editor.scene.axes.showAxes ? .axes3D : .axes3DOff)
                 }
                 .help(editor.scene.axes.showAxes ? "隐藏坐标轴" : "显示坐标轴")
                 Button { editor.toggleGrid() } label: {
-                    Label("网格", systemImage: editor.scene.axes.showGrid ? "grid" : "square.dashed")
+                    Label("网格", icon: editor.scene.axes.showGrid ? .floor : .floorOff)
                 }
                 .help(editor.scene.axes.showGrid ? "隐藏 xOy 平面上的网格" : "显示 xOy 平面上的网格")
                 Menu {
@@ -68,6 +68,7 @@ struct SpaceContentView: View {
                     .help("显示 / 隐藏检查器")
             }
         }
+        .focusedSceneObject(editor)
         .onAppear { editor.undoManager = undoManager }
         .onChange(of: undoManager) { _, new in editor.undoManager = new }
     }
@@ -146,8 +147,8 @@ struct SpaceBottomBar: View {
                 Button { editor.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }.help("缩小")
                 Text("\(Int((editor.view.scale / SpaceEditorModel.baseScale * 100).rounded()))%").monospacedDigit().frame(minWidth: 40)
                 Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }.help("放大")
-                Button { editor.resetView() } label: { Image(systemName: "arrow.counterclockwise") }
-                    .help("回到课本斜二测、原来的大小")
+                Button { editor.resetView() } label: { Image(systemName: "house") }
+                    .help("标准视图：回到斜二测，图形放正中，放不下就缩小" + (ShortcutStore.shared.combo(.standardView).map { "（\($0.display)）" } ?? ""))
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)

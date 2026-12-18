@@ -99,6 +99,9 @@ public struct SpacePlan: Sendable {
                 plan.labels[o.id] = o.label.auto ? q : CGPoint(x: q.x + o.label.offset.x, y: q.y + o.label.offset.y)
             }
         }
+        func onSegment(_ p: Vec3, _ s: (Vec3, Vec3)) -> Bool {
+            abs((p - s.0).length + (p - s.1).length - (s.1 - s.0).length) < 1e-6
+        }
         // 图里已有的线段：作角的辅助线和它们重合时不重复画
         var drawn: [(Vec3, Vec3)] = [], rights: [Vec3] = []
         if scene.objects.contains(where: { $0.definition.kind == .angle }) {
@@ -121,7 +124,7 @@ public struct SpacePlan: Sendable {
             case .line(let p, let d, let kind):
                 stroke(id, .line, p, d, kind)
                 anchor = p + d * 0.5
-            case .plane(let p, _, let u, let v):
+            case .plane(let p, _, _, _):
                 if case .planePatch(let s) = o.definition {
                     // 课本画法：直线穿过平面 α，被平面挡住的一段画虚线
                     patch(o, s.corners, opaque: true)
@@ -133,25 +136,9 @@ public struct SpacePlan: Sendable {
                     if o.label.visible, camera.weight(anchor) >= 1e-6 { label(o, camera.project(anchor).screen) }
                     continue
                 }
-                // 平面片以决定它的几个点为中心，并且盖住它们
-                var pts: [Vec3] = []
-                for parent in o.definition.dependencies {
-                    switch geometry[parent] ?? .undefined {
-                    case .point(let q): pts.append(q)
-                    case .line(let q, let d, let kind) where kind.isFinite: pts += [q, q + d]
-                    default: break
-                    }
-                }
-                pts = pts.map { p + u * ($0 - p).dot(u) + v * ($0 - p).dot(v) }
-                if pts.isEmpty { pts = [p] }
-                func span(_ axis: Vec3) -> (Double, Double) {
-                    let t = pts.map { ($0 - p).dot(axis) }, lo = t.min()!, hi = t.max()!
-                    let half = Swift.max((hi - lo) / 2 + 0.5, scene.axes.planeExtent)
-                    return ((lo + hi) / 2 - half, (lo + hi) / 2 + half)
-                }
-                let (a0, a1) = span(u), (b0, b1) = span(v)
-                patch(o, [p + u * a0 + v * b0, p + u * a1 + v * b0, p + u * a1 + v * b1, p + u * a0 + v * b1])
-                anchor = p + u * ((a0 + a1) / 2) + v * ((b0 + b1) / 2)
+                let c = scene.outline(of: o, geometry)
+                patch(o, c)
+                anchor = c.reduce(.zero, +) * (1 / Double(c.count))
             case .polygon(let pts):
                 guard !pts.isEmpty else { continue }
                 patch(o, pts)
@@ -162,7 +149,7 @@ public struct SpacePlan: Sendable {
                 let unit = camera.weight(k.vertex) / view.scale
                 let mark = k.mark(radius: Swift.min((k.value < 25 ? 38 : 26) * unit, arm * 0.6))
                 if k.value != 90 { face(id, 0, [], [k.vertex] + mark, opaque: false) }
-                for h in k.helpers where !drawn.contains(where: { ($0.0 - h.a).length + ($0.1 - h.b).length < 1e-6 || ($0.0 - h.b).length + ($0.1 - h.a).length < 1e-6 }) {
+                for h in k.helpers where !drawn.contains(where: { onSegment(h.a, $0) && onSegment(h.b, $0) }) {
                     stroke(id, .helper, h.a, h.b - h.a)
                 }
                 for (a, b) in zip(mark, mark.dropFirst()) { stroke(id, .mark, a, b - a) }

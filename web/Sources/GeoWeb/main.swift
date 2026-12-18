@@ -162,7 +162,10 @@ final class WebApp {
         /// 是否处于三维画板模式，以及三维画板专属状态
         var is3D = false
         var space: SpaceState? = nil
+        /// 自由变换的数值条（没在变换时没有）
+        var transform: TransformState? = nil
     }
+    struct TransformState: Codable { var w, h, a: String, linked, canRotate: Bool }
     var wantsTemplates = false, wantsSettings = false
 
     func state() -> State {
@@ -197,7 +200,7 @@ final class WebApp {
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
                      assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
-                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
+                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "transform": SettingsStore.shared.value.toolbarTransform, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
         state.paused = !editor.pausedAnimations.isEmpty
         state.sections = w.layout.map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
@@ -209,6 +212,10 @@ final class WebApp {
         state.showInk = editor.showInk
         state.hasInk = editor.hasInk
         state.iterNext = editor.canAdvanceIteration
+        state.transform = editor.freeTransform.map {
+            func f(_ v: Double) -> String { AxesLayoutFormat.format(v, decimals: 1) }
+            return TransformState(w: f($0.factor.x * 100), h: f($0.factor.y * 100), a: f($0.degrees), linked: $0.linked, canRotate: $0.canRotate)
+        }
         return state
     }
     private var banner: (String?, String) {
@@ -217,6 +224,7 @@ final class WebApp {
         return ((templates.isBuiltin(t) ? "正在编辑内置模板" : "正在编辑模板") + "“\(t.name)”：修改完成后点“保存到模板”" + (templates.isBuiltin(t) ? "（可在模板库 ⋯ 菜单中恢复默认）" : ""), "保存到模板")
     }
     private var cursor: String {
+        if editor.freeTransform != nil { return editor.freeTransformCursor(at: editor.mouseScreen) }
         switch editor.tool {
         case .select: if let h = editor.hover, let o = editor.sketch[h], o.kind == .button || (o.kind != .axes && !o.locked) { return "pointer" }; return "default"
         case .text: return "text"
@@ -623,7 +631,10 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         }
         return done()
     case "run":
-        if app.space != nil { return done() }
+        if let sp = app.space {
+            if case .command(let c)? = ShortcutAction.byID[r.v ?? ""] { sp.run(c) }
+            return done()
+        }
         if let a = ShortcutAction.byID[r.v ?? ""] { e.run(a) }
         return done()
     case "key":   // 按键：三维画板用 SpaceTool.defaultKey，二维看快捷键表
@@ -631,6 +642,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
             if r.f != true, let v = r.v, let t = SpaceTool.allCases.first(where: { $0.defaultKey == v }) {
                 FieldCommit.flush(); sp.tool = t; _ = done(); return reply(true)
             }
+            if let c = KeyCombo(stored: r.v ?? ""), case .command(let cmd)? = ShortcutStore.shared.action(for: c), sp.run(cmd) { _ = done(); return reply(true) }
             return reply(false)
         }
         if let c = KeyCombo(stored: r.v ?? ""), let a = ShortcutStore.shared.action(for: c), c.modifiers.contains(.command) || r.f != true { e.run(a); _ = done(); return reply(true) }
@@ -661,7 +673,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         if let sp = app.space { sp.deleteSelection() } else { e.deleteSelection() }
         return done()
     case "return", "iterNext":
-        if app.space == nil { _ = e.confirmIterationSources() }
+        if e.freeTransform != nil { e.finishFreeTransform() } else if app.space == nil { _ = e.confirmIterationSources() }
         return done()
     case "escape":
         if let sp = app.space {
@@ -669,7 +681,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
             else if sp.tool != .select { sp.tool = .select }
             else { sp.selection = [] }
         } else {
-            if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
+            if e.freeTransform != nil { e.cancelFreeTransform() } else if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
         }
         return done()
     case "nudge":
@@ -707,7 +719,6 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         return done()
     case "spaceToggleAxes": app.space?.toggleAxes(); return done()
     case "spaceToggleGrid": app.space?.toggleGrid(); return done()
-    case "spaceResetView": app.space?.resetView(); return done()
     case "spaceScene":
         if let sp = app.space {
             let i = Int(r.x ?? 0)
@@ -735,6 +746,16 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "stopAnimations": e.stopAllAnimations(); return done()
     case "motionConsole": e.showMotionConsole.toggle(); return done()
     case "toggleAxes": e.toggleAxes(); return done()
+    case "transform":   // 自由变换的数值条
+        switch r.v {
+        case "w": e.setFreeTransform(width: r.x)
+        case "h": e.setFreeTransform(height: r.x)
+        case "a": e.setFreeTransform(degrees: r.x)
+        case "link": e.freeTransform?.linked.toggle()
+        case "cancel": e.cancelFreeTransform()
+        default: e.finishFreeTransform()
+        }
+        return done()
     case "pauseAnimations": if e.animating.isEmpty { e.resumeAnimations() } else { e.pauseAnimations() }; return done()
     case "stepAnimations": e.stepAnimations(); return done()
     case "animationRate": e.animationRate = r.x ?? 1; return done()
