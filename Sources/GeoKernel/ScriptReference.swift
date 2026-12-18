@@ -135,6 +135,31 @@ extension ConstructionScript {
     Q = surfacePoint(S, angle, t)        圆柱 / 圆锥 / 圆台表面：方位角（弧度，0 在右、π/2 在后），t 为高度比例
     sec = section(P, Q, R)               过三点的截面
 
+    ## 独立三维画板（与二维脚本分开）
+    scene("原题")                         开始一个场景，名字在各场景独立；current=true 指定当前场景
+    view(preset=oblique)                  斜二测；其他预设 front、side、top、isometric
+    view(yaw=45, pitch=30, scale=50, cx=0, cy=0, cz=0, distance=15)  自由视角（度），省略透视距离时默认平行
+    axes3(show=true, grid=false, ticks=false, step=1, negative=false, extent=2, dashHidden=true)
+        默认只画正半轴，长度随图形自动；maxx=4, maxy=4, maxz=4 改为固定长度；negative=true 加画负半轴；extent 为显示平面片的半边长
+    a = slider(2, 0, 5, 0.1, 20, 30)     值、最小、最大、步长、屏幕 x 和 y
+    A = point3(1, 2, "a+1")              坐标可引用滑块、度量
+    s = segment3(A, B)   l = line3(A, B)   r = ray3(A, B)   v = vector3(A, B)
+    p = plane(A, B, C)   q = planePointLine(P, l)   g = polygon3(A, B, C)
+    M = midpoint3(A, B)   D = division3(A, B, n, k)   E = onLine3(l, t)   F = onPlane3(p, u, v)
+    X = intersectLines(l, m)   Y = intersectLinePlane(l, p)   h = intersectPlanes(p, q)
+    L = perp3(P, p)（垂直于面）   m = perpLine3(P, l)（垂直于线）   H = foot3(P, p)（目标也可为线）
+    b = parallel3(P, l)   f = parallelPlane(P, p)   j = planePerpendicular(P, l)
+    c = cube(A, 2)   c = box(A, 长, 宽, 高)   c = prism3(A, 边数, 半径, 高)   c = pyramid3(A, 边数, 半径, 高)
+    c = cylinder3(A, 半径, 高)   c = cone3(A, 半径, 高)   c = frustum3(A, 下半径, 上半径, 高)   c = sphere3(A, 半径)
+        A 是底面中心或球心；也可用 none 加 ox、oy、oz 指定固定中心。ax、ay、az 指定轴向，默认 (0,0,1)
+    c = prismFrom(g, 高)   c = prismFrom(g, vector=v)   c = pyramidFrom(g, P)   sec = section3(c, p)
+    V = vertex3(c, i)   U = onEdge3(c, i, t)   W = onFace3(c, i, u, v)   下标从 0 起，面内参数沿首顶点的两条邻边
+    k = angleMark3(l, m)                  作出空间的角并标记：两条线（异面时自动平移）、一线一面、两个面（二面角）
+                                          标注写 [label="{{angle3(k)}}°"] 显示度数；angle3(k) 对二面角给出真正的二面角（可以是钝角）
+    T = text3(20, 50, "体积 {{volume(c)}}")  屏幕文本。对象支持下方的样式、标注、隐藏及锁定属性
+    度量：x(A)、y(A)、z(A)、dist(A,B)、dist(A,l)、dist(A,p)、dist(l,m)、angle3(l,m)、angle3(l,p)、
+    angle3(p,q)（度）、volume(c)、area(g)、area(sec)
+
     ## 属性（方括号里，都可省略）
     color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）
     width=2   dash=dashed|dotted|solid   size=4（点的大小）   fill=0.2（填充透明度）

@@ -1195,9 +1195,15 @@ public enum ConstructionScript {
             -> (String, Style, LabelSpec, Bool, Bool) {
             var axesStyle: Style?
             if case .axisLine(let a, _) = def { axesStyle = sketch[a]?.style }
-            var style = base?.style ?? ConstructionScript.defaultStyle(for: def, axesStyle: axesStyle)
-            var label = base?.label ?? ConstructionScript.defaultLabel(for: def)
-            var name = baseName, hidden = base?.hidden ?? false, locked = base?.locked ?? false
+            let style = base?.style ?? ConstructionScript.defaultStyle(for: def, axesStyle: axesStyle)
+            let label = base?.label ?? ConstructionScript.defaultLabel(for: def)
+            return try attributes(st, baseName: baseName, style: style, label: label,
+                                  hidden: base?.hidden ?? false, locked: base?.locked ?? false)
+        }
+
+        func attributes(_ st: Statement, baseName: String, style: Style, label: LabelSpec,
+                        hidden: Bool = false, locked: Bool = false) throws -> (String, Style, LabelSpec, Bool, Bool) {
+            var name = baseName, style = style, label = label, hidden = hidden, locked = locked
             for at in st.attrs {
                 let v = at.text
                 guard let key = at.key else {

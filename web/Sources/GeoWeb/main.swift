@@ -9,6 +9,10 @@ struct PaletteSection: Codable { var name: String, groups: [[String]] }
 @MainActor
 final class WebApp {
     let editor: EditorModel
+    /// 三维画板模式时的编辑器；非空表示当前处于三维画板模式，二维 EditorModel 不参与
+    var space: SpaceEditorModel?
+    var is3D: Bool { space != nil }
+    private var spaceSubs = Set<AnyCancellable>()
     /// 设置页的草稿：点“保存”才生效（见 SettingsSession）
     lazy var settingsSession: SettingsSession = {
         let s = SettingsSession()
@@ -94,6 +98,19 @@ final class WebApp {
 
     var currentSheet: SheetModel? {
         if let sheet { return sheet }
+        if let sp = space {
+            if let r = sp.editRequest {
+                if sheetCache?.id != "slabel" + r.id.uuidString { sheetCache = spaceLabelSheet(r, sp) }
+                return sheetCache
+            }
+            if let a = sp.activeSheet {
+                let sid = spaceSheetCacheID(a)
+                if sheetCache?.id != sid { sheetCache = spaceSheetModel(a, sp) }
+                return sheetCache
+            }
+            sheetCache = nil
+            return nil
+        }
         if let r = editor.editRequest {
             if sheetCache?.id != "label" + r.id.uuidString { sheetCache = labelSheet(r, editor) }
             return sheetCache
@@ -108,8 +125,17 @@ final class WebApp {
 
     // MARK: 状态
 
-    struct SheetState: Codable { var id, title, ok: String, wide, enabled, hasOK: Bool, rows: [Row] }
+    struct SheetState: Codable { var id, title, ok: String, wide, enabled, hasOK: Bool, hasCancel: Bool = true, rows: [Row] }
     struct CurveState: Codable { var rows: [Row], enabled, editing: Bool }
+    struct SpaceSceneTab: Codable { var id, name: String }
+    struct SpaceState: Codable {
+        var preset: String
+        var perspective: Bool
+        var showAxes: Bool
+        var showGrid: Bool
+        var scenes: [SpaceSceneTab]
+        var currentScene: Int
+    }
     struct State: Codable {
         var tool, hint, coord: String, zoom: Int, undo, redo, smart, animating, traced: Bool, cursor: String, selected, objects: Int
         /// 动画控制条：有暂停的动画、全部动画的速度倍数
@@ -133,11 +159,17 @@ final class WebApp {
         var assistant: Int, sideToggle: Int, aiCheck: Int, toolbar: [String: Bool]
         /// 外观：system / light / dark
         var appearance: String
+        /// 是否处于三维画板模式，以及三维画板专属状态
+        var is3D = false
+        var space: SpaceState? = nil
     }
     var wantsTemplates = false, wantsSettings = false
 
     func state() -> State {
         panels = [:]
+        if let sp = space {
+            return spaceState(sp)
+        }
         let ins = buildInspector(editor, self)
         panels["i"] = ins
         var tr: [Row]?, gr: [Row]?
@@ -148,7 +180,7 @@ final class WebApp {
             let p = Panel("s" + m.id.hashKey)
             m.build(p)
             panels["s"] = p
-            ss = SheetState(id: m.id, title: m.title, ok: m.okTitle, wide: m.wide, enabled: m.enabled(), hasOK: m.ok != nil, rows: p.rows)
+            ss = SheetState(id: m.id, title: m.title, ok: m.okTitle, wide: m.wide, enabled: m.enabled(), hasOK: m.ok != nil, hasCancel: m.hasCancel, rows: p.rows)
         }
         if let c = editor.curveInput { if curve?.id != c.id { curve = CurveModel(editor, c) } } else { curve = nil }
         var cs: CurveState?
@@ -190,6 +222,93 @@ final class WebApp {
         case .text: return "text"
         default: return "crosshair"
         }
+    }
+    /// 三维画板的光标样式
+    private func spaceCursor(_ sp: SpaceEditorModel) -> String {
+        switch sp.drag {
+        case .rotate?, .pan?: return "grabbing"
+        default: break
+        }
+        switch sp.tool {
+        case .select: return sp.hover != nil ? "pointer" : "default"
+        case .text: return "text"
+        default: return "crosshair"
+        }
+    }
+    /// 三维画板模式下的界面状态（二维 EditorModel 不参与）
+    private func spaceState(_ sp: SpaceEditorModel) -> State {
+        let ins = buildSpaceInspector(sp, self)
+        panels["i"] = ins
+        var gr: [Row]?
+        if wantsSettings { let p = buildSettings(); panels["g"] = p; gr = p.rows }
+        var ss: SheetState?
+        if let m = currentSheet {
+            let p = Panel("s" + m.id.hashKey)
+            m.build(p)
+            panels["s"] = p
+            ss = SheetState(id: m.id, title: m.title, ok: m.okTitle, wide: m.wide, enabled: m.enabled(), hasOK: m.ok != nil, hasCancel: m.hasCancel, rows: p.rows)
+        }
+        let s = sp.scene
+        let board = sp.board
+        let settings = SettingsStore.shared.value
+        var st = State(
+            tool: sp.tool.rawValue,
+            hint: sp.status.smartHint ?? sp.status.message ?? sp.hint,
+            coord: "",
+            zoom: Int((sp.view.scale / 50 * 100).rounded()),
+            undo: undo.canUndo,
+            redo: undo.canRedo,
+            smart: false,
+            animating: false,
+            traced: false,
+            cursor: spaceCursor(sp),
+            selected: sp.selection.count,
+            objects: s.objects.count,
+            groups: [],
+            workspace: "",
+            background: "#FFFFFF",
+            inspector: ins.rows,
+            templates: nil,
+            settings: gr,
+            settingsPage: settingsPage,
+            commandInput: false,
+            showInspector: settings.showInspector,
+            showHidden: false,
+            banner: nil,
+            bannerOK: "",
+            sheet: ss,
+            curve: nil,
+            help: editor.helpRequest,
+            assistant: editor.assistantRequest,
+            sideToggle: editor.inspectorRequest,
+            aiCheck: aiCheck,
+            toolbar: [
+                "ai": false,
+                "export": settings.toolbarExport,
+                "help": settings.toolbarHelp,
+                "motion": false,
+                "axes": false,
+                "axesOn": false,
+                "side": settings.toolbarInspector
+            ],
+            appearance: settings.appearance.rawValue
+        )
+        st.sections = SpaceTool.defaultLayout.map { sec in
+            PaletteSection(name: sec.name, groups: sec.groups.map { $0.map(\.rawValue) })
+        }
+        st.folded = settings.toolbarFolded
+        if gr != nil { st.settingsDirty = settingsSession.dirty }
+        st.videoRequest = videoRequest
+        st.is3D = true
+        st.space = SpaceState(
+            preset: sp.view.preset?.rawValue ?? "",
+            perspective: sp.view.projection != .parallel,
+            showAxes: s.axes.showAxes,
+            showGrid: s.axes.showGrid,
+            scenes: board.scenes.map { SpaceSceneTab(id: $0.id.uuidString, name: $0.name) },
+            currentScene: sp.currentSceneIndex
+        )
+        return st
     }
     /// 运动控制台：第一行管全部，下面每个对象一行（和 Mac 版的 MotionConsole 一样）
     func buildMotion() -> Panel {
@@ -242,6 +361,11 @@ final class WebApp {
     }
     func sheetOK() { guard let m = currentSheet, m.enabled(), let f = m.ok else { return }; m.close(); sheetCache = nil; f(); canvasDirty = true; uiDirty = true }
     func sheetCancel() {
+        if space != nil {
+            currentSheet?.close(); sheetCache = nil
+            uiDirty = true
+            return
+        }
         let wasIter: Bool = { if case .iteration = editor.activeSheet { return true }; return false }()
         currentSheet?.close(); sheetCache = nil
         if wasIter { editor.cancelIterationDraft() }
@@ -276,13 +400,41 @@ final class WebApp {
 
     // MARK: 文件
 
-    var json: Data { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; return (try? e.encode(editor.sketch)) ?? Data() }
+    var json: Data {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? e.encode(space?.sketch ?? editor.sketch)) ?? Data()
+    }
     func load(_ s: Sketch) {
+        sheet = nil
+        sheetCache = nil
         editor.cancelSession()
-        editor.tool = .select
-        editor.selection = []
         editor.closeCurveInput()
         editor.stopAllAnimations()
+        if s.space != nil {
+            // 有 space 字段：进入三维画板模式，二维 EditorModel 不参与
+            space?.cancelSession()
+            spaceSubs.removeAll()
+            let doc = SketchDocument(sketch: s)
+            let sp = SpaceEditorModel(document: doc)
+            sp.viewSize = editor.viewSize
+            sp.undoManager = undo
+            undo.removeAllActions()
+            let touch = { [weak self] (_: ()) in self?.canvasDirty = true; self?.uiDirty = true }
+            sp.objectWillChange.sink(touch).store(in: &spaceSubs)
+            sp.canvasChanged.sink { [weak self] _ in self?.canvasDirty = true }.store(in: &spaceSubs)
+            sp.status.objectWillChange.sink { [weak self] _ in self?.uiDirty = true }.store(in: &spaceSubs)
+            space = sp
+            canvasDirty = true
+            uiDirty = true
+            return
+        }
+        // 打开二维文件：退出三维模式，恢复二维画板
+        space?.cancelSession()
+        space = nil
+        spaceSubs.removeAll()
+        editor.tool = .select
+        editor.selection = []
         var t = s
         t.ensureAxisLines()
         editor.document.sketch = t
@@ -337,19 +489,50 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
         appInstance = a
     }
 }
-@_expose(wasm, "resize") public func resize(_ w: Double, _ h: Double) { onMain { app.editor.viewSize = CGSize(width: w, height: h); app.canvasDirty = true } }
+@_expose(wasm, "resize") public func resize(_ w: Double, _ h: Double) {
+    onMain {
+        let size = CGSize(width: w, height: h)
+        app.editor.viewSize = size
+        app.space?.viewSize = size
+        app.canvasDirty = true
+    }
+}
 /// 跑到期的计时；返回 1 画布要重画，2 界面要更新
 @_expose(wasm, "tick") public func tick() -> Int32 { WebClock.run(); return onMain { (app.canvasDirty ? 1 : 0) + (app.uiDirty ? 2 : 0) } }
 
-/// 0 按下 1 拖动 2 松开 3 移动 4 离开 5 修饰键变化；mods：1 ⇧ 2 ⌃ 4 ⌥ 8 ⌘；坐标 y 向上
+/// 0 按下 1 拖动 2 松开 3 移动 4 离开 5 修饰键变化；mods：1 ⇧ 2 ⌃ 4 ⌥ 8 ⌘；panning：1 平移 2 右键（三维）；坐标 y 向上
 @_expose(wasm, "mouse") public func mouse(_ type: Int32, _ x: Double, _ y: Double, _ mods: Int32, _ clicks: Int32, _ panning: Int32) {
     onMain {
-        let e = app.editor, p = CGPoint(x: x, y: y)
+        let p = CGPoint(x: x, y: y)
         var m: NSEvent.ModifierFlags = []
         for (b, f) in [(1, NSEvent.ModifierFlags.shift), (2, .control), (4, .option), (8, .command)] where Int(mods) & b != 0 { m.insert(f) }
+        let cmd = m.contains(.command) || m.contains(.control)
+        if let sp = app.space {
+            sp.modifiers = m
+            switch type {
+            case 0:
+                if panning == 2 {
+                    // 作图途中右键退回一步；否则右键拖动平移
+                    if sp.tool != .select, sp.stepBack() { app.canvasDirty = true; app.uiDirty = true; return }
+                    sp.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: cmd, panning: false, right: true)
+                } else {
+                    sp.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: cmd, panning: panning != 0, right: false)
+                }
+            case 1: sp.mouseDragged(to: p, shift: m.contains(.shift))
+            case 2: sp.mouseUp(at: p)
+            case 3: sp.mouseMoved(to: p)
+            case 4: sp.mouseMoved(to: nil)
+            case 5: sp.dragShift = m.contains(.shift); sp.refreshSnap()
+            default: break
+            }
+            app.canvasDirty = true
+            if type == 0 || type == 2 { app.uiDirty = true }
+            return
+        }
+        let e = app.editor
         e.modifiers = m
         switch type {
-        case 0: e.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: m.contains(.command) || m.contains(.control), panning: panning != 0)
+        case 0: e.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: cmd, panning: panning != 0)
         case 1: e.mouseDragged(to: p)
         case 2: e.mouseUp(at: p)
         case 3: e.mouseMoved(to: p)
@@ -359,15 +542,35 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
         app.canvasDirty = true
     }
 }
-@_expose(wasm, "pan") public func pan(_ dx: Double, _ dy: Double) { onMain { app.editor.pan(byScreen: CGSize(width: dx, height: dy)); app.canvasDirty = true; app.uiDirty = true } }
-@_expose(wasm, "zoom") public func zoom(_ f: Double, _ x: Double, _ y: Double) { onMain { app.editor.zoom(by: f, around: CGPoint(x: x, y: y)); app.canvasDirty = true; app.uiDirty = true } }
+@_expose(wasm, "pan") public func pan(_ dx: Double, _ dy: Double) {
+    onMain {
+        if let sp = app.space { sp.pan(byScreen: CGSize(width: dx, height: dy)) }
+        else { app.editor.pan(byScreen: CGSize(width: dx, height: dy)) }
+        app.canvasDirty = true; app.uiDirty = true
+    }
+}
+@_expose(wasm, "zoom") public func zoom(_ f: Double, _ x: Double, _ y: Double) {
+    onMain {
+        if let sp = app.space { sp.zoom(by: f, around: CGPoint(x: x, y: y)) }
+        else { app.editor.zoom(by: f, around: CGPoint(x: x, y: y)) }
+        app.canvasDirty = true; app.uiDirty = true
+    }
+}
 
 /// 画一帧：返回文字表的长度，指令在 opsPtr
 @_expose(wasm, "render") public func render() -> Int32 {
     onMain {
-        let e = app.editor, c = CGContext()
+        let c = CGContext()
         app.canvasDirty = false
         CGContext.current = c
+        if let sp = app.space {
+            c.setFillColor(.white)
+            c.fill(CGRect(origin: .zero, size: sp.viewSize))
+            sp.drawCanvas(in: c)
+            CGContext.current = nil
+            return put(c)
+        }
+        let e = app.editor
         c.setFillColor(e.sketch.background.cgColor)
         c.fill(CGRect(origin: .zero, size: e.viewSize))
         let d = e.display
@@ -404,9 +607,24 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "sheetCancel": app.sheetCancel(); return done()
     case "curveOK": app.commitCurve(); return done()
     case "curveCancel": e.closeCurveInput(); return done()
-    case "tool": if let t = Tool(rawValue: r.v ?? "") { FieldCommit.flush(); e.tool = t }; return done()
-    case "run": if let a = ShortcutAction.byID[r.v ?? ""] { e.run(a) }; return done()
-    case "key":   // 按键：先看快捷键
+    case "tool":
+        if let sp = app.space {
+            if let t = SpaceTool(rawValue: r.v ?? "") { FieldCommit.flush(); sp.tool = t }
+        } else if let t = Tool(rawValue: r.v ?? "") {
+            FieldCommit.flush(); e.tool = t
+        }
+        return done()
+    case "run":
+        if app.space != nil { return done() }
+        if let a = ShortcutAction.byID[r.v ?? ""] { e.run(a) }
+        return done()
+    case "key":   // 按键：三维画板用 SpaceTool.defaultKey，二维看快捷键表
+        if let sp = app.space {
+            if r.f != true, let v = r.v, let t = SpaceTool.allCases.first(where: { $0.defaultKey == v }) {
+                FieldCommit.flush(); sp.tool = t; _ = done(); return reply(true)
+            }
+            return reply(false)
+        }
         if let c = KeyCombo(stored: r.v ?? ""), let a = ShortcutStore.shared.action(for: c), c.modifiers.contains(.command) || r.f != true { e.run(a); _ = done(); return reply(true) }
         return reply(false)
     case "assign": app.assign(r.k ?? "", r.v); return done()
@@ -431,21 +649,81 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
     case "transforms": return reply(Tool.allCases.filter { $0.isTransform || $0 == .iterate }.map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
-    case "delete": e.deleteSelection(); return done()
+    case "delete":
+        if let sp = app.space { sp.deleteSelection() } else { e.deleteSelection() }
+        return done()
     case "return", "iterNext":
-        _ = e.confirmIterationSources()
+        if app.space == nil { _ = e.confirmIterationSources() }
         return done()
     case "escape":
-        if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
+        if let sp = app.space {
+            if !sp.pending.isEmpty || sp.drag != nil || sp.activeSheet != nil || sp.editRequest != nil { sp.cancelSession() }
+            else if sp.tool != .select { sp.tool = .select }
+            else { sp.selection = [] }
+        } else {
+            if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
+        }
         return done()
-    case "nudge": e.nudge(by: CGSize(width: r.x ?? 0, height: r.y ?? 0)); return done()
+    case "nudge":
+        if app.space == nil { e.nudge(by: CGSize(width: r.x ?? 0, height: r.y ?? 0)) }
+        return done()
     case "undo": FieldCommit.flush(); app.undo.undo(); return done()
     case "redo": FieldCommit.flush(); app.undo.redo(); return done()
-    case "selectAll": e.selectAll(); return done()
-    case "fit": e.zoomToFit(); return done()
-    case "zoomBy": e.zoom(by: r.x ?? 1); return done()
-    case "zoomTo": e.zoom(toPercent: r.x ?? 100); return done()          // 划条、点百分比回到 100%
-    case "zoomStep": e.zoomStep(r.f == true); return done()              // 放大、缩小一档
+    case "selectAll":
+        if let sp = app.space { sp.selection = Set(sp.scene.objects.map(\.id)) } else { e.selectAll() }
+        return done()
+    case "fit":
+        if let sp = app.space { sp.resetView() } else { e.zoomToFit() }
+        return done()
+    case "zoomBy":
+        if let sp = app.space { sp.zoom(by: r.x ?? 1) } else { e.zoom(by: r.x ?? 1) }
+        return done()
+    case "zoomTo":
+        if let sp = app.space {
+            var v = sp.view
+            v.scale = min(5000, max(2, (r.x ?? 100) / 100 * 50))
+            sp.setView(v)
+        } else {
+            e.zoom(toPercent: r.x ?? 100)          // 划条、点百分比回到 100%
+        }
+        return done()
+    case "zoomStep":
+        if let sp = app.space { sp.zoom(by: r.f == true ? 1.25 : 1 / 1.25) } else { e.zoomStep(r.f == true) }
+        return done()
+    // 三维画板专属操作：视角预设、投影、坐标轴/网格、场景、导出
+    case "spacePreset":
+        if let sp = app.space, let p = SpaceView.Preset(rawValue: r.v ?? "") { sp.setPreset(p) }
+        return done()
+    case "spaceProjection":
+        if let sp = app.space { sp.setProjection(r.v == "perspective" ? .perspective(distance: 18) : .parallel) }
+        return done()
+    case "spaceToggleAxes": app.space?.toggleAxes(); return done()
+    case "spaceToggleGrid": app.space?.toggleGrid(); return done()
+    case "spaceResetView": app.space?.resetView(); return done()
+    case "spaceScene":
+        if let sp = app.space {
+            let i = Int(r.x ?? 0)
+            switch r.v {
+            case "select": sp.selectScene(i)
+            case "add": sp.addScene()
+            case "duplicate": sp.duplicateScene(i)
+            case "delete": sp.deleteScene(i)
+            case "rename": sp.renameScene(i, to: r.k ?? "")
+            default: break
+            }
+        }
+        return done()
+    case "spaceExport":
+        guard let sp = app.space else { return reply("") }
+        switch r.v {
+        case "png": SpaceWebExporter.exportPNG(sp); return done()
+        case "svg": SpaceWebExporter.exportSVG(sp); return done()
+        case "tikz":
+            let code = SpaceWebExporter.tikz(sp)
+            _ = done()
+            return reply(code)
+        default: return reply("")
+        }
     case "stopAnimations": e.stopAllAnimations(); return done()
     case "motionConsole": e.showMotionConsole.toggle(); return done()
     case "toggleAxes": e.toggleAxes(); return done()
@@ -462,6 +740,11 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "pick": app.pick(r.p ?? []); return done()
     case "save": return reply(String(decoding: app.json, as: UTF8.self))
     case "new": app.load(SketchDocument.fresh().sketch); return done()
+    case "newSpace": app.load(SketchDocument.fresh3D().sketch); return done()
+    case "newSpaceJSON":
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = (try? enc.encode(SketchDocument.fresh3D().sketch)) ?? Data()
+        return reply(String(decoding: data, as: UTF8.self))
     case "load":
         guard let s = try? JSONDecoder().decode(Sketch.self, from: Data((r.v ?? "").utf8)) else { return reply("这不是 GeoSketch 画板，或者文件已损坏") }
         app.load(s)
@@ -478,6 +761,21 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "script":
         do { e.perform("脚本") { _ in }; app.load(Sketch(objects: try ConstructionScript.parse(r.v ?? ""))); e.zoomToFit(); _ = done(); return reply("") } catch { return reply("\(error)") }
     case "copy":
+        if let sp = app.space {
+            // 选中了对象：拷贝脚本；什么都没选或者 v == "scene"：拷贝整个场景（二维画板的对象 + 图片）
+            if r.v != "scene", !sp.selection.isEmpty {
+                let text = sp.copySelection()
+                if r.f == true, !text.isEmpty { sp.deleteSelection() }
+                _ = done()
+                return reply(["text": text])
+            }
+            let pb = NSPasteboard.general
+            let ok = r.f != true && SpaceFigure.copy(sp, to: pb)
+            _ = done()
+            guard ok else { return reply([String: String]()) }
+            return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": pb.data(forType: .png)?.base64EncodedString() ?? "",
+                          "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? ""])
+        }
         Clipboard.copy(e)
         let pb = NSPasteboard.general
         if r.v == "svg" { Exporter.addSVG(e, to: pb) }           // 菜单里的“拷贝为 SVG”
@@ -488,6 +786,12 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": svgOnly ? "" : pb.data(forType: .png)?.base64EncodedString() ?? "",
                       "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? "",
                       "emf": r.v != "svg" && e.settings.value.copyFormat == .emf ? "1" : ""])
+    case "pasteSpace":
+        guard let sp = app.space else { return reply(false) }
+        let ok = sp.paste(r.v ?? "")
+        if !ok, sp.status.message == nil { sp.status.message = "剪贴板里不是三维画板的内容" }
+        _ = done()
+        return reply(ok)
     // 放进画板：x、y 是拖放的位置
     case "objects": let ok = Clipboard.Fragment(text: r.v ?? "").map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
     case "restore": let ok = Clipboard.Fragment(png: Data(base64Encoded: r.v ?? "") ?? Data()).map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
@@ -532,14 +836,26 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
             out[t.rawValue] = g.svg
         }
         return reply(out)
-    case "tools": return reply(Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title + (ShortcutStore.shared.combo($0).map { "（\($0.display)）" } ?? "")) }))
+    case "spaceIcons":
+        var out: [String: String] = [:]
+        for t in SpaceTool.allCases {
+            var g = GraphicsContext()
+            t.drawIcon(&g, CGSize(width: 22, height: 22))
+            out[t.rawValue] = g.svg
+        }
+        return reply(out)
+    case "tools":
+        if app.space != nil {
+            return reply(Dictionary(uniqueKeysWithValues: SpaceTool.allCases.map { ($0.rawValue, $0.title + ($0.defaultKey.map { "（\($0.uppercased())）" } ?? "")) }))
+        }
+        return reply(Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title + (ShortcutStore.shared.combo($0).map { "（\($0.display)）" } ?? "")) }))
     case "commands":
         return reply(EditorCommand.allCases.map { ["cmd:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? "", $0.group.rawValue] })
     case "help": return reply(app.help)
     case "workspaces": return reply(WorkspaceStore.shared.all.map { [$0.id, $0.name, $0.id == WorkspaceStore.shared.currentID ? "1" : ""] })
     case "workspace": if WorkspaceStore.shared.state[r.v ?? ""] != nil { WorkspaceStore.shared.currentID = r.v! }; return done()
     case "measure": return reply(SketchEdit.measure(e.sketch, expressions: [r.v ?? ""]))
-    case "names": return reply(e.sketch.objects.map(\.name))
+    case "names": return reply((app.space?.scene.objects.map(\.name)) ?? e.sketch.objects.map(\.name))
     case "where":   // 点在画布上的位置（测试用）
         guard let o = e.sketch.objects.first(where: { $0.name == r.v }), let p = e.geometry[o.id]?.asPoint else { return reply([Double]()) }
         let q = e.viewport.toScreen(p)

@@ -8,6 +8,7 @@ import GeoKernel
 final class SheetModel {
     let id: String, title: String, wide: Bool
     var okTitle = "确定"
+    var hasCancel = true
     var build: (Panel) -> Void
     var enabled: () -> Bool
     var ok: (() -> Void)?

@@ -369,6 +369,15 @@ extension WebApp {
     struct HelpItem: Codable { var title: String, icon: String, key: String, steps: [String], tips: [String], tool: String }
     struct HelpGroup: Codable { var title: String, items: [HelpItem], intro = false }
     var help: [HelpGroup] {
+        if space != nil {
+            let intro = [HelpItem(title: "三维画板", icon: "", key: "", steps: [], tips: HelpTopic.space.lines, tool: "")]
+            let toolGroups = SpaceTool.defaultLayout.map { sec in
+                HelpGroup(title: sec.name, items: sec.groups.flatMap { $0 }.map { t in
+                    HelpItem(title: t.title, icon: t.rawValue, key: t.defaultKey?.uppercased() ?? "", steps: [t.hint(step: 0)], tips: [], tool: t.rawValue)
+                })
+            }
+            return [HelpGroup(title: "入门", items: intro, intro: true)] + toolGroups
+        }
         let s = ShortcutStore.shared
         let keys = Tool.allCases.compactMap { t in s.combo(t).map { "\($0.display) \(t.title)" } } + EditorCommand.allCases.filter { !self.unsupported.contains($0) }.compactMap { c in s.combo(c).map { "\($0.display) \(c.title)" } }
         let topics = HelpTopic.all.filter { native || $0.id != "assistant" }.map { ($0.title, $0.lines) } + [("快捷键", ["在 设置（⌘,）→ 快捷键 里可以全部自定义"] + keys + ["⌘Z 撤销　⇧⌘Z 重做"])]

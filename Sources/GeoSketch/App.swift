@@ -48,7 +48,12 @@ struct GeoSketchApp: App {
 
     var body: some Scene {
         DocumentGroup(newDocument: { SketchDocument.fresh() }) { file in
-            ContentView(document: file.document)
+            // 有三维画板数据的文件用三维窗口打开
+            if file.document.sketch.space != nil {
+                SpaceContentView(document: file.document)
+            } else {
+                ContentView(document: file.document)
+            }
         }
         .defaultSize(width: 1240, height: 800)
         .commands { EditorCommands() }

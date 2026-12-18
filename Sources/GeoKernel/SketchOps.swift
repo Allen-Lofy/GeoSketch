@@ -382,7 +382,7 @@ extension Sketch {
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
         case .axes: return "坐标轴"
-        case .image: return "图片"
+        case .image(let s): return s.space == nil ? "图片" : "三维场景"
         case .ink(let s): return s.highlighter ? "荧光笔笔迹" : "笔迹"
         case .button(let s):
             switch s.action {

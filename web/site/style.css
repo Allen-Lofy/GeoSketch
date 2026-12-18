@@ -111,3 +111,18 @@ math-field::part(menu-toggle){opacity:.45}
 .period-row{gap:5px;flex-wrap:wrap;font-size:12px}.period-row>input[type=text]{min-width:48px;max-width:78px}.period-row>.tog{gap:4px;margin-left:auto}.period-warning{color:#b45309}.dark .period-warning{color:#ffad54}
 .piece-list{max-height:176px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:2px 0;break-inside:avoid}
 .piece-row{gap:4px!important;min-height:28px}.piece-row>math-field,.piece-row>.p-expr{flex:1;min-width:90px;width:0}.piece-row>.p-num{width:48px!important;flex:none!important;text-align:center}.piece-row>.p-br{width:24px;padding:2px 0;font-family:ui-monospace,Menlo,Consolas,monospace;flex:none}.piece-row>.p-sep{color:var(--dim);flex:none}.piece-row>.p-del{color:var(--muted);flex:none;padding:2px 4px}
+/* 三维画板：顶栏视角控件、工具栏分栏标题、底部场景标签 */
+.bar button.on{background:var(--accent-soft);color:var(--accent)}
+#app.space-mode .title{flex:0 1 130px;text-align:left}#app.space-mode #doc-name{text-align:left;width:100%}
+#space-controls{display:flex;align-items:center;gap:10px;margin:0 auto;flex:none}
+#space-controls .seg{flex:none}#space-controls .seg button{padding:2px 9px;font-size:12px}
+#palette .sec-name{grid-column:1/-1;font-size:10px;line-height:1.2;color:var(--muted);text-align:center;user-select:none;margin-bottom:1px}
+#scene-tabs{display:flex;align-items:center;gap:4px;max-width:45%;overflow-x:auto;scrollbar-width:none;flex:none}
+.scene-tab{border:0;background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--dim);border-radius:5px;padding:2px 9px;font-size:11px;line-height:1.4;white-space:nowrap;flex:none}
+.scene-tab:hover{background:color-mix(in srgb,var(--ink) 11%,transparent);color:var(--ink)}
+.scene-tab.on{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.scene-edit{width:84px;height:20px;font-size:11px;padding:1px 6px;border-radius:5px;flex:none}
+.scene-add{border:0;background:none;color:var(--dim);padding:1px 6px;font-size:13px;font-weight:600;border-radius:5px;flex:none}
+.scene-add:hover{background:var(--hover-strong);color:var(--ink)}
+.vsep{width:1px;height:14px;background:var(--line);flex:none}
+.mea button:not(.icon){font-size:12px;padding:2px 8px;flex:none}.mea .val{font-family:ui-monospace,Menlo,Consolas,monospace;user-select:text}

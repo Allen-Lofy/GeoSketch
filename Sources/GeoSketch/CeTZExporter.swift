@@ -248,7 +248,7 @@ struct CeTZExporter {
         let st = obj.style, vp = viewport
         switch geo {
         case .image:
-            out.add("// 图片 \(obj.name) 没有导出：另存图片后用 image(...) 放进来")
+            out.add("// \(sketch.describe(obj)) \(obj.name) 没有导出：另存图片后用 image(...) 放进来")
 
         case .axes:
             if case .axes(let spec) = obj.definition { drawAxes(spec, st, out) }

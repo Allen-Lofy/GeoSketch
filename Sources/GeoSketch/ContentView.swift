@@ -293,6 +293,16 @@ struct StatusBar: View {
     }
 }
 
+/// 菜单“文件 → 新建三维画板”
+struct NewSpaceBoardButton: View {
+    @Environment(\.newDocument) private var newDocument
+    let shortcut: KeyboardShortcut?
+    var body: some View {
+        Button("新建三维画板") { newDocument { SketchDocument.fresh3D() } }
+            .keyboardShortcut(shortcut)
+    }
+}
+
 struct EditorCommands: Commands {
     @FocusedObject var editor: EditorModel?
     @ObservedObject private var shortcuts = ShortcutStore.shared
@@ -313,6 +323,9 @@ struct EditorCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             Button("设置…") { SettingsWindow.show() }
                 .keyboardShortcut(",", modifiers: .command)
+        }
+        CommandGroup(after: .newItem) {
+            NewSpaceBoardButton(shortcut: free(KeyCombo("n", [.command, .shift])))
         }
         // ⌘H 等默认给画板用了：系统菜单项保留，但不再占着快捷键
         CommandGroup(replacing: .appVisibility) {

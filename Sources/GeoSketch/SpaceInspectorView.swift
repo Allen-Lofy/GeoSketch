@@ -1,0 +1,256 @@
+import SwiftUI
+import GeoKernel
+
+/// 三维画板右侧的属性栏：选中对象时显示它的属性和样式；没选中时显示场景、视角、坐标轴
+struct SpaceInspectorView: View {
+    @ObservedObject var editor: SpaceEditorModel
+
+    var body: some View {
+        Form {
+            let objs = editor.selectedObjects
+            if objs.isEmpty {
+                SpaceSceneSection(editor: editor)
+            } else if objs.count == 1, let o = objs.first {
+                SpaceObjectSection(editor: editor, object: o)
+                SpaceStyleSection(editor: editor, kind: o.definition.kind)
+                Section("标注") {
+                    Toggle("显示标注", isOn: Binding(get: { o.label.visible },
+                                                set: { v in editor.edit([o.id], action: "显示标注") { $0.label.visible = v } }))
+                    Button("编辑标注…") { editor.editRequest = LabelEditRequest(target: .object(o.id)) }
+                }
+            } else {
+                Section("对象") {
+                    Text("选中了 \(objs.count) 个对象").foregroundStyle(.secondary)
+                }
+                SpaceStyleSection(editor: editor, kind: objs.first?.definition.kind ?? .line)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// 数值显示：最多 3 位小数，去掉末尾的 0
+private func fmt(_ v: Double) -> String { AxesLayoutFormat.format(v, decimals: 3) }
+private func fmt(_ v: Vec3) -> String { "(\(fmt(v.x)), \(fmt(v.y)), \(fmt(v.z)))" }
+
+/// 没选中对象时：场景、视角、坐标轴
+private struct SpaceSceneSection: View {
+    @ObservedObject var editor: SpaceEditorModel
+
+    var body: some View {
+        let s = editor.scene
+        Section("场景") {
+            LabeledContent("名字") {
+                TextField("", text: Binding(get: { s.name }, set: { editor.renameScene(editor.currentSceneIndex, to: $0) }))
+                    .multilineTextAlignment(.trailing)
+            }
+            LabeledContent("对象", value: "\(s.objects.count) 个")
+        }
+        Section {
+            NumberField(title: "水平转角", value: Binding(get: { editor.view.yaw },
+                                                     set: { v in var w = editor.view; w.yaw = v; editor.setView(w) }),
+                        range: -180...180, step: 5, unit: "°", decimals: 1)
+            NumberField(title: "俯仰角", value: Binding(get: { editor.view.pitch },
+                                                    set: { v in var w = editor.view; w.pitch = min(89, max(-89, v)); editor.setView(w) }),
+                        range: -89...89, step: 5, unit: "°", decimals: 1)
+            NumberField(title: "缩放", value: Binding(get: { editor.view.scale / 50 * 100 },
+                                                   set: { v in var w = editor.view; w.scale = max(5, v) / 100 * 50; editor.setView(w) }),
+                        range: 20...400, step: 10, unit: "%", decimals: 0)
+        } header: {
+            Text("视角")
+        } footer: {
+            Text(editor.view.preset == .oblique ? "现在是课本斜二测。拖动画布空白处会切换成自由视角。" : "拖动画布空白处旋转，滚轮或双指捏合缩放，按住空格拖动平移。")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Section("坐标轴") {
+            Toggle("显示坐标轴", isOn: axes(\.showAxes))
+            Toggle("xOy 平面网格", isOn: axes(\.showGrid))
+            Toggle("刻度", isOn: axes(\.showTicks))
+            if s.axes.showTicks || s.axes.showGrid {
+                NumberField(title: "刻度间距", value: axes(\.tickStep), range: 0.5...5, step: 0.5, limits: 0.05...100)
+            }
+            Toggle("负半轴", isOn: axes(\.negative))
+            Toggle("长度随图形调整", isOn: axes(\.auto))
+            if !s.axes.auto {
+                NumberField(title: "坐标轴长度", value: Binding(get: { s.axes.max.x },
+                                                            set: { v in var a = editor.scene.axes; a.max = Vec3(v, v, v); editor.setAxes(a) }),
+                            range: 1...10, step: 0.5, limits: 0.5...100)
+            }
+        }
+        Section {
+            Picker("看不见的线", selection: axes(\.dashHidden)) {
+                Text("画虚线").tag(true)
+                Text("不画").tag(false)
+            }
+            NumberField(title: "平面显示大小", value: axes(\.planeExtent), range: 1...8, step: 0.5, limits: 0.2...100)
+        } header: {
+            Text("显示")
+        } footer: {
+            Text("平面画成一块平行四边形，会盖住决定它的几个点；这里调它最小的半边长。")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func axes<T>(_ key: WritableKeyPath<SpaceAxes, T>) -> Binding<T> {
+        Binding(get: { editor.scene.axes[keyPath: key] },
+                set: { v in var a = editor.scene.axes; a[keyPath: key] = v; editor.setAxes(a) })
+    }
+}
+
+/// 选中一个对象：类型、名字、坐标 / 长度 / 面积 / 体积
+private struct SpaceObjectSection: View {
+    @ObservedObject var editor: SpaceEditorModel
+    let object: SpaceObject
+    @State private var name = ""
+    @State private var x = ""
+    @State private var y = ""
+    @State private var z = ""
+
+    var body: some View {
+        let g = editor.geometry[object.id] ?? .undefined
+        Section("对象") {
+            LabeledContent("类型", value: object.definition.title)
+            LabeledContent("名字") {
+                TextField("", text: $name)
+                    .multilineTextAlignment(.trailing)
+                    .onSubmit { if !editor.rename(object.id, to: name) { name = object.name } }
+            }
+            Toggle("隐藏", isOn: Binding(get: { object.hidden }, set: { editor.setHidden(object.id, $0) }))
+        }
+        .onAppear { name = object.name; loadCoordinates() }
+        .onChange(of: object.id) { _, _ in name = object.name; loadCoordinates() }
+        .onChange(of: object.name) { _, n in name = n }
+        .onChange(of: object.definition) { _, _ in loadCoordinates() }
+
+        switch g {
+        case .point(let p):
+            Section {
+                if case .point = object.definition {
+                    coordField("x", $x); coordField("y", $y); coordField("z", $z)
+                } else {
+                    LabeledContent("坐标", value: fmt(p))
+                }
+            } header: {
+                Text("坐标")
+            } footer: {
+                if case .point = object.definition {
+                    Text("可以写表达式或滑块名字，回车生效。").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        case .line(_, let d, let kind):
+            Section("测量") {
+                if kind == .segment || kind == .vector { LabeledContent("长度", value: fmt(d.length)) }
+                LabeledContent(kind == .vector ? "坐标" : "方向向量", value: fmt(d))
+            }
+        case .polygon(let pts):
+            Section("测量") {
+                LabeledContent("面积", value: fmt(Self.area(pts)))
+                if let n = Self.normal(pts) { LabeledContent("法向量", value: fmt(n)) }
+            }
+        case .angle(let k):
+            Section("测量") {
+                ForEach(k.rows, id: \.0) { r in LabeledContent(r.0, value: r.1) }
+            }
+        case .plane(_, let n, _, _):
+            Section("测量") { LabeledContent("法向量", value: fmt(n)) }
+        case .solid(let mesh):
+            if case .solid(let spec) = object.definition { SpaceSolidDims(editor: editor, id: object.id, spec: spec) }
+            Section("测量") { LabeledContent("体积", value: fmt(mesh.volume)) }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func coordField(_ label: String, _ text: Binding<String>) -> some View {
+        LabeledContent(label) {
+            TextField("", text: text)
+                .multilineTextAlignment(.trailing)
+                .font(.system(.body, design: .monospaced))
+                .onSubmit {
+                    if !editor.setPointCoordinates(object.id, x: x, y: y, z: z) { loadCoordinates() }
+                }
+        }
+    }
+
+    private func loadCoordinates() {
+        if case .point(let px, let py, let pz) = object.definition { x = px; y = py; z = pz }
+    }
+
+    static func area(_ pts: [Vec3]) -> Double {
+        guard pts.count >= 3 else { return 0 }
+        var s = Vec3(0, 0, 0)
+        for i in 1..<(pts.count - 1) { s = s + (pts[i] - pts[0]).cross(pts[i + 1] - pts[0]) }
+        return s.length / 2
+    }
+    static func normal(_ pts: [Vec3]) -> Vec3? {
+        guard pts.count >= 3 else { return nil }
+        let n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
+        return n.length > 1e-12 ? n * (1 / n.length) : nil
+    }
+}
+
+/// 立体的尺寸（可以直接改）
+private struct SpaceSolidDims: View {
+    @ObservedObject var editor: SpaceEditorModel
+    let id: UUID
+    let spec: SpaceSolidSpec
+
+    var body: some View {
+        Section("尺寸") {
+            switch spec.kind {
+            case .cuboid:
+                dim("长", \.width); dim("宽", \.depth); dim("高", \.height)
+            case .prism, .pyramid:
+                Stepper("底面边数：\(spec.sides)", value: Binding(get: { spec.sides },
+                                                            set: { v in editor.editSolid(id, action: "底面边数") { $0.sides = min(12, max(3, v)) } }), in: 3...12)
+                dim("底面外接圆半径", \.radius); dim("高", \.height)
+            case .cylinder, .cone:
+                dim("底面半径", \.radius); dim("高", \.height)
+            case .frustum:
+                dim("下底半径", \.radius); dim("上底半径", \.topRadius); dim("高", \.height)
+            case .sphere:
+                dim("半径", \.radius)
+            }
+        }
+    }
+
+    private func dim(_ title: String, _ key: WritableKeyPath<SpaceSolidSpec, Double>) -> some View {
+        NumberField(title: title, value: Binding(get: { spec[keyPath: key] },
+                                                 set: { v in editor.editSolid(id, action: "修改" + title) { $0[keyPath: key] = max(0.05, v) } }),
+                    range: 0.5...10, step: 0.5, limits: 0.05...1000)
+    }
+}
+
+/// 样式：颜色、线宽、线型、点大小、填充（按对象种类显示相关的几项）
+private struct SpaceStyleSection: View {
+    @ObservedObject var editor: SpaceEditorModel
+    let kind: ObjectKind
+
+    var body: some View {
+        Section("样式") {
+            ColorField("颜色", color: editor.styleBinding(\.color, fallback: .ink, action: "颜色"))
+            if kind == .point {
+                NumberField(title: "点的大小", value: editor.styleBinding(\.pointSize, fallback: 4, action: "点的大小"),
+                            range: 1...10, step: 0.5)
+            } else {
+                NumberField(title: "线宽", value: editor.styleBinding(\.lineWidth, fallback: 1.5, action: "线宽"),
+                            range: 0...6, step: 0.25)
+                Picker("线型", selection: editor.styleBinding(\.dash, fallback: .solid, action: "线型")) {
+                    Text("实线").tag(DashStyle.solid)
+                    Text("虚线").tag(DashStyle.dashed)
+                    Text("点线").tag(DashStyle.dotted)
+                }
+                .pickerStyle(.segmented)
+            }
+            if kind == .polygon || kind == .solid || kind == .angle {
+                NumberField(title: "填充", value: editor.styleBinding(\.fillOpacity, fallback: 0.12, action: "填充"),
+                            range: 0...1, step: 0.05)
+            }
+        }
+    }
+}

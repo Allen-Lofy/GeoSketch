@@ -82,7 +82,16 @@ extension AxesSpec {
 }
 
 extension Sketch {
-    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, background, templateID }
+    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, background, templateID, space }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(space == nil ? formatVersion : 2, forKey: .formatVersion)
+        try c.encode(objects, forKey: .objects)
+        try c.encode(view, forKey: .view)
+        try c.encode(background, forKey: .background)
+        try c.encodeIfPresent(templateID, forKey: .templateID)
+        try c.encodeIfPresent(space, forKey: .space)
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         formatVersion = try c.decodeIfPresent(Int.self, forKey: .formatVersion) ?? 1
@@ -91,5 +100,7 @@ extension Sketch {
         let bg = try c.decodeIfPresent(RGBA.self, forKey: .background) ?? .white
         background = bg.a < 1 ? .white : bg
         templateID = try c.decodeIfPresent(UUID.self, forKey: .templateID)
+        space = try c.decodeIfPresent(SpaceBoard.self, forKey: .space)
+        if space != nil { formatVersion = 2 }
     }
 }

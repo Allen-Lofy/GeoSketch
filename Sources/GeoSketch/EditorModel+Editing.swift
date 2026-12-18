@@ -295,6 +295,13 @@ extension EditorModel {
         edit([id], action: "图片大小", coalesce: true) { $0.definition = .image(s) }
     }
 
+    /// 二维画板里的三维场景：改视角、坐标轴
+    func updateSpaceFigure(_ id: UUID, _ action: String, _ body: (inout SpaceScene) -> Void) {
+        guard case .image(var s)? = sketch[id]?.definition, s.space != nil else { return }
+        SpaceFigure.update(&s, body)
+        edit([id], action: action, coalesce: true) { $0.definition = .image(s) }
+    }
+
     /// 切换有限 / 无限；改成有限时范围取当前画面里合适的一段
     func setAxisFinite(_ id: UUID, axis: Int, _ on: Bool) {
         guard case .axes(var spec)? = sketch[id]?.definition else { return }

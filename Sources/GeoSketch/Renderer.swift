@@ -116,7 +116,12 @@ struct SketchRenderer {
         case .image(let a, let b):
             guard case .image(let spec) = obj.definition else { break }
             let rect = CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b))
-            if let img = ImageCache.image(spec.data) {
+            if spec.space != nil {
+                ctx.saveGState()
+                ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * spec.opacity)
+                SpaceFigure.draw(spec, in: rect, ctx: ctx)
+                ctx.restoreGState()
+            } else if let img = ImageCache.image(spec.data) {
                 ctx.saveGState()
                 ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * spec.opacity)
                 ctx.interpolationQuality = .high
@@ -1281,7 +1286,10 @@ struct SketchRenderer {
                 let (p0, len) = Self.sliderTrack(sg, viewport)
                 add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
             case .image(let a, let b):
-                add(CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b)))
+                var r = CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b))
+                // 三维场景的顶点名、轴名会伸出图的范围
+                if case .image(let s) = obj.definition, s.space != nil { r = r.insetBy(dx: -22, dy: -20) }
+                add(r)
             case .ink(let pts):
                 let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
                 let pad = CGFloat(Self.inkStrokeWidth(obj.style, highlighter: hl) / 2 + 1)

@@ -30,6 +30,8 @@ public enum ExprParser {
         "min", "max", "len", "dist", "angle", "area", "perimeter", "slope", "radius", "x", "y",
         "len3d", "angle3d", "mod", "root",
     ]
+    // 单独登记，避免改变二维表达式中 z(x+1)^2 等隐式乘法的优先级。
+    static let spaceMeasures: Set<String> = ["area", "volume", "dist", "angle3", "x", "y", "z"]
     /// LaTeX 里可以直接写的希腊字母（作变量名）
     static let greek: Set<String> = [
         "pi", "theta", "alpha", "beta", "gamma", "delta", "lambda", "mu", "omega", "phi", "varphi",
@@ -218,7 +220,7 @@ public enum ExprParser {
             let name = try group().trimmingCharacters(in: .whitespaces)
             out.append(contentsOf: splitIdentifier(name))
         default:
-            if mathFunctions.contains(cmd) || otherFunctions.contains(cmd) || greek.contains(cmd) {
+            if mathFunctions.contains(cmd) || otherFunctions.contains(cmd) || spaceMeasures.contains(cmd) || greek.contains(cmd) {
                 out.append(.ident(cmd))
             } else if let f = mathFunctions.sorted(by: { $0.count > $1.count }).first(where: { cmd.hasPrefix($0) }) {
                 // \sinx → \sin x
@@ -351,12 +353,20 @@ public enum ExprParser {
                 return .call("log", [base, try argument()])
             case .ident(let name):
                 if case .lparen? = peek {
-                    if ExprParser.isBuiltinFunction(name) {
+                    if ExprParser.isBuiltinFunction(name) || ExprParser.spaceMeasures.contains(name) {
                         pos += 1
                         var args: [Expr] = []
                         if case .rparen? = peek { pos += 1 } else {
                             while true {
-                                args.append(try expression())
+                                // area(sec) 中的 sec 是截面名，单独出现时不把它当作正割函数。
+                                if ExprParser.spaceMeasures.contains(name),
+                                   case .ident(let key)? = peek, ExprParser.mathFunctions.contains(key),
+                                   pos + 1 < tokens.count, tokens[pos + 1] == .comma || tokens[pos + 1] == .rparen {
+                                    args.append(.variable(key))
+                                    pos += 1
+                                } else {
+                                    args.append(try expression())
+                                }
                                 guard let t2 = next() else { throw ExprError("缺少右括号") }
                                 if t2 == .rparen { break }
                                 guard t2 == .comma else { throw ExprError("参数之间应该用逗号分隔") }
@@ -464,6 +474,8 @@ public struct EvalContext {
     public var object: (String) -> Geometry?
     /// 按名字查找立体图形中的点的三维坐标
     public var space: (String) -> SpacePoint?
+    /// 独立三维画板的按名查询，与二维模板里的点分开。
+    public var spaceObject: ((String) -> SpaceGeometry?)?
 
     public init(variables: [String: Double] = [:], object: @escaping (String) -> Geometry? = { _ in nil },
                 space: @escaping (String) -> SpacePoint? = { _ in nil }) {
@@ -517,7 +529,8 @@ extension Expr {
         case .binary(let op, let l, let r):
             // a(x-h)^2：当 a 是普通变量而非数列时，乘方优先级高于隐式乘法，按 a * (x-h)^2 求值
             if op == "^", case .call(let fn, let args) = l, args.count == 1,
-               !ExprParser.isBuiltinFunction(fn), Self.resolveSequenceCall(fn, ctx) == nil {
+               !ExprParser.isBuiltinFunction(fn), !(ctx.spaceObject != nil && ExprParser.spaceMeasures.contains(fn)),
+               Self.resolveSequenceCall(fn, ctx) == nil {
                 let coeff = try Self.lookup(fn, ctx)
                 let base = try args[0].evaluate(ctx)
                 let exp = try r.evaluate(ctx)
@@ -579,6 +592,7 @@ extension Expr {
     }
 
     static func call(_ name: String, _ args: [Expr], _ ctx: EvalContext) throws -> Double {
+        if let lookup = ctx.spaceObject, let value = try spaceMeasure(name, args, lookup) { return value }
         func num(_ i: Int) throws -> Double {
             guard i < args.count else { throw ExprError("\(name) 缺少参数") }
             return try args[i].evaluate(ctx)

@@ -103,9 +103,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         }
         extra(p, e, o)
         if o.kind == .image, case .image(let spec) = o.definition {
-            p.section("图片")
+            if let scene = spec.space { spaceFigure(p, e, app, o.id, scene) }
+            p.section(spec.space == nil ? "图片" : "大小")
             p.field("宽（高按比例）", AxesLayoutFormat.format(spec.width, decimals: 3), live: true) { e.setImageWidth(o.id, $0) }
-            p.caption("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。")
+            if spec.space == nil { p.caption("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。") }
             p.number("不透明度", spec.opacity, 0...1, step: 0.05) { v in
                 guard case .image(var s)? = e.sketch[o.id]?.definition else { return }
                 s.opacity = v

@@ -1,0 +1,1 @@
+../../../../Sources/GeoSketch/SpaceEditorModel+Snapping.swift

@@ -34,6 +34,7 @@ struct NumberField: View {
             ), in: range)
             .controlSize(.small)
             TextField("", text: $text)
+                .labelsHidden()          // 不然表单会给空标签留一行，数字框被挤到下面
                 .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()

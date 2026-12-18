@@ -5,6 +5,9 @@ import Foundation
 /// 一张画板：对象列表（始终保持拓扑序：父对象在子对象之前）+ 视图状态
 public struct Sketch: Codable, Equatable, Sendable {
     public var formatVersion: Int = 1
+    public var space: SpaceBoard? {
+        didSet { formatVersion = space == nil ? 1 : 2 }
+    }
     public var objects: [GeoObject] = []
     public var view: ViewState = ViewState()
     /// 画布底色。白色在导出时就是透明底
@@ -12,7 +15,9 @@ public struct Sketch: Codable, Equatable, Sendable {
     /// 正在编辑的用户模板（用模板编辑窗口打开时设置）
     public var templateID: UUID?
 
-    public init(objects: [GeoObject] = [], view: ViewState = ViewState()) {
+    public init(objects: [GeoObject] = [], view: ViewState = ViewState(), space: SpaceBoard? = nil) {
+        self.space = space
+        formatVersion = space == nil ? 1 : 2
         self.objects = objects
         self.view = view
     }
@@ -357,8 +362,10 @@ public struct ImageSpec: Codable, Equatable, Sendable {
     public var opacity: Double
     /// PNG 或 JPEG
     public var data: Data
-    public init(center: Vec2, width: Double, height: Double, opacity: Double = 1, data: Data) {
-        self.center = center; self.width = width; self.height = height; self.opacity = opacity; self.data = data
+    /// 三维场景：不是图片，而是从三维画板放进来的图（data 为空），按这个场景和它的视角画
+    public var space: SpaceScene?
+    public init(center: Vec2, width: Double, height: Double, opacity: Double = 1, data: Data, space: SpaceScene? = nil) {
+        self.center = center; self.width = width; self.height = height; self.opacity = opacity; self.data = data; self.space = space
     }
     public var lo: Vec2 { center - Vec2(width, height) / 2 }
     public var hi: Vec2 { center + Vec2(width, height) / 2 }

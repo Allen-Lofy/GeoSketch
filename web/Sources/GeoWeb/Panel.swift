@@ -109,8 +109,8 @@ final class Panel {
             if let i = Int(x), list.indices.contains(i) { f(list[i].color) }
         }, v: "#" + selected.hex, o: list.map { Row(t: "option", s: $0.name, v: "#" + $0.color.hex) }))
     }
-    func measure(_ s: String, tex: String?, _ v: String, _ f: @escaping () -> Void) {
-        rows.append(Row(t: "measure", k: key(s) { _ in f() }, s: s, v: v, u: tex ?? ""))
+    func measure(_ s: String, tex: String?, _ v: String, button: String = "", _ f: @escaping () -> Void) {
+        rows.append(Row(t: "measure", k: key(s) { _ in f() }, s: s, v: v, u: tex ?? "", tip: button))
     }
     /// 可点的条目（右边的小字 v）
     func item(_ s: String, _ v: String = "", on: Bool = false, hover: ((Bool) -> Void)? = nil, _ f: @escaping () -> Void) {

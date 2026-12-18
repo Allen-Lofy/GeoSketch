@@ -1,0 +1,389 @@
+import AppKit
+import GeoKernel
+
+/// 三维画板的绘制（屏幕、PNG、PDF、SVG、网页共用）。视觉约定见 docs/3D第一阶段设计.md 第 5.2 节：
+/// 白底；坐标轴墨色细线带箭头；xOy 网格浅灰；看不见的线画虚线；面浅色半透明；
+/// 点是实心圆点，被挡住的点画成空心；选中、悬停和二维一样用蓝色高亮。
+@MainActor
+struct SpaceRenderer {
+    var scene: SpaceScene
+    var geometry: [UUID: SpaceGeometry]
+    var plan: SpacePlan
+    var size: CGSize
+    var selection: Set<UUID> = []
+    var hover: UUID? = nil
+    /// 动态标注 {{…}} 的求值环境
+    var context: EvalContext = EvalContext()
+    /// 导出时不画选中、悬停高亮
+    var forExport = false
+    /// 标注上一帧的方向：转动、拖动时标注不会来回换边
+    var memory: LabelMemory? = nil
+
+    final class LabelMemory { var directions: [UUID: Vec2] = [:] }
+
+    static let accent = SketchRenderer.accent
+    static let axisColor = RGBA(0.16, 0.18, 0.24)
+    static let gridColor = RGBA(0.45, 0.47, 0.52)
+
+    private var objects: [UUID: SpaceObject] {
+        Dictionary(scene.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func draw(in ctx: some DrawingSurface) {
+        let objs = objects
+        let labels = labelOrigins()
+        if scene.axes.showGrid { drawGrid(in: ctx) }
+        drawFaces(objs, in: ctx)
+        drawLines(objs, visible: false, in: ctx)
+        drawLines(objs, visible: true, in: ctx)
+        if scene.axes.showAxes { drawAxisDecorations(labels, in: ctx) }
+        drawPoints(objs, in: ctx)
+        drawLabels(objs, labels, in: ctx)
+    }
+
+    // MARK: 标注的位置
+
+    static let originLabel = UUID()
+    static let axisLabels = [UUID(), UUID(), UUID()]
+    static let axisNames = ["x", "y", "z"]
+
+    private func labelItem(_ o: SpaceObject) -> LatexRenderer.Item {
+        let latex = DynamicText.substitute(o.label.text.flatMap { $0.isEmpty ? nil : $0 } ?? o.name, context: context)
+        return LatexRenderer.shared.item(latex, size: o.label.fontSize, color: o.label.color ?? SketchRenderer.labelDefault)
+    }
+    private static func axisItem(_ name: String) -> LatexRenderer.Item {
+        LatexRenderer.shared.item(name, size: name == "O" ? 14 : 15, color: axisColor)
+    }
+    private static let axisVectors = [Vec3.unitX, .unitY, .unitZ]
+
+    /// 三条轴的末端和屏幕方向；正对着屏幕的轴（俯视时的 z 轴）没有方向
+    func axisTips() -> [(tip: CGPoint, dir: Vec2?)] {
+        let o = scene.view.project(.zero, in: size).point
+        return zip(Self.axisVectors, [plan.axes.max.x, plan.axes.max.y, plan.axes.max.z]).map { v, length in
+            let tip = scene.view.project(v * length, in: size).point
+            let d = tip.vec - o.vec
+            return (tip, d.length > 1 ? d.normalized : nil)
+        }
+    }
+
+    /// 每个标注左下角的位置，包括原点 O 和轴名：避开线、点和别的标注（和二维画板同一套避让）
+    func labelOrigins() -> [UUID: CGPoint] {
+        var ob = LabelLayout.Obstacles(view: .init(x: 0, y: 0, w: size.width, h: size.height))
+        for line in plan.lines {
+            let axis = line.id == nil
+            for s in line.segments { ob.segments.append(.init(s.a.vec, s.b.vec, weight: axis ? 0.6 : 1)) }
+        }
+        let objs = objects
+        for p in plan.points where objs[p.id]?.style.showDot == true {
+            ob.dots.append((p.position.vec, objs[p.id]!.style.pointSize))
+        }
+        var result: [UUID: CGPoint] = [:]
+        var requests: [LabelLayout.Request] = []
+        // 手动摆的标注、文字先占位置。按对象顺序安排，结果才稳定
+        for o in scene.objects where o.label.visible {
+            guard let anchor = plan.labels[o.id] else { continue }
+            let s = labelItem(o).size
+            if o.label.auto, o.definition.kind != .text {
+                let point = o.definition.kind == .point
+                var r = LabelLayout.Request(id: o.id, anchor: anchor.vec, size: Vec2(s.width, s.height),
+                                            gap: point ? (o.style.showDot ? o.style.pointSize + 1 : 2) : 4)
+                if point { r.clearance = 3; r.margin = 2 }
+                if case .angle(let k)? = geometry[o.id] {
+                    // 度数写在角平分线方向
+                    let v = scene.view.project(k.vertex, in: size).point.vec
+                    let d = scene.view.project(k.vertex + k.bisector, in: size).point.vec - v
+                    if d.length > 1 { r.direction = d.normalized }
+                    r.gap = 2
+                }
+                r.previous = memory?.directions[o.id]
+                requests.append(r)
+            } else {
+                // 文本对象的锚点是左上角；其余对象的锚点在标注左下角（已经加上了偏移）
+                let q = o.definition.kind == .text ? CGPoint(x: anchor.x, y: anchor.y - s.height) : anchor
+                result[o.id] = q
+                ob.boxes.append(.init(x: q.x, y: q.y, w: s.width, h: s.height))
+            }
+        }
+        for t in ticks() { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.item.size.width, h: t.item.size.height)) }
+        if scene.axes.showAxes {
+            let tips = axisTips()
+            for (i, t) in tips.enumerated() {
+                guard let d = t.dir else { continue }
+                let s = Self.axisItem(Self.axisNames[i]).size
+                // 轴名放在箭头外侧，稍微偏开轴线
+                var r = LabelLayout.Request(id: Self.axisLabels[i], anchor: t.tip.vec, size: Vec2(s.width, s.height), gap: 3)
+                r.prefer = (d + Vec2(-d.y, d.x) * 0.7).normalized
+                requests.append(r)
+            }
+            // 已经有一个显示名字的点在原点上时，不再写 O
+            let origin = scene.view.project(.zero, in: size).point
+            let taken = scene.objects.contains { o in
+                o.label.visible && !o.hidden && o.definition.kind == .point && (geometry[o.id]?.asPoint?.length ?? 1) < 1e-9
+            }
+            if !taken {
+                let s = Self.axisItem("O").size
+                var r = LabelLayout.Request(id: Self.originLabel, anchor: origin.vec, size: Vec2(s.width, s.height), gap: 3)
+                r.margin = 2
+                r.prefer = Self.originDirection(tips.compactMap(\.dir))
+                r.previous = memory?.directions[Self.originLabel]
+                requests.append(r)
+            }
+        }
+        var dirs = memory?.directions ?? [:]
+        for (id, p) in LabelLayout.place(requests, around: ob, directions: &dirs) { result[id] = CGPoint(p) }
+        memory?.directions = dirs
+        return result
+    }
+
+    /// 每个标注的中心（TikZ 用：正文字体的宽度和这里不同，按中心放最不容易碰到线）
+    func labelCenters() -> [UUID: CGPoint] {
+        let objs = objects
+        return Dictionary(uniqueKeysWithValues: labelOrigins().map { id, p in
+            let size: CGSize
+            if let o = objs[id] { size = labelItem(o).size }
+            else { size = Self.axisItem(Self.axisLabels.firstIndex(of: id).map { Self.axisNames[$0] } ?? "O").size }
+            return (id, CGPoint(x: p.x + size.width / 2, y: p.y + size.height / 2))
+        })
+    }
+
+    /// O 放在坐标轴之间最大的空隙里；几个空隙差不多大时取靠左的（课本习惯）
+    private static func originDirection(_ axes: [Vec2]) -> Vec2? {
+        let angles = axes.map { atan2($0.y, $0.x) }.sorted()
+        guard angles.count > 1 else { return nil }
+        let gaps = angles.indices.map { i -> (size: Double, dir: Vec2) in
+            let next = i + 1 < angles.count ? angles[i + 1] : angles[0] + 2 * .pi
+            let mid = (angles[i] + next) / 2
+            return (next - angles[i], Vec2(cos(mid), sin(mid)))
+        }
+        let best = gaps.map(\.size).max()!
+        return gaps.filter { $0.size > best - 0.15 }.min { $0.dir.x < $1.dir.x }?.dir
+    }
+
+    // MARK: 网格
+
+    /// xOy 平面上的网格：比坐标轴略浅的参考，间距取刻度间距（太密时加倍）
+    private func drawGrid(in ctx: some DrawingSurface) {
+        let g = plan.axes.grid, n = plan.axes.min, m = plan.axes.max
+        var step = max(scene.axes.tickStep, 1e-6)
+        while 2 * g / step > 40 { step *= 2 }
+        let view = scene.view
+        func p(_ x: Double, _ y: Double) -> CGPoint { view.project(Vec3(x, y, 0), in: size).point }
+        ctx.saveGState()
+        ctx.setStrokeColor(Self.gridColor.withAlpha(0.16))
+        ctx.setLineWidth(0.6)
+        ctx.setLineDash(phase: 0, lengths: [])
+        // 坐标轴那两条线在画了轴的一段不重复画
+        func line(_ from: Double, _ to: Double, _ at: (Double) -> CGPoint) {
+            if to - from > 1e-9 { ctx.move(to: at(from)); ctx.addLine(to: at(to)) }
+        }
+        let count = Int((g / step + 1e-9).rounded(.down))
+        for i in -count...count {
+            let t = Double(i) * step
+            if i == 0, scene.axes.showAxes {
+                line(-g, n.x) { p($0, 0) }; line(m.x, g) { p($0, 0) }
+                line(-g, n.y) { p(0, $0) }; line(m.y, g) { p(0, $0) }
+            } else {
+                line(-g, g) { p($0, t) }
+                line(-g, g) { p(t, $0) }
+            }
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    // MARK: 面
+
+    private func drawFaces(_ objs: [UUID: SpaceObject], in ctx: some DrawingSurface) {
+        for f in plan.faces {
+            guard let o = objs[f.id], f.points.count >= 3 else { continue }
+            let selected = !forExport && selection.contains(o.id)
+            let hovered = !forExport && hover == o.id
+            // 立体的每个面都画一遍会让前后叠起来的地方变深，所以立体的面淡一些
+            var alpha = o.style.fillOpacity * (o.definition.kind == .solid ? 0.55 : 1)
+            if selected { alpha += 0.08 } else if hovered { alpha += 0.04 }
+            guard alpha > 0.001 else { continue }
+            ctx.beginPath()
+            ctx.addLines(between: f.points)
+            ctx.closePath()
+            ctx.setFillColor(o.style.color.withAlpha(min(alpha, 0.9)))
+            ctx.fillPath(using: .winding)
+        }
+    }
+
+    // MARK: 线
+
+    private func lineStyle(_ line: SpacePlan.Line, _ objs: [UUID: SpaceObject]) -> Style? {
+        if case .axis = line.source { return Style(color: Self.axisColor, lineWidth: 1.1) }
+        guard let id = line.id, let o = objs[id] else { return nil }
+        var st = o.style
+        // 平面、多边形的边框比线细一点，和二维的多边形一致
+        if case .boundary = line.source, o.definition.kind == .polygon { st.lineWidth = max(0.8, st.lineWidth * 0.8) }
+        if line.source == .helper { st.lineWidth *= 0.8 }
+        return st
+    }
+
+    private func drawLines(_ objs: [UUID: SpaceObject], visible: Bool, in ctx: some DrawingSurface) {
+        if !visible && !scene.axes.dashHidden && forExport { return }
+        for line in plan.lines {
+            guard let st = lineStyle(line, objs), st.lineWidth > 0 else { continue }
+            let segs = line.segments.filter { $0.visible == visible }
+            guard !segs.isEmpty else { continue }
+            let id = line.id
+            let selected = !forExport && id.map(selection.contains) == true
+            let hovered = !forExport && id != nil && hover == id
+            let path = CGMutablePath()
+            for s in segs { path.move(to: s.a); path.addLine(to: s.b) }
+            if selected || hovered {
+                ctx.addPath(path)
+                ctx.setStrokeColor(Self.accent.withAlpha(selected ? 0.35 : 0.18))
+                ctx.setLineWidth(st.lineWidth + 7)
+                ctx.setLineDash(phase: 0, lengths: [])
+                ctx.setLineCap(.round)
+                ctx.strokePath()
+            }
+            // 看不见的部分：按设置画虚线，或者不画（不画时只在选中、悬停时淡淡地画出来，方便找）
+            if !visible && !scene.axes.dashHidden && !(selected || hovered) { continue }
+            ctx.addPath(path)
+            ctx.setLineCap(.round)
+            if visible {
+                ctx.setStrokeColor(st.color.cgColor)
+                ctx.setLineWidth(st.lineWidth)
+                SketchRenderer.applyDash(st.dash, width: st.lineWidth, ctx)
+            } else {
+                ctx.setStrokeColor(st.color.withAlpha(scene.axes.dashHidden ? 1 : 0.35))
+                ctx.setLineWidth(max(0.5, st.lineWidth * 0.85))
+                SketchRenderer.applyDash(.dashed, width: st.lineWidth, ctx)
+            }
+            ctx.strokePath()
+        }
+        ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    // MARK: 坐标轴的箭头、轴名、刻度
+
+    private func drawAxisDecorations(_ labels: [UUID: CGPoint], in ctx: some DrawingSurface) {
+        for t in axisTips() {
+            guard let d = t.dir else { continue }
+            let tip = t.tip, n = CGPoint(x: -d.y, y: d.x)
+            let L: CGFloat = 9, W: CGFloat = 3.6
+            ctx.beginPath()
+            ctx.move(to: tip)
+            ctx.addLine(to: CGPoint(x: tip.x - d.x * L + n.x * W, y: tip.y - d.y * L + n.y * W))
+            ctx.addLine(to: CGPoint(x: tip.x - d.x * L - n.x * W, y: tip.y - d.y * L - n.y * W))
+            ctx.closePath()
+            ctx.setFillColor(Self.axisColor.cgColor)
+            ctx.fillPath(using: .winding)
+        }
+        for (id, name) in zip(Self.axisLabels + [Self.originLabel], Self.axisNames + ["O"]) {
+            if let p = labels[id] { LatexRenderer.shared.draw(Self.axisItem(name), at: p, in: ctx) }
+        }
+        ctx.setStrokeColor(Self.axisColor.cgColor)
+        ctx.setLineWidth(1)
+        for t in ticks() {
+            ctx.move(to: CGPoint(x: t.at.x - t.normal.x * 3, y: t.at.y - t.normal.y * 3))
+            ctx.addLine(to: CGPoint(x: t.at.x + t.normal.x * 3, y: t.at.y + t.normal.y * 3))
+            ctx.strokePath()
+            LatexRenderer.shared.draw(t.item, at: t.origin, in: ctx)
+        }
+    }
+
+    private struct Tick { var at: CGPoint, normal: Vec2, item: LatexRenderer.Item, origin: CGPoint }
+
+    /// 刻度短线（垂直于轴的屏幕方向）和数字的位置
+    private func ticks() -> [Tick] {
+        let view = scene.view, step = scene.axes.tickStep
+        guard scene.axes.showAxes, scene.axes.showTicks, step > 1e-6 else { return [] }
+        var result: [Tick] = []
+        for axis in Self.axisVectors {
+            let lo = axis.dot(plan.axes.min), hi = axis.dot(plan.axes.max)
+            let d = view.project(axis, in: size).point.vec - view.project(.zero, in: size).point.vec
+            guard d.length > 4, (hi - lo) / step < 200 else { continue }
+            let n = Vec2(-d.y, d.x).normalized
+            var t = (lo / step).rounded(.up) * step
+            while t <= hi - step * 0.5 {
+                if abs(t) > 1e-9 {
+                    let p = view.project(axis * t, in: size).point
+                    let item = LatexRenderer.shared.plain(AxesLayoutFormat.format(t), size: 10, color: Self.axisColor)
+                    result.append(Tick(at: p, normal: n, item: item,
+                                       origin: CGPoint(x: p.x - n.x * 11 - item.size.width / 2, y: p.y - n.y * 11 - item.size.height / 2)))
+                }
+                t += step
+            }
+        }
+        return result
+    }
+
+    // MARK: 点
+
+    private func drawPoints(_ objs: [UUID: SpaceObject], in ctx: some DrawingSurface) {
+        // 远的先画，近的盖在上面
+        for p in plan.points.sorted(by: { $0.depth < $1.depth }) {
+            guard let o = objs[p.id] else { continue }
+            let st = o.style
+            let selected = !forExport && selection.contains(o.id)
+            let hovered = !forExport && hover == o.id
+            let r = st.pointSize + (hovered ? 1 : 0)
+            let c = p.position
+            if selected {
+                ctx.setFillColor(Self.accent.withAlpha(0.35))
+                ctx.fillEllipse(in: CGRect(x: c.x - r - 4, y: c.y - r - 4, width: 2 * r + 8, height: 2 * r + 8))
+            }
+            guard st.showDot else { continue }
+            let rect = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+            if p.visible {
+                ctx.setFillColor(st.color.cgColor)
+                ctx.fillEllipse(in: rect)
+                ctx.setStrokeColor(st.color.darker.cgColor)
+            } else {
+                // 被挡住的点画成空心（讲义惯例）
+                ctx.setFillColor(.white)
+                ctx.fillEllipse(in: rect)
+                ctx.setStrokeColor(st.color.cgColor)
+            }
+            ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [])
+            ctx.strokeEllipse(in: rect)
+        }
+    }
+
+    // MARK: 标注
+
+    private func drawLabels(_ objs: [UUID: SpaceObject], _ labels: [UUID: CGPoint], in ctx: some DrawingSurface) {
+        for o in scene.objects where o.label.visible {
+            guard let origin = labels[o.id] else { continue }
+            let item = labelItem(o), id = o.id
+            let rect = CGRect(origin: origin, size: item.size)
+            if !forExport, selection.contains(id) || hover == id, o.definition.kind == .text {
+                let path = CGPath(roundedRect: rect.insetBy(dx: -3, dy: -2), cornerWidth: 4, cornerHeight: 4, transform: nil)
+                ctx.addPath(path)
+                ctx.setFillColor(Self.accent.withAlpha(selection.contains(id) ? 0.14 : 0.07))
+                ctx.fillPath(using: .winding)
+            }
+            LatexRenderer.shared.draw(item, at: origin, in: ctx)
+        }
+    }
+}
+
+extension SpaceEditorModel {
+    /// 画布上的一帧（Mac 和网页共用）：场景加上作图途中的预览、吸附参考线（临时对象画成淡蓝色虚线）
+    func drawCanvas(in ctx: some DrawingSurface) {
+        var scene = self.scene, geo = geometry
+        let preview = self.preview, axes = plan.axes
+        for g in preview {
+            let id = UUID()
+            var o = SpaceObject(id: id, name: "", definition: .point(x: "0", y: "0", z: "0"))
+            o.style = Style(color: SketchRenderer.accent, lineWidth: 1.2, dash: .dashed, pointSize: 3.5, fillOpacity: 0.08)
+            o.label.visible = false
+            scene.objects.append(o)
+            geo[id] = g
+        }
+        // 坐标轴长度按真正的图形算，不随预览伸缩
+        let plan = preview.isEmpty ? self.plan : SpacePlan.build(scene, geo, scene.view, viewSize, axes: axes)
+        var r = SpaceRenderer(scene: scene, geometry: geo, plan: plan, size: viewSize)
+        r.selection = highlighted
+        r.hover = hover
+        r.context = evalContext
+        r.memory = labelMemory
+        r.draw(in: ctx)
+    }
+}

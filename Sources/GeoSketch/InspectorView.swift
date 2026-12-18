@@ -394,7 +394,8 @@ private struct ImageSection: View {
 
     var body: some View {
         if case .image(let spec)? = editor.sketch[id]?.definition {
-            Section("图片") {
+            if let scene = spec.space { SpaceFigureSection(editor: editor, id: id, scene: scene) }
+            Section(spec.space == nil ? "图片" : "大小") {
                 LabeledContent("宽（高按比例）") {
                     LiveField(value: AxesLayoutFormat.format(spec.width, decimals: 3)) { editor.setImageWidth(id, $0) }
                         .multilineTextAlignment(.trailing)
@@ -405,8 +406,49 @@ private struct ImageSection: View {
                     s.opacity = v
                     editor.edit([id], action: "图片不透明度", coalesce: true) { $0.definition = .image(s) }
                 }), range: 0...1, step: 0.05)
-                Text("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。").font(.caption).foregroundStyle(.secondary)
+                if spec.space == nil {
+                    Text("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。").font(.caption).foregroundStyle(.secondary)
+                }
             }
+        }
+    }
+}
+
+/// 二维画板里的三维场景：视角、坐标轴；内容要到三维画板里改
+private struct SpaceFigureSection: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+    let scene: SpaceScene
+    @Environment(\.newDocument) private var newDocument
+
+    var body: some View {
+        Section {
+            Picker("视角", selection: Binding(get: { scene.view.preset }, set: { p in
+                if let p { editor.updateSpaceFigure(id, "三维场景的视角") { $0.view.apply(p) } }
+            })) {
+                ForEach(SpaceViewControls.presets, id: \.0) { p in Text(p.1).tag(Optional(p.0)) }
+                if scene.view.preset == nil { Text("自由视角").tag(SpaceView.Preset?.none) }
+            }
+            NumberField(title: "水平转角", value: Binding(get: { scene.view.yaw }, set: { v in
+                editor.updateSpaceFigure(id, "三维场景的视角") { $0.view.yaw = v }
+            }), range: -180...180, step: 5, unit: "°", decimals: 1)
+            NumberField(title: "俯仰角", value: Binding(get: { scene.view.pitch }, set: { v in
+                editor.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = min(89, max(-89, v)) }
+            }), range: -89...89, step: 5, unit: "°", decimals: 1)
+            Toggle("显示坐标轴", isOn: Binding(get: { scene.axes.showAxes }, set: { v in
+                editor.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v }
+            }))
+            Button("在三维画板中打开…") {
+                let s = SpaceFigure.restored(scene, size: CGSize(width: 800, height: 600))
+                newDocument { SketchDocument.space([s]) }
+            }
+        } header: {
+            Text("三维场景")
+        } footer: {
+            Text("这是放进来的一份拷贝。要改图形，在三维画板里打开，改好后不选任何对象按 ⌘C，再粘贴回来。")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

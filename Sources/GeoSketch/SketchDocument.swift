@@ -33,6 +33,14 @@ final class SketchDocument: ReferenceFileDocument {
         self.sketch = sketch
     }
 
+    /// 新建的三维画板：一个场景，课本斜二测视角，显示坐标轴和网格
+    static func fresh3D() -> SketchDocument { space([SpaceEditorModel.freshScene()]) }
+    static func space(_ scenes: [SpaceScene]) -> SketchDocument {
+        var s = Sketch()
+        s.space = SpaceBoard(scenes: scenes)
+        return SketchDocument(sketch: s)
+    }
+
     /// 新建的画板：底色用设置里的
     static func fresh() -> SketchDocument {
 

@@ -187,7 +187,10 @@ const makers = {
   measure(r) {
     const d = el('div', 'row mea'); d.append(el('span', 'lab', r.s))
     if (r.u) { const c = el('canvas'); callPaint('tex', { v: r.u, x: 16 }, c); d.append(c) }
-    d.append(el('span', r.u ? 'val dim' : 'val', r.v)); const b = el('button', 'icon', '＋'); b.title = '在画布上添加会实时更新的数值'; b.onclick = () => act(r.k); d.append(b); return d
+    d.append(el('span', r.u ? 'val dim' : 'val', r.v))
+    const b = r.tip ? el('button', '', r.tip) : el('button', 'icon', '＋')
+    b.title = r.tip ? '放一个会随图形实时更新的文本' : '在画布上添加会实时更新的数值'
+    b.onclick = () => act(r.k); d.append(b); return d
   },
   item(r) { const d = el('button', r.on ? 'item on' : 'item'); d.append(el('b', '', r.s), el('span', '', r.v)); d.onclick = () => act(r.k); if (r.u) { d.onmouseenter = () => act(r.k + '!hover', true); d.onmouseleave = () => act(r.k + '!hover', false) } return d },
   area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.placeholder = r.u; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },

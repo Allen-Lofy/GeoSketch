@@ -298,7 +298,13 @@ struct TikZExporter {
         func ref(_ id: UUID, _ fallback: Vec2) -> String { coord[id].map { "(\($0))" } ?? pt(fallback) }
 
         switch geo {
-        case .image:
+        case .image(let a, let b):
+            if case .image(let spec) = obj.definition, spec.space != nil,
+               let (r, shift) = SpaceFigure.renderer(spec, in: CGRect(from: vp.toScreen(a), to: vp.toScreen(b))) {
+                func at(_ p: CGPoint) -> String { pt(vp.toWorld(p)) }
+                for line in SpaceExportCore.tikzBody(r, prefix: "S\(obj.id.uuidString.prefix(4))-", xy: { at(CGPoint(x: $0.x + shift.x, y: $0.y + shift.y)) }) { out.add(line) }
+                break
+            }
             out.add("% 图片 \(obj.name) 没有导出：需要另存图片，再用 \\includegraphics 放进来")
 
         case .axes:

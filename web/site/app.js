@@ -80,8 +80,11 @@ function loop(now) {
 const icons = call('icons')
 icons.select = '<path d="M5 2.5v15l4-3.8 2.6 6 2.4-1.1-2.6-5.8 5.4-.4z" fill="currentColor"/>'
 icons.text = '<text x="11" y="17" font-size="16" font-family="Georgia,serif" font-style="italic" font-weight="500" text-anchor="middle" fill="currentColor">Tx</text>'
-ui.icon = t => svg(t)
-const svg = t => `<svg viewBox="0 0 22 22" aria-hidden="true">${icons[t] || ''}</svg>`
+const spaceIcons = call('spaceIcons')
+spaceIcons.select = icons.select
+spaceIcons.text = icons.text
+const svg = (t, is3D = false) => `<svg viewBox="0 0 22 22" aria-hidden="true">${(is3D ? spaceIcons : icons)[t] || ''}</svg>`
+ui.icon = t => svg(t, !!state.is3D)
 // ---------- 外观 ----------
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 let appearance = ''
@@ -94,7 +97,7 @@ function applyTheme() {
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyTheme() })
 
 let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
-let tab = 'i', paletteSig = '', sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0
+let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
  *  Windows 自带的这两个是“反色”光标，经 WebView2 转交后会变成纯白，在白画布上看不见 */
 const drawnCursors = (() => {
@@ -127,22 +130,53 @@ function setCursor(c) {
   cv.style.cursor = d.sharp   // 不认 image-set 的浏览器保留上一行
 }
 function refresh() {
-  state = call('state', { p: [tab === 't' ? 1 : 0, $('prefs').hidden ? 0 : 1] })
+  state = call('state', { p: [tab === 't' && !was3D ? 1 : 0, $('prefs').hidden ? 0 : 1] })
+  const is3D = !!state.is3D
+  $('app').classList.toggle('space-mode', is3D)
+  if (is3D !== was3D) {
+    was3D = is3D; renamingScene = -1; sceneSig = ''
+    for (const b of $('menus').children) b.hidden = is3D && (b.dataset.m === '操作' || b.dataset.m === '工作区')
+    if (is3D && (tab === 't' || tab === 'a')) showTab('i')
+    else $('tabs').hidden = is3D || tab === 'h' || tab === 'a'
+    if (tab === 'h' && !$('side').hidden) drawHelp()
+  }
+  const shownMap = is3D ? foldShown3D : foldShown
   // 折叠时显示的工具跟着当前工具变（用快捷键换工具时，它所在的组显示它）
-  if (state.folded) for (const sec of state.sections) for (const g of sec.groups) if (g.includes(state.tool)) foldShown[g[0]] = state.tool
-  const sig = JSON.stringify([state.sections, state.folded, state.folded ? foldShown : 0, localStorage.getItem(PRE + 'shortcuts')])
+  if (state.folded) for (const sec of state.sections) for (const g of sec.groups) if (g.includes(state.tool)) shownMap[g[0]] = state.tool
+  const sig = JSON.stringify([is3D, state.sections, state.folded, state.folded ? shownMap : 0, is3D ? 0 : localStorage.getItem(PRE + 'shortcuts')])
   if (sig !== paletteSig) { paletteSig = sig; drawPalette() }
   for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
-  $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
-  if (!zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
+  $('coord').hidden = is3D; $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
+  $('z-slider').hidden = is3D; $('z-fit').hidden = is3D; $('z-reset3d').hidden = !is3D
+  if (!is3D && !zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
+  // 三维画板：顶栏视角预设/投影、坐标轴/网格开关、画布底部场景标签
+  const sp = state.space
+  $('space-controls').hidden = !is3D
+  $('b-3d-axes').hidden = !is3D; $('b-3d-grid').hidden = !is3D
+  $('scene-tabs').hidden = !is3D; $('scene-sep').hidden = !is3D
+  if (is3D && sp) {
+    for (const b of $('space-presets').children) b.classList.toggle('on', b.dataset.p === sp.preset)
+    const obl = sp.preset === 'oblique'
+    $('space-proj').title = obl ? '斜二测本身是平行投影' : '平行投影（课本、讲义）或透视投影（近大远小，课堂演示更直观）'
+    for (const b of $('space-proj').children) {
+      b.classList.toggle('on', b.dataset.proj === (sp.perspective ? 'perspective' : 'parallel'))
+      b.disabled = obl
+    }
+    $('b-3d-axes').classList.toggle('on', sp.showAxes)
+    $('b-3d-axes').title = sp.showAxes ? '隐藏坐标轴' : '显示坐标轴'
+    $('b-3d-grid').classList.toggle('on', sp.showGrid)
+    $('b-3d-grid').title = sp.showGrid ? '隐藏 xOy 平面上的网格' : '显示 xOy 平面上的网格'
+    const sSig = JSON.stringify([sp.scenes, sp.currentScene, renamingScene])
+    if (sSig !== sceneSig) { sceneSig = sSig; drawSceneTabs(sp) }
+  }
   $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; if (lastVideo === null) lastVideo = state.videoRequest
   else if (state.videoRequest > lastVideo) { lastVideo = state.videoRequest; startVideo() }
-  $('anim').hidden = !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = !state.traced; $('b-iter-next').hidden = !state.iterNext
+  $('anim').hidden = is3D || !!state.motion || (!state.animating && !state.paused); $('motion').hidden = is3D || !state.motion; if (!is3D && state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = is3D || !state.traced; $('b-iter-next').hidden = is3D || !state.iterNext
   setCursor(panning ? 'grabbing' : space ? 'grab' : state.cursor)
   if (tab === 'i') renderRows($('p-i'), state.inspector)
-  if (tab === 't' && state.templates) renderRows($('p-t'), state.templates)
+  if (!is3D && tab === 't' && state.templates) renderRows($('p-t'), state.templates)
   if (state.settings) {
     renderRows($('prefs-rows'), state.settings)
     for (const [i, b] of [...$('prefs-nav').children].entries()) b.classList.toggle('on', i === state.settingsPage)
@@ -151,30 +185,32 @@ function refresh() {
   }
   $('banner').hidden = !state.banner
   if (state.banner) { $('banner-text').textContent = state.banner; $('banner-ok').textContent = state.bannerOK }
-  $('cmd').hidden = !state.commandInput
+  $('cmd').hidden = is3D || !state.commandInput
   if (tab === 'h' && state.tool !== helpNow) { helpNow = state.tool; drawHelpNow(); $('p-h').scrollTop = 0 }
   if (state.help !== helpSeen) { helpSeen = state.help; toggleHelp() }
-  if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai) toggleAI() }
+  if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai && !is3D) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
-  const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-axes').hidden = !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
+  const bar = state.toolbar; $('b-ai').hidden = is3D || !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = is3D || !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
     $('sheet-title').textContent = s.title; $('modal').firstElementChild.classList.toggle('wide', s.wide)
+    $('sheet-cancel').hidden = s.hasCancel === false
     $('sheet-ok').textContent = s.ok; $('sheet-ok').hidden = !s.hasOK; $('sheet-ok').disabled = !s.enabled
     renderRows($('sheet-rows'), s.rows)
     if (s.id !== sheetID) { sheetID = s.id; if (!focusFirst($('sheet-rows'), 'textarea,input[type=text],math-field')) $('sheet-ok').focus() }
   } else if (sheetID) { sheetID = ''; ui.focusCanvas() }
   const c = state.curve, was = $('curve').hidden
-  $('curve').hidden = !c
-  if (c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) focusFirst($('curve-rows'), 'input[type=text],math-field') }
+  $('curve').hidden = is3D || !c
+  if (!is3D && c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) focusFirst($('curve-rows'), 'input[type=text],math-field') }
   autosave()
 }
 let lastTab = 'i'   // 关掉说明后回到原来的页
 function showTab(t) {
+  if (state.is3D && (t === 't' || t === 'a')) t = 'i'
   if (t !== 'h' && t !== 'a') lastTab = t
-  tab = t; $('side').hidden = false; $('tabs').hidden = t === 'h' || t === 'a'; $('help-head').hidden = t !== 'h'; $('ai-head').hidden = t !== 'a'
+  tab = t; $('side').hidden = false; $('tabs').hidden = !!state.is3D || t === 'h' || t === 'a'; $('help-head').hidden = t !== 'h'; $('ai-head').hidden = t !== 'a'
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t)
   for (const k of 'itha') $('p-' + k).hidden = k !== t
   if (t === 'h') drawHelp(); if (t === 'a') ai.focus()
@@ -211,7 +247,7 @@ function drawHelpNow() {
   N.hidden = !i || helpNow === 'select' || !!$('help-q').value.trim()
   for (const b of $('help-list').querySelectorAll('[data-use]')) b.hidden = b.dataset.use === helpNow
   if (N.hidden) return
-  const h = el('div', 'h-now'), t = el('div'); h.innerHTML = svg(i.icon); t.append(el('small', '', '当前工具'), el('b', '', i.title)); h.append(t)
+  const h = el('div', 'h-now'), t = el('div'); h.innerHTML = svg(i.icon, !!state.is3D); t.append(el('small', '', '当前工具'), el('b', '', i.title)); h.append(t)
   if (i.key) h.append(el('span', 'mk', keys(i.key)))
   N.replaceChildren(h, helpBody(i))
 }
@@ -239,7 +275,7 @@ function drawHelp() {
     L.append(el('h3', '', g.title)); const box = el('div', 'group')
     for (const i of items) {
       if (!i.tool) { const d = el('div', 'h-topic'); d.append(el('b', '', i.title), helpBody(i)); box.append(d); continue }
-      const d = el('details', 'h-tool'), s = el('summary'); d.open = !!q; s.innerHTML = '<i class="chev">›</i>' + svg(i.icon); s.append(el('b', '', i.title), el('span', 'mk', keys(i.key))); d.append(s, helpBody(i))
+      const d = el('details', 'h-tool'), s = el('summary'); d.open = !!q; s.innerHTML = '<i class="chev">›</i>' + svg(i.icon, !!state.is3D); s.append(el('b', '', i.title), el('span', 'mk', keys(i.key))); d.append(s, helpBody(i))
       { const b = el('button', '', '使用这个工具'); b.dataset.use = i.tool; b.onclick = () => { call('tool', { v: i.tool }); ui.changed(); ui.focusCanvas() }; d.append(b) }
       box.append(d)
     }
@@ -274,20 +310,22 @@ $('cmd').onkeydown = e => {
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const h = call('inputHistory'); if (!h.length) return; e.preventDefault(); historyAt = Math.min(h.length, Math.max(0, (historyAt < 0 ? h.length : historyAt) + (e.key === 'ArrowUp' ? -1 : 1))); $('cmd').value = h[historyAt] ?? '' }
 }
 // 左侧工具栏：按分栏显示；折叠时每组一个工具，长按（触屏）或右键弹出同组的工具
-const foldShown = {}
+const foldShown = {}, foldShown3D = {}
 function pickTool(t) { call('tool', { v: t }); ui.changed(); ui.focusCanvas() }
 function groupMenu(x, y, g) {
-  const tips = call('tools')
-  popupMenu(x, y, g.map(t => ({ t: tips[t], on: t === state.tool, run: () => { foldShown[g[0]] = t; pickTool(t) } })))
+  const tips = call('tools'), shownMap = state.is3D ? foldShown3D : foldShown
+  popupMenu(x, y, g.map(t => ({ t: tips[t], on: t === state.tool, run: () => { shownMap[g[0]] = t; pickTool(t) } })))
 }
 function drawPalette() {
+  const is3D = !!state.is3D, shownMap = is3D ? foldShown3D : foldShown
   const tips = call('tools'), P = $('palette'); P.replaceChildren()
   for (const sec of state.sections) {
     const d = el('div', 'g'); d.setAttribute('role', 'group'); d.setAttribute('aria-label', sec.name)
+    if (is3D && sec.name) d.append(el('div', 'sec-name', sec.name))
     for (const g of sec.groups) {
       const fold = state.folded && g.length > 1
-      for (const t of fold ? [g.includes(foldShown[g[0]]) ? foldShown[g[0]] : g[0]] : g) {
-        const b = el('button'); b.innerHTML = svg(t); b.dataset.t = t; b.title = keys(tips[t]) + (fold ? '；长按或右键换成同组的工具' : ''); b.setAttribute('aria-label', tips[t])
+      for (const t of fold ? [g.includes(shownMap[g[0]]) ? shownMap[g[0]] : g[0]] : g) {
+        const b = el('button'); b.innerHTML = svg(t, is3D); b.dataset.t = t; b.title = keys(tips[t]) + (fold ? '；长按或右键换成同组的工具' : ''); b.setAttribute('aria-label', tips[t])
         if (fold) { b.append(el('span', 'tri')); b.dataset.group = g.join(',') }
         let timer = 0, long = false
         b.onpointerdown = e => { long = false; if (fold) timer = setTimeout(() => { long = true; const r = b.getBoundingClientRect(); groupMenu(r.right + 4, r.top, g) }, 180) }
@@ -301,12 +339,63 @@ function drawPalette() {
 }
 $('palette').oncontextmenu = e => {
   e.preventDefault(); const btn = e.target.closest('button'), t = btn?.dataset.t, tips = call('tools')
-  const g = btn?.dataset.group ? btn.dataset.group.split(',') : null
+  const g = btn?.dataset.group ? btn.dataset.group.split(',') : null, shownMap = state.is3D ? foldShown3D : foldShown
   popupMenu(e.clientX, e.clientY, [
-    ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { foldShown[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
-    ...(t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, { sep: 1 }] : []),
-    { t: '折叠工具栏（长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } }, { sep: 1 },
-    ...workspaceMenu()])
+    ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { shownMap[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
+    ...(!state.is3D && t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, { sep: 1 }] : []),
+    { t: '折叠工具栏（长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } },
+    ...(state.is3D ? [] : [{ sep: 1 }, ...workspaceMenu()])])
+}
+// 三维画板：顶栏视角预设 / 投影 / 坐标轴 / 网格，画布底部场景标签与回到斜二测
+for (const b of $('space-presets').children) b.onclick = () => { call('spacePreset', { v: b.dataset.p }); ui.changed(); ui.focusCanvas() }
+for (const b of $('space-proj').children) b.onclick = () => { call('spaceProjection', { v: b.dataset.proj }); ui.changed(); ui.focusCanvas() }
+$('b-3d-axes').onclick = () => { call('spaceToggleAxes'); ui.changed(); ui.focusCanvas() }
+$('b-3d-grid').onclick = () => { call('spaceToggleGrid'); ui.changed(); ui.focusCanvas() }
+$('z-reset3d').onclick = () => { call('spaceResetView'); ui.changed(); ui.focusCanvas() }
+function startSceneRename(i) {
+  renamingScene = i; sceneSig = ''; if (state.space) drawSceneTabs(state.space)
+}
+function drawSceneTabs(sp) {
+  const box = $('scene-tabs'); box.replaceChildren()
+  sp.scenes.forEach((s, i) => {
+    const cur = i === sp.currentScene
+    if (renamingScene === i) {
+      const inp = el('input', 'scene-edit'); inp.type = 'text'; inp.value = s.name; inp.spellcheck = false; inp.setAttribute('aria-label', '场景名')
+      let done = false
+      const commit = save => {
+        if (done) return; done = true
+        const n = inp.value.trim(); renamingScene = -1; sceneSig = ''
+        if (save && n) call('spaceScene', { v: 'rename', x: i, k: n })
+        ui.changed(); ui.focusCanvas()
+      }
+      inp.onkeydown = e => {
+        if (e.isComposing) return
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(true) }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); commit(false) }
+      }
+      inp.onblur = () => commit(true)
+      box.append(inp)
+      requestAnimationFrame(() => { inp.focus(); inp.select() })
+      return
+    }
+    const b = el('button', cur ? 'scene-tab on' : 'scene-tab', s.name)
+    b.title = '双击改名，右键复制或删除'
+    b.onclick = () => { call('spaceScene', { v: 'select', x: i }); ui.changed(); ui.focusCanvas() }
+    b.ondblclick = e => { e.preventDefault(); startSceneRename(i) }
+    b.oncontextmenu = e => {
+      e.preventDefault()
+      popupMenu(e.clientX, e.clientY, [
+        { t: '重命名…', run: () => startSceneRename(i) },
+        { t: '复制场景', run: () => { call('spaceScene', { v: 'duplicate', x: i }); ui.changed() } },
+        { sep: 1 },
+        { t: '删除场景', off: sp.scenes.length <= 1, run: () => { call('spaceScene', { v: 'delete', x: i }); ui.changed() } },
+      ])
+    }
+    box.append(b)
+  })
+  const add = el('button', 'scene-add', '+'); add.title = '新建场景'; add.setAttribute('aria-label', '新建场景')
+  add.onclick = () => { call('spaceScene', { v: 'add' }); ui.changed(); ui.focusCanvas() }
+  box.append(add)
 }
 const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2] === '1', run: () => call('workspace', { v: w[0] }) })), { sep: 1 }, { t: '编辑工作区和分栏…', run: () => openPrefs(7) }]
 
@@ -331,20 +420,39 @@ zs.oninput = () => { call('zoomTo', { x: toPct(+zs.value) }); ui.changed() }
 zs.ondblclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
 $('zoom').onclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
 const run = v => () => { call('run', { v }); ui.changed() }
-const exportItems = () => [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+async function copySpaceTikZ() {
+  const code = call('spaceExport', { v: 'tikz' }); ui.changed()
+  if (!code) return
+  try { await navigator.clipboard.writeText(code) }
+  catch { note('浏览器不让写剪贴板，请授权剪贴板权限后重试') }
+}
+const exportItems = () => state.is3D
+  ? [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
+     { t: '导出 SVG', run: () => { call('spaceExport', { v: 'svg' }); ui.changed() } },
+     { sep: 1 },
+     { t: '拷贝整个场景（放进二维画板、Word）', run: () => copy(false, false, null, true) },
+     { t: '拷贝 TikZ 代码', run: copySpaceTikZ }]
+  : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
 
 const menus = {
-  文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, { sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : []), { sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }, { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
-  编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, { sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }],
+  文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '新建三维画板', k: native ? '⇧⌘N' : '', run: newSpaceDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, { sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : []), ...(state.is3D ? [] : [{ sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }]), { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
+  编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, ...(state.is3D ? [] : [{ sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }])],
   操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - toggleLock markCenters divide fillHoles fillCommon'),
     { t: '变换', sub: call('transforms').map(c => ({ t: c[1], k: c[2], run: run(c[0]) })) }, { sep: 1 }, { t: '设置快捷键…', run: () => openPrefs(6) }],
-  显示: () => commandMenu('zoomIn zoomOut zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
+  显示: () => state.is3D
+    ? [{ t: '放大', run: () => { call('zoomStep', { f: true }); ui.changed() } },
+       { t: '缩小', run: () => { call('zoomStep', { f: false }); ui.changed() } },
+       { t: '回到斜二测', run: () => { call('spaceResetView'); ui.changed() } }, { sep: 1 },
+       { t: '显示坐标轴', on: !!state.space?.showAxes, run: () => { call('spaceToggleAxes'); ui.changed() } },
+       { t: '显示网格', on: !!state.space?.showGrid, run: () => { call('spaceToggleGrid'); ui.changed() } }, { sep: 1 },
+       { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }]
+    : commandMenu('zoomIn zoomOut zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
   工作区: () => workspaceMenu(),
-  帮助: () => [{ t: '入门', run: showIntro }, ...commandMenu('help')],
+  帮助: () => state.is3D ? [{ t: '三维画板说明', run: () => showTab('h') }] : [{ t: '入门', run: showIntro }, ...commandMenu('help')],
 }
 function commandMenu(ids) { const all = Object.fromEntries(call('commands').map(c => [c[0].slice(4), c])); return ids.split(' ').map(id => id === '-' ? { sep: 1 } : { id, t: all[id][1], k: all[id][2], run: run(all[id][0]) }) }
-for (const n in menus) { const b = el('button', '', n); b.onclick = () => { const r = b.getBoundingClientRect(); popupMenu(r.left, r.bottom + 4, menus[n]()) }; $('menus').append(b) }
+for (const n in menus) { const b = el('button', '', n); b.dataset.m = n; b.onclick = () => { const r = b.getBoundingClientRect(); popupMenu(r.left, r.bottom + 4, menus[n]()) }; $('menus').append(b) }
 
 // ---------- 鼠标 ----------
 let panning = false, space = false, rightPress = null, clicks = 0, lastDown = null, buttons = -1
@@ -366,15 +474,16 @@ cv.addEventListener('pointerdown', e => {
     if (activePen !== null) return
     if (touches.size === 2) { if (buttons === 0) X.mouse(2, x, y, 0, 1, 0); buttons = -2; const [a, b] = [...touches.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return }
   }
-  // ⌃ 单击等于右键；作图工具里 ⌃ 用来智能吸附，不弹菜单
-  if (isMac && e.ctrlKey && e.button === 0 && state.tool === 'select') { const m = call('menu', { x, y }); if (m.length) showMenu(e.clientX, e.clientY, m); dirty |= 3; return }
+  // ⌃ 单击等于右键；作图工具里 ⌃ 用来智能吸附，不弹菜单（三维模式下 ⌃/⌘ 用于多选）
+  if (!state.is3D && isMac && e.ctrlKey && e.button === 0 && state.tool === 'select') { const m = call('menu', { x, y }); if (m.length) showMenu(e.clientX, e.clientY, m); dirty |= 3; return }
   const same = lastDown && e.timeStamp - lastDown.t < 400 && Math.hypot(x - lastDown.x, y - lastDown.y) < 6
   clicks = same ? clicks + 1 : 1; lastDown = { t: e.timeStamp, x, y }
-  const touchPan = e.pointerType === 'touch' && state.tool === 'ink' && seenPen
+  const touchPan = !state.is3D && e.pointerType === 'touch' && state.tool === 'ink' && seenPen
   buttons = e.button; panning = space || e.button !== 0 || touchPan
-  if (e.button === 2) rightPress = [x, y]
+  rightPress = !state.is3D && e.button === 2 ? [x, y] : null
+  const panFlag = state.is3D && e.button === 2 ? 2 : (panning ? 1 : 0)
   if (e.pointerType !== 'mouse') X.mouse(3, x, y, mods(e), 1, 0)
-  X.mouse(0, x, y, mods(e), clicks, panning ? 1 : 0); dirty |= 3
+  X.mouse(0, x, y, mods(e), clicks, panFlag); dirty |= 3
 })
 cv.addEventListener('pointermove', e => {
   const [x, y] = pos(e)
@@ -468,7 +577,7 @@ addEventListener('keydown', e => {
     if (e.key === 'Escape') { if (!$('curve').hidden && e.target.closest('#curve')) $('curve-cancel').click(); e.target.blur(); ui.focusCanvas(); ui.changed(); e.preventDefault() }
     return
   }
-  const fixed = { 'cmd+z': () => call('undo'), 'shift+cmd+z': () => call('redo'), 'cmd+y': () => call('redo'), 'cmd+a': () => call('selectAll'), 'cmd+s': () => save(), 'cmd+o': openFile, ...(native ? { 'cmd+n': newDoc, 'shift+cmd+s': () => save(true), 'cmd+w': () => native.close() } : {}), 'cmd+,': () => openPrefs(-1),
+  const fixed = { 'cmd+z': () => call('undo'), 'shift+cmd+z': () => call('redo'), 'cmd+y': () => call('redo'), 'cmd+a': () => call('selectAll'), 'cmd+s': () => save(), 'cmd+o': openFile, ...(native ? { 'cmd+n': newDoc, 'shift+cmd+n': newSpaceDoc, 'shift+cmd+s': () => save(true), 'cmd+w': () => native.close() } : {}), 'cmd+,': () => openPrefs(-1),
     return: () => call('return'),
     delete: () => call('delete'), forwardDelete: () => call('delete'), escape: () => { closeMenus(); if (!$('curve').hidden) call('curveCancel'); else call('escape') } }[c]
   if (fixed) { e.preventDefault(); fixed(); return ui.changed() }
@@ -484,8 +593,15 @@ addEventListener('blur', () => { space = false; lastMods = 0 })
 const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s) }
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 let copied = ''   // 没写成系统剪贴板时，至少能在这个页面里粘贴
-async function copy(cut, svg = false) {
-  const r = call('copy', { f: cut, v: svg ? 'svg' : undefined }); ui.changed()
+async function copy(cut, svg = false, cd = null, scene = false) {
+  const r = call('copy', { f: cut, v: scene ? 'scene' : svg ? 'svg' : undefined }); ui.changed()
+  if (r.text) {   // 三维画板里选中的对象：构造脚本
+    copied = r.text
+    if (cd) { try { cd.setData('text/plain', r.text); return } catch {} }
+    try { await navigator.clipboard.writeText(r.text) }
+    catch { note('已拷贝到 GeoSketch 内部；浏览器不让写系统剪贴板') }
+    return
+  }
   if (!r.objects) return
   copied = r.objects
   try {
@@ -540,16 +656,32 @@ async function pasteAny(rtf, files) {
   else if (!done && copied) call('objects', { v: copied })
   ui.changed()
 }
+/** 三维画板：文字是构造脚本；图片里（或桌面端的剪贴板里）有拷来的整个场景 */
+async function pasteSpace(txt, files) {
+  if (native) { try { txt = (await native.read()).objects || txt } catch {} }
+  for (const f of files) txt = await find(f) || txt
+  if (txt ||= copied) call('pasteSpace', { v: txt })
+  ui.changed()
+}
 async function pasteMenu() {
+  if (state.is3D) {
+    let txt = ''; const files = []
+    try { for (const i of await navigator.clipboard.read()) for (const t of i.types) { if (t === 'text/plain') txt = await (await i.getType(t)).text(); else if (t.startsWith('image/')) files.push(await i.getType(t)) } } catch {}
+    return pasteSpace(txt, files)
+  }
   if (native) return pasteAny('', [])
   const out = []; let rtf = ''
   try { for (const i of await navigator.clipboard.read()) for (const t of i.types) { if (t.startsWith('image/')) out.push(await i.getType(t)); else if (t === 'text/rtf') rtf = await (await i.getType(t)).text() } } catch {}
   await paste(rtf, out)
 }
 const inCanvas = () => !typing() && $('modal').hidden && $('prefs').hidden && !String(getSelection())
-document.addEventListener('copy', e => { if (inCanvas()) { e.preventDefault(); copy(false) } })
-document.addEventListener('cut', e => { if (inCanvas()) { e.preventDefault(); copy(true) } })
-document.addEventListener('paste', e => { if (!inCanvas()) return; e.preventDefault(); pasteAny(e.clipboardData.getData('text/rtf'), [...e.clipboardData.files].filter(f => f.type.startsWith('image/') || native && /\.docx$/i.test(f.name))) })
+document.addEventListener('copy', e => { if (inCanvas()) { e.preventDefault(); copy(false, false, e.clipboardData) } })
+document.addEventListener('cut', e => { if (inCanvas()) { e.preventDefault(); copy(true, false, e.clipboardData) } })
+document.addEventListener('paste', e => {
+  if (!inCanvas()) return; e.preventDefault()
+  if (state.is3D) return void pasteSpace(e.clipboardData.getData('text/plain'), [...e.clipboardData.files].filter(f => f.type.startsWith('image/')))
+  pasteAny(e.clipboardData.getData('text/rtf'), [...e.clipboardData.files].filter(f => f.type.startsWith('image/') || native && /\.docx$/i.test(f.name)))
+})
 
 // ---------- 文件 ----------
 let handle = null, savedJSON = ''
@@ -569,16 +701,22 @@ async function save(as = false) {
     return true
   } catch (e) { if (e.name !== 'AbortError') note('没有存成：' + e.message); return false }
 }
-/** 缩放、平移不算改动 */
-const content = j => { try { const o = JSON.parse(j); delete o.view; return JSON.stringify(o) } catch { return j } }
-const changed = () => state.objects > 0 && content(call('save')) !== content(savedJSON)
-const fresh = () => !state.objects && !path && !savedJSON
+/** 缩放、平移、旋转视角不算改动 */
+const content = j => { try { const o = JSON.parse(j); delete o.view; if (o.space?.scenes) for (const s of o.space.scenes) delete s.view; return JSON.stringify(o) } catch { return j } }
+const hasContent = () => state.is3D ? (state.objects > 0 || (state.space?.scenes.length ?? 0) > 1) : state.objects > 0
+const changed = () => hasContent() && content(call('save')) !== content(savedJSON)
+const fresh = () => !hasContent() && !path && !savedJSON
 let path = ''   // 桌面端：对应的文件
 function setFile(p, name) { path = p; $('doc-name').value = name.replace(/\.(geosketch|json)$/i, ''); $('doc-name').readOnly = !!p }
 function newDoc() {
   if (native) return void native.newWindow({})
   if (changed() && !confirm('现在的画板还没有存成文件，新建会清空它。继续吗？')) return
   if (state.banner) call('bannerEnd'); call('new'); handle = null; savedJSON = ''; $('doc-name').value = '未命名'; ui.changed()
+}
+function newSpaceDoc() {
+  if (native) return void native.newWindow({ path: '', name: '未命名', text: call('newSpaceJSON') })
+  if (changed() && !confirm('现在的画板还没有存成文件，新建会清空它。继续吗？')) return
+  if (state.banner) call('bannerEnd'); call('newSpace'); handle = null; savedJSON = ''; $('doc-name').value = '未命名'; ui.changed()
 }
 function pick(accept, f) { const i = $('file'); i.accept = accept; i.value = ''; i.onchange = () => i.files[0] && f(i.files[0]); i.click() }
 function openText(text, name, p = '') {
@@ -624,7 +762,7 @@ addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', 
 // 自动备份。桌面端每个窗口一份，正常关闭就删掉，没正常关闭的下次打开时恢复
 const slot = native ? '.' + native.slot : ''
 const keep = (k, v) => { v === null ? localStorage.removeItem(k + slot) : localStorage.setItem(k + slot, v) }
-const backup = () => { const empty = native && !state.objects; keep('geosketch-autosave', empty ? null : call('save')); keep('geosketch-name', empty ? null : $('doc-name').value) }
+const backup = () => { const empty = native && !hasContent(); keep('geosketch-autosave', empty ? null : call('save')); keep('geosketch-name', empty ? null : $('doc-name').value) }
 let saveTimer = 0, closing = false
 function autosave() {
   clearTimeout(saveTimer)
