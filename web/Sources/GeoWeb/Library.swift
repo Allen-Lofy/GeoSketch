@@ -373,7 +373,7 @@ extension WebApp {
             let intro = [HelpItem(title: "三维画板", icon: "", key: "", steps: [], tips: HelpTopic.space.lines, tool: "")]
             let toolGroups = SpaceTool.defaultLayout.map { sec in
                 HelpGroup(title: sec.name, items: sec.groups.flatMap { $0 }.map { t in
-                    HelpItem(title: t.title, icon: t.rawValue, key: t.defaultKey?.uppercased() ?? "", steps: [t.hint(step: 0)], tips: [], tool: t.rawValue)
+                    HelpItem(title: t.title, icon: t.rawValue, key: t.defaultKey?.uppercased() ?? "", steps: t.hint(step: 1) == t.hint(step: 0) || [.plane, .section].contains(t) ? [t.hint(step: 0)] : [t.hint(step: 0), t.hint(step: 1)], tips: [], tool: t.rawValue)
                 })
             }
             return [HelpGroup(title: "入门", items: intro, intro: true)] + toolGroups

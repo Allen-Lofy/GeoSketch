@@ -53,8 +53,8 @@ private struct SpaceSceneSection: View {
             NumberField(title: "俯仰角", value: Binding(get: { editor.view.pitch },
                                                     set: { v in var w = editor.view; w.pitch = min(89, max(-89, v)); editor.setView(w) }),
                         range: -89...89, step: 5, unit: "°", decimals: 1)
-            NumberField(title: "缩放", value: Binding(get: { editor.view.scale / 50 * 100 },
-                                                   set: { v in var w = editor.view; w.scale = max(5, v) / 100 * 50; editor.setView(w) }),
+            NumberField(title: "缩放", value: Binding(get: { editor.view.scale / SpaceEditorModel.baseScale * 100 },
+                                                   set: { v in var w = editor.view; w.scale = max(5, v) / 100 * SpaceEditorModel.baseScale; editor.setView(w) }),
                         range: 20...400, step: 10, unit: "%", decimals: 0)
         } header: {
             Text("视角")
@@ -157,12 +157,30 @@ private struct SpaceObjectSection: View {
                 ForEach(k.rows, id: \.0) { r in LabeledContent(r.0, value: r.1) }
             }
         case .plane(_, let n, _, _):
+            if case .planePatch(let s) = object.definition { patchSection(s) }
             Section("测量") { LabeledContent("法向量", value: fmt(n)) }
         case .solid(let mesh):
             if case .solid(let spec) = object.definition { SpaceSolidDims(editor: editor, id: object.id, spec: spec) }
             Section("测量") { LabeledContent("体积", value: fmt(mesh.volume)) }
         default:
             EmptyView()
+        }
+    }
+
+    private func patchSection(_ s: SpacePlanePatch) -> some View {
+        Section("平面") {
+            Picker("朝向", selection: Binding(get: { SpacePlanePatch.Facing(s.normal) }, set: { f in
+                if let n = f?.normal { editor.editPatch(object.id, action: "平面朝向") { $0.normal = n } }
+            })) {
+                ForEach(SpacePlanePatch.Facing.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                if SpacePlanePatch.Facing(s.normal) == nil { Text("倾斜").tag(SpacePlanePatch.Facing?.none) }
+            }
+            NumberField(title: "长", value: Binding(get: { s.width }, set: { v in editor.editPatch(object.id) { $0.width = max(0.2, v) } }),
+                        range: 1...10, step: 0.5, limits: 0.2...1000)
+            NumberField(title: "宽", value: Binding(get: { s.depth }, set: { v in editor.editPatch(object.id) { $0.depth = max(0.2, v) } }),
+                        range: 1...10, step: 0.5, limits: 0.2...1000)
+            NumberField(title: "高度 z", value: Binding(get: { s.center.z }, set: { v in editor.editPatch(object.id) { $0.center.z = v } }),
+                        range: -5...5, step: 0.5, limits: -1000...1000)
         }
     }
 

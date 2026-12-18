@@ -5,12 +5,14 @@ import GeoKernel
 
 enum SpaceActiveSheet: Identifiable {
     case solid(at: Vec3)
+    case presets
     case extrude(polygon: UUID)
     case measurement([EditorModel.Measurement], at: CGPoint)
 
     var id: String {
         switch self {
         case .solid: return "solid"
+        case .presets: return "presets"
         case .extrude: return "extrude"
         case .measurement: return "measurement"
         }
@@ -31,6 +33,8 @@ final class SpaceEditorModel: ObservableObject {
             guard tool != oldValue else { return }
             cancelSession()
             status.message = nil
+            // 常用图形：直接打开选择窗口，不用先点画布
+            if tool == .preset { tool = .select; activeSheet = .presets }
         }
     }
     @Published var selection: Set<UUID> = [] { didSet { canvasChanged.send() } }
@@ -63,7 +67,9 @@ final class SpaceEditorModel: ObservableObject {
     var selectedObjects: [SpaceObject] { scene.objects.filter { selection.contains($0.id) } }
 
     /// 斜二测，原点在画布中间偏下：只画正半轴时图形大多在上方
-    nonisolated static var defaultView: SpaceView { SpaceView(preset: .oblique, center: Vec3(0, 0, 1.5)) }
+    nonisolated static var defaultView: SpaceView { SpaceView(preset: .oblique, scale: baseScale, center: Vec3(0, 0, 1)) }
+    /// 100% 时一个单位在屏幕上的长度。默认的立体棱长为 2，大约占画布的四分之一
+    nonisolated static let baseScale = 70.0
     nonisolated static func freshScene(_ name: String = "场景 1") -> SpaceScene {
         SpaceScene(name: name, view: defaultView, axes: SpaceAxes(showGrid: true))
     }

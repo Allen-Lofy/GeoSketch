@@ -255,7 +255,7 @@ final class WebApp {
             tool: sp.tool.rawValue,
             hint: sp.status.smartHint ?? sp.status.message ?? sp.hint,
             coord: "",
-            zoom: Int((sp.view.scale / 50 * 100).rounded()),
+            zoom: Int((sp.view.scale / SpaceEditorModel.baseScale * 100).rounded()),
             undo: undo.canUndo,
             redo: undo.canRedo,
             smart: false,
@@ -442,6 +442,14 @@ final class WebApp {
         editor.startAutoplay()
     }
     func thumb(_ id: String, _ w: Double, _ h: Double) -> CGContext? {
+        if id.hasPrefix("space:"), let p = SpacePreset.find(String(id.dropFirst(6))) {
+            let c = CGContext()
+            c.setFillColor(.white)
+            c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            c.scaleBy(x: w / 176, y: w / 176)
+            p.drawThumbnail(in: c, size: CGSize(width: 176, height: h * 176 / w))
+            return c
+        }
         let s: Sketch
         if id.hasPrefix("solid:"), let k = SolidKind(rawValue: String(id.dropFirst(6))) {
             var spec = SolidSpec(kind: k), x = Sketch()
@@ -681,7 +689,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "zoomTo":
         if let sp = app.space {
             var v = sp.view
-            v.scale = min(5000, max(2, (r.x ?? 100) / 100 * 50))
+            v.scale = min(5000, max(2, (r.x ?? 100) / 100 * SpaceEditorModel.baseScale))
             sp.setView(v)
         } else {
             e.zoom(toPercent: r.x ?? 100)          // 划条、点百分比回到 100%

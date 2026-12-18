@@ -14,7 +14,12 @@ extension SpaceEditorModel {
     }
 
     var prefs: AppSettings { settings.value }
-    var snapPaused: Bool { modifiers.contains(prefs.spacePauseKey.flag) }
+    /// 竖直拖动时 ⇧ 不算暂停键（Windows 默认的暂停键就是 Shift）
+    var snapPaused: Bool {
+        guard modifiers.contains(prefs.pauseKey.flag) else { return false }
+        if prefs.pauseKey == .shift, case .move = drag { return false }
+        return true
+    }
 
     private func screen(_ q: Vec3) -> CGPoint { view.project(q, in: viewSize).point }
     private func gap(_ q: Vec3, _ p: CGPoint) -> Double { Double(screen(q).distance(to: p)) }
@@ -229,6 +234,121 @@ extension SpaceEditorModel {
         return best.map { ($0.1, "两线的交点") }
     }
 
+    // MARK: 画线时：垂足、平行、垂直
+
+    /// 指着一条线、一个面时，从 start 到它的垂足
+    func snapFoot(from start: UUID, to target: Input, at p: CGPoint) -> Input? {
+        guard !snapPaused, prefs.snapAttach, let a = geometry[start]?.asPoint else { return nil }
+        let g = geometryWith(target.added), def = SpaceDefinition.foot(point: start, target: target.id)
+        guard let h = SpaceSolver.construct(def, { g[$0] ?? .undefined }).asPoint, h.distance(to: a) > 1e-6,
+              gap(h, p) <= 10 * prefs.snapStrength else { return nil }
+        // 线段、棱：垂足要落在它上面
+        if case .line(let q, let d, let k)? = g[target.id] {
+            let t = (h - q).dot(d) / d.dot(d)
+            guard k == .line || (t > -1e-9 && (!k.isFinite || t < 1 + 1e-9)) else { return nil }
+        }
+        let o = SpaceObject(name: scene.nextName(for: def, excluding: Set(target.added.map(\.name))), definition: def)
+        return Input(id: o.id, added: target.added + [o], snap: Snap(point: h, hint: "垂足", distance: 0))
+    }
+
+    /// 按住“中点、平行、垂足”键：从 start 出发，方向平行于某条线、棱，或垂直于某个平面
+    func snapDirection(from start: UUID, at p: CGPoint) -> Input? {
+        guard modifiers.contains(prefs.relationKey.flag), !snapPaused, let a = geometry[start]?.asPoint else { return nil }
+        let g = geometry, k = prefs.snapStrength
+        var best: (cost: Double, t: Double, d: Vec3, base: () -> (SpaceDefinition, [SpaceObject], String))?
+        func consider(_ d: Vec3, unit: Double?, _ base: @escaping () -> (SpaceDefinition, [SpaceObject], String)) {
+            guard d.length > 1e-9, gap(a + d.unitOrZero, screen(a)) > 6,
+                  var t = view.nearestParameter(p, in: viewSize, p: a, d: d, kind: .line), abs(t) * d.length > 1e-6 else { return }
+            let cost = gap(a + d * t, p)
+            guard cost <= 14 * k, cost < (best?.cost ?? .infinity) - 0.5 else { return }
+            // 长度：和原来的线一样长，或整格
+            let marks: [Double] = unit.map { [$0 * (t / $0).rounded()] } ?? [1, -1, 0.5, -0.5, 2, -2]
+            let on = screen(a + d * t), old = t
+            let near = marks.filter { $0 != 0 && gap(a + d * $0, on) <= 9 * k }
+            if let m = near.min(by: { abs($0 - old) < abs($1 - old) }) { t = m }
+            best = (cost, t, d, base)
+        }
+        for o in scene.objects where !o.hidden {
+            switch g[o.id] ?? .undefined {
+            case .line(_, let d, _) where !o.definition.dependencies.contains(start):
+                consider(d, unit: nil) { (.parallelLine(point: start, line: o.id), [], "平行于 \(o.name)") }
+            case .plane(_, let n, _, _):
+                consider(n, unit: max(scene.axes.tickStep, 1e-3)) { (.perpendicularToPlane(point: start, plane: o.id), [], "垂直于平面") }
+            case .polygon(let pts) where pts.count > 2:
+                guard case .plane(_, let n, _, _) = SpaceGeometry.polygon(pts).supportingPlane else { continue }
+                consider(n, unit: max(scene.axes.tickStep, 1e-3)) { (.perpendicularToPlane(point: start, plane: o.id), [], "垂直于 \(o.name) 所在的平面") }
+            case .solid(let m) where m.surface == nil:
+                for e in m.edges {
+                    consider(m.vertices[e.b] - m.vertices[e.a], unit: nil) { [self] in
+                        var added: [SpaceObject] = []
+                        let line = edgeLine(o.id, e, into: &added)
+                        return (.parallelLine(point: start, line: line), added, "平行于棱")
+                    }
+                }
+            default: break
+            }
+        }
+        guard let best else { return nil }
+        let (def, extra, hint) = best.base()
+        var added = extra
+        let guideLine = hiddenObject(def, into: &added)
+        // 平行线的方向就是原来那条线的方向；垂线的方向是单位法向
+        let point = SpaceDefinition.pointOnLine(line: guideLine, t: best.t)
+        let o = SpaceObject(name: scene.nextName(for: point, excluding: Set(added.map(\.name))), definition: point)
+        added.append(o)
+        let q = a + best.d * best.t
+        return Input(id: o.id, added: added, snap: Snap(point: q, hint: hint, guides: [Self.guide(a, q)], distance: 0))
+    }
+
+    /// 加上还没写进场景的对象以后的几何
+    func geometryWith(_ added: [SpaceObject]) -> [UUID: SpaceGeometry] {
+        var g = geometry
+        for o in added {
+            if case .point(let x, let y, let z) = o.definition, let a = Double(x), let b = Double(y), let c = Double(z) {
+                g[o.id] = .point(Vec3(a, b, c))
+            } else { g[o.id] = SpaceSolver.construct(o.definition) { g[$0] ?? .undefined } }
+        }
+        return g
+    }
+
+    // MARK: 抬高
+
+    /// 按下后往上（下）拖：点从按下的位置沿竖直方向抬高；按在平面上时沿平面的法向
+    func raisedInput(from start: CGPoint, to p: CGPoint) -> Input? {
+        guard p.distance(to: start) >= 8, let first = pointInput(start) else { return nil }
+        let g = geometryWith(first.added)
+        guard let base = g[first.id]?.asPoint, let def = (first.added.last ?? object(first.id))?.definition else { return nil }
+        var normal = Vec3.unitZ, plane: UUID?
+        switch def {
+        case .pointOnPlane(let id, _, _), .foot(_, let id):
+            if case .plane(_, let n, _, _)? = g[id]?.supportingPlane { normal = n.z < -1e-9 ? n * -1 : n; plane = id }
+        default: break
+        }
+        guard gap(base + normal, screen(base)) > 6,
+              let t = view.nearestParameter(p, in: viewSize, p: base, d: normal, kind: .line) else { return nil }
+        var snap = Snap(point: base + normal * t)
+        if normal == .unitZ { snap = snapHeight(snap.point) }
+        else if !snapPaused, prefs.snapGrid, scene.axes.tickStep > 1e-6 {
+            let h = (t / scene.axes.tickStep).rounded() * scene.axes.tickStep
+            if gap(base + normal * h, snap.point.isFinite ? screen(snap.point) : p) <= 8 { snap.point = base + normal * h }
+        }
+        let height = (snap.point - base).dot(normal)
+        guard abs(height) > 1e-6 else { return nil }
+        snap.guides.append(Self.guide(base, snap.point))
+        snap.hint = (plane == nil ? "抬高 " : "垂直于平面，高 ") + AxesLayoutFormat.format(height, decimals: 2) + (snap.hint.map { "，" + $0 } ?? "")
+        // 从平面上已有的点抬起来：记住垂直关系
+        if first.added.isEmpty, let plane, case .plane(_, let n, _, _)? = g[plane]?.supportingPlane {
+            var added: [SpaceObject] = []
+            let line = hiddenObject(.perpendicularToPlane(point: first.id, plane: plane), into: &added)
+            let d = SpaceDefinition.pointOnLine(line: line, t: height * (n.dot(normal) > 0 ? 1 : -1))
+            let o = SpaceObject(name: scene.nextName(for: d, excluding: Set(added.map(\.name))), definition: d)
+            return Input(id: o.id, added: added + [o], snap: snap)
+        }
+        let d = SpaceDefinition.point(x: Self.number(snap.point.x), y: Self.number(snap.point.y), z: Self.number(snap.point.z))
+        let o = SpaceObject(name: scene.nextName(for: d), definition: d)
+        return Input(id: o.id, added: [o], snap: snap)
+    }
+
     // MARK: 拖动
 
     /// 一起移动的对象：选中的控制点，以及依赖它们的一切（不能和自己对齐）
@@ -276,9 +396,4 @@ extension SpaceEditorModel {
 
 private extension Vec3 {
     var unitOrZero: Vec3 { length > 1e-12 ? self * (1 / length) : self }
-}
-
-extension AppSettings {
-    /// 三维画板的暂停吸附键。暂停键是 ⇧ 时（Windows 的默认）改用 Ctrl：三维画板里 ⇧ 是竖直移动
-    var spacePauseKey: SmartKey { pauseKey == .shift ? .control : pauseKey }
 }

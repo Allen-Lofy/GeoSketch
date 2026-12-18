@@ -63,8 +63,8 @@ private func spaceSceneInspector(_ p: Panel, _ e: SpaceEditorModel) {
     p.number("俯仰角", e.view.pitch, -89...89, step: 5, unit: "°", decimals: 1) { v in
         var w = e.view; w.pitch = min(89, max(-89, v)); e.setView(w)
     }
-    p.number("缩放", e.view.scale / 50 * 100, 20...400, step: 10, limits: 5...10000, unit: "%", decimals: 0) { v in
-        var w = e.view; w.scale = max(5, v) / 100 * 50; e.setView(w)
+    p.number("缩放", e.view.scale / SpaceEditorModel.baseScale * 100, 20...400, step: 10, limits: 5...10000, unit: "%", decimals: 0) { v in
+        var w = e.view; w.scale = max(5, v) / 100 * SpaceEditorModel.baseScale; e.setView(w)
     }
     p.caption(e.view.preset == .oblique
         ? "现在是课本斜二测。拖动画布空白处会切换成自由视角。"
@@ -129,6 +129,16 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
         p.section("测量")
         for r in k.rows { p.text(r.0, r.1) }
     case .plane(_, let n, _, _):
+        if case .planePatch(let s) = o.definition {
+            p.section("平面")
+            let all = SpacePlanePatch.Facing.allCases, now = SpacePlanePatch.Facing(s.normal).flatMap(all.firstIndex)
+            p.picker("朝向", all.map(\.title) + (now == nil ? ["倾斜"] : []), now ?? all.count) { i in
+                if i < all.count { e.editPatch(o.id, action: "平面朝向") { $0.normal = all[i].normal } }
+            }
+            p.number("长", s.width, 1...10, step: 0.5, limits: 0.2...1000) { v in e.editPatch(o.id) { $0.width = max(0.2, v) } }
+            p.number("宽", s.depth, 1...10, step: 0.5, limits: 0.2...1000) { v in e.editPatch(o.id) { $0.depth = max(0.2, v) } }
+            p.number("高度 z", s.center.z, -5...5, step: 0.5, limits: -1000...1000) { v in e.editPatch(o.id) { $0.center.z = v } }
+        }
         p.section("测量")
         p.text("法向量", fmt3D(n))
     case .solid(let mesh):
@@ -192,6 +202,7 @@ private func spaceStyleInspector(_ p: Panel, _ e: SpaceEditorModel, kind: Object
 func spaceSheetCacheID(_ s: SpaceActiveSheet) -> String {
     switch s {
     case .solid(let p): return "s:solid:\(p.x),\(p.y),\(p.z)"
+    case .presets: return "s:presets"
     case .extrude(let id): return "s:extrude:\(id.uuidString)"
     case .measurement(let ms, let p): return "s:measure:\(p.x),\(p.y):\(ms.map(\.id.uuidString).joined())"
     }
@@ -204,7 +215,7 @@ func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel) -> SheetModel
     switch s {
     case .solid(let at):
         var kind: SolidKind = .cuboid
-        var width = 4.0, depth = 4.0, height = 4.0, radius = 2.0, topRadius = 1.0
+        var width = 2.0, depth = 2.0, height = 2.0, radius = 1.0, topRadius = 0.5
         var sides = 4
         let kinds = SolidKind.allCases
         let m = SheetModel(sid, "插入立体图形", wide: true, close: close, build: { p in
@@ -233,7 +244,7 @@ func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel) -> SheetModel
                 num("半径", { radius }, { radius = $0 })
             }
             if kind == .cuboid {
-                p.button("正方体") { width = 4; depth = 4; height = 4 }
+                p.button("正方体") { depth = width; height = width }
             }
             p.caption("底面中心放在单击的位置（球放球心）。插入后可以在右侧属性栏改尺寸。")
         }, ok: {
@@ -243,8 +254,15 @@ func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel) -> SheetModel
         m.okTitle = "插入"
         return m
 
+    case .presets:
+        let m = SheetModel(sid, "常用线面图形", wide: true, close: close, build: { p in
+            for t in SpacePreset.all { p.card(t.title, id: "space:" + t.id) { e.insertPreset(t) } }
+            p.caption("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。")
+        })
+        return m
+
     case .extrude(let polygon):
-        var height = 3.0
+        var height = 2.0
         let m = SheetModel(sid, "拉伸成柱体", close: close, build: { p in
             p.number("高度", height, -10...10, step: 0.5, limits: -1000...1000) { height = $0 }
             p.caption("沿多边形所在平面的法向拉伸；高度为负时往另一侧。")

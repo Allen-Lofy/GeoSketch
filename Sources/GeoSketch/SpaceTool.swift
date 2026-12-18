@@ -5,11 +5,11 @@ import GeoKernel
 /// 和二维的 `Tool` 分开：工具栏组件、分栏分组、折叠都复用，图标按同样的线条粗细画。
 enum SpaceTool: String, CaseIterable, Identifiable {
     // 基本
-    case select, point, segment, line, ray, vector, polygon, plane
+    case select, point, segment, line, ray, vector, polygon, planePatch, plane
     // 构造
-    case midpoint, intersection, perpendicular, parallel, parallelPlane, foot
+    case midpoint, intersection, perpSegment, perpendicular, parallel, parallelPlane, foot
     // 立体
-    case solid, extrude, section
+    case solid, preset, extrude, section
     // 标注
     case text, measure, angle
 
@@ -24,14 +24,17 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .ray: return "射线"
         case .vector: return "向量"
         case .polygon: return "多边形"
+        case .planePatch: return "平面 α"
         case .plane: return "平面（过三点）"
         case .midpoint: return "中点"
         case .intersection: return "交点"
-        case .perpendicular: return "垂线（点到线 / 面）"
+        case .perpSegment: return "垂线段（带垂足和直角标记）"
+        case .perpendicular: return "垂线（直线）"
         case .parallel: return "平行线"
         case .parallelPlane: return "平行平面"
         case .foot: return "垂足"
         case .solid: return "立体图形"
+        case .preset: return "常用线面图形"
         case .extrude: return "由多边形拉伸成柱体"
         case .section: return "截面"
         case .text: return "LaTeX 文本"
@@ -48,7 +51,8 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .segment: return "s"
         case .line: return "l"
         case .polygon: return "g"
-        case .plane: return "e"
+        case .planePatch: return "e"
+        case .perpSegment: return "h"
         case .midpoint: return "m"
         case .intersection: return "i"
         case .solid: return "k"
@@ -62,13 +66,17 @@ enum SpaceTool: String, CaseIterable, Identifiable {
     func hint(step: Int) -> String {
         switch self {
         case .select: return "单击选择，拖动点移动（按住 ⇧ 沿 z 方向）；拖空白处旋转视角，空格或右键拖动平移，滚轮缩放"
-        case .point: return "单击放点：默认在 xOy 平面上，在线、面、立体上会吸附；放下后按住 ⇧ 拖动沿 z 方向移动"
+        case .point: return "单击放点；按住往上拖，点就抬到空中（在平面上时垂直于平面）"
         case .segment, .line, .ray, .vector:
-            return step == 0 ? "选择或放下第一个点" : "选择或放下第二个点"
-        case .polygon: return "依次选择顶点，再点第一个顶点闭合"
+            return step == 0 ? "第一个点：单击放下，按住往上拖可以抬高"
+                             : "第二个点：指向线、面会吸到垂足；按住 \(SettingsStore.stored().relationKey.name) 吸到平行、垂直方向；按住往上拖抬高"
+        case .polygon: return "依次选择顶点（按住往上拖可以抬高），再点第一个顶点闭合"
+        case .planePatch: return "单击放一块平面 α，或在地面上拖出它的大小；直线穿过它时，被挡住的部分画虚线"
         case .plane: return "依次选择三个点（\(step)/3）"
         case .midpoint: return "选择两个点，或一条线段"
         case .intersection: return "选择两条线，或一条线和一个平面"
+        case .perpSegment: return step == 0 ? "选择一个点" : "选择一条线或一个平面：作垂线段、垂足和直角标记"
+        case .preset: return "选择一个图形，放进来以后可以拖动、修改"
         case .perpendicular: return step == 0 ? "选择一个点" : "选择一条线或一个平面，过点作它的垂线"
         case .parallel: return step == 0 ? "选择一个点" : "选择一条线，过点作它的平行线"
         case .parallelPlane: return step == 0 ? "选择一个点" : "选择一个平面，过点作它的平行平面"
@@ -78,16 +86,17 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .section: return "选择立体上的三个点（\(step)/3），作截面"
         case .text: return "单击放置 LaTeX 文本"
         case .measure: return "选择两个对象，测距离或夹角"
-        case .angle: return step == 0 ? "作线线角、线面角、二面角：选择一条线（棱），或单击一个面的中间" : "选择另一条线或另一个面，自动作出角并标度数"
+        case .angle: return step == 0 ? "依次点三个点（中间是顶点）；或者点两条线、一线一面、两个面" : "再选一个：前面点的是点就接着点点，是线、面就点另一条线或面"
         }
     }
 
     /// 默认分栏、分组（和二维的工作区编辑器同一套结构）
     static let defaultLayout: [(name: String, groups: [[SpaceTool]])] = [
-        ("基本", [[.select], [.point], [.segment, .line, .ray], [.vector], [.polygon], [.plane]]),
-        ("构造", [[.midpoint], [.intersection], [.perpendicular, .foot], [.parallel, .parallelPlane]]),
-        ("立体", [[.solid], [.extrude], [.section]]),
-        ("标注", [[.text], [.measure], [.angle]]),
+        ("点线面", [[.select], [.point], [.segment, .line, .ray], [.vector], [.planePatch, .plane], [.polygon]]),
+        ("垂直平行", [[.perpSegment, .perpendicular, .foot], [.parallel, .parallelPlane], [.midpoint], [.intersection]]),
+        ("角和测量", [[.angle], [.measure]]),
+        ("图形", [[.solid], [.preset], [.extrude], [.section]]),
+        ("标注", [[.text]]),
     ]
 
     /// 用路径画的图标：线宽 1.5、圆头，和二维工具图标一致；三维感用一个斜着的平面和虚线表示
@@ -139,6 +148,13 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .polygon:
             poly([P(0.1, 0.8), P(0.55, 0.9), P(0.9, 0.45), P(0.4, 0.15)])
             for q in [P(0.1, 0.8), P(0.55, 0.9), P(0.9, 0.45), P(0.4, 0.15)] { dot(q, 2.2) }
+        case .planePatch:
+            poly(flat, fill: 0.2)
+            // α
+            ctx.stroke(Path(ellipseIn: CGRect(x: 0.3 * w, y: 0.06 * h, width: 0.28 * w, height: 0.32 * h)), with: shading, lineWidth: 1.4)
+            var a = Path()
+            a.move(to: P(0.68, 0.06)); a.addCurve(to: P(0.72, 0.38), control1: P(0.56, 0.26), control2: P(0.58, 0.38))
+            ctx.stroke(a, with: shading, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
         case .plane:
             poly(flat, fill: 0.15)
             dot(P(0.2, 0.72), 2.2); dot(P(0.58, 0.72), 2.2); dot(P(0.62, 0.56), 2.2)
@@ -148,6 +164,14 @@ enum SpaceTool: String, CaseIterable, Identifiable {
             poly(flat, fill: 0.08)
             line(P(0.42, 0.05), P(0.58, 0.95))
             dot(P(0.52, 0.64), 3.2)
+        case .perpSegment:
+            poly(flat, fill: 0.08)
+            line(P(0.5, 0.64), P(0.5, 0.14)); dot(P(0.5, 0.14)); dot(P(0.5, 0.64))
+            line(P(0.5, 0.48), P(0.66, 0.48), width: 1.1); line(P(0.66, 0.48), P(0.66, 0.62), width: 1.1)
+        case .preset:
+            // 平面、斜线和它的射影
+            poly([P(0.03, 0.95), P(0.68, 0.95), P(0.97, 0.66), P(0.32, 0.66)], fill: 0.12)
+            line(P(0.3, 0.83), P(0.68, 0.08)); line(P(0.68, 0.08), P(0.68, 0.78)); line(P(0.3, 0.83), P(0.68, 0.78), dash: true)
         case .perpendicular:
             poly(flat, fill: 0.08)
             line(P(0.5, 0.64), P(0.5, 0.06))
@@ -213,14 +237,33 @@ extension SpaceDefinition {
         case .parallelLine: return "平行线"
         case .intersectPlanes: return "交线"
         case .polygon: return "多边形"
+        case .planePatch: return "平面"
         case .plane3, .planePointLine, .planePerpendicular, .parallelPlane: return "平面"
         case .section: return "截面"
-        case .angle: return "空间的角"
+        case .angle, .angleAt: return "空间的角"
         case .solid(let s): return s.kind.title
         case .prismFrom: return "柱体"
         case .pyramidFrom: return "锥体"
         case .slider: return "滑块"
         case .text: return "文本"
+        }
+    }
+}
+
+extension SpacePlanePatch {
+    enum Facing: CaseIterable {
+        case level, front, side
+        var title: String {
+            switch self {
+            case .level: return "水平"
+            case .front: return "竖直（正对 x 轴）"
+            case .side: return "竖直（正对 y 轴）"
+            }
+        }
+        var normal: Vec3 { self == .level ? .unitZ : self == .front ? .unitX : .unitY }
+        init?(_ n: Vec3) {
+            guard let f = Self.allCases.first(where: { $0.normal.cross(n).length < 1e-9 }) else { return nil }
+            self = f
         }
     }
 }
@@ -233,6 +276,7 @@ extension SpaceAngle {
         case .lines(let skew): name = skew ? "异面直线所成的角" : "两线所成的角"
         case .linePlane: name = "线面角"
         case .planes: name = "二面角"
+        case .points: name = "角"
         }
         var rows = [(name, AxesLayoutFormat.format(value, decimals: 2) + "°")]
         let c = u.dot(v), s = u.cross(v).length

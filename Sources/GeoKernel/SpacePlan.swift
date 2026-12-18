@@ -88,8 +88,8 @@ public struct SpacePlan: Sendable {
             plan.faces.append(Face(id: id, index: index, points: projected.map(\.screen), depth: depth))
             if opaque, let mask = SpaceOccluder(id: id, indices: indices, points: projected) { masks.append(mask) }
         }
-        func patch(_ o: SpaceObject, _ pts: [Vec3]) {
-            face(o.id, 0, [], pts, opaque: o.style.fillOpacity >= 0.99)
+        func patch(_ o: SpaceObject, _ pts: [Vec3], opaque: Bool = false) {
+            face(o.id, 0, [], pts, opaque: opaque || o.style.fillOpacity >= 0.99)
             for i in pts.indices {
                 stroke(o.id, .boundary(i), pts[i], pts[(i + 1) % pts.count] - pts[i])
             }
@@ -97,6 +97,15 @@ public struct SpacePlan: Sendable {
         func label(_ o: SpaceObject, _ q: CGPoint) {
             if o.label.visible {
                 plan.labels[o.id] = o.label.auto ? q : CGPoint(x: q.x + o.label.offset.x, y: q.y + o.label.offset.y)
+            }
+        }
+        // 图里已有的线段：作角的辅助线和它们重合时不重复画
+        var drawn: [(Vec3, Vec3)] = [], rights: [Vec3] = []
+        if scene.objects.contains(where: { $0.definition.kind == .angle }) {
+            for o in scene.objects where !o.hidden {
+                if case .line(let p, let d, let k)? = geometry[o.id], k.isFinite { drawn.append((p, p + d)) }
+                if case .angle(let k)? = geometry[o.id], k.value == 90 { rights.append(k.vertex) }
+                if case .solid(let m)? = geometry[o.id] { drawn += m.edges.map { (m.vertices[$0.a], m.vertices[$0.b]) } }
             }
         }
         for o in scene.objects where !o.hidden {
@@ -113,6 +122,17 @@ public struct SpacePlan: Sendable {
                 stroke(id, .line, p, d, kind)
                 anchor = p + d * 0.5
             case .plane(let p, _, let u, let v):
+                if case .planePatch(let s) = o.definition {
+                    // 课本画法：直线穿过平面 α，被平面挡住的一段画虚线
+                    patch(o, s.corners, opaque: true)
+                    // 名字写在屏幕左下的那个角里面
+                    anchor = s.corners.min { a, b in
+                        let x = camera.project(a), y = camera.project(b)
+                        return x.x + x.y * 1.5 < y.x + y.y * 1.5
+                    } ?? p
+                    if o.label.visible, camera.weight(anchor) >= 1e-6 { label(o, camera.project(anchor).screen) }
+                    continue
+                }
                 // 平面片以决定它的几个点为中心，并且盖住它们
                 var pts: [Vec3] = []
                 for parent in o.definition.dependencies {
@@ -142,9 +162,12 @@ public struct SpacePlan: Sendable {
                 let unit = camera.weight(k.vertex) / view.scale
                 let mark = k.mark(radius: Swift.min((k.value < 25 ? 38 : 26) * unit, arm * 0.6))
                 if k.value != 90 { face(id, 0, [], [k.vertex] + mark, opaque: false) }
-                for h in k.helpers { stroke(id, .helper, h.a, h.b - h.a) }
+                for h in k.helpers where !drawn.contains(where: { ($0.0 - h.a).length + ($0.1 - h.b).length < 1e-6 || ($0.0 - h.b).length + ($0.1 - h.a).length < 1e-6 }) {
+                    stroke(id, .helper, h.a, h.b - h.a)
+                }
                 for (a, b) in zip(mark, mark.dropFirst()) { stroke(id, .mark, a, b - a) }
-                if let r = k.right {
+                // 垂足处已经标过直角就不再标
+                if let r = k.right, !rights.contains(where: { ($0 - r.corner).length < 1e-6 }) {
                     let s = 9 * unit, c = [r.corner + r.u * s, r.corner + (r.u + r.v) * s, r.corner + r.v * s]
                     stroke(id, .mark, c[0], c[1] - c[0])
                     stroke(id, .mark, c[1], c[2] - c[1])

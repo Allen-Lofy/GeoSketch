@@ -139,7 +139,7 @@ extension ConstructionScript {
     scene("原题")                         开始一个场景，名字在各场景独立；current=true 指定当前场景
     view(preset=oblique)                  斜二测；其他预设 front、side、top、isometric
     view(yaw=45, pitch=30, scale=50, cx=0, cy=0, cz=0, distance=15)  自由视角（度），省略透视距离时默认平行
-    axes3(show=true, grid=false, ticks=false, step=1, negative=false, extent=2, dashHidden=true)
+    axes3(show=true, grid=false, ticks=false, step=1, negative=false, extent=1, dashHidden=true)
         默认只画正半轴，长度随图形自动；maxx=4, maxy=4, maxz=4 改为固定长度；negative=true 加画负半轴；extent 为显示平面片的半边长
     a = slider(2, 0, 5, 0.1, 20, 30)     值、最小、最大、步长、屏幕 x 和 y
     A = point3(1, 2, "a+1")              坐标可引用滑块、度量
@@ -154,6 +154,8 @@ extension ConstructionScript {
         A 是底面中心或球心；也可用 none 加 ox、oy、oz 指定固定中心。ax、ay、az 指定轴向，默认 (0,0,1)
     c = prismFrom(g, 高)   c = prismFrom(g, vector=v)   c = pyramidFrom(g, P)   sec = section3(c, p)
     V = vertex3(c, i)   U = onEdge3(c, i, t)   W = onFace3(c, i, u, v)   下标从 0 起，面内参数沿首顶点的两条邻边
+    p = planePatch(3, 4)                  一块平面 α：纵深 3、左右 4，中心用 ox、oy、oz，法向用 ax、ay、az（默认水平）
+    k = angleMark3(A, V, C)               ∠AVC
     k = angleMark3(l, m)                  作出空间的角并标记：两条线（异面时自动平移）、一线一面、两个面（二面角）
                                           标注写 [label="{{angle3(k)}}°"] 显示度数；angle3(k) 对二面角给出真正的二面角（可以是钝角）
     T = text3(20, 50, "体积 {{volume(c)}}")  屏幕文本。对象支持下方的样式、标注、隐藏及锁定属性

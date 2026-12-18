@@ -123,8 +123,8 @@ import Testing
         e.resetView()
         e.pan(byScreen: CGSize(width: 42, height: -20))
         let p = screen(e, .zero)
-        // 新场景的原点在画布中间偏下 1.5 个单位
-        #expect(p == CGPoint(x: 542, y: 380 - 1.5 * 50))
+        // 新场景的原点在画布中间偏下 1 个单位
+        #expect(p == CGPoint(x: 542, y: 380 - SpaceEditorModel.baseScale))
         e.zoom(by: 2, around: p)
         #expect(screen(e, .zero).distance(to: p) < 1e-8)
         #expect(!u.canUndo)
@@ -327,7 +327,7 @@ import Testing
         click(e, at: offset(screen(e, Vec3(0, 0, 2)), 3, 4))
         #expect(made(e) == Vec3(0, 0, 2))
         // 暂停键
-        e.modifiers = e.prefs.spacePauseKey.flag
+        e.modifiers = e.prefs.pauseKey.flag
         click(e, at: offset(screen(e, Vec3(1, -2, 0)), 3, -2))
         let free = try #require(made(e))
         #expect(free.distance(to: Vec3(1, -2, 0)) > 0.01 && abs(free.z) < 1e-9)
@@ -372,9 +372,9 @@ import Testing
         let a = e.create(.point(x: "-2", y: "-2", z: "0"), action: "点")
         let s = screen(e, Vec3(-2, -2, 0))
         e.mouseDown(at: s, shift: true)
-        e.mouseDragged(to: CGPoint(x: s.x + 1, y: s.y + 104))
+        e.mouseDragged(to: CGPoint(x: s.x + 1, y: s.y + 2 * SpaceEditorModel.baseScale + 4))
         #expect(!e.preview.isEmpty)
-        e.mouseUp(at: CGPoint(x: s.x + 1, y: s.y + 104))
+        e.mouseUp(at: CGPoint(x: s.x + 1, y: s.y + 2 * SpaceEditorModel.baseScale + 4))
         #expect(e.geometry[a] == .point(Vec3(-2, -2, 2)))
         #expect(e.preview.isEmpty && e.status.smartHint == nil)
     }
@@ -386,7 +386,7 @@ import Testing
         #expect(e.plan.axes.max == Vec3(5, 5, 5))
         // 正方体的三条棱在坐标轴上：那一段不重复画轴
         let axisLength = e.plan.lines.filter { $0.source == .axis(1) }.flatMap(\.segments).reduce(0.0) { $0 + Double($1.a.distance(to: $1.b)) }
-        #expect(abs(axisLength - 50) < 1e-6)
+        #expect(abs(axisLength - SpaceEditorModel.baseScale) < 1e-6)
         // O 不压在任何线上
         var r = SpaceRenderer(scene: e.scene, geometry: e.geometry, plan: e.plan, size: e.viewSize)
         let o = try #require(r.labelOrigins()[SpaceRenderer.originLabel])
@@ -417,7 +417,8 @@ import Testing
         // 大小和三维画板里一样：图的范围就是图形在屏幕上的范围
         let stored = try #require(spec.space)
         let b = try #require(SpaceFigure.box(stored))
-        #expect(abs(spec.width - b.width) < 1e-9 && abs(spec.height - b.height) < 1e-9)
+        let k = SpaceEditorModel.baseScale / 50
+        #expect(abs(spec.width - b.width * k) < 1e-9 && abs(spec.height - b.height * k) < 1e-9)
         // 画出来的棱角落在图的范围里，角上对得上
         let rect = CGRect(x: 100, y: 50, width: 400, height: 400 * spec.height / spec.width)
         let (r, shift) = try #require(SpaceFigure.renderer(spec, in: rect))
@@ -427,7 +428,7 @@ import Testing
         flat.updateSpaceFigure(id, "视角") { $0.view.apply(.front) }
         guard case .image(let front)? = flat.sketch[id]?.definition else { return }
         #expect(front.center == spec.center && front.space?.view.preset == .front)
-        #expect(abs(front.width - SpaceFigure.box(front.space!)!.width) < 1e-9)
+        #expect(abs(front.width - SpaceFigure.box(front.space!)!.width * k) < 1e-9)
         // 保存、读回；TikZ 里有线
         let data = try JSONEncoder().encode(flat.sketch)
         #expect(try JSONDecoder().decode(Sketch.self, from: data)[id]?.definition == .image(front))
@@ -461,5 +462,132 @@ import Testing
         // 根式
         #expect(SpaceAngle.surd(1 / 3.0.squareRoot()) == "√3/3" && SpaceAngle.surd(-0.5) == "−1/2")
         #expect(SpaceAngle.surd(8.0.squareRoot()) == "2√2" && SpaceAngle.surd(0.123456) == nil)
+    }
+
+    // MARK: 画线面：抬高、平面、垂足、平行
+
+    private func press(_ e: SpaceEditorModel, _ a: CGPoint, _ b: CGPoint) {
+        e.mouseDown(at: a); e.mouseDragged(to: b); e.mouseUp(at: b)
+    }
+
+    @Test func pressAndDragRaisesPoints() throws {
+        let e = editor(), u = UndoManager()
+        e.undoManager = u
+        // 空白处按住往上拖：点抬到空中，高度吸到整格
+        e.tool = .segment
+        let a = screen(e, Vec3(1, 1, 0))
+        press(e, a, offset(a, 2, 2 * SpaceEditorModel.baseScale + 3))
+        #expect(e.pending.count == 1 && e.geometry[e.pending[0]] == .point(Vec3(1, 1, 2)))
+        click(e, Vec3(1, -2, 0))
+        #expect(e.scene.objects.count == 3)
+        u.undo()
+        #expect(e.scene.objects.isEmpty)
+        // 平面上已有的点：沿法向抬，记住垂直关系
+        let p = e.insertPatch(SpacePlanePatch(center: Vec3(0, 0, 0)))
+        e.setAxes(SpaceAxes(showAxes: false, showGrid: true))
+        e.tool = .point
+        click(e, Vec3(0.5, 0.5, 0))
+        let foot = try #require(e.selection.first)
+        guard case .pointOnPlane = e.object(foot)?.definition else { Issue.record("没有附在平面上"); return }
+        e.tool = .segment
+        let f = screen(e, Vec3(0.5, 0.5, 0))
+        click(e, at: f)
+        press(e, f, offset(f, 0, SpaceEditorModel.baseScale))
+        let seg = try #require(e.selectedObjects.first)
+        guard case .line(let from, let up, .segment)? = e.geometry[seg.id] else { Issue.record("没有线段"); return }
+        #expect(from.distance(to: Vec3(0.5, 0.5, 0)) < 1e-9 && up == .unitZ)
+        e.editPatch(p) { $0.normal = .unitY }
+        guard case .line(_, let d, _)? = e.geometry[seg.id] else { return }
+        #expect(d.cross(.unitY).length < 1e-9)
+    }
+
+    @Test func planePatchByClickAndDrag() throws {
+        let e = editor()
+        e.tool = .planePatch
+        click(e, .zero)
+        let a = try #require(e.selectedObjects.first)
+        guard case .planePatch(let s) = a.definition else { Issue.record("没有平面"); return }
+        #expect(s == SpacePlanePatch() && a.label.text == "\\alpha" && e.tool == .select)
+        e.tool = .planePatch
+        press(e, screen(e, Vec3(3, 4, 0)), screen(e, Vec3(5, 7, 0)))
+        guard case .planePatch(let t)? = e.selectedObjects.first?.definition else { return }
+        #expect(t.center == Vec3(4, 5.5, 0) && t.depth == 2 && t.width == 3 && e.selectedObjects.first?.label.text == "\\beta")
+        // 拖动整块平面，上面的点跟着走
+        e.tool = .select
+        drag(e, Vec3(0.9, 0.2, 0), Vec3(0.9, -1.8, 0))
+        guard case .planePatch(let moved)? = e.object(a.id)?.definition else { return }
+        #expect(moved.center == Vec3(0, -2, 0))
+        // 直线穿过平面：平面下面的一段是虚线
+        let x = e.create(.point(x: "0", y: "-2", z: "1"), action: "点"), y = e.create(.point(x: "0", y: "-2", z: "-1"), action: "点")
+        let l = e.create(.segment(a: x, b: y), action: "线")
+        let parts = try #require(e.plan.lines.first { $0.id == l }).segments
+        #expect(parts.first?.visible == true && parts.contains { !$0.visible })
+    }
+
+    @Test func linesSnapToFeetAndParallels() throws {
+        let e = editor()
+        e.insertPatch(SpacePlanePatch())
+        let p = e.create(.point(x: "0.3", y: "0.7", z: "1.6"), action: "点")
+        // 指向平面上的垂足：建立垂足，加直角标记
+        e.tool = .segment
+        e.mouseMoved(to: screen(e, Vec3(0.3, 0.7, 1.6)))
+        click(e, Vec3(0.3, 0.7, 1.6))
+        e.mouseMoved(to: offset(screen(e, Vec3(0.3, 0.7, 0)), 4, 3))
+        #expect(e.status.smartHint == "垂足")
+        click(e, at: offset(screen(e, Vec3(0.3, 0.7, 0)), 4, 3))
+        #expect(e.scene.objects.contains { $0.definition == .foot(point: p, target: e.scene.objects[0].id) })
+        #expect(e.scene.objects.last?.definition.kind == .angle && e.scene.objects.last?.label.visible == false)
+        // 按住平行键：和已有的线段平行，长度相等
+        let a = e.create(.point(x: "1", y: "-1", z: "0"), action: "点"), b = e.create(.point(x: "0", y: "-1", z: "1"), action: "点")
+        let s = e.create(.segment(a: a, b: b), action: "线")
+        let c = e.create(.point(x: "-1", y: "2", z: "0"), action: "点")
+        e.tool = .segment
+        click(e, Vec3(-1, 2, 0))
+        e.modifiers = e.prefs.relationKey.flag
+        let end = Vec3(-2, 2, 1)
+        e.mouseMoved(to: offset(screen(e, end), 2, 2))
+        #expect(e.status.smartHint?.hasPrefix("平行于") == true)
+        click(e, at: offset(screen(e, end), 2, 2))
+        e.modifiers = []
+        let made = try #require(e.selectedObjects.first)
+        guard case .segment(c, let q) = made.definition, case .pointOnLine(let helper, 1)? = e.object(q)?.definition else { Issue.record("没有平行"); return }
+        #expect(e.object(helper)?.definition == .parallelLine(point: c, line: s) && e.object(helper)?.hidden == true)
+    }
+
+    @Test func perpendicularSegmentAndThreePointAngle() throws {
+        let e = editor()
+        e.insertSolid(kind: .cuboid, width: 2, depth: 2, height: 2, at: Vec3(1, 1, 0))
+        let p = e.create(.point(x: "3", y: "3", z: "2"), action: "点")
+        e.insertPatch(SpacePlanePatch(center: Vec3(3, 3, 0), depth: 2, width: 2))
+        e.tool = .perpSegment
+        click(e, Vec3(3, 3, 2))
+        click(e, Vec3(3.5, 3.5, 0))
+        let seg = try #require(e.selectedObjects.first)
+        #expect(e.geometry[seg.id] == .line(p: Vec3(3, 3, 2), d: Vec3(0, 0, -2), kind: .segment))
+        guard case .angle(let k)? = e.geometry[e.scene.objects.last!.id] else { Issue.record("没有直角标记"); return }
+        #expect(k.value == 90 && seg.definition.dependencies.first == p)
+        // 依次点正方体的三个顶点：60°
+        e.tool = .angle
+        for q in [Vec3(2, 0, 2), Vec3(2, 2, 0), Vec3(0, 2, 2)] { click(e, q) }
+        guard case .angle(let m)? = e.selection.first.flatMap({ e.geometry[$0] }) else { Issue.record("没有角"); return }
+        #expect(m.kind == .points && abs(m.value - 60) < 1e-9)
+    }
+
+    @Test func presetsParseAndStayConsistent() throws {
+        for p in SpacePreset.all {
+            let s = try #require(p.scene, "\(p.id)")
+            let g = SpaceSolver.solve(s)
+            #expect(s.objects.allSatisfy { g[$0.id] != .undefined }, "\(p.id)")
+            for o in s.objects where !o.label.visible { if case .angle(let k)? = g[o.id] { #expect(k.value == 90, "\(p.id) \(o.name)") } }
+        }
+        let e = editor()
+        e.tool = .preset
+        #expect(e.activeSheet?.id == "presets" && e.tool == .select)
+        e.insertPreset(SpacePreset.all[0])
+        #expect(!e.scene.axes.showAxes && e.activeSheet == nil)
+        let first = e.scene.objects.count
+        e.insertPreset(SpacePreset.all[0])
+        #expect(e.scene.objects.count == 2 * first && Set(e.scene.objects.map(\.name)).count == 2 * first)
+        #expect(e.scene.objects.allSatisfy { e.geometry[$0.id] != .undefined })
     }
 }

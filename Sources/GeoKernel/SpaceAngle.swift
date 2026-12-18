@@ -9,6 +9,8 @@ public struct SpaceAngle: Equatable, Sendable {
         case linePlane
         /// 二面角的平面角
         case planes
+        /// 三个点定的角 ∠AVC
+        case points
     }
     public struct Helper: Equatable, Sendable {
         public let a, b: Vec3
@@ -48,6 +50,12 @@ public struct SpaceAngle: Equatable, Sendable {
         case (_, .line(let p, let d, let k)): return linePlane(p, d, k, a)
         default: return planes(a, b)
         }
+    }
+
+    static func at(_ a: Vec3, _ o: Vec3, _ c: Vec3) -> SpaceAngle? {
+        let u = a - o, v = c - o
+        guard u.length > geoEpsilon, v.length > geoEpsilon, u.cross(v).length > geoEpsilon * u.length * v.length else { return nil }
+        return SpaceAngle(.points, o, u.unit, v.unit, [Helper(a: o, b: a), Helper(a: o, b: c)])
     }
 
     private static func lines(_ p: Vec3, _ d: Vec3, _ k: LineKind, _ q: Vec3, _ e: Vec3, _ l: LineKind) -> SpaceAngle? {

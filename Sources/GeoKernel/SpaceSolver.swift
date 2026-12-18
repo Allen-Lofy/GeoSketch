@@ -182,6 +182,10 @@ public enum SpaceSolver {
         case .pyramidFrom(let a, let b):
             guard case .polygon(let base) = get(a), let p = get(b).asPoint else { return .undefined }
             return solid(.extrude(base, by: .zero, apex: p))
+        case .planePatch(let s): return .plane(at: s.center, normal: s.normal)
+        case .angleAt(let a, let v, let c):
+            guard let p = get(a).asPoint, let o = get(v).asPoint, let q = get(c).asPoint else { return .undefined }
+            return SpaceAngle.at(p, o, q).map(SpaceGeometry.angle) ?? .undefined
         case .angle(let a, let b):
             return SpaceAngle.make(get(a), get(b)).map(SpaceGeometry.angle) ?? .undefined
         case .section(let a, let b):

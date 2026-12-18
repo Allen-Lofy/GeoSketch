@@ -62,7 +62,7 @@ struct SpaceRenderer {
         return zip(Self.axisVectors, [plan.axes.max.x, plan.axes.max.y, plan.axes.max.z]).map { v, length in
             let tip = scene.view.project(v * length, in: size).point
             let d = tip.vec - o.vec
-            return (tip, d.length > 1 ? d.normalized : nil)
+            return (tip, d.length > 18 ? d.normalized : nil)     // 太短时箭头和 O 会叠在一起
         }
     }
 
@@ -94,6 +94,18 @@ struct SpaceRenderer {
                     let d = scene.view.project(k.vertex + k.bisector, in: size).point.vec - v
                     if d.length > 1 { r.direction = d.normalized }
                     r.gap = 2
+                }
+                if case .planePatch(let s) = o.definition {
+                    // α 写在这个角的里面：沿角平分线往里
+                    let c = s.corners.map { scene.view.project($0, in: size).point.vec }
+                    if let i = c.indices.min(by: { (c[$0] - anchor.vec).length < (c[$1] - anchor.vec).length }) {
+                        let a = c[(i + 1) % 4] - c[i], b = c[(i + 3) % 4] - c[i]
+                        if a.length > 1, b.length > 1 {
+                            let d = a.normalized + b.normalized
+                            if d.length > 0.1 { r.direction = d.normalized }
+                        }
+                    }
+                    r.gap = 15
                 }
                 r.previous = memory?.directions[o.id]
                 requests.append(r)

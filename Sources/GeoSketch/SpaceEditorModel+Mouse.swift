@@ -105,6 +105,9 @@ extension SpaceEditorModel {
         case rotate(CGPoint)
         case move(start: CGPoint, base: SpaceBoard, positions: [UUID: Vec3], toggle: UUID?)
         case extrude(UUID, CGPoint)
+        /// 放点：松开才落下，往上拖就抬高
+        case place(CGPoint)
+        case patch(CGPoint)
     }
 
     var changingContinuously: Bool { drag != nil }
@@ -116,6 +119,8 @@ extension SpaceEditorModel {
         drag = nil
         dragShift = shift
         if panning || right { drag = .pan(p, right: right); return }
+        if tool == .planePatch { drag = .patch(p); return }
+        if canRaise { drag = .place(p); refreshSnap(); return }
         guard tool == .select else { toolClick(at: p); return }
         guard let id = hitTest(p) else { drag = .rotate(p); return }
         if clickCount >= 2 {
@@ -141,6 +146,7 @@ extension SpaceEditorModel {
                 result[id] = g[id]?.asPoint
             case .solid(let s):
                 if let c = s.center { add(c) } else { result[id] = s.origin }
+            case .planePatch(let s): result[id] = s.center
             case .text(let x, let y): result[id] = Vec3(x, y, 0)
             case .line, .segment, .vector, .ray, .polygon, .plane3, .prismFrom, .pyramidFrom:
                 for parent in o.definition.dependencies { add(parent) }
@@ -178,7 +184,8 @@ extension SpaceEditorModel {
                 }
             }
             updateScene { $0.objects = objects }
-        case .extrude: canvasChanged.send()
+        case .place: refreshSnap(); canvasChanged.send()
+        case .extrude, .patch: canvasChanged.send()
         case nil: break
         }
     }
@@ -187,7 +194,7 @@ extension SpaceEditorModel {
     private func freeShift(_ scene: SpaceScene, _ positions: [UUID: Vec3], delta: Vec2) -> Vec3? {
         let free = scene.objects.filter { o in
             guard positions[o.id] != nil else { return false }
-            switch o.definition { case .point, .solid: return true; default: return false }
+            switch o.definition { case .point, .solid, .planePatch: return true; default: return false }
         }
         guard case .move(let start, _, _, _) = drag,
               let lead = free.min(by: { view.project(positions[$0.id]!, in: viewSize).point.distance(to: start)
@@ -246,6 +253,7 @@ extension SpaceEditorModel {
         }
         guard let shift else { return nil }
         if case .solid(var s) = def { s.origin = q + shift; return .solid(s) }
+        if case .planePatch(var s) = def { s.center = q + shift; return .planePatch(s) }
         guard case .point(let x, let y, let z) = def else { return nil }
         let dest = q + shift
         return dragShift ? .point(x: x, y: y, z: Self.number(dest.z)) : .point(x: Self.number(dest.x), y: Self.number(dest.y), z: z)
@@ -254,6 +262,14 @@ extension SpaceEditorModel {
     func mouseUp(at p: CGPoint) {
         defer { drag = nil; moved = false; rotated = false; show(nil); canvasChanged.send() }
         switch drag {
+        case .place(let start):
+            let raised = raisedInput(from: start, to: p)
+            drag = nil
+            toolClick(at: start, using: raised)
+        case .patch(let start):
+            let s = patch(from: start, to: p)
+            drag = nil
+            if let s { insertPatch(s) }
         case .pan(_, true): stepBack()
         case .rotate where !rotated: selection = []
         case .move(_, let base, _, let toggle):

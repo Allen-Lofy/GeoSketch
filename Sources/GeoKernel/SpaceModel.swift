@@ -97,7 +97,7 @@ public struct SpaceAxes: Codable, Equatable, Sendable {
                 max: Vec3 = Vec3(4, 4, 4),
                 negative: Bool = false,
                 dashHidden: Bool = true,
-                planeExtent: Double = 2) {
+                planeExtent: Double = 1) {
         self.showAxes = showAxes
         self.showGrid = showGrid
         self.showTicks = showTicks
@@ -148,7 +148,8 @@ extension SpaceScene {
             case .line(let p, let d, let kind): add(p); if kind.isFinite { add(p + d) }
             case .polygon(let pts): pts.forEach(add)
             case .solid(let m): m.vertices.forEach(add)
-            case .plane, .angle, .undefined: break
+            case .plane: if case .planePatch(let s) = o.definition { s.corners.forEach(add) }
+            case .angle, .undefined: break
             }
         }
         // 比图形多出一小段并取整：图形小改动时轴长不跟着抖
@@ -250,6 +251,24 @@ public struct SpaceSolidSpec: Codable, Equatable, Sendable {
     }
 }
 
+/// 直接放的一块平面（课本里的平面 α）：中心、朝向和两个方向的大小
+public struct SpacePlanePatch: Codable, Equatable, Sendable {
+    public var center: Vec3
+    public var normal: Vec3
+    /// 沿 u、v 的边长。水平时 u 是 x 方向（纵深），v 是 y 方向（左右）
+    public var depth, width: Double
+
+    public init(center: Vec3 = Vec3(0, 0, 0), normal: Vec3 = Vec3(0, 0, 1), depth: Double = 3, width: Double = 4) {
+        self.center = center; self.normal = normal; self.depth = depth; self.width = width
+    }
+
+    public var corners: [Vec3] {
+        guard case .plane(let p, _, let u, let v) = SpaceGeometry.plane(at: center, normal: normal) else { return [] }
+        let a = u * (depth / 2), b = v * (width / 2)
+        return [p - a - b, p + a - b, p + a + b, p - a + b]
+    }
+}
+
 public enum SpaceAttachment: Codable, Equatable, Sendable {
     case edge(index: Int, t: Double)
     /// 从面首顶点出发，以首条边和指向末顶点的边为基，参数是这两个向量的系数。
@@ -294,6 +313,9 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     case section(solid: UUID, plane: UUID)
     /// 线线、线面所成的角，二面角
     case angle(a: UUID, b: UUID)
+    /// ∠AVC
+    case angleAt(a: UUID, vertex: UUID, c: UUID)
+    case planePatch(SpacePlanePatch)
     case slider(value: Double, min: Double, max: Double, step: Double, x: Double, y: Double)
     /// 屏幕坐标，内容保存在 label.text。
     case text(x: Double, y: Double)
@@ -304,9 +326,9 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
              .intersectLines, .intersectLinePlane, .foot, .solidVertex: return .point
         case .segment, .line, .ray, .vector, .perpendicularLine, .perpendicularToPlane,
              .parallelLine, .intersectPlanes: return .line
-        case .polygon, .plane3, .planePointLine, .planePerpendicular, .parallelPlane, .section: return .polygon
+        case .polygon, .plane3, .planePointLine, .planePerpendicular, .parallelPlane, .section, .planePatch: return .polygon
         case .solid, .prismFrom, .pyramidFrom: return .solid
-        case .angle: return .angle
+        case .angle, .angleAt: return .angle
         case .slider: return .slider
         case .text: return .text
         }
@@ -326,7 +348,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
 
     public var dependencies: [UUID] {
         switch self {
-        case .point, .text, .slider: return []
+        case .point, .text, .slider, .planePatch: return []
         case .pointOnLine(let a, _), .pointOnPlane(let a, _, _), .pointOnSolid(let a, _),
              .solidVertex(let a, _), .prismFrom(let a, .height): return [a]
         case .midpoint(let a, let b), .division(let a, let b, _, _), .intersectLines(let a, let b),
@@ -337,7 +359,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
              .planePerpendicular(let a, let b), .parallelPlane(let a, let b), .pyramidFrom(let a, let b),
              .prismFrom(let a, .vector(let b)), .section(let a, let b), .angle(let a, let b): return [a, b]
         case .polygon(let ids): return ids
-        case .plane3(let a, let b, let c): return [a, b, c]
+        case .plane3(let a, let b, let c), .angleAt(let a, let b, let c): return [a, b, c]
         case .solid(let spec): return spec.center.map { [$0] } ?? []
         }
     }

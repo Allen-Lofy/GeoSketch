@@ -77,6 +77,10 @@ extension ConstructionScript {
         case .pyramidFrom(let polygon, let apex): return ("pyramidFrom", [r(polygon), r(apex)])
         case .section(let solid, let plane): return ("section3", [r(solid), r(plane)])
         case .angle(let a, let b): return ("angleMark3", [r(a), r(b)])
+        case .angleAt(let a, let v, let c): return ("angleMark3", [r(a), r(v), r(c)])
+        case .planePatch(let s):
+            return ("planePatch", [num(s.depth), num(s.width)] + (s.center == .zero ? [] : components(s.center, "o"))
+                    + (s.normal == .unitZ ? [] : components(s.normal, "a")))
         case .slider(let value, let min, let max, let step, let x, let y): return ("slider", [num(value), num(min), num(max), num(step), num(x), num(y)])
         case .text(let x, let y): return ("text3", [num(x), num(y)])
         case .pointOnSolid(let s, .edge(let i, let t)): return ("onEdge3", [r(s), "\(i)", num(t)])
@@ -221,7 +225,15 @@ private extension ConstructionScript.Args {
         case "planePerpendicular": return try .planePerpendicular(point: ref(0), line: ref(1))
         case "parallelPlane": return try .parallelPlane(point: ref(0), plane: ref(1))
         case "pyramidFrom": return try .pyramidFrom(polygon: ref(0), apex: ref(1))
-        case "angleMark3": return try .angle(a: ref(0), b: ref(1))
+        case "angleMark3":
+            if positionalCount == 3 { return try .angleAt(a: ref(0), vertex: ref(1), c: ref(2)) }
+            return try .angle(a: ref(0), b: ref(1))
+        case "planePatch":
+            var s = SpacePlanePatch()
+            s.depth = try number(0, default: s.depth); s.width = try number(1, default: s.width)
+            s.center = try vector3("o", s.center); s.normal = try vector3("a", s.normal)
+            guard s.depth > 0, s.width > 0, s.normal.length > geoEpsilon else { throw fail("平面的边长要大于零，法向不能是零向量") }
+            return .planePatch(s)
         case "section3": return try .section(solid: ref(0), plane: ref(1))
         case "slider": return try .slider(value: number(0), min: number(1), max: number(2), step: number(3), x: number(4, default: 0), y: number(5, default: 0))
         case "text3": return try .text(x: number(0), y: number(1))

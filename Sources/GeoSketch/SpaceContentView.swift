@@ -27,6 +27,7 @@ struct SpaceContentView: View {
         .sheet(item: $editor.activeSheet) { sheet in
             switch sheet {
             case .solid(let p): SpaceSolidSheet(editor: editor, at: p)
+            case .presets: SpacePresetSheet(editor: editor)
             case .extrude(let id): SpaceExtrudeSheet(editor: editor, polygon: id)
             case .measurement(let ms, let p): SpaceMeasurementSheet(editor: editor, measurements: ms, at: p)
             }
@@ -143,7 +144,7 @@ struct SpaceBottomBar: View {
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 Button { editor.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }.help("缩小")
-                Text("\(Int((editor.view.scale / 50 * 100).rounded()))%").monospacedDigit().frame(minWidth: 40)
+                Text("\(Int((editor.view.scale / SpaceEditorModel.baseScale * 100).rounded()))%").monospacedDigit().frame(minWidth: 40)
                 Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }.help("放大")
                 Button { editor.resetView() } label: { Image(systemName: "arrow.counterclockwise") }
                     .help("回到课本斜二测、原来的大小")

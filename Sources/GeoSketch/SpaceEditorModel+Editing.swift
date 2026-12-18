@@ -145,29 +145,35 @@ extension SpaceEditorModel {
         do {
             let parsed = try ConstructionScript.parseSpace(text)
             guard parsed.scenes.indices.contains(parsed.current) else { return false }
-            var objects = parsed.scenes[parsed.current].objects
+            let objects = parsed.scenes[parsed.current].objects
             guard !objects.isEmpty else { return false }
-            cancelSession()
-            let s = scene
-            var used = Set(s.objects.map(\.name)), map: [String: String] = [:]
-            var reserved = Set(objects.map(\.name))
-            for i in objects.indices {
-                let name = objects[i].name
-                if used.contains(name) || name.isEmpty {
-                    let newName = s.nextName(for: objects[i].definition, excluding: reserved)
-                    if !name.isEmpty { map[name] = newName }
-                    objects[i].name = newName
-                    reserved.insert(newName)
-                }
-                used.insert(objects[i].name)
-            }
-            for i in objects.indices { objects[i].renameReferences(map) }
-            perform("粘贴") { $0.objects += objects }
-            selection = Set(objects.map(\.id))
+            insert(objects, action: "粘贴")
             return true
         } catch {
             status.message = "\(error)"
             return false
         }
+    }
+
+    /// 加进当前场景，重名的改名并同步改写表达式
+    func insert(_ list: [SpaceObject], action: String) {
+        var objects = list
+        cancelSession()
+        let s = scene
+        var used = Set(s.objects.map(\.name)), map: [String: String] = [:]
+        var reserved = Set(objects.map(\.name))
+        for i in objects.indices {
+            let name = objects[i].name
+            if used.contains(name) || name.isEmpty {
+                let newName = s.nextName(for: objects[i].definition, excluding: reserved)
+                if !name.isEmpty { map[name] = newName }
+                objects[i].name = newName
+                reserved.insert(newName)
+            }
+            used.insert(objects[i].name)
+        }
+        for i in objects.indices { objects[i].renameReferences(map) }
+        perform(action) { $0.objects += objects }
+        selection = Set(objects.map(\.id))
     }
 }

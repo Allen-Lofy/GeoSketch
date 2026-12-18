@@ -9,11 +9,11 @@ struct SpaceSolidSheet: View {
     let at: Vec3
     @Environment(\.dismiss) private var dismiss
     @State private var kind: SolidKind = .cuboid
-    @State private var width = 4.0
-    @State private var depth = 4.0
-    @State private var height = 4.0
-    @State private var radius = 2.0
-    @State private var topRadius = 1.0
+    @State private var width = 2.0
+    @State private var depth = 2.0
+    @State private var height = 2.0
+    @State private var radius = 1.0
+    @State private var topRadius = 0.5
     @State private var sides = 4
 
     var body: some View {
@@ -42,12 +42,12 @@ struct SpaceSolidSheet: View {
             .formStyle(.grouped)
             .scrollDisabled(true)
             // 表单高度按这一种立体要填几项来定，不留大片空白
-            .frame(height: CGFloat(rows) * 40 + 24)
+            .frame(height: CGFloat(rows) * 43 + 28)
             Text("底面中心放在单击的位置（球放球心）。插入后可以在右侧属性栏改尺寸。")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 if kind == .cuboid {
-                    Button("正方体") { width = 4; depth = 4; height = 4 }.controlSize(.small)
+                    Button("正方体") { depth = width; height = width }.controlSize(.small)
                 }
                 Spacer()
                 Button("取消", role: .cancel) { editor.activeSheet = nil; dismiss() }.keyboardShortcut(.cancelAction)
@@ -76,18 +76,71 @@ struct SpaceSolidSheet: View {
     }
 }
 
+/// 常用线面图形：缩略图，单击放入
+struct SpacePresetSheet: View {
+    @ObservedObject var editor: SpaceEditorModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var hovered: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("常用线面图形").font(.headline)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(176), spacing: 12), count: 3), spacing: 12) {
+                ForEach(SpacePreset.all) { p in
+                    Button { editor.insertPreset(p); dismiss() } label: {
+                        VStack(spacing: 6) {
+                            SpacePresetThumbnail(preset: p)
+                                .frame(width: 176, height: 124)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(hovered == p.id ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: hovered == p.id ? 2 : 1))
+                            Text(p.title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovered = $0 ? p.id : (hovered == p.id ? nil : hovered) }
+                }
+            }
+            HStack {
+                Text("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("取消", role: .cancel) { editor.activeSheet = nil; dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(18)
+    }
+}
+
+private struct SpacePresetThumbnail: NSViewRepresentable {
+    let preset: SpacePreset
+    final class Canvas: NSView {
+        var preset: SpacePreset?
+        override func draw(_ dirtyRect: NSRect) {
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.fill(bounds)
+            preset?.drawThumbnail(in: ctx, size: bounds.size)
+        }
+        /// 单击交给外面的按钮
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> Canvas { let v = Canvas(); v.preset = preset; return v }
+    func updateNSView(_ v: Canvas, context: Context) { v.preset = preset; v.needsDisplay = true }
+}
+
 struct SpaceExtrudeSheet: View {
     @ObservedObject var editor: SpaceEditorModel
     let polygon: UUID
     @Environment(\.dismiss) private var dismiss
-    @State private var height = 3.0
+    @State private var height = 2.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("拉伸成柱体").font(.headline)
             Form { NumberField(title: "高度", value: $height, range: -10...10, step: 0.5, limits: -1000...1000) }
                 .formStyle(.grouped)
-                .frame(height: 60)
+                .scrollDisabled(true)
+                .frame(height: 72)
             Text("沿多边形所在平面的法向拉伸；高度为负时往另一侧。").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()

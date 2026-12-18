@@ -48,15 +48,32 @@ extension SpaceEditorModel {
         selection = [id]
     }
 
+    static let lineTools: Set<SpaceTool> = [.segment, .line, .ray, .vector, .polygon]
+
+    /// 现在要的是一个点，而且可以按住抬高
+    var canRaise: Bool {
+        switch tool {
+        case .point, .segment, .line, .ray, .vector, .polygon, .plane: return true
+        case .perpSegment, .perpendicular, .foot, .parallel, .parallelPlane: return pending.isEmpty
+        default: return false
+        }
+    }
+
     /// 点输入可以是现有对象，也可以是本次临时新建的点。
-    private struct Input {
+    struct Input {
         let id: UUID
         var added: [SpaceObject] = []
         var solid: UUID?
         var snap: Snap?
     }
 
-    private func pointInput(_ p: CGPoint) -> Input? {
+    func pointInput(_ p: CGPoint) -> Input? {
+        // 画线的第二个点：先看平行、垂直方向，再看垂足
+        if Self.lineTools.contains(tool), let start = pending.last {
+            if let d = snapDirection(from: start, at: p) { return d }
+            if hitTest(p, kinds: [.point]) == nil, let t = target(p, kinds: [.line, .polygon]),
+               let f = snapFoot(from: start, to: t, at: p) { return f }
+        }
         if let id = hitTest(p, kinds: [.point]), let o = object(id) {
             if tool != .section { return Input(id: id) }
             switch o.definition {
@@ -64,6 +81,12 @@ extension SpaceEditorModel {
                 if sectionSolid == nil || sectionSolid == s { return Input(id: id, solid: s) }
             default: break
             }
+        }
+        // 立体的顶点优先于别的线、面
+        if tool != .section, let v = nearVertex(p) {
+            let def = SpaceDefinition.solidVertex(solid: v.solid, index: v.index)
+            let o = SpaceObject(name: scene.nextName(for: def), definition: def)
+            return Input(id: o.id, added: [o], snap: Snap(point: v.point, distance: 0))
         }
         let h = hit(p, kinds: tool == .section ? [.solid] : [.line, .polygon, .solid], solid: sectionSolid)
         let def: SpaceDefinition
@@ -82,6 +105,20 @@ extension SpaceEditorModel {
         }
         let o = SpaceObject(name: scene.nextName(for: def), definition: def)
         return Input(id: o.id, added: [o], solid: tool == .section ? h?.id : nil, snap: snap)
+    }
+
+    /// 鼠标下的多面体顶点；几个重叠时取最前面的
+    private func nearVertex(_ p: CGPoint) -> (solid: UUID, index: Int, point: Vec3)? {
+        var best: (solid: UUID, index: Int, point: Vec3)?, depth = -Double.infinity
+        let g = geometry, v = view
+        for o in scene.objects where !o.hidden {
+            guard case .solid(let m)? = g[o.id], m.surface == nil else { continue }
+            for (i, q) in m.vertices.enumerated() {
+                let s = v.project(q, in: viewSize)
+                if s.point.distance(to: p) <= 6, s.depth > depth { best = (o.id, i, q); depth = s.depth }
+            }
+        }
+        return best
     }
 
     private func solve(_ def: SpaceDefinition) -> Vec3? {
@@ -114,36 +151,48 @@ extension SpaceEditorModel {
         return freePlacement(p)
     }
 
+    /// 已有同样的对象就用它，否则加一个隐藏的
+    func hiddenObject(_ d: SpaceDefinition, into added: inout [SpaceObject]) -> UUID {
+        if let o = (scene.objects + added).first(where: { $0.definition == d }) { return o.id }
+        let o = SpaceObject(name: scene.nextName(for: d, excluding: Set(added.map(\.name))), definition: d, hidden: true)
+        added.append(o)
+        return o.id
+    }
+    func edgeLine(_ solid: UUID, _ e: SpaceMesh.Edge, into added: inout [SpaceObject]) -> UUID {
+        let a = hiddenObject(.solidVertex(solid: solid, index: e.a), into: &added)
+        let b = hiddenObject(.solidVertex(solid: solid, index: e.b), into: &added)
+        if let o = scene.objects.first(where: { $0.definition == .segment(a: b, b: a) }) { return o.id }
+        return hiddenObject(.segment(a: a, b: b), into: &added)
+    }
+
     /// 立体的棱和面没有独立编号，按需用隐藏的顶点、线段或平面表达引用。
     private func target(_ p: CGPoint, kinds: Set<ObjectKind>) -> Input? {
         if let id = hitTest(p, kinds: kinds) { return Input(id: id) }
         guard let h = hit(p, kinds: [.solid]), case .solid(let mesh) = geometry[h.id] else { return nil }
         var added: [SpaceObject] = []
-        func helper(_ d: SpaceDefinition) -> UUID {
-            if let o = scene.objects.first(where: { $0.definition == d }) { return o.id }
-            let name = scene.nextName(for: d, excluding: Set(added.map(\.name)))
-            let o = SpaceObject(name: name, definition: d, hidden: true)
-            added.append(o)
-            return o.id
-        }
-        func vertex(_ i: Int) -> UUID { helper(.solidVertex(solid: h.id, index: i)) }
         let id: UUID
         if let e = h.edge, kinds.contains(.line), mesh.surface == nil {
-            id = helper(.segment(a: vertex(e.a), b: vertex(e.b)))
+            id = edgeLine(h.id, e, into: &added)
         } else if let i = h.face, kinds.contains(.polygon) {
             let f = mesh.faces[i]
             guard mesh.surface == nil || f.count > 4 else { return nil }
-            id = helper(.plane3(a: vertex(f[0]), b: vertex(f[1]), c: vertex(f[2])))
+            let v = f[0..<3].map { hiddenObject(.solidVertex(solid: h.id, index: $0), into: &added) }
+            id = hiddenObject(.plane3(a: v[0], b: v[1], c: v[2]), into: &added)
         } else { return nil }
         return Input(id: id, added: added)
     }
 
     private func input(at p: CGPoint) -> Input? {
         switch tool {
-        case .intersection, .angle: return target(p, kinds: [.line, .polygon])
+        case .intersection: return target(p, kinds: [.line, .polygon])
+        case .angle:
+            // 点的是点（或立体的顶点）：按三个点定角；否则是线、面
+            let points = pending.allSatisfy { object($0)?.definition.kind == .point }
+            if points, let q = pointInput(p), q.added.isEmpty || q.added.allSatisfy({ if case .solidVertex = $0.definition { return true }; return false }) { return q }
+            return pending.isEmpty || !points ? target(p, kinds: [.line, .polygon]) : nil
         case .parallel where !pending.isEmpty: return target(p, kinds: [.line])
         case .parallelPlane where !pending.isEmpty: return target(p, kinds: [.polygon])
-        case .perpendicular, .foot:
+        case .perpendicular, .foot, .perpSegment:
             if !pending.isEmpty { return target(p, kinds: [.line, .polygon]) }
         default: break
         }
@@ -165,8 +214,10 @@ extension SpaceEditorModel {
         case .polygon: return ids.count >= 3 ? .polygon(ids) : nil
         case .parallel: return .parallelLine(point: a, line: b)
         case .parallelPlane: return .parallelPlane(point: a, plane: b)
-        case .foot: return .foot(point: a, target: b)
-        case .angle: return .angle(a: a, b: b)
+        case .foot, .perpSegment: return .foot(point: a, target: b)
+        case .angle:
+            if object(a)?.definition.kind ?? .line == .point { return ids.count == 3 ? .angleAt(a: a, vertex: b, c: ids[2]) : nil }
+            return .angle(a: a, b: b)
         case .perpendicular:
             return lastKind == .line ? .perpendicularLine(point: a, line: b) : .perpendicularToPlane(point: a, plane: b)
         case .intersection:
@@ -178,9 +229,9 @@ extension SpaceEditorModel {
         }
     }
 
-    func toolClick(at p: CGPoint) {
+    func toolClick(at p: CGPoint, using given: Input? = nil) {
         switch tool {
-        case .select: return
+        case .select, .preset, .planePatch: return
         case .text:
             editRequest = LabelEditRequest(target: .newText(p.vec))
             return
@@ -204,7 +255,7 @@ extension SpaceEditorModel {
         default: break
         }
 
-        guard let next = input(at: p) else { status.message = hint; return }
+        guard let next = given ?? input(at: p) else { status.message = hint; return }
         if tool == .point {
             finish(next.id, adding: next.added, action: "新建点")
             return
@@ -223,16 +274,22 @@ extension SpaceEditorModel {
                 let plane = SpaceObject(name: scene.nextName(for: def), definition: def, hidden: true)
                 draft.append(plane)
                 create(.section(solid: solid, plane: plane.id), action: tool.title)
-            } else if case .angle = def {
+            } else if tool == .perpSegment {
+                perpendicularSegment(from: ids[0], to: ids[1], foot: def)
+                return
+            } else if def.kind == .angle {
                 let g = geometry
                 guard SpaceSolver.construct(def, { g[$0] ?? .undefined }) != .undefined else {
                     clearDraft()
-                    status.message = "它们平行或重合，夹角为 0°，没有角可以标"
+                    status.message = ids.count == 3 ? "三个点在一条直线上，没有角可以标" : "它们平行或重合，夹角为 0°，没有角可以标"
                     return
                 }
                 let name = scene.nextName(for: def)
                 create(def, action: tool.title, label: LabelSpec(text: "{{angle3(\(name))}}°", fontSize: 14, color: .red, auto: true))
-            } else { create(def, action: tool.title) }
+            } else {
+                let id = create(def, action: tool.title)
+                markFoot(of: id, def, next: next)
+            }
             if let id = selection.first, geometry[id] == .undefined { status.message = "当前条件下构造未定义" }
         } else {
             draftSteps.append(count)
@@ -240,19 +297,98 @@ extension SpaceEditorModel {
         }
     }
 
+    /// 垂线段：垂足、线段、直角标记一次作好
+    private func perpendicularSegment(from p: UUID, to target: UUID, foot def: SpaceDefinition) {
+        let g = geometry
+        guard let a = g[p]?.asPoint, let h = SpaceSolver.construct(def, { g[$0] ?? .undefined }).asPoint, h.distance(to: a) > 1e-6 else {
+            clearDraft()
+            status.message = "这个点就在它上面，作不出垂线段；过它作垂线请用“垂线（直线）”"
+            return
+        }
+        let foot = SpaceObject(name: scene.nextName(for: def), definition: def)
+        draft.append(foot)
+        let line = SpaceDefinition.segment(a: p, b: foot.id)
+        let segment = SpaceObject(name: scene.nextName(for: line), definition: line)
+        draft.append(segment)
+        finish(segment.id, adding: [rightMark(segment.id, target)], action: tool.title)
+    }
+
+    /// 直角标记：不写度数，颜色和线一致
+    private func rightMark(_ a: UUID, _ b: UUID) -> SpaceObject {
+        let def = SpaceDefinition.angle(a: a, b: b)
+        return SpaceObject(name: scene.nextName(for: def), definition: def, style: Style(color: .ink, lineWidth: 1.1, fillOpacity: 0),
+                           label: LabelSpec(visible: false, auto: true))
+    }
+
+    /// 画的线正好吸到垂足：补一个直角标记
+    private func markFoot(of line: UUID, _ def: SpaceDefinition, next: Input) {
+        guard case .segment(let a, let b) = def, b == next.id,
+              case .foot(let from, let target)? = next.added.last?.definition, from == a else { return }
+        let mark = rightMark(line, target)
+        // 和刚画的线段算一步撤销
+        updateScene { $0.objects.append(mark) }
+        selection = [line]
+    }
+
+    // MARK: 平面 α
+
+    /// 单击放默认大小，拖动时是拖出来的矩形（吸附到网格）
+    func patch(from start: CGPoint, to p: CGPoint) -> SpacePlanePatch? {
+        guard let a = solidPlacement(start)?.point else { return nil }
+        guard p.distance(to: start) >= 10, let q = view.unproject(p, in: viewSize, onPlane: a) else { return SpacePlanePatch(center: a) }
+        let b = snapFree(q).point
+        guard abs(b.x - a.x) > 0.2, abs(b.y - a.y) > 0.2 else { return SpacePlanePatch(center: a) }
+        return SpacePlanePatch(center: (a + b) * 0.5, depth: abs(b.x - a.x), width: abs(b.y - a.y))
+    }
+
+    static let planeNames = ["\\alpha", "\\beta", "\\gamma", "\\delta", "\\pi"]
+    var nextPlaneLabel: String {
+        let used = Set(scene.objects.compactMap(\.label.text))
+        return Self.planeNames.first { !used.contains($0) } ?? "\\alpha"
+    }
+
+    @discardableResult
+    func insertPatch(_ s: SpacePlanePatch) -> UUID {
+        let id = create(.planePatch(s), action: "放平面", label: LabelSpec(text: nextPlaneLabel, auto: true))
+        tool = .select
+        selection = [id]
+        return id
+    }
+
+    func editPatch(_ id: UUID, action: String = "修改平面", _ body: (inout SpacePlanePatch) -> Void) {
+        edit([id], action: action) { o in
+            guard case .planePatch(var s) = o.definition else { return }
+            body(&s)
+            o.definition = .planePatch(s)
+        }
+    }
+
+    /// 现在鼠标对应的输入：按住抬高时是抬起来的点
+    private func currentInput(_ p: CGPoint) -> Input? {
+        if case .place(let start) = drag { return raisedInput(from: start, to: p) ?? input(at: start) }
+        return input(at: p)
+    }
+
     /// 鼠标移动时更新吸附提示
     func refreshSnap() {
-        guard drag == nil, let p = mouseScreen, activeSheet == nil else { if drag == nil { show(nil) }; return }
+        var placing = drag == nil
+        if case .place = drag { placing = true }
+        guard placing, let p = mouseScreen, activeSheet == nil else { if drag == nil { show(nil) }; return }
         switch tool {
-        case .select, .text, .measure, .extrude: show(nil)
-        case .solid: show(solidPlacement(p))
-        default: show(input(at: p)?.snap)
+        case .select, .text, .measure, .extrude, .preset: show(nil)
+        case .solid, .planePatch: show(solidPlacement(p))
+        default: show(currentInput(p)?.snap)
         }
     }
 
     var preview: [SpaceGeometry] {
         guard let p = mouseScreen else { return [] }
         if case .move = drag { return dragGuides }
+        if tool == .planePatch {
+            var start = p
+            if case .patch(let q) = drag { start = q }
+            return patch(from: start, to: p).map { [.polygon($0.corners)] } ?? []
+        }
         if tool == .solid {
             guard activeSheet == nil, let s = solidPlacement(p) else { return [] }
             return s.guides + [.point(s.point)]
@@ -265,17 +401,13 @@ extension SpaceEditorModel {
             let solid = solve(.prismFrom(polygon: id, extrusion: .height((p.y - start.y) / view.scale)))
             return solid == .undefined ? [] : [solid]
         }
-        guard ![.select, .text, .measure, .extrude].contains(tool), let next = input(at: p) else { return [] }
+        guard ![.select, .text, .measure, .extrude].contains(tool), let next = currentInput(p) else { return [] }
         if pending.isEmpty {
             // 还没点第一下：只显示点会落在哪里
-            guard next.added.count == 1, let q = next.snap?.point else { return [] }
+            guard next.added.last?.definition.kind == .point, let q = next.snap?.point else { return [] }
             return (next.snap?.guides ?? []) + [.point(q)]
         }
-        for o in next.added {
-            if case .point(let x, let y, let z) = o.definition, let a = Double(x), let b = Double(y), let c = Double(z) {
-                g[o.id] = .point(Vec3(a, b, c))
-            } else { g[o.id] = solve(o.definition) }
-        }
+        g = geometryWith(next.added)
         var ids = pending
         if !ids.contains(next.id) { ids.append(next.id) }
         var result: [SpaceGeometry] = next.snap?.guides ?? []
@@ -283,8 +415,12 @@ extension SpaceEditorModel {
             for (a, b) in zip(ids, ids.dropFirst()) { result.append(solve(.segment(a: a, b: b))) }
         }
         let kind = next.added.last?.definition.kind ?? object(next.id)?.definition.kind ?? .point
+        if tool == .angle, object(ids[0])?.definition.kind == .point {
+            for (a, b) in zip(ids, ids.dropFirst()) { result.append(solve(.segment(a: a, b: b))) }
+        }
         if let d = construction(ids, lastKind: kind) {
             let value = solve(d)
+            if tool == .perpSegment, let a = g[ids[0]]?.asPoint, let h = value.asPoint { result.append(Self.guide(a, h)) }
             if tool == .section, let solid = sectionSolid {
                 let plane = UUID()
                 g[plane] = value
