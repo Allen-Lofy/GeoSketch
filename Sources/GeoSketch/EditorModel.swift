@@ -106,7 +106,7 @@ final class EditorModel: ObservableObject {
             guard oldValue != tool else { return }
             cancelSession()
             rotating = nil
-            finishFreeTransform()
+            freeTransform = nil
             status.message = nil
             smart = nil
             status.smartHint = nil
@@ -124,6 +124,7 @@ final class EditorModel: ObservableObject {
             if tool == .ink && !selection.isEmpty {
                 selection = []
             }
+            if tool == .freeTransform { beginFreeTransform() }
         }
     }
     /// 变换工具要作用的对象
@@ -169,7 +170,7 @@ final class EditorModel: ObservableObject {
     @Published var selection: Set<UUID> = [] {
         didSet {
             syncSelectionOrder()
-            if selection != oldValue { finishFreeTransform() }   // 换了选中的对象，变换就此结束
+            if selection != oldValue, freeTransform != nil { finishFreeTransform() }   // 在别处换了选中的对象，变换就此结束
         }
     }
     /// 所选对象的先后顺序（右键“移动 A 到 B”“合成系列按钮”按此顺序）
@@ -214,6 +215,8 @@ final class EditorModel: ObservableObject {
     /// 曲线输入面板；打开时输入的内容实时画在画布上（curvePreview）
     @Published var curveInput: CurveInput?
     @Published var curvePreview: Definition?
+    /// 输入数列时自动调过画面：原来的画面和调成的画面（取消时还原）
+    var viewBeforeCurve: (old: ViewState, framed: ViewState)?
     @Published var showHidden = false
     /// 是否显示手写批注（关掉时不画、也不能选中，导出跟随此开关）
     @Published var showInk = true
@@ -294,6 +297,8 @@ final class EditorModel: ObservableObject {
         case slider(id: UUID, base: Sketch)
         /// 自由变换：from 是按下时的变换，base 是按下时的画板（撤销用）
         case freeTransform(handle: FreeTransform.Handle, start: Vec2, from: FreeTransform, base: Sketch)
+        /// 拖圆周上的方块改半径（offset：圆周比鼠标远多少）
+        case circleSize(id: UUID, center: Vec2, radius: Double, offset: Double, base: Sketch)
         /// 拖动图片的角：对角 anchor 不动，保持比例
         case imageCorner(id: UUID, anchor: Vec2, base: Sketch)
         /// 拖动立体图形的顶点、圆周来改形状（offset：它相对鼠标的偏移）
@@ -551,6 +556,7 @@ final class EditorModel: ObservableObject {
 
     var hint: String {
         if rotating != nil { return "在画布上按住拖动来旋转，松手确定；Esc 取消" }
+        if tool == .freeTransform, freeTransform == nil { return tool.hint(step: 0) }
         if let ft = freeTransform {
             return "拖角缩放（⇧ 不等比，⌥ 以中心为准），拖边拉伸，" + (ft.canRotate ? "拖圆点旋转，" : "") + "拖框内移动；回车完成，Esc 还原"
         }
@@ -567,6 +573,7 @@ final class EditorModel: ObservableObject {
         if tool == .iterate {
             return iterationHint
         }
+        if tool == .select, !circleHandles().isEmpty { return "拖圆周上的方块改半径，拖圆本身是平移" }
         if tool == .select, let s = deformableSolid {
             if sketch[s]?.locked == true { return "这个立体图形已锁定" }
             if case .solid(let spec)? = sketch[s]?.definition {

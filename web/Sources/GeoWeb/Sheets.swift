@@ -389,7 +389,7 @@ final class CurveModel {
     var seqFirst = "1", seqStartText = "1", seqCount = "20"
     var seqStyle: SequenceSpec.PlotStyle = .points
     var seqShowSums = false, seqShowLimit = false
-    var seqLimit = "0", seqEps = "0.1"
+    var seqLimit = "0", seqEps = "0.1", seqShowNotes = true
     private var cachedProps: (key: String, value: CurveProperties?)?
 
     init(_ e: EditorModel, _ input: CurveInput) {
@@ -419,6 +419,7 @@ final class CurveModel {
                 seqShowLimit = spec.showLimit
                 seqLimit = spec.limitExpr
                 seqEps = spec.epsExpr
+                seqShowNotes = spec.showNotes
             default: break
             }
         }
@@ -516,7 +517,8 @@ final class CurveModel {
             showPartialSums: seqShowSums,
             showLimit: seqShowLimit,
             limitExpr: seqLimit,
-            epsExpr: seqEps
+            epsExpr: seqEps,
+            showNotes: seqShowNotes
         )
     }
     private var currentPiecewiseSpec: PiecewiseSpec {
@@ -533,10 +535,18 @@ final class CurveModel {
         case .sequence: return .sequence(currentSequenceSpec)
         }
     }
-    func push() { e.curvePreview = definition }
+    /// 换了一种图：画板上没有别的东西时，把图放到合适的大小
+    private var framedKey = ""
+    func push() {
+        e.curvePreview = definition
+        guard mode == .sequence, error == nil else { return }
+        let key = "\(seqMode)|\(seqStyle)|\(seqShowSums)"
+        if key != framedKey { framedKey = key; e.frameSequencePreview(currentSequenceSpec) }
+    }
     func commit() {
         guard let d = definition else { return }
         e.commitFunction(edit: editing, definition: d, label: mode != .parametric && label ? latex : nil)
+        e.viewBeforeCurve = nil
         e.closeCurveInput()
     }
     private var presetMode: CurvePresetMode? {
@@ -714,6 +724,8 @@ final class CurveModel {
             p.picker("画法", styles.map(\.title), styleIdx, segmented: true) { i in
                 self.seqStyle = styles[i]; self.push()
             }
+            p.caption(effStyle.about)
+            p.toggle("图上标注", seqShowNotes) { self.seqShowNotes = $0; self.push() }
             if effStyle != .cobweb {
                 p.toggle("前 n 项和 Sₙ", seqShowSums) { self.seqShowSums = $0; self.push() }
             }
@@ -766,7 +778,7 @@ final class CurveModel {
             }
             if mode == .sequence, error == nil, let seq = SequenceSolver.solve(currentSequenceSpec, context: e.evalContext, name: currentSequenceName) {
                 let sym = SequenceSpec.baseSymbol(currentSequenceName)
-                let items = seq.previewItems(limit: 5, decimals: 4)
+                let items = seq.previewItems(limit: 6, decimals: 4)
                 if !items.isEmpty {
                     let summary = items.map { "\(sym)\(SequenceSpec.subscriptDigits($0.n))=\($0.value)" }.joined(separator: "，")
                     p.text("前几项", summary)

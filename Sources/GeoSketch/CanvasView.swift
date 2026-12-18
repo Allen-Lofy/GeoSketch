@@ -80,7 +80,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         editor.viewSize = bounds.size
         let d = editor.display
         var r = SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: editor.viewport,
-                               selection: d.preview.map { editor.highlighted.union([$0]) } ?? editor.highlighted, hover: editor.hover,
+                               selection: editor.shownHighlight(preview: d.preview), hover: editor.hover,
                                showHidden: editor.showHidden, showInk: editor.showInk,
                                pressedButton: editor.pressedButton, activeButtons: editor.activeButtons,
                                layout: d.preview == nil ? editor.labelLayout : nil)

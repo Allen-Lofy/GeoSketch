@@ -9,7 +9,7 @@ enum EditorCommand: String, CaseIterable {
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
     case toggleLock
-    case markCenters, divide, fillHoles, fillCommon, freeTransform, rotate, clearInk
+    case markCenters, divide, fillHoles, fillCommon, rotate, clearInk
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
     case zoomIn, zoomOut, standardView, zoomFit, toggleShowHidden, toggleShowInk, assistant, toggleInspector, help, motionConsole, toggleAxes
@@ -48,7 +48,6 @@ enum EditorCommand: String, CaseIterable {
         case .divide: return "n 等分点…"
         case .fillHoles: return "挖空填充"
         case .fillCommon: return "填充公共部分"
-        case .freeTransform: return "自由变换"
         case .rotate: return "旋转所选…"
         case .clearInk: return "清除所有手写批注"
         case .selectParents: return "选择父对象"
@@ -82,7 +81,6 @@ enum EditorCommand: String, CaseIterable {
         case .zoomOut: return KeyCombo("-", .command)
         case .standardView: return KeyCombo("0", .command)
         case .zoomFit: return KeyCombo("0", [.command, .option])
-        case .freeTransform: return KeyCombo("t", .command)
         case .toggleShowHidden: return KeyCombo("h", [.command, .shift])
         case .assistant: return KeyCombo("k", .command)
         case .toggleInspector: return KeyCombo("i", [.command, .option])
@@ -98,7 +96,7 @@ extension EditorModel {
     func run(_ a: ShortcutAction) {
         FieldCommit.flush()
         switch a {
-        case .tool(let t): tool = t
+        case .tool(let t): tool = t == .freeTransform && tool == t ? .select : t   // 再按一次 ⌘T 就是完成
         case .command(let c): run(c)
         }
     }
@@ -128,7 +126,6 @@ extension EditorModel {
         case .fillHoles: fill(.difference)
         case .fillCommon: fill(.intersection)
         case .toggleAxes: toggleAxes()
-        case .freeTransform: toggleFreeTransform()
         case .rotate:
             guard !selection.isEmpty else { return needSelection() }
             tool = .rotate

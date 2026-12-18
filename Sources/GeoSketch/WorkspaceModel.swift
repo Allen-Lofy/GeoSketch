@@ -17,7 +17,7 @@ extension Tool {
         [[.midpoint, .divide], [.intersection], [.perpendicular, .parallel], [.perpBisector, .angleBisector], [.triangleCenters],
          [.angleWithSize, .compass], [.harmonic]],
         [[.ellipse, .hyperbola, .parabola], [.function], [.tangent], [.functionPoints], [.region]],
-        [[.translate, .rotate], [.reflect, .centralSymmetry], [.dilate], [.iterate]],
+        [[.freeTransform], [.translate, .rotate], [.reflect, .centralSymmetry], [.dilate], [.iterate]],
         [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text, .ink]],
         [[.solid], [.section]],
     ]
@@ -128,7 +128,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         "point", "segment", "fixedSegment", "line", "circle", "circleRadius", "polygon", "regularPolygon", "vector",
         "midpoint", "divide", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
         "function", "tangent", "functionPoints", "region",
-        "rotate", "reflect", "iterate",
+        "freeTransform", "rotate", "reflect", "iterate",
         "angleMark", "fill", "trim", "slider", "text", "ink",
         "solid", "section",
     ])
@@ -138,21 +138,21 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         allTools,
         ToolWorkspace(id: "builtin.basic", name: "简洁", tools: [
             "point", "segment", "line", "circle", "polygon", "midpoint", "intersection",
-            "perpendicular", "parallel", "angleMark", "fill", "trim", "text", "ink",
+            "perpendicular", "parallel", "freeTransform", "angleMark", "fill", "trim", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
             "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
             "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector", "harmonic",
-            "tangent", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "iterate", "angleMark", "fill", "trim", "text", "ink",
+            "tangent", "freeTransform", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "iterate", "angleMark", "fill", "trim", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
             "point", "segment", "line", "vector", "vectorAt", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
-            "ellipse", "hyperbola", "parabola", "function", "tangent", "functionPoints", "region",
+            "ellipse", "hyperbola", "parabola", "function", "tangent", "functionPoints", "region", "freeTransform",
             "angleMark", "fill", "trim", "slider", "locus", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: [
             "point", "segment", "line", "polygon", "midpoint", "intersection", "perpendicular",
-            "angleMark", "fill", "solid", "section", "text", "ink",
+            "freeTransform", "angleMark", "fill", "solid", "section", "text", "ink",
         ]),
     ]
 }
@@ -164,6 +164,8 @@ struct WorkspaceState: Codable, Equatable {
     var custom: [ToolWorkspace] = []
     /// 自定义的排列顺序（id）；没列出的排在后面
     var order: [String] = []
+    /// 存的时候已有的工具；nil 是还没记这一项的旧数据。后来新增的工具由此认出来
+    var knownTools: [String]? = nil
 
     var list: [ToolWorkspace] {
         let items = ToolWorkspace.builtins.filter { !deleted.contains($0.id) }.map { overrides[$0.id] ?? $0 } + custom
@@ -232,8 +234,24 @@ struct WorkspaceState: Codable, Equatable {
         }
     }
 
+    /// 更新 App 后新增的工具：自带工作区里有、但被自己改过排列的，补进它默认的那一栏（不补的话永远看不到）
+    private mutating func adoptNewTools() {
+        let all = Tool.allCases.map(\.rawValue)
+        let known = Set(knownTools ?? all.filter { $0 != Tool.freeTransform.rawValue })
+        knownTools = all
+        for raw in all where !known.contains(raw) {
+            for b in ToolWorkspace.builtins where b.tools.contains(raw) {
+                guard var w = overrides[b.id], !w.tools.contains(raw) else { continue }
+                w.tools.append(raw)
+                w.syncSections()
+                overrides[b.id] = w
+            }
+        }
+    }
+
     /// 读取外部数据后：去掉不认识的工具、重复的 id，保证至少有一个工作区
     mutating func sanitize() {
+        adoptNewTools()
         let known = Set(Tool.allCases.map(\.rawValue)), ids = Set(ToolWorkspace.builtins.map(\.id))
         func clean(_ w: ToolWorkspace) -> ToolWorkspace {
             var w = w

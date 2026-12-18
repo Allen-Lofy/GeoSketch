@@ -327,7 +327,7 @@ struct SketchRenderer {
             drawIterationCopies(geo, selected: selected, hovered: hovered, in: ctx)
 
         case .sequence(let seq):
-            drawSequence(seq, style: st, selected: selected, hovered: hovered, in: ctx)
+            drawSequence(seq, of: obj, style: st, selected: selected, hovered: hovered, in: ctx)
 
         case .text, .undefined:
             break
@@ -823,7 +823,7 @@ struct SketchRenderer {
 
     // MARK: 坐标轴
 
-    private func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
+    func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
         func lines(_ ls: [AxesPlan.Line]) {
             // 画到屏幕时逐条画：整组一起画要处理整个画面的像素（网格慢一倍）
@@ -1310,6 +1310,9 @@ struct SketchRenderer {
                 }
             case .sequence(let seq):
                 let pad = CGFloat(max(4.0, obj.style.pointSize + 2))
+                let plan = SequencePlan.make(seq, object: obj, sketch: sketch, geometry: geometry, viewport: viewport)
+                if let a = plan.axes, let f = AxesPlan.make(a, style: SequencePlan.axesStyle, viewport: viewport)?.frame, !f.isNull { add(f) }
+                for t in plan.texts { add(CGRect(origin: t.origin, size: t.box)) }
                 switch seq.plotStyle {
                 case .points, .polyline, .bars:
                     let y0 = viewport.toScreen(Vec2(0, 0)).y
@@ -1349,7 +1352,7 @@ struct SketchRenderer {
                         }
                     }
                     if let fn = seq.cobwebFunc {
-                        for run in Self.sample(fn, viewport) {
+                        for run in Self.cobwebCurve(fn, viewport, clip: plan.clip) {
                             for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
                         }
                     }
@@ -1462,6 +1465,7 @@ struct SketchRenderer {
                 if spec.xFinite { add(Vec2(spec.xMin, 0)); add(Vec2(spec.xMax, 0)) }
                 if spec.yFinite { add(Vec2(0, spec.yMin)); add(Vec2(0, spec.yMax)) }
             case .sequence(let seq)?:
+                if let f = SequencePlan.ownFrame(obj.id, in: sketch, geometry: geometry) { add(f.lo); add(f.hi); break }
                 switch seq.plotStyle {
                 case .points, .polyline, .bars:
                     for t in seq.terms {

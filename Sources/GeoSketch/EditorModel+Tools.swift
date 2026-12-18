@@ -260,7 +260,7 @@ extension EditorModel {
         }
         if createTriangleCircle(at: p) { return }
         switch tool {
-        case .select, .ink:
+        case .select, .ink, .freeTransform:
             break
 
         case .trim:

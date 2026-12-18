@@ -144,6 +144,7 @@ enum ShortcutAction: Hashable, Identifiable {
 
     var defaultCombo: KeyCombo? {
         switch self {
+        case .tool(.freeTransform): return KeyCombo("t", .command)
         case .tool(let t): return t.shortcut.map { KeyCombo(String($0)) }
         case .command(let c): return c.defaultCombo
         }

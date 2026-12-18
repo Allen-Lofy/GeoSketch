@@ -127,6 +127,7 @@ extension CurveInputPanel {
     var assistantSidebar: some View {
         ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 9) {
+                if mode == .sequence { sequenceSidebar }
                 if let pMode = presetMode {
                     presetsSection(CurvePreset.presets(for: pMode))
                 }
@@ -136,9 +137,6 @@ extension CurveInputPanel {
                 if mode == .graph, error == nil, let props = cachedProps {
                     propertiesSection(props)
                 }
-                if mode == .sequence, error == nil, let seq = SequenceSolver.solve(currentSequenceSpec, context: editor.evalContext, name: currentSequenceName) {
-                    sequencePreviewSection(seq)
-                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -146,8 +144,9 @@ extension CurveInputPanel {
         }
     }
 
-    private func sequencePreviewSection(_ seq: SequenceGeom) -> some View {
-        let items = seq.previewItems(limit: 5, decimals: 4)
+    func sequencePreviewSection(_ seq: SequenceGeom) -> some View {
+        let sums = seq.showPartialSums && seq.plotStyle != .cobweb
+        let items = seq.previewItems(limit: sums ? 4 : 6, decimals: 4)
         let sym = SequenceSpec.baseSymbol(currentSequenceName)
         return VStack(alignment: .leading, spacing: 4) {
             Text("前几项")
@@ -156,15 +155,10 @@ extension CurveInputPanel {
             if items.isEmpty {
                 Text("暂无有效项").font(.caption).foregroundStyle(.secondary)
             } else {
-                VStack(alignment: .leading, spacing: 2) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: sums ? 2 : 3), alignment: .leading, spacing: 3) {
                     ForEach(items, id: \.n) { item in
-                        HStack(spacing: 6) {
-                            Text("\(sym)\(subscriptDigits(item.n)) = \(item.value)")
-                            if seq.showPartialSums && seq.plotStyle != .cobweb {
-                                Text("S\(subscriptDigits(item.n)) = \(item.sum)")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                        Text("\(sym)\(subscriptDigits(item.n)) = \(item.value)")
+                        if sums { Text("S\(subscriptDigits(item.n)) = \(item.sum)").foregroundStyle(.secondary) }
                     }
                 }
                 .font(.caption)

@@ -195,6 +195,22 @@ extension Tool {
             ctx.stroke(p, with: shading, lineWidth: 1.5)
             dot(P(0.55, 0.5), 1.8)
             line(P(0.08, 0.05), P(0.08, 0.95), dash: true)
+        case .freeTransform:
+            // 带把手的框，右下角一条斜向的双箭头
+            line(P(0.26, 0.14), P(0.74, 0.14)); line(P(0.26, 0.86), P(0.74, 0.86))
+            line(P(0.14, 0.26), P(0.14, 0.74)); line(P(0.86, 0.26), P(0.86, 0.74))
+            for (x, y) in [(0.14, 0.14), (0.86, 0.14), (0.14, 0.86), (0.86, 0.86)] {
+                let k = w * 0.1
+                var box = Path()
+                box.addLines([CGPoint(x: x * w - k, y: y * h - k), CGPoint(x: x * w + k, y: y * h - k), CGPoint(x: x * w + k, y: y * h + k), CGPoint(x: x * w - k, y: y * h + k)])
+                box.closeSubpath()
+                ctx.stroke(box, with: shading, lineWidth: 1.4)
+            }
+            line(P(0.36, 0.64), P(0.64, 0.36))
+            var tips = Path()
+            tips.addLines([P(0.48, 0.36), P(0.64, 0.36), P(0.64, 0.52)])
+            tips.move(to: P(0.36, 0.48)); tips.addLine(to: P(0.36, 0.64)); tips.addLine(to: P(0.52, 0.64))
+            ctx.stroke(tips, with: shading, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
         case .translate:
             var t = Path(); t.addLines([P(0.05, 0.9), P(0.4, 0.9), P(0.2, 0.55)]); t.closeSubpath()
             ctx.stroke(t, with: shading, lineWidth: 1.2)

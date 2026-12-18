@@ -33,6 +33,12 @@ struct SequenceSection: View {
                 )) {
                     ForEach(styles, id: \.self) { Text($0.title).tag($0) }
                 }
+                Text(effStyle.about).font(.caption).foregroundStyle(.secondary)
+                Toggle("图上标注", isOn: Binding(
+                    get: { spec.showNotes },
+                    set: { v in editor.editSequence(obj.id, action: "图上标注") { $0.showNotes = v } }
+                ))
+                .help("标出各项和直线的名字、不动点；画板上没有坐标系时带一套坐标轴")
 
                 LabeledContent("项数 N") {
                     LiveField(value: spec.count) { text in

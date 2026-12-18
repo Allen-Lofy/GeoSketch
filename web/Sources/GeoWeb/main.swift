@@ -200,7 +200,7 @@ final class WebApp {
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
                      assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
-                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "transform": SettingsStore.shared.value.toolbarTransform, "side": SettingsStore.shared.value.toolbarInspector],
+                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
         state.paused = !editor.pausedAnimations.isEmpty
         state.sections = w.layout.map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
@@ -590,7 +590,7 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
         c.setFillColor(e.sketch.background.cgColor)
         c.fill(CGRect(origin: .zero, size: e.viewSize))
         let d = e.display
-        SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: e.viewport, selection: d.preview.map { e.highlighted.union([$0]) } ?? e.highlighted,
+        SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: e.viewport, selection: e.shownHighlight(preview: d.preview),
                        hover: e.hover, showHidden: e.showHidden, showInk: e.showInk,
                        pressedButton: e.pressedButton, activeButtons: e.activeButtons,
                        layout: d.preview == nil ? e.labelLayout : nil).draw(in: c)
@@ -668,7 +668,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "hideTool": if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
-    case "transforms": return reply(Tool.allCases.filter { $0.isTransform || $0 == .iterate }.map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
+    case "transforms": return reply(Tool.allCases.filter { $0.isTransform || $0 == .iterate || $0 == .freeTransform }.map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
     case "delete":
         if let sp = app.space { sp.deleteSelection() } else { e.deleteSelection() }
         return done()

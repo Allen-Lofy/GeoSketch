@@ -77,8 +77,7 @@ extension EditorModel {
             ctx.setLineWidth(2)
             ctx.strokeEllipse(in: r)
         }
-        for h in visibleSolidHandles() {
-            let p = vp.toScreen(h.at)
+        for p in visibleSolidHandles().map({ vp.toScreen($0.at) }) + circleHandles().map(\.point) {
             let r = CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)
             ctx.setFillColor(.white)
             ctx.fill(r)

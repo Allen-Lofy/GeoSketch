@@ -10,7 +10,30 @@ extension EditorModel {
     func closeCurveInput() {
         curveInput = nil
         curvePreview = nil
+        if let v = viewBeforeCurve, sketch.view == v.framed { document.sketch.view = v.old }
+        viewBeforeCurve = nil
         if tool == .function { tool = .select }
+    }
+
+    /// 画布上的高亮：正在输入的曲线也亮着。数列图上细节多，光晕会盖住，所以不加
+    func shownHighlight(preview: UUID?) -> Set<UUID> {
+        guard let id = preview, curvePreview?.kind != .sequence else { return highlighted.subtracting(preview.map { [$0] } ?? []) }
+        return highlighted.union([id])
+    }
+
+    /// 新建数列、画板上还没有别的图形时：把图放到合适的大小（蛛网图在 100% 下常常挤成一小团）
+    func frameSequencePreview(_ spec: SequenceSpec) {
+        guard curveInput?.editing == nil, viewSize.width > 10, !sketch.objects.contains(where: { o in
+            if case .axisLine = o.definition { return false }
+            return !o.hidden && o.kind != .axes && o.kind != .slider
+        }) else { return }
+        var s = sketch
+        s.objects.removeAll { $0.kind == .slider }
+        s.add(.sequence(spec))
+        guard var v = SketchRenderer.fittingView(for: s, geometry: Solver.evaluate(s), size: viewSize, padding: 44) else { return }
+        v.scale = min(v.scale, 400)
+        viewBeforeCurve = (viewBeforeCurve?.old ?? sketch.view, v)
+        document.sketch.view = v
     }
 
     /// 画布实际显示的画板：曲线输入面板打开时，把正在输入的曲线放进去（新建的加一个临时对象，编辑的替换定义）

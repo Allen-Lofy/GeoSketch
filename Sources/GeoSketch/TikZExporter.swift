@@ -610,6 +610,9 @@ struct TikZExporter {
         let r = max(1.5, st.pointSize)
         out.add("% \(obj.name)：数列（\(seq.plotStyle.title)，共 \(seq.terms.count) 项）")
 
+        let plan = SequencePlan.make(seq, object: obj, sketch: sketch, geometry: geometry, viewport: viewport)
+        if let axes = plan.axes { drawAxes(axes, style: SequencePlan.axesStyle, out: out) }
+
         // 1. 极限带
         if let band = seq.limitBand {
             let fillCol = color(SketchRenderer.sequenceLimitBandFill, out)
@@ -691,7 +694,7 @@ struct TikZExporter {
                 guard !o.hidden, case .axes(let spec) = o.definition else { return false }
                 return spec.showXAxis
             }
-            if !hasXAxis {
+            if !hasXAxis, plan.clip == nil {
                 out.add("\\draw[\(color(.gray, out)), line width=\(bp(1))] \(pt(Vec2(wMin.x, 0))) -- \(pt(Vec2(wMax.x, 0)));")
             }
             if let pgf = foreachPgf, let first = seq.terms.first, let last = seq.terms.last {
@@ -710,11 +713,11 @@ struct TikZExporter {
 
         case .cobweb:
             let diag = LineGeom(p: .zero, q: Vec2(1, 1), kind: .line)
-            if let (a, b) = diag.clipped(to: wMin, wMax) {
+            if let (a, b) = diag.clipped(to: plan.clip?.lo ?? wMin, plan.clip?.hi ?? wMax) {
                 out.add("\\draw[\(color(.gray, out)), dashed, line width=\(bp(1.1))] \(pt(a)) -- \(pt(b));")
             }
             if let fn = seq.cobwebFunc {
-                for run in SketchRenderer.sample(fn, viewport) where run.count >= 2 {
+                for run in SketchRenderer.cobwebCurve(fn, viewport, clip: plan.clip) where run.count >= 2 {
                     out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
                 }
             }
@@ -748,6 +751,12 @@ struct TikZExporter {
                 out.add("\\draw[fill=white, draw=\(sumCol), line width=\(bp(sw))] \(pt(p)) circle[radius=\(bp(r))];")
             }
         }
+
+        // 4. 图上标注
+        let W = { (p: CGPoint) in self.pt(self.viewport.toWorld(p)) }
+        for g in plan.guides { out.add("\\draw[\(color(SequencePlan.guideColor, out)), densely dashed, line width=\(bp(0.8))] \(W(g.a)) -- \(W(g.b));") }
+        for d in plan.dots { out.add("\\fill[\(color(d.color, out))] \(W(d.point)) circle[radius=\(bp(3.5))];") }
+        for t in plan.texts { out.add(node(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out)) }
     }
 
     /// 把 Expr 转成 PGF/TikZ plot / \foreach 可求值的数学表达式；不支持的运算返回 nil

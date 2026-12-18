@@ -454,6 +454,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             e.editSequence(o.id, action: "显示前 n 项和") { $0.showPartialSums = v }
         }
     }
+    p.caption(effStyle.about)
+    p.toggle("图上标注", spec.showNotes) { v in e.editSequence(o.id, action: "图上标注") { $0.showNotes = v } }
     p.toggle("极限带", spec.showLimit) { v in
         e.editSequence(o.id, action: "极限带") { s in
             s.showLimit = v

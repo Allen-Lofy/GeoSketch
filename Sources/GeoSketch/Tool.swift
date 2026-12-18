@@ -6,7 +6,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case midpoint, divide, intersection, perpendicular, parallel, perpBisector, angleBisector
     case triangleCenters, angleWithSize, compass, harmonic
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
-    case translate, rotate, reflect, centralSymmetry, dilate, iterate
+    case freeTransform, translate, rotate, reflect, centralSymmetry, dilate, iterate
     case angleMark, fill, trim, slider, locus
     case solid, section, text, ink
 
@@ -17,7 +17,7 @@ enum Tool: String, CaseIterable, Identifiable {
         [.midpoint, .divide, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
          .triangleCenters, .angleWithSize, .compass, .harmonic],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
-        [.translate, .rotate, .reflect, .centralSymmetry, .dilate, .iterate],
+        [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .iterate],
         [.angleMark, .fill, .trim, .slider, .locus, .text, .ink],
         [.solid, .section],
     ]
@@ -58,6 +58,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .functionPoints: return "零点与极值点"
         case .region: return "区域（定积分）"
         case .fill: return "填充（点哪块填哪块）"
+        case .freeTransform: return "自由变换（缩放、拉伸、旋转）"
         case .translate: return "平移"
         case .rotate: return "旋转"
         case .reflect: return "轴对称"
@@ -136,6 +137,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .tangent:
             return step == 0 ? "选择曲线（圆、圆锥曲线、函数图像、参数曲线）和一个点，顺序不限；点在曲线上作该点处的切线，在曲线外作过该点的所有切线"
                              : "再选择另一个：曲线，或者点（可以直接点在曲线上新建切点）"
+        case .freeTransform: return "单击要变换的图形，然后拖框上的方块缩放、拉伸，拖圆点旋转"
         case .translate: return step == 0 ? "选择平移向量的起点" : "选择平移向量的终点"
         case .rotate: return "选择旋转中心，然后输入角度"
         case .reflect: return "选择对称轴（直线、线段、坐标轴）"
@@ -158,7 +160,7 @@ enum Tool: String, CaseIterable, Identifiable {
     var hoverKinds: Set<ObjectKind>? {
         let curves: Set<ObjectKind> = [.point, .line, .circle, .function, .conic, .arc]
         switch self {
-        case .select: return nil
+        case .select, .freeTransform: return nil
         case .point, .segment, .line, .ray, .vector, .circle, .circle3, .polygon, .angleBisector, .angleMark,
              .fixedSegment, .circleRadius, .regularPolygon,
              .arc, .ellipse, .hyperbola:

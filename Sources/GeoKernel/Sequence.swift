@@ -40,6 +40,17 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
             }
         }
 
+        /// 图怎么看
+        public var about: String {
+            switch self {
+            case .points: return "横轴是项数 n，纵轴是 aₙ，每一项画一个点。看增减，看有没有极限。"
+            case .polyline: return "把相邻两项的点连起来，更容易看出变化的快慢。线段中间没有项。"
+            case .bars: return "每一项画一根竖条，高是 aₙ，负的朝下。适合比较大小，勾上 Sₙ 看累加。"
+            case .numberLine: return "把 a₁、a₂、a₃… 直接标在数轴上，看它们往哪里聚拢。"
+            case .cobweb: return "从 a₁ 竖着走到 y = g(x) 得到 a₂，横着走到 y = x，再竖着走得 a₃……两线的交点是不动点：往里绕就收敛，往外绕就发散。"
+            }
+        }
+
         /// 当前模式与阶数下可用的画法（蛛网图仅适用于一阶递推）
         public static func available(for mode: Mode, order: Int = 1) -> [PlotStyle] {
             (mode == .recursive && order <= 1) ? allCases : [.points, .polyline, .bars, .numberLine]
@@ -72,6 +83,8 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
     public var limitExpr: String
     /// 容差 ε（表达式，可引用滑块，须 > 0）
     public var epsExpr: String
+    /// 图上标注：没有坐标系时自带坐标轴，标出各项、直线的名字、不动点
+    public var showNotes: Bool
 
     public init(
         mode: Mode = .explicit,
@@ -83,7 +96,8 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
         showPartialSums: Bool = false,
         showLimit: Bool = false,
         limitExpr: String = "",
-        epsExpr: String = "0.1"
+        epsExpr: String = "0.1",
+        showNotes: Bool = true
     ) {
         self.mode = mode
         self.expr = expr
@@ -95,10 +109,11 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
         self.showLimit = showLimit
         self.limitExpr = limitExpr
         self.epsExpr = epsExpr
+        self.showNotes = showNotes
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mode, expr, first, startIndex, count, plotStyle, showPartialSums, showLimit, limitExpr, epsExpr
+        case mode, expr, first, startIndex, count, plotStyle, showPartialSums, showLimit, limitExpr, epsExpr, showNotes
     }
 
     public init(from decoder: Decoder) throws {
@@ -114,6 +129,7 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
         showLimit = try c.decodeIfPresent(Bool.self, forKey: .showLimit) ?? false
         limitExpr = try c.decodeIfPresent(String.self, forKey: .limitExpr) ?? ""
         epsExpr = try c.decodeIfPresent(String.self, forKey: .epsExpr) ?? "0.1"
+        showNotes = try c.decodeIfPresent(Bool.self, forKey: .showNotes) ?? false   // 以前的文件保持原样
     }
 
     /// 递推表达式预处理结果（将 a_n、a_{n-k} 等替换为内部滞后变量名 z__a0、z__a1…）
@@ -631,6 +647,8 @@ public struct SequenceGeom: Equatable, Sendable {
     /// 通项解析树与求解时的滑块变量快照（供 TikZ \foreach 导出使用）
     public var explicitExpr: Expr?
     public var variables: [String: Double]
+    /// 图上标注（见 SequenceSpec.showNotes）
+    public var showNotes: Bool
 
     public init(
         mode: SequenceSpec.Mode,
@@ -644,7 +662,8 @@ public struct SequenceGeom: Equatable, Sendable {
         cobwebPoints: [Vec2] = [],
         limitBand: SequenceLimitBand? = nil,
         explicitExpr: Expr? = nil,
-        variables: [String: Double] = [:]
+        variables: [String: Double] = [:],
+        showNotes: Bool = true
     ) {
         self.mode = mode
         self.plotStyle = plotStyle
@@ -658,6 +677,7 @@ public struct SequenceGeom: Equatable, Sendable {
         self.limitBand = limitBand
         self.explicitExpr = explicitExpr
         self.variables = variables
+        self.showNotes = showNotes
     }
 
     /// 取第 k 项的值 a_k（不在已算出的项中返回 nil）
@@ -1035,7 +1055,8 @@ public enum SequenceSolver {
             cobwebPoints: cobwebPoints,
             limitBand: limitBand,
             explicitExpr: explicitAST,
-            variables: context.variables
+            variables: context.variables,
+            showNotes: spec.showNotes
         )
     }
 }

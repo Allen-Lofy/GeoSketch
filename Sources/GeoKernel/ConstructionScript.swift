@@ -276,6 +276,7 @@ public enum ConstructionScript {
                 args.append("limit=\(quote(spec.limitExpr))")
                 args.append("eps=\(quote(spec.epsExpr))")
             }
+            if !spec.showNotes { args.append("notes=false") }
             return ("sequence", args)
         }
     }
@@ -1121,7 +1122,8 @@ public enum ConstructionScript {
                     showPartialSums: showSums,
                     showLimit: showLimit,
                     limitExpr: limitExpr,
-                    epsExpr: epsExpr
+                    epsExpr: epsExpr,
+                    showNotes: try a.bool("notes", default: true)
                 ))
             case "button":
                 guard a.positionalCount >= 2 else {

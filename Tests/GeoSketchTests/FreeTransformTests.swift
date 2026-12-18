@@ -31,7 +31,7 @@ import GeoKernel
 
     @Test func cornerScalesEvenlyAboutTheOppositeCorner() throws {
         let e = try makeEditor(triangle)
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         #expect(e.freeTransform != nil)
         // 4×3（200×150 像素）的框，右上角往里拖一半
         drag(e, from: try handle(e, .scale(x: 1, y: 1)), by: CGSize(width: -100, height: -75))
@@ -41,7 +41,7 @@ import GeoKernel
 
     @Test func sideStretchesOneWayAndShiftFreesTheCorner() throws {
         let e = try makeEditor(triangle)
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         drag(e, from: try handle(e, .scale(x: 1, y: 0)), by: CGSize(width: 100, height: 40))
         #expect(near(at(e, "B"), 6, 0) && near(at(e, "C"), 0, 3))
         e.modifiers = .shift
@@ -52,7 +52,7 @@ import GeoKernel
 
     @Test func rotatesAboutTheCenterAndMovesInside() throws {
         let e = try makeEditor(triangle)
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         e.setFreeTransform(degrees: 90)
         // 中心 (2, 1.5) 不动
         #expect(near(at(e, "A"), 3.5, -0.5) && near(at(e, "B"), 3.5, 3.5) && near(at(e, "C"), 0.5, -0.5))
@@ -65,7 +65,7 @@ import GeoKernel
         e.undoManager = UndoManager()
         e.undoManager?.groupsByEvent = false
         func step(_ body: () -> Void) { e.undoManager?.beginUndoGrouping(); body(); e.undoManager?.endUndoGrouping() }
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         step { e.setFreeTransform(width: 50) }
         step { e.setFreeTransform(width: 25) }
         #expect(abs((at(e, "B")! - at(e, "A")!).length - 1) < 1e-6)
@@ -76,7 +76,7 @@ import GeoKernel
         e.finishFreeTransform()
 
         let f = try makeEditor(triangle)
-        f.run(.freeTransform)
+        f.tool = .freeTransform
         f.setFreeTransform(width: 30)
         f.cancelFreeTransform()
         #expect(f.freeTransform == nil && near(at(f, "B"), 4, 0))
@@ -96,7 +96,7 @@ import GeoKernel
         Q = pointOnLine(n, 2)
         """)
         let p = at(e, "P")!, q = at(e, "Q")!
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         let center = e.freeTransform!.box.center
         e.setFreeTransform(width: 50)
         func image(_ v: Vec2) -> Vec2 { center + (v - center) / 2 }
@@ -108,7 +108,7 @@ import GeoKernel
 
     @Test func curvesByEquationAreLeftAlone() throws {
         let e = try makeEditor("f = function(\"x^2\")")
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         #expect(e.freeTransform == nil)
         #expect(e.status.message != nil)
     }
@@ -116,7 +116,7 @@ import GeoKernel
     @Test func onlyTheSelectionChanges() throws {
         let e = try makeEditor(triangle + "\nD = (8, 8)\nE = (9, 8)\nv = segment(D, E)")
         e.selection = [e.id("v")]
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         e.setFreeTransform(width: 200)
         #expect(near(at(e, "B"), 4, 0) && near(at(e, "D"), 7.5, 8) && near(at(e, "E"), 9.5, 8))
         // 点框外：结束，不改变图形
@@ -135,7 +135,7 @@ import GeoKernel
             image = s.add(.image(ImageSpec(center: Vec2(8, 0), width: 4, height: 2, data: Data())))
         }
         e.selection = [solid!, image!]
-        e.run(.freeTransform)
+        e.tool = .freeTransform
         e.setFreeTransform(width: 50)
         guard case .solid(let s)? = e.sketch[solid!]?.definition, case .image(let i)? = e.sketch[image!]?.definition else { Issue.record("类型不对"); return }
         #expect(abs(s.width - 2) < 1e-9 && abs(s.depth - 1) < 1e-9 && abs(s.height - 1.5) < 1e-9)
@@ -162,9 +162,26 @@ import GeoKernel
         #expect(axes.sketch.view == ViewState())
     }
 
+    @Test func pickingAnotherObjectRetargetsTheBox() throws {
+        let e = try makeEditor(triangle + "\nD = (6, 5)\nE = (9, 5)\nv = segment(D, E)")
+        e.selection = [e.id("s")]
+        e.tool = .freeTransform
+        e.mouseDown(at: e.point(7.5, 5), clickCount: 1, shift: false, panning: false)
+        e.mouseUp(at: e.point(7.5, 5))
+        #expect(e.freeTransform?.ids == [e.id("v")] && e.tool == .freeTransform)
+        e.finishFreeTransform()
+        #expect(e.tool == .select && e.freeTransform == nil)
+        // 选了工具但画板是空的：不出错，单击空白处回到选择
+        let blank = try makeEditor("")
+        blank.tool = .freeTransform
+        #expect(blank.freeTransform == nil)
+        blank.mouseDown(at: CGPoint(x: 5, y: 5), clickCount: 1, shift: false, panning: false)
+        #expect(blank.tool == .select)
+    }
+
     @Test func shortcuts() {
         #expect(EditorCommand.standardView.defaultCombo == KeyCombo("0", .command))
-        #expect(EditorCommand.freeTransform.defaultCombo == KeyCombo("t", .command))
+        #expect(ShortcutAction.tool(.freeTransform).defaultCombo == KeyCombo("t", .command))
         let all = ShortcutAction.all.compactMap(\.defaultCombo)
         #expect(Set(all).count == all.count)
     }

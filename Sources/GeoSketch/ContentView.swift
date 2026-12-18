@@ -113,10 +113,6 @@ struct ContentView: View {
                     }
                     .help(editor.hasVisibleAxes ? "隐藏坐标系" : editor.sketch.objects.contains { $0.kind == .axes } ? "显示坐标系" : "插入坐标系")
                 }
-                if settings.value.toolbarTransform {
-                    Button { editor.run(.freeTransform) } label: { Label("自由变换", icon: .freeTransform) }
-                        .help("自由变换：缩放、拉伸、旋转所选的图形（没选时是整个图形）" + hint(.freeTransform))
-                }
                 if settings.value.toolbarExport {
                     Menu {
                         Button("导出 PDF…") { Exporter.exportPDF(editor) }
@@ -384,15 +380,15 @@ struct EditorCommands: Commands {
             item(.selectAllPoints)
             item(.invertSelection)
             Divider()
-            item(.freeTransform)
             item(.toggleLock)
             item(.markCenters)
             item(.divide)
             item(.fillHoles)
             item(.fillCommon)
             Menu("变换") {
-                ForEach(Tool.allCases.filter { $0.isTransform || $0 == .iterate }) { t in
-                    Button(t.title + (shortcuts.combo(t).map { "（\($0.display)）" } ?? "")) { editor?.tool = t }
+                ForEach(Tool.allCases.filter { $0.isTransform || $0 == .iterate || $0 == .freeTransform }) { t in
+                    let combo = shortcuts.combo(t), key = combo?.menuShortcut
+                    Button(t.title + (key == nil ? combo.map { "（\($0.display)）" } ?? "" : "")) { editor?.run(.tool(t)) }.keyboardShortcut(key)
                 }
             }
             .disabled(editor == nil)

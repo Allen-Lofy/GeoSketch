@@ -53,29 +53,20 @@ extension EditorModel {
 
     // MARK: 开始与结束
 
-    /// 变换选中的对象；什么都没选时变换整个图形。已经在变换时结束
-    func toggleFreeTransform() {
-        if freeTransform != nil { finishFreeTransform() } else { beginFreeTransform() }
-    }
-
+    /// 选了“自由变换”工具：变换选中的对象；什么都没选时变换整个图形
     func beginFreeTransform() {
-        if tool != .select { tool = .select }
-        cancelSession()
         if !animating.isEmpty { pauseAnimations() }
         endContinuousChange()
         if selection.isEmpty {
             selection = Set(sketch.objects.filter { isListed($0) && !$0.hidden && !$0.definition.isBoundToCoordinates }.map(\.id))
         }
-        guard !selection.isEmpty else { status.message = "画板上没有可以变换的图形"; return }
         let bound = selectedObjects.contains { $0.definition.isBoundToCoordinates }
-        guard let ft = makeFreeTransform(selection) else {
-            status.message = bound ? "函数图像、方程曲线和坐标系按坐标画，不能变形；要看得大些或小些，缩放画面就行"
-                : "所选的对象不能变形（锁定了，或者只有一个点）"
-            return
-        }
-        freeTransform = ft
+        freeTransform = selection.isEmpty ? nil : makeFreeTransform(selection)
         hover = nil
-        if bound { status.message = "函数图像、方程曲线和坐标系按坐标画，不跟着变形" }
+        if freeTransform == nil, !selection.isEmpty || sketch.objects.contains(where: { isListed($0) }) {
+            status.message = bound || selection.isEmpty ? "函数图像、方程曲线和坐标系按坐标画，不能变形；要看得大些或小些，缩放画面就行"
+                : "所选的对象不能变形（锁定了，或者只有一个点）"
+        } else if bound { status.message = "函数图像、方程曲线和坐标系按坐标画，不跟着变形" }
         objectWillChange.send()
     }
 
@@ -98,13 +89,11 @@ extension EditorModel {
         return SketchRenderer.worldBounds(for: s, geometry: geometry, showInk: showInk)
     }
 
-    /// 回车、点框外、换工具：保留结果
+    /// 回车、点空白处：保留结果，回到选择工具
     func finishFreeTransform() {
-        guard freeTransform != nil else { return }
-        freeTransform = nil
+        guard tool == .freeTransform else { return }
         if case .freeTransform = drag { drag = .none }
-        status.message = nil
-        objectWillChange.send()
+        tool = .select   // 换工具时变换就结束了
     }
 
     /// Esc：回到变换之前
@@ -124,6 +113,7 @@ extension EditorModel {
     func refreshFreeTransform() {
         guard let ft = freeTransform else { return }
         freeTransform = makeFreeTransform(ft.ids.filter { sketch.contains($0) })
+        if freeTransform == nil { finishFreeTransform() }
     }
 
     // MARK: 应用
@@ -248,11 +238,17 @@ extension EditorModel {
         return abs(q.x) <= b.size.x / 2 && abs(q.y) <= b.size.y / 2 ? .move : nil
     }
 
-    /// 返回 true 表示这次按下归变换框管
+    /// 按在框上：开始拖。按在别的图形上：改成变换它；空白处：结束
     func freeTransformMouseDown(at p: CGPoint, clickCount: Int) {
-        guard let ft = freeTransform else { return }
-        guard let h = freeTransformHandle(at: p), !(clickCount == 2 && h == .move) else { finishFreeTransform(); return }
-        drag = .freeTransform(handle: h, start: viewport.toWorld(p), from: ft, base: document.sketch)
+        if let ft = freeTransform, let h = freeTransformHandle(at: p), !(clickCount == 2 && h == .move) {
+            drag = .freeTransform(handle: h, start: viewport.toWorld(p), from: ft, base: document.sketch)
+        } else if clickCount == 1, let id = hitTest(p), freeTransform?.targets.contains(id) != true {
+            freeTransform = nil
+            selection = [id]
+            beginFreeTransform()
+        } else {
+            finishFreeTransform()
+        }
     }
 
     func dragFreeTransform(_ handle: FreeTransform.Handle, start: Vec2, from ft: FreeTransform, to p: CGPoint) {

@@ -420,6 +420,9 @@ struct CeTZExporter {
             out.add("// 提示：数列共 \(seq.terms.count) 项，已逐点导出，代码可能较长")
         }
 
+        let plan = SequencePlan.make(seq, object: obj, sketch: sketch, geometry: geometry, viewport: vp)
+        if let axes = plan.axes { drawAxes(axes, SequencePlan.axesStyle, out) }
+
         if let band = seq.limitBand {
             let fillCol = color(SketchRenderer.sequenceLimitBandFill, alpha: 0.14)
             let lineCol = color(SketchRenderer.sequenceLimitLineColor)
@@ -465,7 +468,7 @@ struct CeTZExporter {
                 guard !o.hidden, case .axes(let spec) = o.definition else { return false }
                 return spec.showXAxis
             }
-            if !hasXAxis {
+            if !hasXAxis, plan.clip == nil {
                 out.add("line(\(pt(Vec2(wMin.x, 0))), \(pt(Vec2(wMax.x, 0))), stroke: \(len(1)) + \(color(.gray)))")
             }
             for t in seq.terms {
@@ -474,11 +477,11 @@ struct CeTZExporter {
 
         case .cobweb:
             let diag = LineGeom(p: .zero, q: Vec2(1, 1), kind: .line)
-            if let (a, b) = diag.clipped(to: wMin, wMax) {
+            if let (a, b) = diag.clipped(to: plan.clip?.lo ?? wMin, plan.clip?.hi ?? wMax) {
                 out.add("line(\(pt(a)), \(pt(b)), stroke: (paint: \(color(.gray)), thickness: \(len(1.1)), dash: \"dashed\"))")
             }
             if let fn = seq.cobwebFunc {
-                for run in SketchRenderer.sample(fn, vp) where run.count >= 2 {
+                for run in SketchRenderer.cobwebCurve(fn, vp, clip: plan.clip) where run.count >= 2 {
                     out.add(polyline(run.map { vp.toWorld($0) }, st))
                 }
             }
@@ -503,6 +506,10 @@ struct CeTZExporter {
                 out.add("circle(\(pt(p)), radius: \(num(r)), fill: white, stroke: \(sw) + \(color(sumCol)))")
             }
         }
+
+        for g in plan.guides { out.add("line(\(spt(g.a)), \(spt(g.b)), stroke: (paint: \(color(SequencePlan.guideColor)), thickness: \(len(0.8)), dash: \"dashed\"))") }
+        for d in plan.dots { out.add("circle(\(spt(d.point)), radius: \(num(3.5 / vp.scale)), fill: \(color(d.color)), stroke: none)") }
+        for t in plan.texts { out.add(content(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out)) }
     }
 
     private func ticks(_ l: LineGeom, _ st: Style, _ out: Out) {

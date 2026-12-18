@@ -83,7 +83,7 @@ extension ConstructionScript {
     p = parabola(F, l)                   焦点 + 准线（直线）
     k = conic(ellipse, "3", "2", "0", "0")   标准方程：类型、a、b、中心 h、k；vertical=true 时焦点在 y 轴
                                          抛物线：conic(parabola, "p", "0", "h", "k") 即 (y−k)² = 2p(x−h)
-    a = sequence("1/n", N=20, style=points)  数列（通项，自变量 n）；N 可写数字、滑块名或表达式（上限 2000），start=1 为起始项号
+    a = sequence("1/n", N=20, style=points)  数列（通项，自变量 n）；N 可写数字、滑块名或表达式（上限 2000），start=1 为起始项号；notes=false 不画自带的坐标轴和标注
                                          画法 style=points|polyline|bars|numberLine|cobweb（点列/折线/竖条/数轴/蛛网图，蛛网图仅一阶递推），sums=true 叠加前 n 项和 Sₙ
                                          极限带：limit="0", eps="e"（ε–N 演示：带子宽 2ε，自动标出从第 N₀ 项起全部落在带内）
     b = sequence(recursive="a_n/2+1", first="1", N=15, style=cobweb)

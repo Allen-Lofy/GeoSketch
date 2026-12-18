@@ -151,6 +151,24 @@ extension CurveInputPanel {
         .frame(width: styles.count >= 5 ? 252 : 204)
     }
 
+    func frameSequence() {
+        guard mode == .sequence, error == nil else { return }
+        editor.frameSequencePreview(currentSequenceSpec)
+    }
+
+    /// 右栏：公式、前几项、这种图怎么看
+    @ViewBuilder var sequenceSidebar: some View {
+        preview(width: 258)
+        let style = currentSequenceSpec.plotStyle
+        if error == nil, let seq = SequenceSolver.solve(currentSequenceSpec, context: editor.evalContext, name: currentSequenceName) {
+            sequencePreviewSection(seq)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(style.title)怎么看").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(style.about).font(.caption).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     @ViewBuilder
     private func sequenceOverlayToggles(effectiveStyle: SequenceSpec.PlotStyle) -> some View {
         if effectiveStyle != .cobweb {
@@ -159,6 +177,11 @@ extension CurveInputPanel {
                 .font(.callout)
                 .fixedSize()
         }
+        Toggle("图上标注", isOn: $seqShowNotes)
+            .toggleStyle(.checkbox)
+            .font(.callout)
+            .fixedSize()
+            .help("标出各项和直线的名字、不动点；画板上没有坐标系时带一套坐标轴")
         Toggle("极限带", isOn: Binding(get: { seqShowLimit }, set: { on in
             // 打开时 L 还是默认的 0：按最后几项估一个极限填进去
             if on, seqLimit.trimmingCharacters(in: .whitespaces).isEmpty || seqLimit == "0",
@@ -205,7 +228,8 @@ extension CurveInputPanel {
             showPartialSums: seqShowSums,
             showLimit: seqShowLimit,
             limitExpr: seqLimit,
-            epsExpr: seqEps
+            epsExpr: seqEps,
+            showNotes: seqShowNotes
         )
     }
 }

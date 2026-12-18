@@ -222,7 +222,6 @@ struct SettingsView: View {
             Section {
                 Toggle("AI 助手", isOn: $settings.value.toolbarAssistant)
                 Toggle("坐标系", isOn: $settings.value.toolbarAxes)
-                Toggle("自由变换", isOn: $settings.value.toolbarTransform)
                 Toggle("导出", isOn: $settings.value.toolbarExport)
                 Toggle("运动控制台", isOn: $settings.value.toolbarMotion)
                 Toggle("说明", isOn: $settings.value.toolbarHelp)
@@ -230,7 +229,7 @@ struct SettingsView: View {
             } header: {
                 Text("顶栏按钮")
             } footer: {
-                Text("关掉的功能在菜单栏里都有：导出在“文件”，自由变换在“操作”，AI 助手和检查器在“显示”，说明在“帮助”。")
+                Text("关掉的功能在菜单栏里都有：导出在“文件”，AI 助手和检查器在“显示”，说明在“帮助”。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("窗口") {
@@ -434,7 +433,7 @@ struct SettingsView: View {
         switch nav.pane {
         case .general:
             reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
-            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes); reset(\.toolbarTransform); reset(\.toolbarFolded); reset(\.visualFormula)
+            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes); reset(\.toolbarFolded); reset(\.visualFormula)
         case .labels:
             reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
             reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol); reset(\.latexMacros); reset(\.tikzPreamble)

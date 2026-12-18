@@ -208,7 +208,8 @@ extension EditorModel {
                 + [.separator, command(.divide, "其他…")]))
         }
         if objs.contains(where: Sketch.isTransformable) {
-            m += [command(.freeTransform), command(.rotate, "旋转…"),
+            let key = ShortcutStore.shared.combo(.freeTransform).map { "（\($0.display)）" } ?? ""
+            m += [.item("自由变换" + key) { [weak self] in self?.tool = .freeTransform }, command(.rotate, "旋转…"),
                   .submenu("其他变换", Tool.allCases.filter { $0.isTransform && $0 != .rotate }.map { t in .item(t.title + "…") { [weak self] in self?.tool = t } })]
         }
         if !objs.isEmpty && objs.allSatisfy({ $0.kind == .point }) {

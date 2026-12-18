@@ -37,7 +37,7 @@ extension EditorModel {
         selectOnlyOnUp = nil
         status.message = nil
         if panning { drag = .pan(last: p); return }
-        if freeTransform != nil { drag = .none; freeTransformMouseDown(at: p, clickCount: clickCount); return }
+        if tool == .freeTransform { drag = .none; freeTransformMouseDown(at: p, clickCount: clickCount); return }
         if rotating != nil {
             drag = .none
             updateDragRotation(to: p)
@@ -92,6 +92,10 @@ extension EditorModel {
         }
         if !shift, !command, hitTest(p, kinds: [.point, .text]) == nil, let (id, h, at) = solidHandle(at: p) {
             drag = .solidHandle(id: id, handle: h, offset: at - viewport.toWorld(p), base: sketch)
+            return
+        }
+        if !shift, !command, let id = circleHandle(at: p), hitTest(p, kinds: [.point, .text]) == nil {
+            beginCircleResize(id, at: p)
             return
         }
         if !shift, !command, let (id, h) = axisHandle(at: p) {
@@ -342,6 +346,10 @@ extension EditorModel {
         case .freeTransform(let h, let start, let from, _):
             dragFreeTransform(h, start: start, from: from, to: p)
 
+        case .circleSize(let id, let c, let r, let offset, let base):
+            resizeCircle(id, center: c, radius: r, offset: offset, base: base, to: p)
+            recordTraces()
+
         case .slider(let id, _):
             setSliderValue(id, screenX: p.x)
             recordTraces()
@@ -567,6 +575,9 @@ extension EditorModel {
         case .freeTransform(_, _, _, let base): endFreeTransformDrag(base: base)
         case .label(_, _, _, let base): registerUndo(from: base, action: "移动标注")
         case .slider(_, let base): registerUndo(from: base, action: "调整滑块")
+        case .circleSize(_, _, _, _, let base):
+            status.smartHint = nil
+            registerUndo(from: base, action: "改变圆的大小")
         case .imageCorner(_, _, let base): registerUndo(from: base, action: "缩放图片")
         case .solidHandle(_, _, _, let base):
             status.smartHint = nil

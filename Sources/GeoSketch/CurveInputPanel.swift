@@ -53,6 +53,7 @@ struct CurveInputPanel: View {
     @State var seqShowLimit = false
     @State var seqLimit = "0"
     @State var seqEps = "0.1"
+    @State var seqShowNotes = true
     @State private var loaded = false
 
     @State private var showingKeypad = false
@@ -148,13 +149,13 @@ struct CurveInputPanel: View {
                                 VStack(alignment: .leading, spacing: 6) { fields }
                                     .frame(maxWidth: .infinity)
                             }
-                            if previewWidth >= 86 { preview(width: previewWidth) }
+                            if previewWidth >= 86, !sideHasPreview(dockedAssistant) { preview(width: previewWidth) }
                         }
                         .frame(maxHeight: mode == .sequence ? .infinity : nil, alignment: .top)
                         if visual && !sliders.isEmpty {
                             sliderRow
                         }
-                        footer(width: width, hasPreview: previewWidth >= 86)
+                        footer(width: width, hasPreview: previewWidth >= 86 || sideHasPreview(dockedAssistant))
                     }
                 }
                 .padding(.horizontal, 14)
@@ -178,6 +179,8 @@ struct CurveInputPanel: View {
         .onChange(of: seqMode) { _, m in
             if m == .explicit && seqStyle == .cobweb { seqStyle = .points }
         }
+        // 换一种图：画板上没有别的东西时，把图放到合适的大小
+        .onChange(of: [mode == .sequence ? "1" : "0", seqMode.rawValue, seqStyle.rawValue, "\(seqShowSums)"]) { _, _ in frameSequence() }
         .onChange(of: seqOrder) { _, order in
             if order > 1 && seqStyle == .cobweb { seqStyle = .points }
         }
@@ -186,6 +189,9 @@ struct CurveInputPanel: View {
         .onChange(of: variablesKey) { _, _ in push() }
         .onChange(of: propertiesKey) { _, _ in refreshProperties() }
     }
+
+    /// 数列：右栏够宽时公式预览放在右栏里，中间全留给输入
+    private func sideHasPreview(_ docked: Bool) -> Bool { mode == .sequence && docked }
 
     private var panelHeight: CGFloat {
         if mode == .piecewise {
@@ -255,7 +261,7 @@ struct CurveInputPanel: View {
         return [#"\int"#, #"\intop"#].contains(expr) ? MathKeys.integralExample : nil
     }
 
-    private func preview(width: CGFloat) -> some View {
+    func preview(width: CGFloat) -> some View {
         Group {
             if let example {
                 LatexView(latex: "y=" + example, fontSize: 19)
@@ -483,7 +489,7 @@ struct CurveInputPanel: View {
     private var previewKey: String {
         let pwKey = pieces.map { "\($0.expr)|\($0.lo)|\($0.hi)|\($0.loClosed)|\($0.hiClosed)" }.joined(separator: ";")
         let seqKey = [seqMode.rawValue, seqExplicitExpr, seqRecursiveExpr, seqFirst, seqStartText, seqCount,
-                      seqStyle.rawValue, "\(seqShowSums)", "\(seqShowLimit)", seqLimit, seqEps].joined(separator: "|")
+                      seqStyle.rawValue, "\(seqShowSums)", "\(seqShowLimit)", seqLimit, seqEps, "\(seqShowNotes)"].joined(separator: "|")
         return [String(describing: mode), expr, xExpr, yExpr, rExpr, minText, maxText, conicKind.rawValue, "\(vertical)",
                 aText, bText, hText, kText, pwKey, period.lo, period.hi, period.rangeLo, period.rangeHi,
                 "\(period.loClosed)", "\(period.hiClosed)", "\(showEndpoints)", seqKey].joined(separator: "\u{1}")
@@ -530,6 +536,7 @@ struct CurveInputPanel: View {
             seqShowLimit = spec.showLimit
             seqLimit = spec.limitExpr
             seqEps = spec.epsExpr
+            seqShowNotes = spec.showNotes
         default: break
         }
     }
@@ -541,6 +548,7 @@ struct CurveInputPanel: View {
         guard let def = definition else { NSSound.beep(); return }
         let label: String? = (mode != .parametric && autoLabel) ? previewLatex : nil
         editor.commitFunction(edit: editing, definition: def, label: label)
+        editor.viewBeforeCurve = nil
         editor.closeCurveInput()
     }
 

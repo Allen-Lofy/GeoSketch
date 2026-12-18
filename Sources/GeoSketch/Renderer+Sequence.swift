@@ -22,11 +22,16 @@ extension SketchRenderer {
         }
     }
 
-    func drawSequence(_ seq: SequenceGeom, style st: Style, selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
+    func drawSequence(_ seq: SequenceGeom, of obj: GeoObject, style st: Style, selected: Bool, hovered: Bool, in ctx: some DrawingSurface) {
         let vp = viewport
         let extra: CGFloat = hovered ? 0.8 : 0
         let screenPad: CGFloat = 24
         let visRect = vp.bounds.insetBy(dx: -screenPad, dy: -screenPad)
+
+        // 0. 自带的坐标轴
+        let plan = SequencePlan.make(seq, object: obj, sketch: sketch, geometry: geometry, viewport: vp)
+        if let axes = plan.axes { drawAxes(axes, style: SequencePlan.axesStyle, selected: false, in: ctx) }
+        defer { drawSequenceNotes(plan, in: ctx) }
 
         // 1. 极限带（画在最底层，不遮挡点列与折线）
         if let band = seq.limitBand {
@@ -122,7 +127,7 @@ extension SketchRenderer {
         case .numberLine:
             let y0 = vp.toScreen(Vec2(0, 0)).y
             // 没有可见坐标系时在 y = 0 画一条浅灰参考数轴
-            if !hasVisibleXAxis, y0 >= visRect.minY, y0 <= visRect.maxY {
+            if !hasVisibleXAxis, plan.clip == nil, y0 >= visRect.minY, y0 <= visRect.maxY {
                 ctx.saveGState()
                 ctx.setStrokeColor(RGBA.gray.withAlpha(0.55))
                 ctx.setLineWidth(1)
@@ -169,7 +174,7 @@ extension SketchRenderer {
             // y = x 对角虚线
             let diag = LineGeom(p: .zero, q: Vec2(1, 1), kind: .line)
             let margin = 20 / vp.scale
-            if let (a, b) = diag.clipped(to: vp.worldMin - Vec2(margin, margin), vp.worldMax + Vec2(margin, margin)) {
+            if let (a, b) = diag.clipped(to: plan.clip?.lo ?? vp.worldMin - Vec2(margin, margin), plan.clip?.hi ?? vp.worldMax + Vec2(margin, margin)) {
                 ctx.saveGState()
                 ctx.setStrokeColor(RGBA(0.45, 0.45, 0.50, 0.78).cgColor)
                 ctx.setLineWidth(1.1)
@@ -182,7 +187,7 @@ extension SketchRenderer {
             // y = g(x) 曲线
             if let fn = seq.cobwebFunc {
                 let fnPath = CGMutablePath()
-                for run in Self.sample(fn, vp) where run.count >= 2 {
+                for run in Self.cobwebCurve(fn, vp, clip: plan.clip) where run.count >= 2 {
                     fnPath.addLines(between: run)
                 }
                 stroke(fnPath, style: st, selected: selected, extra: extra, in: ctx)
@@ -286,6 +291,35 @@ extension SketchRenderer {
                 ctx.restoreGState()
             }
         }
+    }
+
+    /// 蛛网图的 y = g(x)（屏幕坐标）；自带坐标轴时只留坐标轴范围里的部分
+    static func cobwebCurve(_ fn: FunctionGeom, _ vp: Viewport, clip: (lo: Vec2, hi: Vec2)?) -> [[CGPoint]] {
+        let runs = sample(fn, vp)
+        guard let clip else { return runs }
+        let box = CGRect(from: vp.toScreen(clip.lo), to: vp.toScreen(clip.hi)).insetBy(dx: -1, dy: -1)
+        return runs.flatMap { run in run.split { !box.contains($0) }.map(Array.init) }
+    }
+
+    /// 投影虚线、不动点、各项和直线的名字
+    private func drawSequenceNotes(_ plan: SequencePlan, in ctx: some DrawingSurface) {
+        ctx.saveGState()
+        if !plan.guides.isEmpty {
+            ctx.setStrokeColor(SequencePlan.guideColor.cgColor)
+            ctx.setLineWidth(0.8)
+            ctx.setLineDash(phase: 0, lengths: [3, 3])
+            for g in plan.guides { ctx.move(to: g.a); ctx.addLine(to: g.b) }
+            ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
+        for d in plan.dots {
+            ctx.setFillColor(d.color.cgColor)
+            ctx.fillEllipse(in: CGRect(x: d.point.x - 3.5, y: d.point.y - 3.5, width: 7, height: 7))
+        }
+        for t in plan.texts {
+            LatexRenderer.shared.draw(LatexRenderer.shared.item(t.latex, size: t.size, color: t.color), at: t.origin, in: ctx)
+        }
+        ctx.restoreGState()
     }
 
     /// 绘制极限带（y = L 虚线、2ε 半透明带子、N₀ 竖直虚线与标注）
