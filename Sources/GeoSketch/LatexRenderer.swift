@@ -175,11 +175,14 @@ struct LatexView: NSViewRepresentable {
     var latex: String
     var fontSize: CGFloat = 20
     var color: NSColor = .black
+    /// 靠左排（默认居中）
+    var leading = false
 
     final class PreviewView: NSView {
         var latex = ""
         var fontSize: CGFloat = 20
         var color: RGBA = .black
+        var leading = false
         override var isFlipped: Bool { false }
         override func draw(_ dirtyRect: NSRect) {
             guard !latex.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -189,7 +192,7 @@ struct LatexView: NSViewRepresentable {
                 // 太宽时缩小以适应
                 let k = min(1, (bounds.width - 8) / max(item.size.width, 1), (bounds.height - 4) / max(item.size.height, 1))
                 ctx.saveGState()
-                ctx.translateBy(x: bounds.midX - item.size.width * k / 2, y: bounds.midY - item.size.height * k / 2)
+                ctx.translateBy(x: leading ? 0 : bounds.midX - item.size.width * k / 2, y: bounds.midY - item.size.height * k / 2)
                 ctx.scaleBy(x: k, y: k)
                 r.draw(item, at: .zero, in: ctx)
                 ctx.restoreGState()
@@ -203,6 +206,7 @@ struct LatexView: NSViewRepresentable {
         v.latex = latex
         v.fontSize = fontSize
         v.color = RGBA(color)
+        v.leading = leading
         v.needsDisplay = true
     }
 }

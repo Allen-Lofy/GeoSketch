@@ -54,7 +54,7 @@ extension SpaceEditorModel {
     var canRaise: Bool {
         switch tool {
         case .point, .segment, .line, .ray, .vector, .polygon, .plane: return true
-        case .perpSegment, .perpendicular, .foot, .parallel, .parallelPlane: return pending.isEmpty
+        case .perpSegment, .perpendicular, .foot, .parallel, .parallelPlane, .frame: return pending.isEmpty
         default: return false
         }
     }
@@ -190,6 +190,10 @@ extension SpaceEditorModel {
             let points = pending.allSatisfy { object($0)?.definition.kind == .point }
             if points, let q = pointInput(p), q.added.isEmpty || q.added.allSatisfy({ if case .solidVertex = $0.definition { return true }; return false }) { return q }
             return pending.isEmpty || !points ? target(p, kinds: [.line, .polygon]) : nil
+        case .normalVector:
+            // 先点的是点（或立体的顶点）：从它画出；否则就是面
+            if pending.isEmpty, let q = pointInput(p), q.added.isEmpty || q.added.allSatisfy({ if case .solidVertex = $0.definition { return true }; return false }) { return q }
+            return target(p, kinds: [.polygon])
         case .parallel where !pending.isEmpty: return target(p, kinds: [.line])
         case .parallelPlane where !pending.isEmpty: return target(p, kinds: [.polygon])
         case .perpendicular, .foot, .perpSegment:
@@ -201,6 +205,7 @@ extension SpaceEditorModel {
 
     /// 预览和落笔使用同一份定义。
     private func construction(_ ids: [UUID], lastKind: ObjectKind) -> SpaceDefinition? {
+        if tool == .normalVector, let last = ids.last, lastKind == .polygon { return .normalVector(plane: last, at: ids.count > 1 ? ids[0] : nil) }
         guard ids.count >= 2 else { return nil }
         let a = ids[0], b = ids[1]
         switch tool {
@@ -212,6 +217,7 @@ extension SpaceEditorModel {
         case .plane, .section:
             return ids.count == 3 ? .plane3(a: a, b: b, c: ids[2]) : nil
         case .polygon: return ids.count >= 3 ? .polygon(ids) : nil
+        case .frame: return ids.count == 3 ? .frame(origin: a, x: b, y: ids[2], z: nil) : nil
         case .parallel: return .parallelLine(point: a, line: b)
         case .parallelPlane: return .parallelPlane(point: a, plane: b)
         case .foot, .perpSegment: return .foot(point: a, target: b)
@@ -264,9 +270,20 @@ extension SpaceEditorModel {
             create(.polygon(pending), action: tool.title)
             return
         }
+        if tool == .frame, pending.count == 1, next.id == pending[0] {
+            var added: [SpaceObject] = []
+            guard let def = autoFrame(at: next.id, into: &added) else {
+                status.message = "这个点上没有三条两两垂直的棱；请接着选 x 轴上的点，再选 y 轴上的点"
+                return
+            }
+            draft += added
+            frameCreated(create(def, action: tool.title))
+            return
+        }
         guard !pending.contains(next.id) else { status.message = "请选择不同的对象"; return }
         let count = draft.count
-        draft += next.added
+        // 坐标轴上的点只用来定方向，新取的不显示
+        draft += tool == .frame && !pending.isEmpty ? next.added.map { var o = $0; o.hidden = true; return o } : next.added
         if tool == .section { sectionSolid = next.solid }
         let ids = pending + [next.id]
         if tool != .polygon, let def = construction(ids, lastKind: object(next.id)?.definition.kind ?? .point) {
@@ -277,6 +294,22 @@ extension SpaceEditorModel {
             } else if tool == .perpSegment {
                 perpendicularSegment(from: ids[0], to: ids[1], foot: def)
                 return
+            } else if case .frame = def {
+                let g = geometry, p = ids.compactMap { g[$0]?.asPoint }, n = ids.map { object($0)?.name ?? "?" }
+                if p.count == 3, let why = SpaceFrame.problem(origin: p[0], x: p[1], y: p[2], originName: n[0], xName: n[1], yName: n[2]) {
+                    // 退回到选 y 轴上的点
+                    draft.removeLast(draft.count - count)
+                    status.message = why
+                    return
+                }
+                frameCreated(create(def, action: tool.title))
+            } else if case .normalVector = def {
+                let used = Set(scene.objects.compactMap(\.label.text))
+                let text = ["\\vec{n}"] + (1...20).map { "\\vec{n_\($0)}" }
+                var o = SpaceObject(name: scene.nextName(for: def), definition: def, style: Style(color: .red, lineWidth: 1.8),
+                                    label: LabelSpec(text: text.first { !used.contains($0) }, visible: true, auto: true))
+                if !scene.objects.contains(where: { $0.name == "n" }) { o.name = "n" }
+                finish(o.id, adding: [o], action: tool.title)
             } else if def.kind == .angle {
                 let g = geometry
                 guard SpaceSolver.construct(def, { g[$0] ?? .undefined }) != .undefined else {

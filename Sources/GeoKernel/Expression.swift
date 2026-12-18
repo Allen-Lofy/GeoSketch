@@ -31,7 +31,7 @@ public enum ExprParser {
         "len3d", "angle3d", "mod", "root",
     ]
     // 单独登记，避免改变二维表达式中 z(x+1)^2 等隐式乘法的优先级。
-    static let spaceMeasures: Set<String> = ["area", "volume", "dist", "angle3", "x", "y", "z"]
+    static let spaceMeasures: Set<String> = ["area", "volume", "dist", "angle3", "x", "y", "z", "dot3", "angleVec", "norm3"]
     /// LaTeX 里可以直接写的希腊字母（作变量名）
     static let greek: Set<String> = [
         "pi", "theta", "alpha", "beta", "gamma", "delta", "lambda", "mu", "omega", "phi", "varphi",
@@ -234,7 +234,7 @@ public enum ExprParser {
 
     /// sinx → sin x；2pix 之类交给求值阶段拆分
     static func splitIdentifier(_ name: String) -> [Token] {
-        if mathFunctions.contains(name) || otherFunctions.contains(name) { return [.ident(name)] }
+        if mathFunctions.contains(name) || otherFunctions.contains(name) || spaceMeasures.contains(name) { return [.ident(name)] }
         for f in mathFunctions.sorted(by: { $0.count > $1.count }) where name.hasPrefix(f) && name.count > f.count {
             let rest = String(name.dropFirst(f.count))
             if rest.first?.isLetter == true { return [.ident(f)] + splitIdentifier(rest) }

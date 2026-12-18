@@ -12,6 +12,8 @@ enum SpaceTool: String, CaseIterable, Identifiable {
     case solid, preset, extrude, section
     // 标注
     case text, measure, angle
+    // 坐标和向量
+    case frame, normalVector
 
     var id: String { rawValue }
 
@@ -40,6 +42,8 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .text: return "LaTeX 文本"
         case .measure: return "测量（距离、角）"
         case .angle: return "空间的角"
+        case .frame: return "建立空间直角坐标系"
+        case .normalVector: return "平面的法向量"
         }
     }
 
@@ -58,6 +62,8 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .solid: return "k"
         case .text: return "t"
         case .angle: return "a"
+        case .frame: return "x"
+        case .normalVector: return "n"
         default: return nil
         }
     }
@@ -86,6 +92,8 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .section: return "选择立体上的三个点（\(step)/3），作截面"
         case .text: return "单击放置 LaTeX 文本"
         case .measure: return "选择两个对象，测距离或夹角"
+        case .frame: return ["选择原点", "再点一次原点：自动用它的三条棱作轴；或者选择 x 轴上的点", "选择 y 轴上的点，z 轴按右手系自动定"][min(step, 2)]
+        case .normalVector: return step == 0 ? "选择一个面、多边形或平面；想从某个点画出来就先点那个点" : "选择一个面、多边形或平面"
         case .angle: return step == 0 ? "依次点三个点（中间是顶点）；或者点两条线、一线一面、两个面" : "再选一个：前面点的是点就接着点点，是线、面就点另一条线或面"
         }
     }
@@ -95,6 +103,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         ("点线面", [[.select], [.point], [.segment, .line, .ray], [.vector], [.planePatch, .plane], [.polygon]]),
         ("垂直平行", [[.perpSegment, .perpendicular, .foot], [.parallel, .parallelPlane], [.midpoint], [.intersection]]),
         ("角和测量", [[.angle], [.measure]]),
+        ("坐标向量", [[.frame], [.normalVector]]),
         ("图形", [[.solid], [.preset], [.extrude], [.section]]),
         ("标注", [[.text]]),
     ]
@@ -202,6 +211,20 @@ enum SpaceTool: String, CaseIterable, Identifiable {
             var arc = Path()
             arc.move(to: P(0.5, 0.79)); arc.addQuadCurve(to: P(0.58, 0.38), control: P(0.38, 0.55))
             ctx.stroke(arc, with: shading, lineWidth: 1.3)
+        case .frame:
+            // 三条带箭头的轴，原点一个点
+            let o = P(0.4, 0.62)
+            for (tip, l, r) in [(P(0.4, 0.06), P(0.29, 0.22), P(0.51, 0.22)), (P(0.97, 0.62), P(0.81, 0.51), P(0.81, 0.73)), (P(0.07, 0.95), P(0.27, 0.91), P(0.11, 0.75))] {
+                line(o, tip)
+                var head = Path(); head.addLines([l, tip, r])
+                ctx.stroke(head, with: shading, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            }
+            dot(o, 2.6)
+        case .normalVector:
+            poly(flat, fill: 0.12)
+            line(P(0.5, 0.64), P(0.5, 0.2)); dot(P(0.5, 0.64), 2.2)
+            var head = Path(); head.addLines([P(0.5, 0.02), P(0.38, 0.24), P(0.62, 0.24)]); head.closeSubpath()
+            ctx.fill(head, with: shading)
         case .measure:
             var p = Path()
             p.addLines([P(0.05, 0.62), P(0.62, 0.05), P(0.95, 0.38), P(0.38, 0.95)]); p.closeSubpath()
@@ -233,6 +256,7 @@ extension SpaceDefinition {
         case .line: return "直线"
         case .ray: return "射线"
         case .vector: return "向量"
+        case .normalVector: return "法向量"
         case .perpendicularLine, .perpendicularToPlane: return "垂线"
         case .parallelLine: return "平行线"
         case .intersectPlanes: return "交线"
@@ -241,6 +265,7 @@ extension SpaceDefinition {
         case .plane3, .planePointLine, .planePerpendicular, .parallelPlane: return "平面"
         case .section: return "截面"
         case .angle, .angleAt: return "空间的角"
+        case .frame: return "空间直角坐标系"
         case .solid(let s): return s.kind.title
         case .prismFrom: return "柱体"
         case .pyramidFrom: return "锥体"

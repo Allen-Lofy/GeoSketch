@@ -43,7 +43,7 @@ public enum ExactValue {
 
     static func isAngle(_ e: Expr) -> Bool {
         switch e {
-        case .call(let f, _): return f == "angle" || f == "angle3d" || f == "angle3"
+        case .call(let f, _): return f == "angle" || f == "angle3d" || f == "angle3" || f == "angleVec"
         case .negate(let a): return isAngle(a)
         case .binary("+", let a, let b), .binary("-", let a, let b): return isAngle(a) || isAngle(b)
         case .binary("*", let a, let b): return isAngle(a) != isAngle(b)

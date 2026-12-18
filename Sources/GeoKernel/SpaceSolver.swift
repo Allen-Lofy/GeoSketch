@@ -8,6 +8,7 @@ public enum SpaceGeometry: Equatable, Sendable {
     case plane(p: Vec3, n: Vec3, u: Vec3, v: Vec3)
     case solid(SpaceMesh)
     case angle(SpaceAngle)
+    case frame(SpaceFrame)
     case undefined
 
     public var asPoint: Vec3? {
@@ -188,6 +189,37 @@ public enum SpaceSolver {
             return SpaceAngle.at(p, o, q).map(SpaceGeometry.angle) ?? .undefined
         case .angle(let a, let b):
             return SpaceAngle.make(get(a), get(b)).map(SpaceGeometry.angle) ?? .undefined
+        case .frame(let o, let x, let y, let z):
+            guard let po = get(o).asPoint, let px = get(x).asPoint, let py = get(y).asPoint else { return .undefined }
+            let pz: Vec3?
+            if let z {
+                guard let q = get(z).asPoint else { return .undefined }
+                pz = q
+            } else { pz = nil }
+            return SpaceFrame.make(origin: po, x: px, y: py, z: pz).map(SpaceGeometry.frame) ?? .undefined
+        case .normalVector(let planeID, let at):
+            let planeGeom = get(planeID)
+            guard case .plane(let ref, let n, _, _) = planeGeom.supportingPlane else { return .undefined }
+            let origin: Vec3
+            if let at {
+                guard let q = get(at).asPoint else { return .undefined }
+                origin = q
+            } else if case .polygon(let pts) = planeGeom, !pts.isEmpty {
+                origin = pts.reduce(.zero, +) * (1 / Double(pts.count))
+            } else {
+                origin = ref
+            }
+            let dir: Vec3
+            if let neat = neatDirection(n) {
+                dir = neat.length <= 4 + 1e-9 ? neat : neat.unit * 2
+            } else {
+                var u = n.unit
+                let eps = 1e-9
+                let flip = abs(u.z) > eps ? u.z < 0 : (abs(u.y) > eps ? u.y < 0 : u.x < 0)
+                if flip { u = u * -1 }
+                dir = u * 2
+            }
+            return line(origin, dir, .vector)
         case .section(let a, let b):
             guard case .solid(let mesh) = get(a), case .plane(let p, let n, _, _) = get(b).supportingPlane,
                   let pts = mesh.section(at: p, normal: n) else { return .undefined }

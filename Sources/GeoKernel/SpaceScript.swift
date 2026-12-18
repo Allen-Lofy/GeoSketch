@@ -66,6 +66,7 @@ extension ConstructionScript {
         case .line(let a, let b): return ("line3", [r(a), r(b)])
         case .ray(let a, let b): return ("ray3", [r(a), r(b)])
         case .vector(let a, let b): return ("vector3", [r(a), r(b)])
+        case .normalVector(let plane, let at): return ("normalVector", at.map { [r(plane), r($0)] } ?? [r(plane)])
         case .perpendicularLine(let point, let line): return ("perpLine3", [r(point), r(line)])
         case .perpendicularToPlane(let point, let plane): return ("perp3", [r(point), r(plane)])
         case .parallelLine(let point, let line): return ("parallel3", [r(point), r(line)])
@@ -78,6 +79,7 @@ extension ConstructionScript {
         case .section(let solid, let plane): return ("section3", [r(solid), r(plane)])
         case .angle(let a, let b): return ("angleMark3", [r(a), r(b)])
         case .angleAt(let a, let v, let c): return ("angleMark3", [r(a), r(v), r(c)])
+        case .frame(let o, let x, let y, let z): return ("frame3", z.map { [r(o), r(x), r(y), r($0)] } ?? [r(o), r(x), r(y)])
         case .planePatch(let s):
             return ("planePatch", [num(s.depth), num(s.width)] + (s.center == .zero ? [] : components(s.center, "o"))
                     + (s.normal == .unitZ ? [] : components(s.normal, "a")))
@@ -216,6 +218,9 @@ private extension ConstructionScript.Args {
         case "line3": return try .line(a: ref(0), b: ref(1))
         case "ray3": return try .ray(a: ref(0), b: ref(1))
         case "vector3": return try .vector(a: ref(0), b: ref(1))
+        case "normalVector":
+            guard positionalCount == 1 || positionalCount == 2 else { throw fail("normalVector 需要 1 或 2 个参数") }
+            return try .normalVector(plane: ref(0), at: positionalCount == 2 ? ref(1) : nil)
         case "perpLine3": return try .perpendicularLine(point: ref(0), line: ref(1))
         case "perp3": return try .perpendicularToPlane(point: ref(0), plane: ref(1))
         case "parallel3": return try .parallelLine(point: ref(0), line: ref(1))
@@ -228,6 +233,9 @@ private extension ConstructionScript.Args {
         case "angleMark3":
             if positionalCount == 3 { return try .angleAt(a: ref(0), vertex: ref(1), c: ref(2)) }
             return try .angle(a: ref(0), b: ref(1))
+        case "frame3":
+            guard positionalCount == 3 || positionalCount == 4 else { throw fail("frame3 需要 3 或 4 个点") }
+            return try .frame(origin: ref(0), x: ref(1), y: ref(2), z: positionalCount == 4 ? ref(3) : nil)
         case "planePatch":
             var s = SpacePlanePatch()
             s.depth = try number(0, default: s.depth); s.width = try number(1, default: s.width)

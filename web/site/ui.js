@@ -295,7 +295,8 @@ function morph(from, to, keep) {
 // ---------- 弹出菜单 ----------
 let openMenus = []
 export function closeMenus() { for (const m of openMenus) m.remove(); openMenus = [] }
-addEventListener('pointerdown', e => { if (!e.target.closest('.menu')) closeMenus() }, true)
+// ui.pressClosed：这一下按下去收起的菜单（再点一次弹出它的按钮时，只收起、不重新弹出）
+addEventListener('pointerdown', e => { ui.pressClosed = null; if (!e.target.closest('.menu')) { ui.pressClosed = openMenus[0] || null; closeMenus() } }, true)
 addEventListener('blur', closeMenus)
 export function popupMenu(x, y, items, depth = 0) {
   while (openMenus.length > depth) openMenus.pop().remove()

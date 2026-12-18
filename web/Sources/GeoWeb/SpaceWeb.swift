@@ -16,12 +16,6 @@ private func spacePolygonArea(_ pts: [Vec3]) -> Double {
     return s.length / 2
 }
 
-private func spacePolygonNormal(_ pts: [Vec3]) -> Vec3? {
-    guard pts.count >= 3 else { return nil }
-    let n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
-    return n.length > 1e-12 ? n * (1 / n.length) : nil
-}
-
 // MARK: - 属性栏（对应 Mac 版 SpaceInspectorView）
 
 @MainActor
@@ -34,6 +28,7 @@ func buildSpaceInspector(_ e: SpaceEditorModel, _ app: WebApp) -> Panel {
     }
     if objs.count == 1, let o = objs.first {
         spaceObjectInspector(p, e, app, o)
+        spaceCoordinateInspector(p, e)
         spaceStyleInspector(p, e, kind: o.definition.kind)
         p.section("标注")
         p.toggle("显示标注", o.label.visible) { v in
@@ -43,6 +38,7 @@ func buildSpaceInspector(_ e: SpaceEditorModel, _ app: WebApp) -> Panel {
     } else {
         p.section("对象")
         p.text("选中了 \(objs.count) 个对象", "")
+        spaceCoordinateInspector(p, e)
         spaceStyleInspector(p, e, kind: objs.first?.definition.kind ?? .line)
     }
     return p
@@ -118,17 +114,14 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
             p.text("坐标", fmt3D(pt))
         }
     case .line(_, let d, let kind):
-        p.section("测量")
-        if kind == .segment || kind == .vector { p.text("长度", fmt3D(d.length)) }
-        p.text(kind == .vector ? "坐标" : "方向向量", fmt3D(d))
+        if kind == .segment || kind == .vector { p.section("测量"); p.text("长度", fmt3D(d.length)) }
     case .polygon(let pts):
         p.section("测量")
         p.text("面积", fmt3D(spacePolygonArea(pts)))
-        if let n = spacePolygonNormal(pts) { p.text("法向量", fmt3D(n)) }
     case .angle(let k):
         p.section("测量")
         for r in k.rows { p.text(r.0, r.1) }
-    case .plane(_, let n, _, _):
+    case .plane:
         if case .planePatch(let s) = o.definition {
             p.section("平面")
             let all = SpacePlanePatch.Facing.allCases, now = SpacePlanePatch.Facing(s.normal).flatMap(all.firstIndex)
@@ -139,8 +132,6 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
             p.number("宽", s.depth, 1...10, step: 0.5, limits: 0.2...1000) { v in e.editPatch(o.id) { $0.depth = max(0.2, v) } }
             p.number("高度 z", s.center.z, -5...5, step: 0.5, limits: -1000...1000) { v in e.editPatch(o.id) { $0.center.z = v } }
         }
-        p.section("测量")
-        p.text("法向量", fmt3D(n))
     case .solid(let mesh):
         if case .solid(let spec) = o.definition {
             spaceSolidDimsInspector(p, e, id: o.id, spec: spec)
@@ -150,6 +141,21 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
     default:
         break
     }
+}
+
+/// 坐标、数量积、法向量（对应 Mac 版 SpaceCoordinateSection）
+@MainActor
+private func spaceCoordinateInspector(_ p: Panel, _ e: SpaceEditorModel) {
+    let rows = e.coordinateRows(), frame = e.activeFrame.object
+    let onFrame = e.selectedObjects.first?.definition.kind == .axes
+    guard !rows.isEmpty || onFrame else { return }
+    p.section(frame == nil ? "向量" : "坐标和向量（坐标系 \(frame!.name)）")
+    for r in rows {
+        if !r.title.isEmpty { p.caption(r.title) }
+        if let t = r.latex { p.latex(t) } else { p.caption(r.text) }
+    }
+    if onFrame { p.toggle("在图上标出点的坐标", e.showsCoordinates) { e.setShowsCoordinates($0) } }
+    if frame == nil { p.caption("按画板的坐标轴算。用“建立空间直角坐标系”（X）可以换成题目里的坐标系。") }
 }
 
 /// 立体尺寸

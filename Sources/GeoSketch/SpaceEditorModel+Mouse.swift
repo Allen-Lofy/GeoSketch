@@ -32,6 +32,7 @@ extension SpaceEditorModel {
             case .line: return .line
             case .solid: return .solid
             case .angle: return .angle
+            case .frame: return .axes
             default: return .polygon
             }
         }
@@ -52,6 +53,7 @@ extension SpaceEditorModel {
         }
         if let angle = near[.angle], angle.distance < near[.line]?.distance ?? .infinity { return angle.hit }
         if let line = near[.line] { return line.hit }
+        if let axes = near[.axes] { return axes.hit }
         for k in [ObjectKind.polygon, .solid] where accepts(k) {
             if let h = near[k]?.hit, k == .polygon || h.edge != nil { return h }
             var best: (distance: Double, hit: Hit)?

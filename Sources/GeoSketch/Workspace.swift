@@ -104,7 +104,7 @@ struct WorkspacePane: View {
                     Text("折叠").tag(true)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
-                .help("折叠：每组只显示一个图标，右下角有小三角，长按或右键换成同组的其他工具（像 Photoshop）")
+                .help("折叠：每组只显示一个图标，右下角有小三角，双击、长按或右键换成同组的其他工具（像 Photoshop）")
             }
             SectionEditor(store: store, workspaceID: w.id)
                 .id(w.id)

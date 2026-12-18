@@ -36,9 +36,17 @@ public struct SpacePlan: Sendable {
         public let depth: Double
         public let visible: Bool
     }
+    /// 向量或自定义坐标系的箭头（含可选轴名 x / y / z）
+    public struct Arrow: Sendable {
+        public let id: UUID?
+        public let tip: CGPoint
+        public let direction: Vec2
+        public let label: String?
+    }
     public private(set) var lines: [Line] = []
     public private(set) var faces: [Face] = []
     public private(set) var points: [Point] = []
+    public private(set) var arrows: [Arrow] = []
     /// 手动位置的标注已计入 label.offset；自动避让的是锚点，由 SpaceRenderer.labelOrigins 安排。
     public private(set) var labels: [UUID: CGPoint] = [:]
     public private(set) var axes = SpaceAxesRange()
@@ -102,13 +110,26 @@ public struct SpacePlan: Sendable {
         func onSegment(_ p: Vec3, _ s: (Vec3, Vec3)) -> Bool {
             abs((p - s.0).length + (p - s.1).length - (s.1 - s.0).length) < 1e-6
         }
-        // 图里已有的线段：作角的辅助线和它们重合时不重复画
+        // 图里已有的线段：作角的辅助线和坐标系的轴与它们重合时不重复画
         var drawn: [(Vec3, Vec3)] = [], rights: [Vec3] = []
-        if scene.objects.contains(where: { $0.definition.kind == .angle }) {
+        if scene.objects.contains(where: { $0.definition.kind == .angle || $0.definition.kind == .axes }) {
             for o in scene.objects where !o.hidden {
-                if case .line(let p, let d, let k)? = geometry[o.id], k.isFinite { drawn.append((p, p + d)) }
-                if case .angle(let k)? = geometry[o.id], k.value == 90 { rights.append(k.vertex) }
-                if case .solid(let m)? = geometry[o.id] { drawn += m.edges.map { (m.vertices[$0.a], m.vertices[$0.b]) } }
+                switch geometry[o.id] ?? .undefined {
+                case .line(let p, let d, let k) where k.isFinite:
+                    drawn.append((p, p + d))
+                case .angle(let k) where k.value == 90:
+                    rights.append(k.vertex)
+                case .solid(let m):
+                    drawn += m.edges.map { (m.vertices[$0.a], m.vertices[$0.b]) }
+                case .polygon(let pts) where pts.count >= 2:
+                    for i in pts.indices { drawn.append((pts[i], pts[(i + 1) % pts.count])) }
+                case .plane:
+                    if case .planePatch(let s) = o.definition {
+                        let c = s.corners
+                        for i in c.indices { drawn.append((c[i], c[(i + 1) % c.count])) }
+                    }
+                default: break
+                }
             }
         }
         for o in scene.objects where !o.hidden {
@@ -123,6 +144,18 @@ public struct SpacePlan: Sendable {
                 anchor = p
             case .line(let p, let d, let kind):
                 stroke(id, .line, p, d, kind)
+                if kind == .vector {
+                    let tip3 = p + d
+                    if camera.weight(tip3) >= 1e-6 {
+                        let tip = camera.project(tip3).screen
+                        let back3 = p + d * 0.9
+                        let ref = camera.weight(back3) >= 1e-6 ? camera.project(back3).screen : camera.project(p).screen
+                        let dir = Vec2(tip.x - ref.x, tip.y - ref.y)
+                        if dir.length > 1e-3 {
+                            plan.arrows.append(Arrow(id: id, tip: tip, direction: dir.normalized, label: nil))
+                        }
+                    }
+                }
                 anchor = p + d * 0.5
             case .plane(let p, _, _, _):
                 if case .planePatch(let s) = o.definition {
@@ -160,6 +193,37 @@ public struct SpacePlan: Sendable {
                     stroke(id, .mark, c[1], c[2] - c[1])
                 }
                 anchor = k.vertex + k.bisector * ((mark.first.map { ($0 - k.vertex).length } ?? 0) * (k.value == 90 ? 1.5 : 1))
+            case .frame(let f):
+                let axisNames = ["x", "y", "z"]
+                for i in 0..<3 {
+                    let u = f.axisVector(i), len = f.axisLength(i)
+                    // 与图形的棱、线段重合的那一段不重复画两遍
+                    var covered: [(Double, Double)] = []
+                    for (p, q) in drawn {
+                        if (p - f.origin).cross(u).length < 1e-6 && (q - f.origin).cross(u).length < 1e-6 {
+                            let s = (p - f.origin).dot(u), t = (q - f.origin).dot(u)
+                            covered.append((Swift.min(s, t), Swift.max(s, t)))
+                        }
+                    }
+                    covered.sort { $0.0 < $1.0 }
+                    var from = 0.0
+                    for (lo, hi) in covered where hi > from && lo < len {
+                        if lo > from + geoEpsilon { stroke(id, .axis(i), f.origin + u * from, u * (lo - from)) }
+                        from = Swift.max(from, hi)
+                    }
+                    if len > from + geoEpsilon { stroke(id, .axis(i), f.origin + u * from, u * (len - from)) }
+                    let tip3 = f.origin + u * len
+                    if camera.weight(tip3) >= 1e-6 {
+                        let tip = camera.project(tip3).screen
+                        let back3 = f.origin + u * (len - Swift.min(len * 0.1, 0.2))
+                        let ref = camera.weight(back3) >= 1e-6 ? camera.project(back3).screen : camera.project(f.origin).screen
+                        let dir = Vec2(tip.x - ref.x, tip.y - ref.y)
+                        if dir.length > 1e-3 {
+                            plan.arrows.append(Arrow(id: id, tip: tip, direction: dir.normalized, label: axisNames[i]))
+                        }
+                    }
+                }
+                anchor = f.origin
             case .solid(let mesh):
                 for (i, f) in mesh.faces.enumerated() {
                     face(id, i, f, f.map { mesh.vertices[$0] }, opaque: true)

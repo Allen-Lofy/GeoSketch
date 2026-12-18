@@ -184,8 +184,8 @@ extension WebApp {
             p.picker("删除对象时，依赖它的子对象", ["一起删除", "尽量保留"], st.value.deleteKeepsChildren ? 1 : 0) { st.value.deleteKeepsChildren = $0 == 1 }
             p.caption("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
             p.section("工具栏")
-            p.picker("左侧工具栏", ["展开（显示全部工具）", "折叠（每组一个，长按换）"], st.value.toolbarFolded ? 1 : 0) { st.value.toolbarFolded = $0 == 1 }
-            p.caption("折叠：同一组的工具收成一个图标，右下角有小三角，长按（触屏）或右键弹出同组的其他工具。分栏和分组在“工作区”里拖动调整。")
+            p.picker("左侧工具栏", ["展开（显示全部工具）", "折叠（每组一个，双击或长按换）"], st.value.toolbarFolded ? 1 : 0) { st.value.toolbarFolded = $0 == 1 }
+            p.caption("折叠：同一组的工具收成一个图标，右下角有小三角，双击、长按或右键弹出同组的其他工具。分栏和分组在“工作区”里拖动调整。")
             p.section("公式输入")
             p.picker("标注、文本、曲线方程", ["可视化编辑（所见即所得）", "纯 LaTeX 源码"], st.value.visualFormula ? 0 : 1) { st.value.visualFormula = $0 == 0 }
             p.caption(#"可视化：直接看到排好的公式，输入 / 变分式、^ 变上标，打 \ 开头的命令有补全，Tab 跳到下一个空位。纯 LaTeX：和以前一样直接写源码。"#)
@@ -302,7 +302,7 @@ extension WebApp {
             }
             _ = set
             p.section("分栏与分组")
-            p.picker("左侧工具栏", ["展开", "折叠（每组一个，长按换）"], st.value.toolbarFolded ? 1 : 0, segmented: true) { st.value.toolbarFolded = $0 == 1 }
+            p.picker("左侧工具栏", ["展开", "折叠（每组一个，双击或长按换）"], st.value.toolbarFolded ? 1 : 0, segmented: true) { st.value.toolbarFolded = $0 == 1 }
             p.layout(w) { op in self.layoutOp(op, workspace: w.id) }
             p.caption("一个虚线框是一组。拖动图标换组，拖到某个图标上插在它前面，拖到 + 另起一组；拖到右边“未用的工具”就从工具栏去掉（快捷键仍然可用）。鼠标停在图标上显示名字。点右下角“保存设置”后生效。")
         }

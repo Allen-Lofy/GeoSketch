@@ -1,7 +1,7 @@
 import SwiftUI
 import GeoKernel
 
-/// 工具栏的一栏：名字 + 若干组。展开时整栏的工具都显示；折叠时每组只显示一个，长按换成同组别的（像 Ps）
+/// 工具栏的一栏：名字 + 若干组。展开时整栏的工具都显示；折叠时每组只显示一个，双击或长按换成同组别的（像 Ps）
 struct ToolSection: Codable, Equatable, Identifiable {
     var id: String
     var name: String

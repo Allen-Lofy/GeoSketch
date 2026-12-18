@@ -1,7 +1,7 @@
 import SwiftUI
 import GeoKernel
 
-/// 左侧工具栏：按工作区的分栏显示。折叠模式下每组只显示一个工具（右下角小三角），长按或右键弹出同组的工具
+/// 左侧工具栏：按工作区的分栏显示。折叠模式下每组只显示一个工具（右下角小三角），双击、长按或右键弹出同组的工具
 struct ToolPalette: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject var workspaces = WorkspaceStore.shared
@@ -12,6 +12,7 @@ struct ToolPalette: View {
     @State private var shown: [String: Tool] = [:]
     /// 弹出同组工具的那一组
     @State private var flyout: String?
+    @State private var press = ToolGroupPress<String>()
     @State private var hovered: Tool?
 
     private struct Slot: Identifiable {
@@ -62,6 +63,7 @@ struct ToolPalette: View {
         let tool = slot.tool, active = editor.tool == tool
         let highlight = hovered == tool
         let folds = settings.value.toolbarFolded && slot.group.count > 1
+        let key = slot.group[0].rawValue
         return ToolIcon(tool: tool)
             .frame(width: 22, height: 22)
             .frame(width: 34, height: 34)
@@ -79,10 +81,9 @@ struct ToolPalette: View {
                 if inside { hovered = tool } else if hovered == tool { hovered = nil }
             }
             .onDisappear { if hovered == tool { hovered = nil } }
-            .onTapGesture { editor.tool = tool }
-            .onLongPressGesture(minimumDuration: 0.15) { if folds { flyout = slot.group[0].rawValue } else { editor.tool = tool } }
-            .help(tool.title + (shortcuts.combo(tool).map { "（\($0.display)）" } ?? "") + (folds ? "；长按或右键换成同组的工具" : ""))
-            .popover(isPresented: Binding(get: { flyout == slot.group[0].rawValue && folds }, set: { if !$0 { flyout = nil } }), arrowEdge: .trailing) {
+            .toolGroupGesture(key, title: tool.title, folds: folds, press: $press, flyout: $flyout) { editor.tool = tool }
+            .help(tool.title + (shortcuts.combo(tool).map { "（\($0.display)）" } ?? "") + (folds ? "；双击、长按或右键换成同组的工具" : ""))
+            .popover(isPresented: Binding(get: { flyout == key && folds }, set: { if !$0 { if flyout == key { press.dismissed(key, at: ProcessInfo.processInfo.systemUptime) }; flyout = nil } }), arrowEdge: .trailing) {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(slot.group) { t in
                         Button {
@@ -116,7 +117,7 @@ struct ToolPalette: View {
                 if tool != .select {
                     Button("在工具栏中隐藏“\(tool.title)”") { workspaces.hide(tool) }
                 }
-                Toggle("折叠工具栏（长按换同组工具）", isOn: $settings.value.toolbarFolded)
+                Toggle("折叠工具栏（双击或长按换同组工具）", isOn: $settings.value.toolbarFolded)
                 workspaceItems
             }
     }

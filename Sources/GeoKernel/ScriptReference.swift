@@ -158,9 +158,11 @@ extension ConstructionScript {
     k = angleMark3(A, V, C)               ∠AVC
     k = angleMark3(l, m)                  作出空间的角并标记：两条线（异面时自动平移）、一线一面、两个面（二面角）
                                           标注写 [label="{{angle3(k)}}°"] 显示度数；angle3(k) 对二面角给出真正的二面角（可以是钝角）
+    F = frame3(A, B, D)                   建空间直角坐标系：以 A 为原点，AB、AD 为 x、y 轴正方向，z 轴由右手定则确定；也可写四点 frame3(A, B, D, A1)
+    n = normalVector(p1)                  平面或多边形的法向量（方向尽量取整）；也可指定起点 normalVector(p1, A)
     T = text3(20, 50, "体积 {{volume(c)}}")  屏幕文本。对象支持下方的样式、标注、隐藏及锁定属性
-    度量：x(A)、y(A)、z(A)、dist(A,B)、dist(A,l)、dist(A,p)、dist(l,m)、angle3(l,m)、angle3(l,p)、
-    angle3(p,q)（度）、volume(c)、area(g)、area(sec)
+    度量：x(a)、y(a)、z(a)（点、线段或向量，可加第二个参数坐标系如 x(A,F)）、dot3(a,b)、dot3(a,b,F)、angleVec(a,b)（0…180°）、norm3(a)、
+    dist(A,B)、dist(A,l)、dist(A,p)、dist(l,m)、angle3(l,m)、angle3(l,p)、angle3(p,q)（度）、volume(c)、area(g)、area(sec)
 
     ## 属性（方括号里，都可省略）
     color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）

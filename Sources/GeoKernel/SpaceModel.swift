@@ -59,7 +59,7 @@ public struct SpaceScene: Codable, Equatable, Sendable, Identifiable {
         case .line: letters = "abcdefghijklmnopqrstuvwxyz".map(String.init)
         case .slider: letters = "abkmnpqrsuvw".map(String.init)
         default:
-            let prefix = definition.kind == .solid ? "c" : definition.kind == .text ? "text" : definition.kind == .angle ? "ang" : "p"
+            let prefix = definition.kind == .solid ? "c" : definition.kind == .text ? "text" : definition.kind == .angle ? "ang" : definition.kind == .axes ? "F" : "p"
             var i = 1
             while used.contains(prefix + String(i)) { i += 1 }
             return prefix + String(i)
@@ -175,6 +175,9 @@ extension SpaceScene {
             case .polygon(let pts): pts.forEach(add)
             case .solid(let m): m.vertices.forEach(add)
             case .plane: if case .planePatch(let s) = o.definition { s.corners.forEach(add) }
+            case .frame(let f):
+                add(f.origin)
+                for i in 0..<3 { add(f.origin + f.axisVector(i) * f.axisLength(i)) }
             case .angle, .undefined: break
             }
         }
@@ -322,6 +325,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     case line(a: UUID, b: UUID)
     case ray(a: UUID, b: UUID)
     case vector(a: UUID, b: UUID)
+    case normalVector(plane: UUID, at: UUID?)
     case perpendicularLine(point: UUID, line: UUID)
     case perpendicularToPlane(point: UUID, plane: UUID)
     case parallelLine(point: UUID, line: UUID)
@@ -341,6 +345,8 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     case angle(a: UUID, b: UUID)
     /// ∠AVC
     case angleAt(a: UUID, vertex: UUID, c: UUID)
+    /// 空间直角坐标系：origin 为原点，指向 x、y、z 为轴正方向（z 省略时 ez = ex × ey）
+    case frame(origin: UUID, x: UUID, y: UUID, z: UUID?)
     case planePatch(SpacePlanePatch)
     case slider(value: Double, min: Double, max: Double, step: Double, x: Double, y: Double)
     /// 屏幕坐标，内容保存在 label.text。
@@ -350,11 +356,12 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
         switch self {
         case .point, .pointOnLine, .pointOnPlane, .pointOnSolid, .midpoint, .division,
              .intersectLines, .intersectLinePlane, .foot, .solidVertex: return .point
-        case .segment, .line, .ray, .vector, .perpendicularLine, .perpendicularToPlane,
+        case .segment, .line, .ray, .vector, .normalVector, .perpendicularLine, .perpendicularToPlane,
              .parallelLine, .intersectPlanes: return .line
         case .polygon, .plane3, .planePointLine, .planePerpendicular, .parallelPlane, .section, .planePatch: return .polygon
         case .solid, .prismFrom, .pyramidFrom: return .solid
         case .angle, .angleAt: return .angle
+        case .frame: return .axes
         case .slider: return .slider
         case .text: return .text
         }
@@ -366,6 +373,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
         case .polygon: return Style(color: .blue, fillOpacity: 0.12)
         case .solid: return Style(color: .ink, fillOpacity: 0.12)
         case .angle: return Style(color: .red, lineWidth: 1.4, fillOpacity: 0.15)
+        case .axes: return Style(color: .ink, lineWidth: 1)
         case .slider: return Style(color: .blue, lineWidth: 2)
         case .text: return Style(color: .black)
         default: return Style(color: .ink)
@@ -377,6 +385,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
         case .point, .text, .slider, .planePatch: return []
         case .pointOnLine(let a, _), .pointOnPlane(let a, _, _), .pointOnSolid(let a, _),
              .solidVertex(let a, _), .prismFrom(let a, .height): return [a]
+        case .normalVector(let plane, let at): return at.map { [plane, $0] } ?? [plane]
         case .midpoint(let a, let b), .division(let a, let b, _, _), .intersectLines(let a, let b),
              .intersectLinePlane(let a, let b), .foot(let a, let b), .segment(let a, let b),
              .line(let a, let b), .ray(let a, let b), .vector(let a, let b),
@@ -386,6 +395,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
              .prismFrom(let a, .vector(let b)), .section(let a, let b), .angle(let a, let b): return [a, b]
         case .polygon(let ids): return ids
         case .plane3(let a, let b, let c), .angleAt(let a, let b, let c): return [a, b, c]
+        case .frame(let o, let x, let y, let z): return z.map { [o, x, y, $0] } ?? [o, x, y]
         case .solid(let spec): return spec.center.map { [$0] } ?? []
         }
     }

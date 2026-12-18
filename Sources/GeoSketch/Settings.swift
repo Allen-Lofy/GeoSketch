@@ -200,12 +200,12 @@ struct SettingsView: View {
             Section {
                 Picker("左侧工具栏", selection: $settings.value.toolbarFolded) {
                     Text("展开（显示全部工具）").tag(false)
-                    Text("折叠（每组一个，长按换）").tag(true)
+                    Text("折叠（每组一个，双击或长按换）").tag(true)
                 }
             } header: {
                 Text("工具栏")
             } footer: {
-                Text("折叠：同一组的工具收成一个图标，右下角有小三角，长按或右键弹出同组的其他工具（像 Photoshop）。分栏和分组在“工作区”里拖动调整。")
+                Text("折叠：同一组的工具收成一个图标，右下角有小三角，双击、长按或右键弹出同组的其他工具（像 Photoshop）。分栏和分组在“工作区”里拖动调整。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {

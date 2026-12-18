@@ -36,6 +36,7 @@ struct SpaceRenderer {
         drawFaces(objs, in: ctx)
         drawLines(objs, visible: false, in: ctx)
         drawLines(objs, visible: true, in: ctx)
+        drawArrows(objs, labels, in: ctx)
         if scene.axes.showAxes { drawAxisDecorations(labels, in: ctx) }
         drawPoints(objs, in: ctx)
         drawLabels(objs, labels, in: ctx)
@@ -46,6 +47,14 @@ struct SpaceRenderer {
     static let originLabel = UUID()
     static let axisLabels = [UUID(), UUID(), UUID()]
     static let axisNames = ["x", "y", "z"]
+
+    /// 坐标系对象的轴名（x/y/z）对应的稳定标注编号
+    static func arrowLabelID(_ id: UUID, _ label: String) -> UUID {
+        var u = id.uuid
+        let tag: UInt8 = label == "x" ? 0x58 : label == "y" ? 0x59 : 0x5A
+        u.15 ^= tag
+        return UUID(uuid: u)
+    }
 
     private func labelItem(_ o: SpaceObject) -> LatexRenderer.Item {
         let latex = DynamicText.substitute(o.label.text.flatMap { $0.isEmpty ? nil : $0 } ?? o.name, context: context)
@@ -117,6 +126,15 @@ struct SpaceRenderer {
             }
         }
         for t in ticks() { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.item.size.width, h: t.item.size.height)) }
+        // 坐标系对象（SpaceFrame）的 x、y、z 轴名
+        for a in plan.arrows {
+            guard let id = a.id, let name = a.label else { continue }
+            let color = objs[id]?.style.color ?? Self.axisColor
+            let s = LatexRenderer.shared.item(name, size: 15, color: color).size
+            var r = LabelLayout.Request(id: Self.arrowLabelID(id, name), anchor: a.tip.vec, size: Vec2(s.width, s.height), gap: 3)
+            r.prefer = (a.direction + Vec2(-a.direction.y, a.direction.x) * 0.7).normalized
+            requests.append(r)
+        }
         if scene.axes.showAxes {
             let tips = axisTips()
             for (i, t) in tips.enumerated() {
@@ -150,9 +168,16 @@ struct SpaceRenderer {
     /// 每个标注的中心（TikZ 用：正文字体的宽度和这里不同，按中心放最不容易碰到线）
     func labelCenters() -> [UUID: CGPoint] {
         let objs = objects
+        var arrowLabels: [UUID: (String, RGBA)] = [:]
+        for a in plan.arrows {
+            if let id = a.id, let name = a.label {
+                arrowLabels[Self.arrowLabelID(id, name)] = (name, objs[id]?.style.color ?? Self.axisColor)
+            }
+        }
         return Dictionary(uniqueKeysWithValues: labelOrigins().map { id, p in
             let size: CGSize
             if let o = objs[id] { size = labelItem(o).size }
+            else if let (name, c) = arrowLabels[id] { size = LatexRenderer.shared.item(name, size: 15, color: c).size }
             else { size = Self.axisItem(Self.axisLabels.firstIndex(of: id).map { Self.axisNames[$0] } ?? "O").size }
             return (id, CGPoint(x: p.x + size.width / 2, y: p.y + size.height / 2))
         })
@@ -225,13 +250,15 @@ struct SpaceRenderer {
     // MARK: 线
 
     private func lineStyle(_ line: SpacePlan.Line, _ objs: [UUID: SpaceObject]) -> Style? {
+        if let id = line.id, let o = objs[id] {
+            var st = o.style
+            // 平面、多边形的边框比线细一点，和二维的多边形一致
+            if case .boundary = line.source, o.definition.kind == .polygon { st.lineWidth = max(0.8, st.lineWidth * 0.8) }
+            if line.source == .helper { st.lineWidth *= 0.8 }
+            return st
+        }
         if case .axis = line.source { return Style(color: Self.axisColor, lineWidth: 1.1) }
-        guard let id = line.id, let o = objs[id] else { return nil }
-        var st = o.style
-        // 平面、多边形的边框比线细一点，和二维的多边形一致
-        if case .boundary = line.source, o.definition.kind == .polygon { st.lineWidth = max(0.8, st.lineWidth * 0.8) }
-        if line.source == .helper { st.lineWidth *= 0.8 }
-        return st
+        return nil
     }
 
     private func drawLines(_ objs: [UUID: SpaceObject], visible: Bool, in ctx: some DrawingSurface) {
@@ -269,6 +296,27 @@ struct SpaceRenderer {
             ctx.strokePath()
         }
         ctx.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// 向量与坐标系对象的箭头及轴名
+    private func drawArrows(_ objs: [UUID: SpaceObject], _ labels: [UUID: CGPoint], in ctx: some DrawingSurface) {
+        for a in plan.arrows {
+            guard let id = a.id, let o = objs[id] else { continue }
+            let color = o.style.color
+            let tip = a.tip, d = a.direction, n = CGPoint(x: -d.y, y: d.x)
+            let scale = a.label == nil ? CGFloat(o.style.arrowSize) : 1
+            let L: CGFloat = 9 * scale, W: CGFloat = 3.6 * scale
+            ctx.beginPath()
+            ctx.move(to: tip)
+            ctx.addLine(to: CGPoint(x: tip.x - d.x * L + n.x * W, y: tip.y - d.y * L + n.y * W))
+            ctx.addLine(to: CGPoint(x: tip.x - d.x * L - n.x * W, y: tip.y - d.y * L - n.y * W))
+            ctx.closePath()
+            ctx.setFillColor(color.cgColor)
+            ctx.fillPath(using: .winding)
+            if let name = a.label, let p = labels[Self.arrowLabelID(id, name)] {
+                LatexRenderer.shared.draw(LatexRenderer.shared.item(name, size: 15, color: color), at: p, in: ctx)
+            }
+        }
     }
 
     // MARK: 坐标轴的箭头、轴名、刻度

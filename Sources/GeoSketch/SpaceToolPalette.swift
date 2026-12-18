@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// 三维画板左侧的工具栏：样子和二维的 ToolPalette 一致（两列图标、分栏标题、悬停变蓝、折叠时长按换同组工具）
+/// 三维画板左侧的工具栏：样子和二维的 ToolPalette 一致（两列图标、分栏标题、悬停变蓝、折叠时双击或长按换同组工具）
 struct SpaceToolPalette: View {
     @ObservedObject var editor: SpaceEditorModel
     @ObservedObject private var settings = SettingsStore.shared
     @State private var hovered: SpaceTool?
     @State private var flyout: SpaceTool?
+    @State private var press = ToolGroupPress<SpaceTool>()
     /// 折叠时每组当前显示哪个工具（键是这组的第一个工具）
     @State private var shown: [SpaceTool: SpaceTool] = [:]
 
@@ -53,6 +54,7 @@ struct SpaceToolPalette: View {
     private func button(_ slot: Slot) -> some View {
         let tool = slot.tool, active = editor.tool == tool, highlight = hovered == tool
         let folds = settings.value.toolbarFolded && slot.group.count > 1
+        let key = slot.group[0]
         return SpaceToolIcon(tool: tool)
             .frame(width: 22, height: 22)
             .frame(width: 34, height: 34)
@@ -66,10 +68,9 @@ struct SpaceToolPalette: View {
             .foregroundStyle(active || highlight ? Color.accentColor : Color.primary)
             .contentShape(Rectangle())
             .onHover { inside in if inside { hovered = tool } else if hovered == tool { hovered = nil } }
-            .onTapGesture { editor.tool = tool }
-            .onLongPressGesture(minimumDuration: 0.15) { if folds { flyout = slot.group[0] } else { editor.tool = tool } }
-            .help(tool.title + (tool.defaultKey.map { "（\($0.uppercased())）" } ?? "") + (folds ? "；长按或右键换成同组的工具" : ""))
-            .popover(isPresented: Binding(get: { flyout == slot.group[0] && folds }, set: { if !$0 { flyout = nil } }), arrowEdge: .trailing) {
+            .toolGroupGesture(key, title: tool.title, folds: folds, press: $press, flyout: $flyout) { editor.tool = tool }
+            .help(tool.title + (tool.defaultKey.map { "（\($0.uppercased())）" } ?? "") + (folds ? "；双击、长按或右键换成同组的工具" : ""))
+            .popover(isPresented: Binding(get: { flyout == key && folds }, set: { if !$0 { if flyout == key { press.dismissed(key, at: ProcessInfo.processInfo.systemUptime) }; flyout = nil } }), arrowEdge: .trailing) {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(slot.group) { t in
                         Button {
@@ -98,7 +99,7 @@ struct SpaceToolPalette: View {
                     ForEach(slot.group) { t in Button(t.title) { shown[slot.group[0]] = t; editor.tool = t } }
                     Divider()
                 }
-                Toggle("折叠工具栏（长按换同组工具）", isOn: $settings.value.toolbarFolded)
+                Toggle("折叠工具栏（双击或长按换同组工具）", isOn: $settings.value.toolbarFolded)
             }
     }
 }

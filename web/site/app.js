@@ -309,12 +309,14 @@ $('cmd').onkeydown = e => {
   if (e.key === 'Enter') { if (call('input', { v: $('cmd').value })) { $('cmd').value = ''; historyAt = -1 } ui.changed() }
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const h = call('inputHistory'); if (!h.length) return; e.preventDefault(); historyAt = Math.min(h.length, Math.max(0, (historyAt < 0 ? h.length : historyAt) + (e.key === 'ArrowUp' ? -1 : 1))); $('cmd').value = h[historyAt] ?? '' }
 }
-// 左侧工具栏：按分栏显示；折叠时每组一个工具，长按（触屏）或右键弹出同组的工具
+// 左侧工具栏：按分栏显示；折叠时每组一个工具，双击、长按或右键弹出同组的工具
 const foldShown = {}, foldShown3D = {}
+// 双击自己算：iPad 上 dblclick 不可靠，而且选中工具后按钮可能重画。touchHeld：手指长按已经弹出同组工具，系统随后的右键菜单不要再盖上来
+let lastTap = { g: '', at: 0 }, touchHeld = false, groupOpen = { g: '', m: null }
 function pickTool(t) { call('tool', { v: t }); ui.changed(); ui.focusCanvas() }
-function groupMenu(x, y, g) {
+function groupMenu(x, y, g, cur = state.tool) {
   const tips = call('tools'), shownMap = state.is3D ? foldShown3D : foldShown
-  popupMenu(x, y, g.map(t => ({ t: tips[t], on: t === state.tool, run: () => { shownMap[g[0]] = t; pickTool(t) } })))
+  return popupMenu(x, y, g.map(t => ({ t: tips[t], on: t === cur, run: () => { shownMap[g[0]] = t; pickTool(t) } })))
 }
 function drawPalette() {
   const is3D = !!state.is3D, shownMap = is3D ? foldShown3D : foldShown
@@ -325,12 +327,26 @@ function drawPalette() {
     for (const g of sec.groups) {
       const fold = state.folded && g.length > 1
       for (const t of fold ? [g.includes(shownMap[g[0]]) ? shownMap[g[0]] : g[0]] : g) {
-        const b = el('button'); b.innerHTML = svg(t, is3D); b.dataset.t = t; b.title = keys(tips[t]) + (fold ? '；长按或右键换成同组的工具' : ''); b.setAttribute('aria-label', tips[t])
+        const b = el('button'); b.innerHTML = svg(t, is3D); b.dataset.t = t; b.title = keys(tips[t]) + (fold ? '；双击、长按或右键换成同组的工具' : ''); b.setAttribute('aria-label', tips[t])
         if (fold) { b.append(el('span', 'tri')); b.dataset.group = g.join(',') }
+        const key = g.join(',')
         let timer = 0, long = false
-        b.onpointerdown = e => { long = false; if (fold) timer = setTimeout(() => { long = true; const r = b.getBoundingClientRect(); groupMenu(r.right + 4, r.top, g) }, 180) }
-        b.onpointerup = b.onpointerleave = () => clearTimeout(timer)
-        b.onclick = () => { if (!long) pickTool(t) }
+        const openGroup = cur => { const r = b.getBoundingClientRect(); groupOpen = { g: key, m: groupMenu(r.right + 4, r.top, g, cur) } }
+        b.onpointerdown = e => {
+          touchHeld = false; clearTimeout(timer)
+          // 这一组正开着：这一下只收起，按得久也不再弹出
+          long = !!ui.pressClosed && ui.pressClosed === groupOpen.m && groupOpen.g === key
+          if (long) { lastTap = { g: '', at: 0 }; return }
+          if (fold && e.button === 0) timer = setTimeout(() => { long = true; touchHeld = e.pointerType !== 'mouse'; openGroup() }, 180)
+        }
+        b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(timer)
+        b.onclick = e => {
+          if (long) { long = false; return }
+          const twice = fold && e.detail > 0 && lastTap.g === key && e.timeStamp - lastTap.at <= 450
+          lastTap = twice ? { g: '', at: 0 } : { g: key, at: e.timeStamp }
+          if (twice) openGroup(t)
+          pickTool(t)
+        }
         d.append(b)
       }
     }
@@ -338,12 +354,13 @@ function drawPalette() {
   }
 }
 $('palette').oncontextmenu = e => {
-  e.preventDefault(); const btn = e.target.closest('button'), t = btn?.dataset.t, tips = call('tools')
+  e.preventDefault(); if (touchHeld) return
+  const btn = e.target.closest('button'), t = btn?.dataset.t, tips = call('tools')
   const g = btn?.dataset.group ? btn.dataset.group.split(',') : null, shownMap = state.is3D ? foldShown3D : foldShown
   popupMenu(e.clientX, e.clientY, [
     ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { shownMap[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
     ...(!state.is3D && t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, { sep: 1 }] : []),
-    { t: '折叠工具栏（长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } },
+    { t: '折叠工具栏（双击或长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } },
     ...(state.is3D ? [] : [{ sep: 1 }, ...workspaceMenu()])])
 }
 // 三维画板：顶栏视角预设 / 投影 / 坐标轴 / 网格，画布底部场景标签与回到斜二测

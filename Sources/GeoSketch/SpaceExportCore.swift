@@ -26,6 +26,7 @@ enum SpaceExportCore {
             hi.x = max(hi.x, p.x + pad); hi.y = max(hi.y, p.y + pad)
         }
         for l in plan.lines { for s in l.segments { add(s.a); add(s.b) } }
+        for a in plan.arrows { add(a.tip, pad: a.label == nil ? 6 : 16) }
         for f in plan.faces { for p in f.points { add(p) } }
         for p in plan.points { add(p.position, pad: 6) }
         // 标注大约占 40 × 24（轴名、点名）
@@ -85,15 +86,18 @@ enum SpaceExportCore {
         // 线
         for l in plan.lines {
             let st: Style
-            if case .axis = l.source { st = Style(color: SpaceRenderer.axisColor, lineWidth: 1.1) }
-            else if let id = l.id, let o = objs[id] { st = o.style } else { continue }
+            if let id = l.id, let o = objs[id] { st = o.style }
+            else if case .axis = l.source { st = Style(color: SpaceRenderer.axisColor, lineWidth: 1.1) }
+            else { continue }
             for s in l.segments {
                 if !s.visible && !scene.axes.dashHidden { continue }
                 var opts = ["color=\(color(st.color))", "line width=\(n(st.lineWidth * 0.75))pt"]
                 if !s.visible { opts.append("dashed") }
                 else if st.dash == .dashed { opts.append("dashed") }
                 else if st.dash == .dotted { opts.append("dotted") }
-                if case .axis = l.source, s.visible, s.b == l.segments.last?.b { opts.append("-stealth") }
+                let worldTip = l.id == nil && { if case .axis = l.source { return true }; return false }() && s.b == l.segments.last?.b
+                let objectTip = l.id != nil && plan.arrows.contains { $0.id == l.id && ($0.tip.vec - s.b.vec).length < 1e-3 }
+                if s.visible && (worldTip || objectTip) { opts.append("-stealth") }
                 out.append("\\draw[\(opts.joined(separator: ", "))] \(xy(s.a)) -- \(xy(s.b));")
             }
         }
@@ -116,6 +120,11 @@ enum SpaceExportCore {
         // 轴名和原点
         for (id, name) in zip(SpaceRenderer.axisLabels + [SpaceRenderer.originLabel], SpaceRenderer.axisNames + ["O"]) {
             if let p = labels[id] { out.append("\\node[inner sep=0pt] at \(xy(p)) {$\(name)$};") }
+        }
+        for a in plan.arrows {
+            if let id = a.id, let name = a.label, let p = labels[SpaceRenderer.arrowLabelID(id, name)] {
+                out.append("\\node[inner sep=0pt] at \(xy(p)) {$\(name)$};")
+            }
         }
         return out
     }

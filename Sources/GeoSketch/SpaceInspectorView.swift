@@ -12,6 +12,7 @@ struct SpaceInspectorView: View {
                 SpaceSceneSection(editor: editor)
             } else if objs.count == 1, let o = objs.first {
                 SpaceObjectSection(editor: editor, object: o)
+                SpaceCoordinateSection(editor: editor)
                 SpaceStyleSection(editor: editor, kind: o.definition.kind)
                 Section("标注") {
                     Toggle("显示标注", isOn: Binding(get: { o.label.visible },
@@ -22,6 +23,7 @@ struct SpaceInspectorView: View {
                 Section("对象") {
                     Text("选中了 \(objs.count) 个对象").foregroundStyle(.secondary)
                 }
+                SpaceCoordinateSection(editor: editor)
                 SpaceStyleSection(editor: editor, kind: objs.first?.definition.kind ?? .line)
             }
         }
@@ -143,22 +145,18 @@ private struct SpaceObjectSection: View {
                 }
             }
         case .line(_, let d, let kind):
-            Section("测量") {
-                if kind == .segment || kind == .vector { LabeledContent("长度", value: fmt(d.length)) }
-                LabeledContent(kind == .vector ? "坐标" : "方向向量", value: fmt(d))
-            }
+            // 方向、坐标在下面的“坐标和向量”里
+            if kind == .segment || kind == .vector { Section("测量") { LabeledContent("长度", value: fmt(d.length)) } }
         case .polygon(let pts):
             Section("测量") {
                 LabeledContent("面积", value: fmt(Self.area(pts)))
-                if let n = Self.normal(pts) { LabeledContent("法向量", value: fmt(n)) }
             }
         case .angle(let k):
             Section("测量") {
                 ForEach(k.rows, id: \.0) { r in LabeledContent(r.0, value: r.1) }
             }
-        case .plane(_, let n, _, _):
+        case .plane:
             if case .planePatch(let s) = object.definition { patchSection(s) }
-            Section("测量") { LabeledContent("法向量", value: fmt(n)) }
         case .solid(let mesh):
             if case .solid(let spec) = object.definition { SpaceSolidDims(editor: editor, id: object.id, spec: spec) }
             Section("测量") { LabeledContent("体积", value: fmt(mesh.volume)) }
@@ -205,10 +203,40 @@ private struct SpaceObjectSection: View {
         for i in 1..<(pts.count - 1) { s = s + (pts[i] - pts[0]).cross(pts[i + 1] - pts[0]) }
         return s.length / 2
     }
-    static func normal(_ pts: [Vec3]) -> Vec3? {
-        guard pts.count >= 3 else { return nil }
-        let n = (pts[1] - pts[0]).cross(pts[2] - pts[0])
-        return n.length > 1e-12 ? n * (1 / n.length) : nil
+}
+
+/// 坐标、数量积、法向量（按建的坐标系算）
+private struct SpaceCoordinateSection: View {
+    @ObservedObject var editor: SpaceEditorModel
+
+    var body: some View {
+        let rows = editor.coordinateRows(), frame = editor.activeFrame.object
+        let onFrame = editor.selectedObjects.first?.definition.kind == .axes
+        if !rows.isEmpty || onFrame {
+            Section {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                    VStack(alignment: .leading, spacing: 3) {
+                        if !r.title.isEmpty { Text(r.title).font(.caption).foregroundStyle(.secondary) }
+                        if let t = r.latex {
+                            LatexView(latex: t, fontSize: 15, color: .labelColor, leading: true)   // 放不下时自己缩小
+                                .frame(maxWidth: .infinity, minHeight: LatexRenderer.shared.item(t, size: 15, color: .black).size.height + 6, alignment: .leading)
+                        } else {
+                            Text(r.text).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                if onFrame {
+                    Toggle("在图上标出点的坐标", isOn: Binding(get: { editor.showsCoordinates }, set: { editor.setShowsCoordinates($0) }))
+                }
+            } header: {
+                Text(frame == nil ? "向量" : "坐标和向量（坐标系 \(frame!.name)）")
+            } footer: {
+                if frame == nil {
+                    Text("按画板的坐标轴算。用“建立空间直角坐标系”（X）可以换成题目里的坐标系。").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
     }
 }
 

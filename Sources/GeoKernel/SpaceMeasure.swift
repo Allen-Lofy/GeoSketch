@@ -39,10 +39,41 @@ extension Expr {
             }
             return g
         }
+        func vectorOf(_ g: SpaceGeometry) -> Vec3? {
+            if case .line(_, let d, let k) = g, k.isFinite { return d }
+            return nil
+        }
+        func component(_ v: Vec3) -> Double {
+            name == "x" ? v.x : name == "y" ? v.y : v.z
+        }
         switch name {
         case "x", "y", "z":
-            guard args.count == 1, case .variable(let key) = args[0], let p = lookup(key)?.asPoint else { return nil }
-            return name == "x" ? p.x : name == "y" ? p.y : p.z
+            if args.count == 1 {
+                guard case .variable(let key) = args[0], let g = lookup(key) else { return nil }
+                if let p = g.asPoint { return component(p) }
+                if let d = vectorOf(g) { return component(d) }
+                return nil
+            }
+            guard args.count == 2, case .frame(let f) = try object(1) else { break }
+            let target = try object(0)
+            if let p = target.asPoint { return component(f.coordinates(of: p)) }
+            if let d = vectorOf(target) { return component(f.components(of: d)) }
+        case "dot3":
+            guard args.count == 2 || args.count == 3 else { break }
+            guard let u = vectorOf(try object(0)), let v = vectorOf(try object(1)) else { break }
+            if args.count == 3 {
+                guard case .frame(let f) = try object(2) else { break }
+                return f.components(of: u).dot(f.components(of: v))
+            }
+            return u.dot(v)
+        case "angleVec":
+            guard args.count == 2 else { break }
+            guard let u = vectorOf(try object(0)), let v = vectorOf(try object(1)),
+                  let c = SpaceVectors.cosine(u, v) else { break }
+            return acos(c) * 180 / .pi
+        case "norm3":
+            guard args.count == 1, let u = vectorOf(try object(0)) else { break }
+            return u.length
         case "volume":
             if args.count == 1, case .solid(let mesh) = try object(0) { return mesh.volume }
         case "area":
