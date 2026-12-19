@@ -1,0 +1,7 @@
+#exit-board{color:var(--ink);background:var(--surface);border:0;border-radius:16px;padding:24px;width:min(400px,90vw);box-shadow:0 16px 56px #16284830}
+#exit-board::backdrop{background:#14233944}
+#exit-board h2{font-size:18px;font-weight:650;margin:0 0 12px}
+#exit-board p{color:var(--dim);font-size:14px;line-height:1.65;margin:0 0 22px;overflow-wrap:anywhere}
+#exit-board div{display:flex;gap:10px;justify-content:flex-end}
+#exit-board button{padding:8px 15px;border-radius:8px}
+#exit-drop{margin-right:auto;color:#bd3b35}
