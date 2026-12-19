@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "local.geosketch.harmony",
+    "bundleName": "com.allenlofy.geosketch",
     "vendor": "GeoSketch",
     "versionCode": 3009,
     "versionName": "0.3.9",

@@ -35,7 +35,7 @@
             "actions": ["ohos.want.action.viewData"],
             "uris": [{
               "scheme": "file",
-              "type": "local.geosketch.harmony.board",
+              "type": "com.allenlofy.geosketch.board",
               "linkFeature": "FileOpen"
             }]
           }

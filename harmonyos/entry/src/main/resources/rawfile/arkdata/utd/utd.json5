@@ -1,6 +1,6 @@
 {
   "UniformDataTypeDeclarations": [{
-    "TypeId": "local.geosketch.harmony.board",
+    "TypeId": "com.allenlofy.geosketch.board",
     "BelongingToTypes": ["general.object"],
     "FilenameExtensions": [".geosketch"],
     "MIMETypes": ["application/x-geosketch"],

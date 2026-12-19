@@ -24,7 +24,7 @@ $node = "C:\Program Files\Huawei\DevEco Studio\tools\node\node.exe"
 
 当前 DevEco 工具链的 OHPM 模块版本校验要求主版本大于零。与上游同步为 `0.3.9` 时，`entry` 会触发一条版本警告，仍可构建 HAP。此工程无需将 `entry` 作为独立的 OHPM 包发布。
 
-这是提交给上游作者的适配源码。调试包标识为 `local.geosketch.harmony`，不包含签名、密钥或应用安装包。关于再分发、名称和图标，请参阅 [LICENSE](../LICENSE) 和 [补充说明](../LICENSE-ADDITIONAL.md)。
+工程名和应用包名为 `com.allenlofy.geosketch`，画板文件类型为 `com.allenlofy.geosketch.board`。真机调试时，请使用与该包名匹配的 Profile。仓库不包含签名、密钥或应用安装包。关于再分发、名称和图标，请参阅 [LICENSE](../LICENSE) 和 [补充说明](../LICENSE-ADDITIONAL.md)。
 
 ## 验证要点
 

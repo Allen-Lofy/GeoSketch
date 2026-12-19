@@ -25,7 +25,7 @@ export default class EntryAbility extends UIAbility {
     storage.setOrCreate('primary', this.primary);
     stage.loadContent('pages/Index', storage, (error) => {
       if (error.code) {
-        hilog.error(0x0000, 'GeoSketch-HarmonyOS', 'Could not load canvas page (%{public}d)', error.code);
+        hilog.error(0x0000, 'com.allenlofy.geosketch', 'Could not load canvas page (%{public}d)', error.code);
       }
     });
   }
