@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "paste_reason", "value": "点击粘贴或按 Ctrl+V 时读取图形和图片，插入当前画板" },
+    { "name": "module_desc", "value": "离线动态几何画板，支持作图、公式标注和文件互通" }
+  ]
+}

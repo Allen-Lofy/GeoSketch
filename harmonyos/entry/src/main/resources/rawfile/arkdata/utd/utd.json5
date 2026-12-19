@@ -1,0 +1,10 @@
+{
+  "UniformDataTypeDeclarations": [{
+    "TypeId": "local.geosketch.harmony.board",
+    "BelongingToTypes": ["general.object"],
+    "FilenameExtensions": [".geosketch"],
+    "MIMETypes": ["application/x-geosketch"],
+    "Description": "GeoSketch 画板",
+    "ReferenceURL": "https://github.com/Allen-Lofy/GeoSketch"
+  }]
+}

@@ -1,0 +1,8 @@
+{
+  "modelVersion": "6.1.0",
+  "name": "geosketch",
+  "version": "0.3.9",
+  "description": "GeoSketch · 鸿蒙电脑离线动态几何画板",
+  "license": "AGPL-3.0-only",
+  "dependencies": {}
+}
