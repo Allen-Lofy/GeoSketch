@@ -24,6 +24,8 @@ public enum MathFieldLatex {
             // 保持命令与微分之间的边界，避免把 \pi\,dt 拼成不存在的 \pidt。
             let separator = t.contains("\\int") ? " " : ""
             for sp in [#"\,"#, #"\;"#, #"\!"#, #"\:"#] { t = t.replacingOccurrences(of: sp, with: separator) }
+            t = replacingCommand("operatorname", in: t) { name in "\\operatorname{" + replacingCommand("mathrm", in: name) { $0 } + "}" }
+            t = bracingArguments(t)
         }
         return t.trimmingCharacters(in: .whitespaces)
     }
@@ -73,6 +75,55 @@ public enum MathFieldLatex {
         t = t.replacingOccurrences(of: "#", with: "#0")
         for (a, b) in [("{}", "{#?}"), ("()", "(#?)"), ("[]", "[#?]")] { t = t.replacingOccurrences(of: a, with: b) }
         return t
+    }
+
+    /// MathLive 省掉能省的花括号：\frac12 是二分之一，x^23 是 x²·3。解析器会把连着的数字当成一个数，所以先补全
+    static func bracingArguments(_ s: String) -> String {
+        let c = Array(s)
+        var out = "", i = 0
+        /// 读一个参数：{…} 和 […] 原样留着，单个字符或命令补上花括号
+        func argument() {
+            while i < c.count, c[i] == " " { i += 1 }
+            guard i < c.count, c[i] != "{" else { return }
+            var j = i + 1
+            if c[i] == "\\" { while j < c.count, c[j].isASCII, c[j].isLetter { j += 1 } }
+            else if !(c[i].isLetter || c[i].isNumber) { return }
+            out += "{" + String(c[i..<j]) + "}"
+            i = j
+        }
+        /// 越过 {…}（里面的内容也要补全）
+        func group(_ open: Character, _ close: Character) {
+            guard i < c.count, c[i] == open else { return }
+            var depth = 0, j = i
+            while j < c.count {
+                if c[j] == "\\" { j += 2; continue }
+                if c[j] == open { depth += 1 } else if c[j] == close { depth -= 1; if depth == 0 { break } }
+                j += 1
+            }
+            guard j < c.count else { return }
+            out += String(open) + bracingArguments(String(c[(i + 1)..<j])) + String(close)
+            i = j + 1
+        }
+        while i < c.count {
+            if c[i] == "^" || c[i] == "_" {
+                out.append(c[i]); i += 1
+                argument()
+            } else if c[i] == "\\" {
+                var j = i + 1
+                while j < c.count, c[j].isASCII, c[j].isLetter { j += 1 }
+                if j == i + 1 { j = min(c.count, j + 1) }   // \{ \, 之类
+                let cmd = String(c[(i + 1)..<j])
+                out += "\\" + cmd; i = j
+                switch cmd {
+                case "frac", "dfrac", "tfrac": argument(); group("{", "}"); argument(); group("{", "}")
+                case "sqrt": group("[", "]"); argument()
+                default: break
+                }
+            } else {
+                out.append(c[i]); i += 1
+            }
+        }
+        return out
     }
 
     /// \cmd{参数}（参数里可以有成对的花括号）换成 f(参数)

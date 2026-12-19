@@ -94,7 +94,7 @@ enum TextbookStyle {
             case .polygon(let pts)?: pts.forEach(add)
             case .fill(let f)?: f.loops.first?.forEach(add)
             case .line(let l)? where l.kind.isFinite: add(l.p); add(l.q)
-            case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
+            case .polyline(let runs)?: PolylineExtent.core(runs).forEach(add)
             case .iterationCopies(let ig)?:
                 for copy in ig.visibleCopies {
                     for item in copy.items {

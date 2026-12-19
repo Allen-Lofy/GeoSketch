@@ -445,7 +445,9 @@ struct TikZExporter {
         case .polyline(let runs):
             guard st.lineWidth > 0 else { return }
             out.add("% \(obj.name)")
-            for run in runs where run.count >= 2 {
+            // 跑到画面外很远的点不写：LaTeX 的尺寸有上限
+            let span = viewport.worldMax - viewport.worldMin
+            for run in PolylineExtent.clip(runs, lo: viewport.worldMin - span, hi: viewport.worldMax + span) where run.count >= 2 {
                 out.add("\\draw[\(strokeOptions(st, out: out))] \(worldPolyline(run));")
             }
 

@@ -1276,7 +1276,7 @@ struct SketchRenderer {
                 for i in 0...24 { add(CGRect(origin: viewport.toScreen(a.point(at: a.start + a.sweep * Double(i) / 24)), size: .zero)) }
                 if a.sector { add(CGRect(origin: viewport.toScreen(a.center), size: .zero)) }
             case .polyline(let runs):
-                for run in runs { for w in run { add(CGRect(origin: viewport.toScreen(w), size: .zero)) } }
+                for w in PolylineExtent.core(runs) { add(CGRect(origin: viewport.toScreen(w), size: .zero)) }
             case .slider(let sg):
                 let (p0, len) = Self.sliderTrack(sg, viewport)
                 add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
@@ -1389,7 +1389,7 @@ struct SketchRenderer {
             for i in 0...24 { add(CGRect(origin: viewport.toScreen(a.point(at: a.start + a.sweep * Double(i) / 24)), size: .zero)) }
             if a.sector { add(CGRect(origin: viewport.toScreen(a.center), size: .zero)) }
         case .polyline(let runs):
-            for run in runs { for w in run { add(CGRect(origin: viewport.toScreen(w), size: .zero)) } }
+            for w in PolylineExtent.core(runs) { add(CGRect(origin: viewport.toScreen(w), size: .zero)) }
         default: break
         }
     }
@@ -1415,7 +1415,7 @@ struct SketchRenderer {
                 add(k.center); k.foci.forEach(add)
             case .arc(let a)?:
                 for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
-            case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
+            case .polyline(let runs)?: PolylineExtent.core(runs).forEach(add)
             case .slider(let sg)?: add(sg.position)
             case .button(let bg)?: add(bg.position)
             case .image(let a, let b)?: add(a); add(b)
@@ -1434,7 +1434,7 @@ struct SketchRenderer {
                         k.samples(in: .zero, .zero, count: 72).flatMap { $0 }.forEach(add)
                     case .conic(let k): add(k.center); k.foci.forEach(add)
                     case .arc(let a): for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
-                    case .polyline(let runs): runs.flatMap { $0 }.forEach(add)
+                    case .polyline(let runs): PolylineExtent.core(runs).forEach(add)
                     default: break
                     }
                 }

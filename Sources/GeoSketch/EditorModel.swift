@@ -485,10 +485,21 @@ final class EditorModel: ObservableObject {
         m.points = m.points.filter { ids.contains($0.key) }
         var groups: [String: [GeoObject]] = [:]
         for o in sketch.objects { if let key = o.definition.branchGroup?.key { groups[key, default: []].append(o) } }
-        for (_, members) in groups {
+        let objects = Dictionary(sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (key, members) in groups {
             let positions = members.map { geometry[$0.id]?.branchPosition }
             guard positions.allSatisfy({ $0 != nil }) else { continue }
             for (o, p) in zip(members, positions) { m.points[o.id] = p }
+            // 和已知公共点分开着：记下这些交点都不是它。正好重合时分不清，保留原来的
+            if case .intersection(let a, let b, _)? = members.first?.definition {
+                let known = Solver.commonPoints(a, b, in: objects).compactMap { geometry[$0]?.asPoint }
+                let apart = known.allSatisfy { k in positions.allSatisfy { $0!.distance(to: k) > 1e-6 * max(1, k.length) } }
+                if known.isEmpty { m.avoidsKnown[key] = nil } else if apart {
+                    if m.avoidsKnown[key] != true { m.others[key] = nil }   // 以前可能把已知点记在里面
+                    m.avoidsKnown[key] = true
+                }
+                else if members.count > 1 { m.avoidsKnown[key] = false }
+            }
         }
         return m
     }

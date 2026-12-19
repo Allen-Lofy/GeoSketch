@@ -168,6 +168,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func otherMouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)); updateCursor() }
 
     override func mouseMoved(with e: NSEvent) {
+        // 窗口会把所有鼠标移动都发给有焦点的视图，鼠标在侧栏上时也会发来：不理会，
+        // 否则按画布外的坐标重新判断悬停，会把侧栏里指着的父子对象的高亮冲掉，来回闪
+        guard bounds.contains(point(e)) else { return }
         editor.modifiers = e.modifierFlags
         editor.mouseMoved(to: point(e))
         updateCursor()

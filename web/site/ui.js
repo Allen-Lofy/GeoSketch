@@ -1,5 +1,6 @@
 // 界面：把内核给出的“一行一行”描述画成控件
 import { call, callPaint, isMac } from './host.js'
+import { setupKeypad, syncKeypad } from './keypad.js'
 
 /** 快捷键符号按平台显示 */
 // 单独出现的键（“按住 ⌘ 单击”）不带加号，组合键（⌘Z）带
@@ -36,20 +37,21 @@ export function loadMathLive() {
     const s = document.createElement('script'), inline = document.getElementById('mathlive-src')
     if (inline) { s.textContent = inline.textContent + '\n//# sourceURL=' + new URL('vendor/mathlive/mathlive.min.js', location.href); document.head.append(s); ok() }   // 单文件版：脚本、字体都内嵌（sourceURL 让它能算出自己的位置，不报错）
     else { s.src = 'vendor/mathlive/mathlive.min.js'; s.onload = ok; s.onerror = fail; document.head.append(s) }
-  }).then(() => customElements.whenDefined('math-field')).then(() => { MathfieldElement.soundsDirectory = null })
+  }).then(() => customElements.whenDefined('math-field')).then(() => { MathfieldElement.soundsDirectory = null; setupKeypad() })
   return mathLive
 }
-const touch = matchMedia('(pointer: coarse)').matches
 function mathField(r) {
   const m = el('math-field'); m.dataset.k = r.k; m.setAttribute('aria-label', r.s || 'LaTeX'); m.style.fontSize = (r.lo || 18) + 'px'
   if (r.u) m.setAttribute('placeholder', r.u)
   // 要等它放进页面（mount）后才能设置；还没放进去就被换掉的，什么也不做
   const setup = () => {
     m.macros = { ...m.macros, ...r.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
-    m.mathVirtualKeyboardPolicy = touch ? 'auto' : 'manual'
+    m.mathVirtualKeyboardPolicy = 'manual'   // 用自己的键盘（keypad.js）
     m.smartFence = true
     if (r.on) m.menuItems = []   // 曲线只接受标量表达式，去掉矩阵等排版菜单
     m.setValue(r.v, { silenceNotifications: true })
+    const tg = m.shadowRoot?.querySelector('[part=virtual-keyboard-toggle]')
+    if (tg) { tg.removeAttribute('data-l10n-tooltip'); tg.removeAttribute('data-tooltip'); tg.title = '公式键盘'; tg.setAttribute('aria-label', '公式键盘') }
     m.dataset.ready = '1'
     if (m.dataset.focus) { delete m.dataset.focus; m.focus(); m.executeCommand('selectAll') }
   }
@@ -248,7 +250,7 @@ const waiting = new Map()
 addEventListener('pointerdown', e => { pressedBox = [...waiting.keys(), ...shownBoxes].find(b => b.contains(e.target)) ?? null }, true)
 const release = () => {
   if (!pressedBox) return
-  setTimeout(() => { pressedBox = null; for (const [b, r] of [...waiting]) { waiting.delete(b); renderRows(b, r) } }, 0)
+  setTimeout(() => { pressedBox = null; for (const [b, r] of [...waiting]) { waiting.delete(b); renderRows(b, r) } syncKeypad() }, 0)
 }
 addEventListener('pointerup', release, true); addEventListener('pointercancel', release, true)
 const shownBoxes = new Set()

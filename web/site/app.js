@@ -1,6 +1,7 @@
 import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.js'
 import { hide, find } from './pixels.js'
 import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst } from './ui.js'
+import { syncKeypad } from './keypad.js'
 import { setupAssistant, checkModels } from './assistant.js'
 import { recordVideo } from './video.js'
 
@@ -88,6 +89,7 @@ let appearance = ''
 function applyTheme() {
   const dark = appearance === 'dark' || (appearance !== 'light' && systemDark.matches)
   document.documentElement.classList.toggle('dark', dark)
+  document.body.setAttribute('theme', dark ? 'dark' : 'light')   // MathLive 补全列表的配色
   try { localStorage.setItem('geosketch-appearance', appearance || 'system') } catch { }
   native?.theme?.({ dark })   // Windows：标题栏、窗口底色跟着变
 }
@@ -169,6 +171,7 @@ function refresh() {
   const c = state.curve, was = $('curve').hidden
   $('curve').hidden = !c
   if (c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) focusFirst($('curve-rows'), 'input[type=text],math-field') }
+  syncKeypad()
   autosave()
 }
 let lastTab = 'i'   // 关掉说明后回到原来的页

@@ -72,7 +72,8 @@ public enum Solver {
                     }
                     return a == b && ctx.geometry[id] == prev.result.geometry[id]
                 }
-                if deps.allSatisfy(same) {
+                // 序号不比，所以换成另一个交点时看不出来：描点现在的位置要在原来的轨迹上才沿用
+                if deps.allSatisfy(same), passes(old, ctx.g(tracer).asPoint) {
                     ctx.geometry[obj.id] = old
                     if prev.result.draftLoci.contains(obj.id) { r.draftLoci.insert(obj.id) }
                     continue
@@ -80,6 +81,17 @@ public enum Solver {
             }
             ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: draft ? max(10, n / 2) : n, sketch: sketch, base: ctx, draft: draft)
             if draft { r.draftLoci.insert(obj.id) }
+        }
+    }
+
+    /// 轨迹经过这一点（这一点没有定义时不判断）
+    private static func passes(_ g: Geometry, _ p: Vec2?) -> Bool {
+        guard let p else { return true }
+        guard case .polyline(let runs) = g else { return false }
+        let pts = runs.flatMap { $0 }, size = extent(of: pts)
+        // 离得远的地方取点稀，按两边的点距放宽
+        return runs.contains { run in
+            zip(run, run.dropFirst()).contains { a, b in LineGeom(p: a, q: b, kind: .segment).distance(to: p) < max(size / 200, a.distance(to: b) * 0.2) }
         }
     }
 
@@ -160,6 +172,30 @@ public enum Solver {
         }
     }
 
+    /// 按作法就同时在 a、b 上的点：直线过的点、圆过的点，以及线上、圆上、曲线上的点
+    public static func commonPoints(_ a: UUID, _ b: UUID, in objects: [UUID: GeoObject]) -> [UUID] {
+        func on(_ id: UUID) -> Set<UUID> {
+            var ids: Set<UUID> = []
+            switch objects[id]?.definition {
+            case .lineThrough(let p, let q, _)?: ids = [p, q]
+            case .perpendicular(_, let p)?, .parallel(_, let p)?, .tangent(_, let p, _)?, .angleBisector(_, let p, _)?,
+                 .circle(_, let p)?, .ellipse(_, _, let p)?, .hyperbola(_, _, let p)?, .arc(_, let p, _, _)?: ids = [p]
+            case .circle3(let p, let q, let r)?: ids = [p, q, r]
+            default: break
+            }
+            for o in objects.values {
+                switch o.definition {
+                case .pointOnLine(let c, _), .pointOnCircle(let c, _), .pointOnCurve(let c, _): if c == id { ids.insert(o.id) }
+                case .intersection(let c, let d, _): if c == id || d == id, !((c == a && d == b) || (c == b && d == a)) { ids.insert(o.id) }
+                default: break
+                }
+            }
+            return ids
+        }
+        let first = on(a)
+        return first.isEmpty ? [] : first.intersection(on(b)).sorted { $0.uuidString < $1.uuidString }
+    }
+
     /// 驱动点（滑块）现在的参数
     static func currentParameter(_ def: Definition) -> Double? {
         switch def {
@@ -169,6 +205,48 @@ public enum Solver {
         case .slider(let v, _, _, _, _, _): return v
         default: return nil
         }
+    }
+
+    /// 轨迹取样用的参数 u 和驱动点的参数 t
+    struct DriverMapping {
+        private enum Kind { case same, line, ray }
+        private var kind = Kind.same
+        let range: ClosedRange<Double>
+        /// 中段的疏密：和原来 −10…10、0…20 均匀取点差不多
+        private static let k = 5.0
+
+        init(_ def: Definition, _ ctx: SolverContext, range: ClosedRange<Double>, samples: Int) {
+            guard case .pointOnLine(let l, _) = def, let g = ctx.g(l).asLine, !g.kind.isFinite else { self.range = range; return }
+            kind = g.kind == .line ? .line : .ray
+            let end = 1 - 0.5 / Double(samples)
+            self.range = (g.kind == .line ? -end : 0)...end
+        }
+
+        var closes: Bool { kind == .line }
+
+        func t(_ u: Double) -> Double {
+            switch kind {
+            case .same: return u
+            case .line: return 0.5 + Self.k * u / (1 - u * u)
+            case .ray: return Self.k * u / (1 - u)
+            }
+        }
+        func u(_ t: Double) -> Double {
+            switch kind {
+            case .same: return t
+            case .line:
+                let v = (t - 0.5) / Self.k
+                return abs(v) < 1e-12 ? 0 : ((1 + 4 * v * v).squareRoot() - 1) / (2 * v)
+            case .ray: return max(0, t) / (Self.k + max(0, t))
+            }
+        }
+    }
+
+    /// 一串点的大小：去掉两头各 5%，跑到很远的不算
+    static func extent(of pts: [Vec2]) -> Double {
+        guard !pts.isEmpty else { return 0 }
+        func spread(_ v: [Double]) -> Double { let s = v.sorted(); return s[s.count * 95 / 100] - s[s.count * 5 / 100] }
+        return max(spread(pts.map(\.x)), spread(pts.map(\.y)), 1e-9)
     }
 
     static func withParameter(_ def: Definition, _ t: Double) -> Definition {
@@ -186,7 +264,7 @@ public enum Solver {
     }
 
     static func locus(tracer: UUID, driver: UUID, samples: Int, sketch: Sketch, base: SolverContext, draft: Bool = false) -> Geometry {
-        guard let drv = sketch.object(driver), let range = parameterRange(drv, base) else { return .undefined }
+        guard let drv = sketch.object(driver), let natural = parameterRange(drv, base) else { return .undefined }
         let isSlider: Bool = { if case .slider = drv.definition { return true }; return false }()
         // 只重算受驱动对象影响的部分（滑块会影响所有用到变量的对象，所以全部重算）
         let affected: [GeoObject]
@@ -198,25 +276,34 @@ public enum Solver {
             affected = sketch.objects.filter { ($0.id == driver || desc.contains($0.id)) && !$0.isLocus && !$0.isIteration }
         }
         let n = max(10, min(2000, samples))
+        // 直线、射线没有尽头：换一个参数 u，中间和原来差不多密，两头一直走到很远，轨迹才接得上、不缺一截
+        let mapping = DriverMapping(drv.definition, base, range: natural, samples: n)
+        let range = mapping.range
         let span = range.upperBound - range.lowerBound
         // 交点连续：从驱动点现在的位置出发，向两边一步步走，每一步的交点跟着上一步配对，
         // 这样轨迹一定经过现在的点，中途也不会跳到另一个交点上
         let intersections = affected.filter { $0.definition.branchGroup != nil }.map(\.id)
+        var base = base
+        for id in intersections {
+            if let d = base.objects[id]?.definition, case .intersection(let a, let b, _) = d, let key = d.branchGroup?.key { base.knownCache[key] = commonPoints(a, b, in: base.objects) }
+        }
         var start = base.follow ?? Continuity()
         for id in intersections { if let p = base.g(id).branchPosition { start.points[id] = p } }
         let i0: Int = {
-            guard let t = currentParameter(drv.definition), span > 0 else { return 0 }
+            guard let t = currentParameter(drv.definition).map(mapping.u), span > 0 else { return 0 }
             var u = t
             if case .pointOnCircle = drv.definition { u = range.lowerBound + (t - range.lowerBound).truncatingRemainder(dividingBy: span); if u < range.lowerBound { u += span } }
             return min(n, max(0, Int(((u - range.lowerBound) / span * Double(n)).rounded())))
         }()
-        /// 驱动参数取 t 时描点的位置，以及这时各交点的位置（下一步配对用）
-        func trace(_ t: Double, _ memory: Continuity) -> (Vec2?, Continuity) {
+        /// 驱动参数取 u 时描点的位置，以及这时各交点的位置（下一步配对用）
+        func trace(_ u: Double, _ memory: Continuity) -> (Vec2?, Continuity) {
+            let t = mapping.t(u)
             var ctx = base
             ctx.follow = intersections.isEmpty ? nil : memory
             ctx.chosen = [:]
             ctx.parked = [:]
             ctx.others = [:]
+            ctx.avoidsKnown = [:]
             ctx.frozen = []
             ctx.features = [:]
             if isSlider { ctx.variables[drv.name] = t }
@@ -225,6 +312,11 @@ public enum Solver {
             }
             let p = ctx.g(tracer).asPoint
             return (p.flatMap { $0.isFinite ? $0 : nil }, intersections.isEmpty ? memory : ctx.remembered(memory))
+        }
+        // 刚打开文件、还没有拖动过：从现在的位置起头时，把没作出来的交点也记下来。
+        // 不然过椭圆上已知点的直线和椭圆的“另一个交点”，跟着跟着会配到那个已知点上
+        if base.follow == nil, !intersections.isEmpty, let t = currentParameter(drv.definition) {
+            start = trace(mapping.u(t), Continuity()).1
         }
         struct Sample { var t: Double; var p: Vec2?; var memory: Continuity; var breakBefore = false }
         var samplesAt = [Sample?](repeating: nil, count: n + 1)
@@ -246,17 +338,31 @@ public enum Solver {
             func spread(_ v: [Double]) -> Double { v[v.count * 95 / 100] - v[v.count * 5 / 100] }
             let size = max(spread(xs), spread(ys), 1e-9)
             let maxSeg = size / 150, breakLen = size / 4
-            let minGap = span / Double(n) / 128
+            let minGap = span / Double(n) / 1024
+            // 分两轮。第一轮放粗一些，而且离得越远，允许的一段越长，跑向无穷远的一支不会把点数用光，近处先都连上。
+            // 第二轮：剩下的点数按统一的标准加密，只管不太远的地方
+            let center = Vec2(xs[xs.count / 2], ys[ys.count / 2])
+            var second = false
+            func allowed(_ a: Vec2, _ b: Vec2) -> Double {
+                let far = min(a.distance(to: center), b.distance(to: center))
+                if second { return far > 4 * size ? .infinity : maxSeg }
+                return max(size / 30, 0.15 * (far - size))
+            }
             var settled = Set<Double>()   // 分到头的段（按右端的参数记）
             var budget = draft ? n : 2 * n   // 最多再多算两倍的点（草稿一倍）：拖动时轨迹每一帧都要重算
             while budget > 0 {
-                var worst = -1, worstLen = maxSeg
+                var worst = -1, worstLen = 0.0, worstRatio = 1.0
                 for i in 1..<result.count {
                     guard let pa = result[i - 1].p, let pb = result[i].p, !settled.contains(result[i].t) else { continue }
                     let d = pa.distance(to: pb)
-                    if d > worstLen { worst = i; worstLen = d }
+                    let ratio = d / allowed(pa, pb)
+                    if ratio > worstRatio { worst = i; worstLen = d; worstRatio = ratio }
                 }
-                if worst < 0 { break }
+                if worst < 0 {
+                    if second { break }
+                    second = true
+                    continue
+                }
                 let a = result[worst - 1], b = result[worst]
                 if abs(b.t - a.t) <= minGap {
                     // 分到头还连不上：断开，不画一条横穿的直线
@@ -269,6 +375,14 @@ public enum Solver {
                 let (pm, mm) = trace(tm, a.memory)
                 result.insert(Sample(t: tm, p: pm, memory: mm), at: worst)
             }
+        }
+        // 正好取在重合的位置（相切、三点共线）而没有定义的一个点，两边又挨得很近：跳过它，不断开
+        if defined.count >= 2 {
+            let near = extent(of: defined) / 60
+            result = result.enumerated().filter { i, s in
+                guard s.p == nil, i > 0, i + 1 < result.count, let a = result[i - 1].p, let b = result[i + 1].p else { return true }
+                return a.distance(to: b) > near
+            }.map(\.element)
         }
         var runs: [[Vec2]] = []
         var cur: [Vec2] = []
@@ -283,6 +397,9 @@ public enum Solver {
         }
         if !cur.isEmpty { runs.append(cur) }
         runs = runs.filter { $0.count >= 2 }
+        // 直线的两头都是无穷远点：轨迹两端几乎重合时连起来
+        if mapping.closes, let a = result.first?.p, let b = result.last?.p, let first = runs.first?.first, let last = runs.last?.last, a == first, b == last,
+           let size = defined.isEmpty ? nil : Optional(extent(of: defined)), a != b, a.distance(to: b) < size / 30 { runs[runs.count - 1].append(a) }
         return runs.isEmpty ? .undefined : .polyline(runs)
     }
 
@@ -482,6 +599,9 @@ public struct Continuity: Equatable, Sendable {
     /// 没作出来的交点上一次的位置，按“哪两条曲线”分组。
     /// 只作了其中一个交点时，别的交点也要记着：自己的交点消失时，才不会被配到别的交点上
     public var others: [String: [Vec2]] = [:]
+    /// 两条曲线有已知公共点（直线过圆上的点 G）时：作出来的交点都不是那个已知点。
+    /// 这样配对时就不考虑它，直线转到和圆相切再转过去，“另一个交点”不会和 G 认反
+    public var avoidsKnown: [String: Bool] = [:]
     public init(points: [UUID: Vec2] = [:]) { self.points = points }
 }
 
@@ -497,6 +617,9 @@ struct SolverContext {
     let defaultSequenceID: UUID?
     /// 连续模式：上一帧的记忆（nil 为普通求解，按定义里的序号）
     var follow: Continuity?
+    /// 这一帧记下的 Continuity.avoidsKnown；已知公共点的缓存（轨迹要反复求解时先算好）
+    var avoidsKnown: [String: Bool] = [:]
+    var knownCache: [String: [UUID]] = [:]
     /// 连续模式下，这一帧没作出来的交点（下一帧的 Continuity.others）
     var others: [String: [Vec2]] = [:]
     /// 这一帧处在退化状态的组（交点、切线合并或消失中）：记忆不更新，仍用合并前的位置
@@ -573,6 +696,7 @@ struct SolverContext {
         }
         m.others = others
         for key in frozen { m.others[key] = old.others[key] }
+        m.avoidsKnown = old.avoidsKnown.merging(avoidsKnown) { _, new in new }
         return m
     }
 
@@ -595,7 +719,24 @@ struct SolverContext {
         func branch(_ o: GeoObject) -> Int { o.definition.branchGroup?.branch ?? 0 }
         let members = objects.values.filter { $0.definition.branchGroup?.key == key }.sorted { $0.id.uuidString < $1.id.uuidString }
         let cands = branchCandidates(sample)
-        let defined = cands.indices.filter { cands[$0] != nil }
+        var defined = cands.indices.filter { cands[$0] != nil }
+        // 已知公共点占着的解
+        var known: [Int] = []
+        for id in knownPoints(key, sample) {
+            guard let p = pt(id), let k = defined.filter({ !known.contains($0) }).min(by: { cands[$0]!.distance(to: p) < cands[$1]!.distance(to: p) }),
+                  cands[k]!.distance(to: p) < 1e-6 * max(1, p.length) else { continue }
+            known.append(k)
+        }
+        if !known.isEmpty, follow?.avoidsKnown[key] == true {
+            let rest = defined.filter { !known.contains($0) }
+            // 正好相切：两个交点并在已知点上，这一帧就停在那里
+            if rest.isEmpty, members.count == 1 {
+                chosen[members[0].id] = known[0]
+                others[key] = []
+                return
+            }
+            defined = rest
+        }
         let tracked = members.filter { follow?.points[$0.id] != nil }
         let ghosts = follow?.others[key] ?? []
         let prev = tracked.map { follow!.points[$0.id]! } + ghosts   // 前面是作出来的点，后面是没作出来的
@@ -645,8 +786,18 @@ struct SolverContext {
         // 退化（几个解合并成一个、或者正在消失，比如点正好在圆上时只有一条切线）：这一帧的位置不可信，
         // 不更新记忆，等它们重新分开时仍按分开前的位置配对（GeoGebra 的 computeContinuous 也这样处理）
         if !missing.isEmpty, defined.count < tracked.count { frozen.insert(key) }
+        if !known.isEmpty, follow?.avoidsKnown[key] == nil { avoidsKnown[key] = !members.contains { known.contains(chosen[$0.id] ?? -1) } }
         // 下一帧要记的“没作出来的交点”：这一帧没被作出来的点占用的交点
-        others[key] = defined.filter { k in !members.contains { chosen[$0.id] == k } }.map { cands[$0]! }
+        // 已知点不记：它不参加配对
+        let avoids = follow?.avoidsKnown[key] ?? avoidsKnown[key] ?? false
+        others[key] = defined.filter { k in !members.contains { chosen[$0.id] == k } && !(avoids && known.contains(k)) }.map { cands[$0]! }
+    }
+
+    /// 这一组交点里已知的公共点
+    private func knownPoints(_ key: String, _ def: Definition) -> [UUID] {
+        if let ids = knownCache[key] { return ids }
+        guard case .intersection(let a, let b, _) = def else { return [] }
+        return Solver.commonPoints(a, b, in: objects)
     }
 
     func spaceOf(_ def: Definition) -> SpacePoint? {
