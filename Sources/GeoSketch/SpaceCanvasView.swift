@@ -82,7 +82,13 @@ final class SpaceCanvasNSView: NSView, NSMenuItemValidation {
     override func otherMouseDragged(with e: NSEvent) { editor.mouseDragged(to: point(e)) }
     override func otherMouseUp(with e: NSEvent) { editor.mouseUp(at: point(e)) }
 
-    override func mouseMoved(with e: NSEvent) { editor.modifiers = e.modifierFlags; editor.mouseMoved(to: point(e)); updateCursor() }
+    override func mouseMoved(with e: NSEvent) {
+        // 鼠标在侧栏上时窗口也会发来（见 CanvasNSView.mouseMoved）
+        guard bounds.contains(point(e)) else { return }
+        editor.modifiers = e.modifierFlags
+        editor.mouseMoved(to: point(e))
+        updateCursor()
+    }
     override func mouseExited(with e: NSEvent) { editor.mouseMoved(to: nil) }
 
     override func scrollWheel(with e: NSEvent) {

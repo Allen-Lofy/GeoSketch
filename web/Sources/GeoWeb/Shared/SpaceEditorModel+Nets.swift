@@ -1,0 +1,1 @@
+../../../../Sources/GeoSketch/SpaceEditorModel+Nets.swift

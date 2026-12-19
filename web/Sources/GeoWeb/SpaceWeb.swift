@@ -28,6 +28,8 @@ func buildSpaceInspector(_ e: SpaceEditorModel, _ app: WebApp) -> Panel {
     }
     if objs.count == 1, let o = objs.first {
         spaceObjectInspector(p, e, app, o)
+        spaceSphereInspector(p, e)
+        if let id = e.selectedNet { spaceNetInspector(p, e, app, id) }
         spaceCoordinateInspector(p, e)
         spaceStyleInspector(p, e, kind: o.definition.kind)
         p.section("标注")
@@ -136,11 +138,44 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
         if case .solid(let spec) = o.definition {
             spaceSolidDimsInspector(p, e, id: o.id, spec: spec)
         }
-        p.section("测量")
-        p.text("体积", fmt3D(mesh.volume))
+        if mesh.ball == nil || !o.definition.isAuxiliarySolid {
+            p.section("测量")
+            p.text("体积", fmt3D(mesh.volume))
+            p.text("表面积", fmt3D(mesh.surfaceArea))
+        }
     default:
         break
     }
+}
+
+/// 外接球、内切球、补形（对应 Mac 版 SpaceSphereSection）
+@MainActor
+private func spaceSphereInspector(_ p: Panel, _ e: SpaceEditorModel) {
+    let rows = e.sphereRows()
+    guard !rows.isEmpty else { return }
+    p.section("怎么算")
+    for r in rows {
+        if !r.title.isEmpty { p.caption(r.title) }
+        if let t = r.latex { p.latex(t) } else { p.caption(r.text) }
+    }
+    if e.canDrawRadius { p.button("在图上画出半径") { e.drawRadius() } }
+}
+
+/// 展开图（对应 Mac 版 SpaceNetSection）
+@MainActor
+private func spaceNetInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebApp, _ id: UUID) {
+    let patterns = e.netPatterns(id), amount = e.netAmount(id)
+    p.section("展开图")
+    if patterns.count > 1 {
+        p.picker("剪法", patterns.map(\.name), patterns.firstIndex { $0.id == e.netPattern(id) } ?? 0) { e.setNet(id, pattern: patterns[$0].id, action: "换剪法") }
+    }
+    p.number("展开程度", amount * 100, 0...100, step: 5, unit: "%", decimals: 0) { e.setNet(id, amount: $0 / 100) }
+    p.button(e.netTimer != nil ? "停止" : (amount > 0.5 ? "合上" : "展开")) { e.netTimer == nil ? e.playNet(id) : e.stopNet() }
+    p.button("拷贝平面展开图", tip: "拷成普通的线段，粘到二维画板或 Word") {
+        if case .net(let n)? = e.geometry[id] { app.figure = (SpaceFlatFigure.sketch(n), "平面展开图") }
+    }
+    p.toggle("显示原来的立体", e.netShowsSolid(id)) { e.setNetShowsSolid(id, $0) }
+    p.caption("底面不动，其余的面摊开到底面所在的平面。删掉展开图，原来的立体会重新显示。")
 }
 
 /// 坐标、数量积、法向量（对应 Mac 版 SpaceCoordinateSection）
@@ -209,13 +244,14 @@ func spaceSheetCacheID(_ s: SpaceActiveSheet) -> String {
     switch s {
     case .solid(let p): return "s:solid:\(p.x),\(p.y),\(p.z)"
     case .presets: return "s:presets"
+    case .threeViews: return "s:views"
     case .extrude(let id): return "s:extrude:\(id.uuidString)"
     case .measurement(let ms, let p): return "s:measure:\(p.x),\(p.y):\(ms.map(\.id.uuidString).joined())"
     }
 }
 
 @MainActor
-func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel) -> SheetModel {
+func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel, _ app: WebApp) -> SheetModel {
     let close = { e.activeSheet = nil }
     let sid = spaceSheetCacheID(s)
     switch s {
@@ -265,6 +301,25 @@ func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel) -> SheetModel
             for t in SpacePreset.all { p.card(t.title, id: "space:" + t.id) { e.insertPreset(t) } }
             p.caption("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。")
         })
+        return m
+
+    case .threeViews:
+        var options = SpaceFlatFigure.Options(), only = true
+        let chosen = e.threeViewSolids
+        @MainActor func figure() -> Sketch? { e.threeViews(only: only ? chosen : []).map { SpaceFlatFigure.sketch($0, options) } }
+        let m = SheetModel(sid, "三视图", wide: true, close: close, build: { p in
+            app.figurePreview = figure()
+            p.figure("flat", version: (options.names ? 1 : 0) + (options.sizes ? 2 : 0) + (options.guides ? 4 : 0) + (only ? 8 : 0))
+            p.toggle("图名", options.names) { options.names = $0 }
+            p.toggle("长、宽、高", options.sizes) { options.sizes = $0 }
+            p.toggle("对齐线", options.guides) { options.guides = $0 }
+            if !chosen.isEmpty { p.toggle("只画选中的立体", only) { only = $0 } }
+            p.caption("正对着 x 轴看是正视图。看不见的棱画虚线。拷贝后到二维画板里粘贴，可以继续改；也能直接粘到 Word。")
+        }, enabled: { figure() != nil }, ok: {
+            if let s = figure() { app.figure = (s, "三视图") }
+            e.activeSheet = nil
+        })
+        m.okTitle = "拷贝"
         return m
 
     case .extrude(let polygon):

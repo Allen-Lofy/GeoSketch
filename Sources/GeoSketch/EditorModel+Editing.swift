@@ -308,7 +308,7 @@ extension EditorModel {
     func setAxisFinite(_ id: UUID, axis: Int, _ on: Bool) {
         guard case .axes(var spec)? = sketch[id]?.definition else { return }
         if on {
-            let step = AxesLayout.step(spec, scale: viewport.scale)
+            let step = axis == 0 ? AxesLayout.xStep(spec, scale: viewport.scale) : AxesLayout.yStep(spec, scale: viewport.scale)
             let lo = viewport.worldMin, hi = viewport.worldMax
             let (a, b) = axis == 0 ? (lo.x, hi.x) : (lo.y, hi.y)
             // 两头各留出一点，最后一个刻度外再伸出半格
@@ -319,6 +319,79 @@ extension EditorModel {
         }
         if axis == 0 { spec.xFinite = on } else { spec.yFinite = on }
         edit([id], action: on ? "坐标轴有限延伸" : "坐标轴无限延伸") { $0.definition = .axes(spec) }
+    }
+
+    /// 刻度间距：空着或 0 为自动（纵轴为和横轴一样），可以写 1/2、\sqrt{2}；写错了返回 false
+    @discardableResult
+    func setAxisStep(_ id: UUID, axis: Int, _ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let v: Double
+        if t.isEmpty || t == "自动" { v = 0 } else {
+            guard let e = try? ExprParser.parse(t), let x = try? e.evaluate(EvalContext(variables: solved.variables)), x.isFinite, x >= 0 else { return false }
+            v = x
+        }
+        axesBinding(id, axis == 0 ? \.tickStep : \.yTickStep, fallback: 0).wrappedValue = v
+        if v > 0, v * viewport.scale < 12 { status.message = "刻度间距太密，现在先按自动的画；放大后就会用 \(AxesLayoutFormat.format(v, decimals: 4))" }
+        return true
+    }
+
+    // MARK: 坐标轴上的字
+
+    /// 看得见的坐标轴里，p 落在哪个字（原点、x、y）上
+    func axisText(at p: CGPoint) -> (id: UUID, part: AxisText, box: CGRect)? {
+        for o in sketch.objects.reversed() where !o.hidden || showHidden {
+            guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: viewport) else { continue }
+            let hits = plan.texts.compactMap { t in t.part.map { ($0, CGRect(origin: t.origin, size: t.box)) } }
+                .filter { $0.1.insetBy(dx: -3, dy: -3).contains(p) }
+            if let h = hits.first { return (o.id, h.0, h.1) }
+        }
+        return nil
+    }
+
+    /// 选择工具停在坐标轴的字上：可以拖
+    var overAxisText: Bool {
+        guard tool == .select, let h = hover, sketch[h]?.kind == .axes, sketch[h]?.locked == false, let p = mouseScreen else { return false }
+        return axisText(at: p) != nil
+    }
+
+    /// 三个字都回到默认位置
+    func resetAxisTexts(_ id: UUID) {
+        edit([id], action: "坐标轴文字归位") { o in
+            guard case .axes(var spec) = o.definition else { return }
+            for t in AxisText.allCases { spec[style: t].offset = .zero }
+            o.definition = .axes(spec)
+        }
+    }
+
+    /// 选中坐标轴来改；画板上没有坐标系时，把数列自带的那套变成可以编辑的（样子不变）
+    func editAxes() {
+        if let ax = sketch.objects.first(where: { $0.kind == .axes }) {
+            if ax.hidden { perform("显示坐标系") { $0[ax.id]?.hidden = false } }
+            selection = [ax.id]
+        } else {
+            var spec: AxesSpec?
+            for o in sketch.objects where !o.hidden {
+                guard case .sequence(let g)? = geometry[o.id],
+                      var own = SequencePlan.make(g, object: o, sketch: sketch, geometry: geometry, viewport: viewport).axes else { continue }
+                if g.plotStyle == .cobweb {
+                    // 原点的字放在左上，不压在 y = x 上
+                    own.showOrigin = true
+                    let h = LatexRenderer.shared.item("O", size: 14, color: AxesPlan.numberColor).size.height
+                    own.originStyle.offset = Vec2(2, 8 + Double(h))
+                }
+                spec = own
+                break
+            }
+            if let spec {
+                perform("插入坐标系") { s in
+                    s.add(.axes(spec), style: SequencePlan.axesStyle, label: LabelSpec(visible: false))
+                    s.ensureAxisLines()
+                }
+            } else { toggleAxes() }      // 和顶栏的按钮一样（范围按设置）
+            selection = Set(sketch.objects.filter { $0.kind == .axes }.map(\.id))
+        }
+        if tool != .select { tool = .select }
+        status.message = "范围、刻度在右侧属性里改；画布上的 O、x、y 可以拖动，双击改字"
     }
 
     /// 修改坐标轴范围的一端；不合理（两端颠倒、算不出来）时返回 false
@@ -367,6 +440,15 @@ extension EditorModel {
             }
             if let newId { selection = [newId] }
             tool = .select
+        case .axisText(let id, let part):
+            edit([id], action: "编辑坐标轴文字") { o in
+                guard case .axes(var spec) = o.definition else { return }
+                if part == .origin, trimmed.isEmpty { spec.showOrigin = false } else {
+                    spec[text: part] = trimmed
+                    spec[style: part].size = fontSize == spec.defaultSize(part) ? 0 : fontSize
+                }
+                o.definition = .axes(spec)
+            }
         case .object(let id):
             guard let obj = sketch[id] else { return }
             if obj.kind == .text && trimmed.isEmpty {

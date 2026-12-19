@@ -7,6 +7,7 @@ public enum SpaceGeometry: Equatable, Sendable {
     case polygon([Vec3])
     case plane(p: Vec3, n: Vec3, u: Vec3, v: Vec3)
     case solid(SpaceMesh)
+    case net(SpaceNet)
     case angle(SpaceAngle)
     case frame(SpaceFrame)
     case undefined
@@ -44,17 +45,28 @@ public enum SpaceSolver {
     /// 显式依赖和表达式里的对象名一起排队。剩下的环、缺失引用及其后代统一未定义。
     /// 滑块和文本是屏幕对象，不占用三维几何。
     public static func solve(_ scene: SpaceScene, variables: [String: Double] = [:]) -> [UUID: SpaceGeometry] {
-        let vars = self.variables(of: scene).merging(variables) { _, new in new }
+        let sliders = self.variables(of: scene)
+        let vars = sliders.merging(variables) { _, new in new }
         let names = Dictionary(scene.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
         var pending: [UUID: Int] = [:], children: [UUID: [SpaceObject]] = [:]
         var expressions: [UUID: [Expr]] = [:], ready: [SpaceObject] = []
         var result: [UUID: SpaceGeometry] = [:]
         for o in scene.objects where pending[o.id] == nil {
             var parents = Set(o.definition.dependencies)
-            if case .point(let x, let y, let z) = o.definition,
-               let exprs = try? [x, y, z].map(ExprParser.parse) {
+            let sources: [String]
+            switch o.definition {
+            case .point(let x, let y, let z): sources = [x, y, z]
+            case .net(_, _, let amount): sources = [amount]
+            default: sources = []
+            }
+            if !sources.isEmpty, let exprs = try? sources.map(ExprParser.parse) {
                 expressions[o.id] = exprs
-                for expr in exprs { expr.collectSpaceParents(names, into: &parents) }
+                for expr in exprs {
+                    expr.collectSpaceParents(names, into: &parents)
+                    for name in expr.variableNames where sliders[name] != nil {
+                        if let id = names[name] { parents.insert(id) }
+                    }
+                }
             }
             pending[o.id] = parents.count
             if parents.isEmpty { ready.append(o) }
@@ -66,7 +78,11 @@ public enum SpaceSolver {
                 var ctx = EvalContext(variables: vars)
                 ctx.spaceObject = { name in names[name].flatMap { result[$0] } }
                 if let a = try? exprs.map({ try $0.evaluate(ctx) }), a.allSatisfy(\.isFinite) {
-                    g = .point(Vec3(a[0], a[1], a[2]))
+                    if case .net(let id, let pattern, _) = o.definition {
+                        if case .solid(let mesh) = result[id], let net = SpaceNet.unfold(mesh, pattern: pattern, amount: a[0]) {
+                            g = .net(net)
+                        } else { g = .undefined }
+                    } else { g = .point(Vec3(a[0], a[1], a[2])) }
                 } else { g = .undefined }
             } else {
                 g = construct(o.definition) { result[$0] ?? .undefined }
@@ -91,8 +107,19 @@ public enum SpaceSolver {
             k == .line || (t >= -geoEpsilon && (!k.isFinite || t <= 1 + geoEpsilon))
         }
         func solid(_ mesh: SpaceMesh?) -> SpaceGeometry { mesh.map(SpaceGeometry.solid) ?? .undefined }
+        /// 一个立体，或者四个点连成的三棱锥
+        func body(_ ids: [UUID]) -> SpaceMesh? {
+            if ids.count == 1, case .solid(let m) = get(ids[0]) { return m }
+            return .tetrahedron(ids.compactMap { get($0).asPoint })
+        }
         switch def {
-        case .point, .slider, .text: return .undefined
+        case .point, .net, .slider, .text: return .undefined
+        case .circumsphere(let ids): return solid(body(ids).flatMap(SpaceBall.circumscribed)?.mesh)
+        case .insphere(let ids): return solid(body(ids).flatMap(SpaceBall.inscribed)?.mesh)
+        case .completion(let ids): return solid(body(ids).flatMap(SpaceCompletion.of)?.mesh)
+        case .sphereCenter(let id):
+            guard case .solid(let m) = get(id), let b = m.ball else { return .undefined }
+            return point(b.center)
         case .pointOnLine(let id, let t):
             guard case .line(let p, let d, let k) = get(id), contains(k, t) else { return .undefined }
             return point(p + d * t)

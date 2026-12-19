@@ -140,6 +140,19 @@ extension EditorModel {
             return
         }
 
+        // 坐标轴上的 O、x、y：拖动挪位置，双击改字
+        if pointHit == nil, labelHit == nil, objHit == nil || sketch[objHit!]?.kind == .axes, !multi, let t = axisText(at: p) {
+            selection = [t.id]
+            guard let o = sketch[t.id], !o.locked, case .axes(let spec) = o.definition else { return }
+            if clickCount == 2, near {
+                editRequest = LabelEditRequest(target: .axisText(t.id, t.part))
+                drag = .none
+            } else {
+                drag = .axisText(id: t.id, part: t.part, start: p, startOffset: spec[style: t.part].offset, base: sketch)
+            }
+            return
+        }
+
         if let id = pointHit ?? objHit {
             if multi {
                 if selection.contains(id) { deselectOnUp = id } else { selection.insert(id) }
@@ -418,6 +431,13 @@ extension EditorModel {
             document.sketch[id]?.label.offset = off
             document.sketch[id]?.label.auto = false
 
+        case .axisText(let id, let part, let start, let startOffset, _):
+            guard case .axes(var spec)? = sketch[id]?.definition else { break }
+            let off = startOffset + Vec2(p.x - start.x, p.y - start.y)
+            // 拖回默认位置附近就归位
+            spec[style: part].offset = off.length < 3 ? .zero : Vec2(off.x.rounded(), off.y.rounded())
+            document.sketch[id]?.definition = .axes(spec)
+
         case .marquee(let start, let base, let toggle):
             let rect = CGRect(from: start, to: p)
             marquee = rect
@@ -520,7 +540,7 @@ extension EditorModel {
         let w = viewport.toWorld(p)
         var v = axis == 0 ? w.x : w.y
         if !snapPaused {
-            let half = AxesLayout.step(spec, scale: viewport.scale) / 2
+            let half = (axis == 0 ? AxesLayout.xStep(spec, scale: viewport.scale) : AxesLayout.yStep(spec, scale: viewport.scale)) / 2
             v = (v / half).rounded() * half
         }
         let gap = 20 / viewport.scale
@@ -583,6 +603,7 @@ extension EditorModel {
             status.smartHint = nil
             if document.sketch != base { registerUndo(from: base, action: "改变立体图形") }
         case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
+        case .axisText(_, _, _, _, let base): registerUndo(from: base, action: "移动坐标轴文字")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
         case .extend(_, _, _, let base, let made):
             if let m = made, document.sketch.contains(m.point) {
@@ -649,7 +670,7 @@ extension EditorModel {
         var h: UUID?
         if kinds?.isEmpty != true {
             h = hitTest(p, kinds: kinds)
-            if h == nil && tool == .select { h = hitLabel(p) }
+            if h == nil && tool == .select { h = hitLabel(p) ?? axisText(at: p)?.id }
         }
         if h != hover { hover = h }
         updateFillPreview(at: p)

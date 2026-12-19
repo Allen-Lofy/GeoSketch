@@ -7,6 +7,16 @@ import GeoKernel
 extension EditorModel {
     // MARK: - 命中检测（屏幕坐标）
 
+    private var acceptsImplicitCurve: Bool {
+        switch tool {
+        case .trim, .tangent, .region, .fill: return false
+        case .intersection:
+            if let first = pending.first, case .implicit? = geometry[first] { return false }
+            return true
+        default: return true
+        }
+    }
+
     /// 锁定的图片当作背景，平时点不到；右键菜单用 includeLockedImages 才能选中它来解锁
     func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, includeLockedImages: Bool = false) -> UUID? {
         let vp = viewport
@@ -60,6 +70,9 @@ extension EditorModel {
                     }
                     if d <= 5 { cand = (3, d) }
                 }
+            case .implicit:
+                guard acceptsImplicitCurve, tool != .point else { continue }
+                if let d = curveScreenDistance(geo, to: p, vp), d <= 6 { cand = (1, d) }
             case .function(let f):
                 if let d = functionDistance(f, to: p, vp), d <= 6 { cand = (1, d) }
             case .angle(let a):
@@ -268,6 +281,8 @@ extension EditorModel {
     /// 屏幕点到曲线的距离（屏幕点）
     func curveScreenDistance(_ geo: Geometry, to p: CGPoint, _ vp: Viewport) -> Double? {
         switch geo {
+        case .implicit(let f):
+            return curveScreenDistance(.polyline(f.samples(in: vp.worldMin, vp.worldMax, pixel: 1 / vp.scale)), to: p, vp)
         case .polyline(let runs):
             var dmin = Double.infinity
             for run in runs where run.count >= 2 {
@@ -294,6 +309,9 @@ extension EditorModel {
             case .circle(let c, let r)?:
                 let d = abs(vp.toScreen(c).distance(to: p) - r * vp.scale)
                 if d <= tolerance { found.append((obj.id, d)) }
+            case .implicit(let f)?:
+                guard acceptsImplicitCurve else { continue }
+                if let d = curveScreenDistance(.implicit(f), to: p, vp), d <= tolerance { found.append((obj.id, d)) }
             case .function(let f)?:
                 if let d = functionDistance(f, to: p, vp), d <= Double(tolerance) { found.append((obj.id, CGFloat(d))) }
             case let geo? where { if case .conic = geo { return true }; if case .arc = geo { return true }; return false }():

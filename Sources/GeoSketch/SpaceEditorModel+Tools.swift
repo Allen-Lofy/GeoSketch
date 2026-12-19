@@ -41,7 +41,7 @@ extension SpaceEditorModel {
         return result.id
     }
 
-    private func finish(_ id: UUID, adding objects: [SpaceObject], action: String) {
+    func finish(_ id: UUID, adding objects: [SpaceObject], action: String) {
         let added = draft + objects
         clearDraft()
         if !added.isEmpty { perform(action) { $0.objects += added } }
@@ -194,6 +194,10 @@ extension SpaceEditorModel {
             // 先点的是点（或立体的顶点）：从它画出；否则就是面
             if pending.isEmpty, let q = pointInput(p), q.added.isEmpty || q.added.allSatisfy({ if case .solidVertex = $0.definition { return true }; return false }) { return q }
             return target(p, kinds: [.polygon])
+        case .circumsphere, .insphere, .completion:
+            // 只用已有的点和立体的顶点
+            guard let q = pointInput(p), q.added.isEmpty || q.added.allSatisfy({ if case .solidVertex = $0.definition { return true }; return false }) else { return nil }
+            return q
         case .parallel where !pending.isEmpty: return target(p, kinds: [.line])
         case .parallelPlane where !pending.isEmpty: return target(p, kinds: [.polygon])
         case .perpendicular, .foot, .perpSegment:
@@ -207,6 +211,7 @@ extension SpaceEditorModel {
     private func construction(_ ids: [UUID], lastKind: ObjectKind) -> SpaceDefinition? {
         if tool == .normalVector, let last = ids.last, lastKind == .polygon { return .normalVector(plane: last, at: ids.count > 1 ? ids[0] : nil) }
         guard ids.count >= 2 else { return nil }
+        if Self.sphereTools.contains(tool) { return ids.count == 4 ? sphereDefinition(ids) : nil }
         let a = ids[0], b = ids[1]
         switch tool {
         case .segment: return .segment(a: a, b: b)
@@ -237,7 +242,11 @@ extension SpaceEditorModel {
 
     func toolClick(at p: CGPoint, using given: Input? = nil) {
         switch tool {
-        case .select, .preset, .planePatch: return
+        case .select, .preset, .planePatch, .threeViews: return
+        case .net:
+            if let id = hitTest(p, kinds: [.solid]), let o = object(id), !o.definition.isAuxiliarySolid, !o.definition.isNet { makeNet(id) }
+            else { status.message = "请单击一个立体" }
+            return
         case .text:
             editRequest = LabelEditRequest(target: .newText(p.vec))
             return
@@ -251,6 +260,8 @@ extension SpaceEditorModel {
             } else { status.message = "请选择一个多边形" }
             return
         case .measure: measure(at: p); return
+        case .circumsphere, .insphere, .completion:
+            if let body = sphereBody(at: p) { makeSphere([body]); return }
         case .midpoint where pending.isEmpty && hitTest(p, kinds: [.point]) == nil:
             if let line = target(p, kinds: [.line]),
                case .segment(let a, let b) = (line.added.last ?? object(line.id))?.definition {
@@ -291,6 +302,10 @@ extension SpaceEditorModel {
                 let plane = SpaceObject(name: scene.nextName(for: def), definition: def, hidden: true)
                 draft.append(plane)
                 create(.section(solid: solid, plane: plane.id), action: tool.title)
+            } else if Self.sphereTools.contains(tool) {
+                // 作不出来就退回最后一个点
+                if !makeSphere(ids) { draft.removeLast(draft.count - count) }
+                return
             } else if tool == .perpSegment {
                 perpendicularSegment(from: ids[0], to: ids[1], foot: def)
                 return
@@ -347,7 +362,7 @@ extension SpaceEditorModel {
     }
 
     /// 直角标记：不写度数，颜色和线一致
-    private func rightMark(_ a: UUID, _ b: UUID) -> SpaceObject {
+    func rightMark(_ a: UUID, _ b: UUID) -> SpaceObject {
         let def = SpaceDefinition.angle(a: a, b: b)
         return SpaceObject(name: scene.nextName(for: def), definition: def, style: Style(color: .ink, lineWidth: 1.1, fillOpacity: 0),
                            label: LabelSpec(visible: false, auto: true))
@@ -408,7 +423,7 @@ extension SpaceEditorModel {
         if case .place = drag { placing = true }
         guard placing, let p = mouseScreen, activeSheet == nil else { if drag == nil { show(nil) }; return }
         switch tool {
-        case .select, .text, .measure, .extrude, .preset: show(nil)
+        case .select, .text, .measure, .extrude, .preset, .net, .threeViews: show(nil)
         case .solid, .planePatch: show(solidPlacement(p))
         default: show(currentInput(p)?.snap)
         }
@@ -434,7 +449,10 @@ extension SpaceEditorModel {
             let solid = solve(.prismFrom(polygon: id, extrusion: .height((p.y - start.y) / view.scale)))
             return solid == .undefined ? [] : [solid]
         }
-        guard ![.select, .text, .measure, .extrude].contains(tool), let next = currentInput(p) else { return [] }
+        if Self.sphereTools.contains(tool), let body = sphereBody(at: p) {
+            return [sphereDefinition([body]).map(solve) ?? .undefined].filter { $0 != .undefined }
+        }
+        guard ![.select, .text, .measure, .extrude, .net].contains(tool), let next = currentInput(p) else { return [] }
         if pending.isEmpty {
             // 还没点第一下：只显示点会落在哪里
             guard next.added.last?.definition.kind == .point, let q = next.snap?.point else { return [] }
@@ -444,7 +462,7 @@ extension SpaceEditorModel {
         var ids = pending
         if !ids.contains(next.id) { ids.append(next.id) }
         var result: [SpaceGeometry] = next.snap?.guides ?? []
-        if tool == .polygon || tool == .plane || tool == .section {
+        if tool == .polygon || tool == .plane || tool == .section || Self.sphereTools.contains(tool) {
             for (a, b) in zip(ids, ids.dropFirst()) { result.append(solve(.segment(a: a, b: b))) }
         }
         let kind = next.added.last?.definition.kind ?? object(next.id)?.definition.kind ?? .point
@@ -483,6 +501,8 @@ extension SpaceEditorModel {
         }
         if o.definition.kind == .solid {
             add("体积", "volume(\(o.name))")
+            add("表面积", "surface(\(o.name))")
+            if case .solid(let m)? = geometry[id], m.ball != nil { add("半径", "radius(\(o.name))") }
         } else if let a = pending.first, let first = object(a) {
             if a == id { add("面积", "area(\(o.name))") }
             else {

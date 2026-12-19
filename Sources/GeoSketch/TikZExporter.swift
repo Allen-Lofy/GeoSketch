@@ -393,6 +393,13 @@ struct TikZExporter {
                 out.add("\\fill[white] \(name) circle[radius=\(bp(r * 0.45))];")
             }
 
+        case .implicit(let f):
+            guard st.lineWidth > 0 else { return }
+            out.add("% \(obj.name)" + functionComment(obj))
+            for run in SketchRenderer.sample(f, vp) {
+                out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
+            }
+
         case .function(let fg):
             guard st.lineWidth > 0 else { return }
             out.add("% \(obj.name)" + functionComment(obj))
@@ -451,7 +458,9 @@ struct TikZExporter {
         case .polyline(let runs):
             guard st.lineWidth > 0 else { return }
             out.add("% \(obj.name)")
-            for run in runs where run.count >= 2 {
+            // 跑到画面外很远的点不写：LaTeX 的尺寸有上限
+            let span = viewport.worldMax - viewport.worldMin
+            for run in PolylineExtent.clip(runs, lo: viewport.worldMin - span, hi: viewport.worldMax + span) where run.count >= 2 {
                 out.add("\\draw[\(strokeOptions(st, out: out))] \(worldPolyline(run));")
             }
 
@@ -531,6 +540,7 @@ struct TikZExporter {
             let p = spec.periodInterval
             return p.isEmpty ? "：分段函数（\(spec.pieces.count) 段）" : "：分段函数（\(spec.pieces.count) 段，周期区间 \(p)）"
         case .parametric(let x, let y, _, _): return "：x = \(x), y = \(y)"
+        case .implicit(let e, _): return "：\(e)"
         case .polarCurve(let e, _, _): return "：r = \(e)"
         default: return ""
         }

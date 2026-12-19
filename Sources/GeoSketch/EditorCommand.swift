@@ -58,7 +58,7 @@ enum EditorCommand: String, CaseIterable {
         case .zoomIn: return "放大"
         case .zoomOut: return "缩小"
         case .standardView: return "标准视图"
-        case .zoomFit: return "显示全部"
+        case .zoomFit: return "适应画面"
         case .toggleShowHidden: return "显示 / 不显示隐藏对象"
         case .toggleShowInk: return "显示 / 隐藏手写批注"
         case .assistant: return "AI 助手"
@@ -79,8 +79,8 @@ enum EditorCommand: String, CaseIterable {
         case .invertSelection: return KeyCombo("i", [.command, .shift])
         case .zoomIn: return KeyCombo("=", .command)
         case .zoomOut: return KeyCombo("-", .command)
-        case .standardView: return KeyCombo("0", .command)
-        case .zoomFit: return KeyCombo("0", [.command, .option])
+        case .standardView: return KeyCombo("0", [.command, .option])
+        case .zoomFit: return KeyCombo("0", .command)
         case .toggleShowHidden: return KeyCombo("h", [.command, .shift])
         case .assistant: return KeyCombo("k", .command)
         case .toggleInspector: return KeyCombo("i", [.command, .option])
@@ -264,7 +264,8 @@ extension SpaceEditorModel {
         switch c {
         case .zoomIn: zoom(by: 1.25)
         case .zoomOut: zoom(by: 1 / 1.25)
-        case .standardView, .zoomFit: resetView()
+        case .standardView: resetView()
+        case .zoomFit: zoomToFit()
         case .toggleAxes: toggleAxes()
         default: return false
         }

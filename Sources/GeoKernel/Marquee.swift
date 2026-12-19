@@ -49,6 +49,9 @@ public enum Marquee {
             return curve(k.samples(in: viewLo, viewHi, count: 160), bounded: k.kind == .ellipse)
         case .polyline(let runs):
             return curve(runs, bounded: true)
+        case .implicit(let f):
+            let runs = f.samples(in: viewLo, viewHi, pixel: (viewHi - viewLo).length / 1200)
+            return curve(runs, bounded: runs.allSatisfy { $0.first == $0.last })
         case .function(let f):
             return curve(samples(f, viewLo: viewLo, viewHi: viewHi), bounded: !f.isBaseGraph || (f.tMin != nil && f.tMax != nil))
         case .solid(let g):

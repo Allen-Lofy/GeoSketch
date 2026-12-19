@@ -29,6 +29,7 @@ struct SpaceContentView: View {
             case .solid(let p): SpaceSolidSheet(editor: editor, at: p)
             case .presets: SpacePresetSheet(editor: editor)
             case .extrude(let id): SpaceExtrudeSheet(editor: editor, polygon: id)
+            case .threeViews: SpaceThreeViewsSheet(editor: editor)
             case .measurement(let ms, let p): SpaceMeasurementSheet(editor: editor, measurements: ms, at: p)
             }
         }
@@ -149,6 +150,8 @@ struct SpaceBottomBar: View {
                 Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }.help("放大")
                 Button { editor.resetView() } label: { Image(systemName: "house") }
                     .help("标准视图：回到斜二测，图形放正中，放不下就缩小" + (ShortcutStore.shared.combo(.standardView).map { "（\($0.display)）" } ?? ""))
+                Button { editor.zoomToFit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
+                    .help("适应画面：角度不变，全部图形正好放满" + (ShortcutStore.shared.combo(.zoomFit).map { "（\($0.display)）" } ?? ""))
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)

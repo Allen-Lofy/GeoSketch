@@ -133,6 +133,69 @@ extension SpacePreset {
     }
 }
 
+/// 三视图：预览、几个开关、拷贝
+struct SpaceThreeViewsSheet: View {
+    @ObservedObject var editor: SpaceEditorModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var options = SpaceFlatFigure.Options()
+    @State private var onlySelected = true
+
+    var body: some View {
+        let chosen = editor.threeViewSolids
+        let views = editor.threeViews(only: onlySelected ? chosen : [])
+        let figure = views.map { SpaceFlatFigure.sketch($0, options) }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("三视图").font(.headline)
+            Group {
+                if let figure {
+                    Image(nsImage: Self.image(figure, CGSize(width: 480, height: 340))).resizable()
+                } else {
+                    Color.white.overlay(Text("没有可以画的立体").foregroundStyle(Color.gray))
+                }
+            }
+            .frame(width: 480, height: 340)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.25)))
+            HStack(spacing: 18) {
+                Toggle("图名", isOn: $options.names)
+                Toggle("长、宽、高", isOn: $options.sizes)
+                Toggle("对齐线", isOn: $options.guides)
+                if !chosen.isEmpty { Toggle("只画选中的立体", isOn: $onlySelected) }
+            }
+            .toggleStyle(.checkbox)
+            Text("正对着 x 轴看是正视图。看不见的棱画虚线。拷贝后到二维画板里粘贴，可以继续改；也能直接粘到 Word。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { editor.activeSheet = nil; dismiss() }.keyboardShortcut(.cancelAction)
+                Button("拷贝") {
+                    if let figure { SpaceFlatFigure.copy(figure, what: "三视图", from: editor) }
+                    editor.activeSheet = nil
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(figure == nil)
+            }
+        }
+        .padding(18)
+        .frame(width: 516)
+    }
+
+    static func image(_ s: Sketch, _ size: CGSize) -> NSImage {
+        let scale = 2.0
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return NSImage(size: size) }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        SpaceFlatFigure.draw(s, in: ctx, size: size)
+        return ctx.makeImage().map { NSImage(cgImage: $0, size: size) } ?? NSImage(size: size)
+    }
+}
+
 struct SpaceExtrudeSheet: View {
     @ObservedObject var editor: SpaceEditorModel
     let polygon: UUID
@@ -250,7 +313,7 @@ struct SpaceLabelSheet: View {
         .frame(width: 520)
         .onAppear {
             switch request.target {
-            case .newText: text = "f(x)"; fontSize = 20
+            case .newText, .axisText: text = "f(x)"; fontSize = 20
             case .object: text = object?.label.text ?? ""; fontSize = object?.label.fontSize ?? 16
             }
         }

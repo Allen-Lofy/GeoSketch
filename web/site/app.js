@@ -1,6 +1,7 @@
 import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.js'
 import { hide, find } from './pixels.js'
 import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst } from './ui.js'
+import { syncKeypad } from './keypad.js'
 import { setupAssistant, checkModels } from './assistant.js'
 import { recordVideo } from './video.js'
 
@@ -91,6 +92,7 @@ let appearance = ''
 function applyTheme() {
   const dark = appearance === 'dark' || (appearance !== 'light' && systemDark.matches)
   document.documentElement.classList.toggle('dark', dark)
+  document.body.setAttribute('theme', dark ? 'dark' : 'light')   // MathLive 补全列表的配色
   try { localStorage.setItem('geosketch-appearance', appearance || 'system') } catch { }
   native?.theme?.({ dark })   // Windows：标题栏、窗口底色跟着变
 }
@@ -149,7 +151,7 @@ function refresh() {
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').hidden = is3D; $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
-  $('z-slider').hidden = is3D; $('z-fit').hidden = is3D
+  $('z-slider').hidden = is3D
   if (!is3D && !zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
   // 三维画板：顶栏视角预设/投影、坐标轴/网格开关、画布底部场景标签
   const sp = state.space
@@ -204,6 +206,7 @@ function refresh() {
   const c = state.curve, was = $('curve').hidden
   $('curve').hidden = is3D || !c
   if (!is3D && c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) focusFirst($('curve-rows'), 'input[type=text],math-field') }
+  syncKeypad()
   autosave()
 }
 let lastTab = 'i'   // 关掉说明后回到原来的页
@@ -286,7 +289,7 @@ function drawHelp() {
 }
 $('help-q').oninput = drawHelp; $('help-clear').onclick = () => { $('help-q').value = ''; drawHelp(); $('help-q').focus() }
 
-$('sheet-ok').onclick = () => { call('sheetOK'); const t = call('take'); if (t) (async () => navigator.clipboard.writeText(t))().catch(() => note('浏览器不让写剪贴板，请在代码框里手动复制')); resetThumbs(); ui.changed() }
+$('sheet-ok').onclick = () => { call('sheetOK'); copyFigure(); const t = call('take'); if (t) (async () => navigator.clipboard.writeText(t))().catch(() => note('浏览器不让写剪贴板，请在代码框里手动复制')); resetThumbs(); ui.changed() }
 $('sheet-cancel').onclick = () => { call('sheetCancel'); ui.changed() }
 $('curve-ok').onclick = () => { call('curveOK'); ui.changed(); ui.focusCanvas() }
 $('curve-cancel').onclick = () => { call('curveCancel'); ui.changed(); ui.focusCanvas() }
@@ -453,7 +456,7 @@ $('prefs-ok').onclick = () => {
 function closePrefs() { stopRecording(); $('prefs').hidden = true; if (tab === 'h' && !$('side').hidden) drawHelp(); ui.focusCanvas(); if (tab === 'a') ai?.draw(); ui.changed() }   // 说明开着：快捷键可能改了
 $('b-undo').onclick = () => { call('undo'); ui.changed() }; $('b-redo').onclick = () => { call('redo'); ui.changed() }
 $('b-stop').onclick = () => { call('stopAnimations'); ui.changed() }; $('b-anim-pause').onclick = () => { call('pauseAnimations'); ui.changed() }; $('b-anim-step').onclick = () => { call('stepAnimations'); ui.changed() }; $('b-anim-rate').onchange = e => { call('animationRate', { x: Number(e.target.value) }); ui.changed() }; $('b-clear').onclick = () => { call('clearTraces'); ui.changed() }; $('b-iter-next').onclick = () => { call('iterNext'); ui.changed() }
-$('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { zoomLeft = 0; call('fit'); ui.changed() }
+$('z-in').onclick = () => { call('zoomStep', { f: true }); ui.changed() }; $('z-out').onclick = () => { call('zoomStep', { f: false }); ui.changed() }; $('z-fit').onclick = () => { runCommand('cmd:zoomFit') }
 // 缩放划条：对数刻度，10%–1000%，100% 在正中；双击、点百分比回到 100%
 const zs = $('z-slider'), toPct = v => 10 ** (1 + 2 * v / 1000)
 zs.onpointerdown = () => { zsDragging = true }; zs.onpointerup = zs.onpointercancel = () => { zsDragging = false }
@@ -635,8 +638,11 @@ addEventListener('blur', () => { space = false; lastMods = 0 })
 const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s) }
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 let copied = ''   // 没写成系统剪贴板时，至少能在这个页面里粘贴
-async function copy(cut, svg = false, cd = null, scene = false) {
-  const r = call('copy', { f: cut, v: scene ? 'scene' : svg ? 'svg' : undefined }); ui.changed()
+/** 三视图、平面展开图：窗口、属性栏里点了“拷贝”，Swift 那边准备好了就写剪贴板 */
+function copyFigure() { if (call('hasFigure')) copy(false, false, null, false, true) }
+ui.afterAct = copyFigure
+async function copy(cut, svg = false, cd = null, scene = false, figure = false) {
+  const r = call('copy', { f: cut, v: figure ? 'figure' : scene ? 'scene' : svg ? 'svg' : undefined }); ui.changed()
   if (r.text) {   // 三维画板里选中的对象：构造脚本
     copied = r.text
     if (cd) { try { cd.setData('text/plain', r.text); return } catch {} }

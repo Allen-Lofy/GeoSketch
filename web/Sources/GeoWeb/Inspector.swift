@@ -36,6 +36,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         }
         p.section("画布")
         p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
+        p.button(e.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系", tip: "范围、刻度、原点和轴名") { e.editAxes() }
         p.section("提示")
         p.text("未选择对象", "")
         let t: [(Tool, String)] = [(.select, "选择"), (.point, "点"), (.segment, "线段"), (.line, "直线"), (.circle, "圆"), (.polygon, "多边形"), (.midpoint, "中点"), (.intersection, "交点"), (.text, "文本")]
@@ -78,7 +79,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 p.button("作导函数图像", tip: "作出导函数的图像，并标注它的表达式") { e.createDerivative(of: o.id) }
             case .failure(let x): p.caption(x.description)
             }
-        case .parametric, .polarCurve, .piecewise: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+        case .parametric, .polarCurve, .piecewise, .implicit: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
         case .polarPoint(let origin, let r, let a):
             p.field("长度", r, live: true) { e.editPolarPoint(o.id, r: $0, angle: nil) }
             p.field("方向（°）", a, live: true) { e.editPolarPoint(o.id, r: nil, angle: $0) }
@@ -192,14 +193,16 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
 }
 
 @MainActor private func axes(_ p: Panel, _ e: EditorModel, _ id: UUID) {
+    guard case .axes(let s)? = e.sketch[id]?.definition else { return }
     p.section("坐标轴")
     p.toggle("x 轴", e.axesBinding(id, \.showXAxis, fallback: true))
     p.toggle("y 轴", e.axesBinding(id, \.showYAxis, fallback: true))
-    if case .axes(let s)? = e.sketch[id]?.definition, s.polar {
+    p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
+    if s.polar {
         let r = e.axesBinding(id, \.xMax, fallback: 5)
         p.field("极坐标网格半径", AxesLayoutFormat.format(r.wrappedValue)) { if let v = Double($0), v > 0, v.isFinite { r.wrappedValue = v } }
         p.caption("同心圆画到这个半径，角度标在最外圈外面；平移、缩放时不变。")
-    } else if case .axes(let s)? = e.sketch[id]?.definition {
+    } else {
         for a in 0...1 {
             let finite = a == 0 ? s.xFinite : s.yFinite, lo = a == 0 ? s.xMin : s.yMin, hi = a == 0 ? s.xMax : s.yMax
             p.picker(a == 0 ? "x 轴延伸" : "y 轴延伸", ["无限", "有限"], finite ? 1 : 0, segmented: true) { e.setAxisFinite(id, axis: a, $0 == 1) }
@@ -209,20 +212,28 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             }
         }
     }
-    p.toggle("网格", e.axesBinding(id, \.showGrid, fallback: true))
+    p.section("刻度和网格")
     p.toggle("刻度", e.axesBinding(id, \.showTicks, fallback: true))
     p.toggle("刻度数字", e.axesBinding(id, \.showNumbers, fallback: true))
-    p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
-    p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
-    if case .axes(let s)? = e.sketch[id]?.definition, !s.polar {
+    p.toggle("网格", e.axesBinding(id, \.showGrid, fallback: true))
+    func step(_ v: Double) -> String { v > 0 ? AxesLayoutFormat.format(v, decimals: 4) : "" }
+    if !s.xPiTicks || s.polar {
+        p.field(s.polar ? "刻度间距" : "x 轴间距", step(s.tickStep), placeholder: "自动") { _ = e.setAxisStep(id, axis: 0, $0) }
+    }
+    if !s.polar {
+        p.field("y 轴间距", step(s.yTickStep), placeholder: s.tickStep > 0 ? "和 x 轴一样" : "自动") { _ = e.setAxisStep(id, axis: 1, $0) }
         p.toggle("横轴按 π 标刻度（π/2、π、3π/2…）", e.axesBinding(id, \.xPiTicks, fallback: false))
     }
     p.toggle("极坐标网格（同心圆 + 射线）", e.axesBinding(id, \.polar, fallback: false))
-    let step = e.axesBinding(id, \.tickStep, fallback: 0)
-    p.field("刻度间距（0 为自动）", AxesLayoutFormat.format(step.wrappedValue)) { if let v = Double($0), v >= 0, v.isFinite { step.wrappedValue = v } }
+    p.section("文字")
+    p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
+    let ol = e.axesBinding(id, \.originLabel, fallback: "O")
+    if s.showOrigin { p.formula("原点写成", ol.wrappedValue, placeholder: "LaTeX") { ol.wrappedValue = $0 } }
     let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
     p.formula("x 轴名称", xl.wrappedValue, placeholder: "LaTeX") { xl.wrappedValue = $0 }
     p.formula("y 轴名称", yl.wrappedValue, placeholder: "LaTeX") { yl.wrappedValue = $0 }
+    if AxisText.allCases.contains(where: { s[style: $0].offset != .zero }) { p.button("文字回到默认位置") { e.resetAxisTexts(id) } }
+    p.caption("画布上的这三个字可以直接拖动，双击改字和字号。")
     p.section("样式")
     p.color("颜色", e.sketch[id]?.style.color ?? .gray) { c in e.edit([id], action: "颜色", coalesce: true) { $0.style.color = c } }
     p.lineWidth(e, axes: true)
@@ -456,6 +467,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     p.caption(effStyle.about)
     p.toggle("图上标注", spec.showNotes) { v in e.editSequence(o.id, action: "图上标注") { $0.showNotes = v } }
+    p.button("编辑坐标轴…", tip: "改范围、刻度、原点和轴名") { e.editAxes() }
     p.toggle("极限带", spec.showLimit) { v in
         e.editSequence(o.id, action: "极限带") { s in
             s.showLimit = v
@@ -480,11 +492,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     if let seq {
         let items = seq.previewItems(limit: 5, decimals: 4)
-        for item in items {
-            let val = (spec.showPartialSums && effStyle != .cobweb)
-                ? "\(item.value)（S=\(item.sum)）"
-                : item.value
-            p.text("\(sym)\(SequenceSpec.subscriptDigits(item.n))", val)
+        if !items.isEmpty {
+            p.section("前 \(items.count) 项")
+            p.text("\(sym)ₙ", items.map(\.value).joined(separator: "，"))
+            if spec.showPartialSums && effStyle != .cobweb { p.text("Sₙ", items.map(\.sum).joined(separator: "，")) }
         }
         if let band = seq.limitBand {
             p.text("N₀", band.n0.map { "第 \($0) 项起落入带内" } ?? "前 N 项里还没有全部落进带子")

@@ -37,6 +37,9 @@ extension SpaceEditorModel {
             }
         }
         var near: [ObjectKind: (distance: Double, hit: Hit)] = [:]
+        // 外接球、补成的长方体是透明的：指在它的线上才算，面不算，不然会挡住里面的图形
+        let clear = Set(scene.objects.lazy.filter { $0.definition.isAuxiliarySolid }.map(\.id))
+        var outline: (distance: Double, id: UUID)?
         for line in frame.lines {
             guard let id = line.id, solid == nil || solid == id, !excluding.contains(id) else { continue }
             let k = kind(id)
@@ -48,6 +51,10 @@ extension SpaceEditorModel {
                 guard d <= tolerance, cost < (near[k]?.distance ?? .infinity) else { continue }
                 var h = Hit(id: id)
                 if case .edge(let edge) = line.source { h.edge = edge }
+                else if clear.contains(id) {
+                    if cost < outline?.distance ?? .infinity { outline = (cost, id) }
+                    continue
+                }
                 near[k] = (cost, h)
             }
         }
@@ -56,8 +63,9 @@ extension SpaceEditorModel {
         if let axes = near[.axes] { return axes.hit }
         for k in [ObjectKind.polygon, .solid] where accepts(k) {
             if let h = near[k]?.hit, k == .polygon || h.edge != nil { return h }
+            if k == .solid, let outline { return Hit(id: outline.id) }
             var best: (distance: Double, hit: Hit)?
-            for f in frame.faces.reversed() where kind(f.id) == k && (solid == nil || solid == f.id) && !excluding.contains(f.id) {
+            for f in frame.faces.reversed() where kind(f.id) == k && !clear.contains(f.id) && (solid == nil || solid == f.id) && !excluding.contains(f.id) {
                 if GeoMath.polygonContains(f.points.map(\.vec), p.vec) {
                     return Hit(id: f.id, face: f.index)
                 }
@@ -153,7 +161,8 @@ extension SpaceEditorModel {
                 if let c = s.center { add(c) } else { result[id] = s.origin }
             case .planePatch(let s): result[id] = s.center
             case .text(let x, let y): result[id] = Vec3(x, y, 0)
-            case .line, .segment, .vector, .ray, .polygon, .plane3, .prismFrom, .pyramidFrom:
+            case .line, .segment, .vector, .ray, .polygon, .plane3, .prismFrom, .pyramidFrom,
+                 .circumsphere, .insphere, .completion:
                 for parent in o.definition.dependencies { add(parent) }
             default: break
             }

@@ -1,10 +1,25 @@
 import AppKit
 import GeoKernel
 
+extension AxesSpec {
+    func defaultSize(_ t: AxisText) -> Double { t == .origin ? 14 : 16 }
+    func size(_ t: AxisText) -> Double { self[style: t].size > 0 ? self[style: t].size : defaultSize(t) }
+}
+
+extension AxisText {
+    var title: String {
+        switch self {
+        case .origin: return "原点标注"
+        case .x: return "x 轴名称"
+        case .y: return "y 轴名称"
+        }
+    }
+}
+
 /// 坐标轴要画的所有东西（屏幕坐标）。画布、PDF / PNG、TikZ、标签避让共用，保证一致
 struct AxesPlan {
     struct Line { var a: CGPoint, b: CGPoint }
-    struct Text { var latex: String, size: Double, color: RGBA, origin: CGPoint, box: CGSize }
+    struct Text { var latex: String, size: Double, color: RGBA, origin: CGPoint, box: CGSize, part: AxisText? = nil }
     struct Handle: Equatable { var axis: Int, upper: Bool, point: CGPoint }
 
     var minorGrid: [Line] = []
@@ -25,7 +40,7 @@ struct AxesPlan {
     @MainActor
     static func make(_ spec: AxesSpec, style st: Style, viewport vp: Viewport) -> AxesPlan? {
         let w = vp.size.width, h = vp.size.height
-        let step = AxesLayout.step(spec, scale: vp.scale)
+        let step = AxesLayout.step(spec, scale: vp.scale), yStep = AxesLayout.yStep(spec, scale: vp.scale)
         let lo = vp.worldMin, hi = vp.worldMax
         let o = vp.toScreen(.zero)
         if spec.polar { return polar(spec, style: st, viewport: vp, step: step) }
@@ -40,7 +55,7 @@ struct AxesPlan {
         }
         // 横轴按 π 标刻度时：间隔取 π/2、π 或 2π 里屏幕上不挤的那个
         let xStep = spec.xPiTicks ? AxesLayout.piStep(scale: vp.scale) : step
-        guard let ix = multiples(xStep, x0, x1), let iy = multiples(step, y0, y1) else { return nil }
+        guard let ix = multiples(xStep, x0, x1), let iy = multiples(yStep, y0, y1) else { return nil }
         var plan = AxesPlan()
         let sx0 = vp.toScreen(Vec2(x0, 0)).x, sx1 = vp.toScreen(Vec2(x1, 0)).x
         let sy0 = vp.toScreen(Vec2(0, y0)).y, sy1 = vp.toScreen(Vec2(0, y1)).y
@@ -48,12 +63,14 @@ struct AxesPlan {
         if spec.showGrid, x1 > x0, y1 > y0 {
             func vertical(_ x: Double) -> Line { let s = vp.toScreen(Vec2(x, 0)).x; return Line(a: CGPoint(x: s, y: sy0), b: CGPoint(x: s, y: sy1)) }
             func horizontal(_ y: Double) -> Line { let s = vp.toScreen(Vec2(0, y)).y; return Line(a: CGPoint(x: sx0, y: s), b: CGPoint(x: sx1, y: s)) }
-            let minor = step / 5
-            if minor * vp.scale >= 9, let mx = multiples(minor, x0, x1), let my = multiples(minor, y0, y1) {
-                plan.minorGrid = (spec.xPiTicks ? [] : mx.filter { $0 % 5 != 0 }.map { vertical(Double($0) * minor) })
-                    + my.filter { $0 % 5 != 0 }.map { horizontal(Double($0) * minor) }
+            let minorX = step / 5, minorY = yStep / 5
+            if !spec.xPiTicks, minorX * vp.scale >= 9, let mx = multiples(minorX, x0, x1) {
+                plan.minorGrid += mx.filter { $0 % 5 != 0 }.map { vertical(Double($0) * minorX) }
             }
-            plan.majorGrid = ix.map { vertical(Double($0) * xStep) } + iy.map { horizontal(Double($0) * step) }
+            if minorY * vp.scale >= 9, let my = multiples(minorY, y0, y1) {
+                plan.minorGrid += my.filter { $0 % 5 != 0 }.map { horizontal(Double($0) * minorY) }
+            }
+            plan.majorGrid = ix.map { vertical(Double($0) * xStep) } + iy.map { horizontal(Double($0) * yStep) }
         }
 
         let showX = spec.showXAxis && o.y >= 0 && o.y <= h && x1 > x0
@@ -62,6 +79,13 @@ struct AxesPlan {
         func text(_ s: String, _ size: Double, _ color: RGBA, _ at: (CGSize) -> CGPoint) {
             let box = tex.item(s, size: size, color: color).size
             plan.texts.append(Text(latex: s, size: size, color: color, origin: at(box), box: box))
+        }
+        /// 原点、轴名：能拖动，字号能改
+        func named(_ t: AxisText, _ s: String, _ size: Double, _ color: RGBA, _ at: (CGSize) -> CGPoint) {
+            guard !s.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+            let st = spec[style: t], size = st.size > 0 ? st.size : size
+            text(s, size, color) { let p = at($0); return CGPoint(x: p.x + st.offset.x, y: p.y + st.offset.y) }
+            plan.texts[plan.texts.count - 1].part = t
         }
 
         if showX {
@@ -79,8 +103,8 @@ struct AxesPlan {
                     text(s, spec.xPiTicks ? 15 : 12, numberColor) { CGPoint(x: x - $0.width / 2, y: o.y - 5 - $0.height) }   // 分数小一号，字号放大一点
                 }
             }
-            if !spec.xLabel.isEmpty, tipVisible {
-                text(spec.xLabel, 16, st.color) { CGPoint(x: tip + 1 - $0.width - 6, y: o.y + 8) }
+            if tipVisible {
+                named(.x, spec.xLabel, 16, st.color) { CGPoint(x: tip + 1 - $0.width - 6, y: o.y + 8) }
             }
         }
         if showY {
@@ -89,20 +113,20 @@ struct AxesPlan {
             plan.axes.append(Line(a: CGPoint(x: o.x, y: spec.yFinite ? sy0 : 0), b: CGPoint(x: o.x, y: tip)))
             if spec.showArrows, tipVisible { plan.arrows.append((CGPoint(x: o.x, y: tip), CGPoint(x: 0, y: 1))) }
             for i in iy where i != 0 {
-                let y = vp.toScreen(Vec2(0, Double(i) * step)).y
+                let y = vp.toScreen(Vec2(0, Double(i) * yStep)).y
                 guard y < (spec.yFinite ? (spec.showArrows && tipVisible ? tip - 9 : tip + 0.5) : h - 22) else { continue }
                 if spec.showTicks { plan.ticks.append(Line(a: CGPoint(x: o.x, y: y), b: CGPoint(x: o.x + 4, y: y))) }
                 if spec.showNumbers {
-                    text(AxesLayout.format(Double(i) * step), 12, numberColor) { CGPoint(x: o.x - 6 - $0.width, y: y - $0.height / 2) }
+                    text(AxesLayout.format(Double(i) * yStep), 12, numberColor) { CGPoint(x: o.x - 6 - $0.width, y: y - $0.height / 2) }
                 }
             }
-            if !spec.yLabel.isEmpty, tipVisible {
-                text(spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip + 1 - $0.height - 6) }
+            if tipVisible {
+                named(.y, spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip + 1 - $0.height - 6) }
             }
         }
         let originInX = !spec.xFinite || (spec.xMin <= 0 && spec.xMax >= 0)
         if showX && spec.showOrigin && originInX {
-            text(showY ? "O" : "0", showY ? 14 : 12, numberColor) {
+            named(.origin, showY || spec.originLabel != "O" ? spec.originLabel : "0", showY ? 14 : 12, numberColor) {
                 CGPoint(x: showY ? o.x - 5 - $0.width : o.x - $0.width / 2, y: o.y - 5 - $0.height)
             }
         }
@@ -171,6 +195,13 @@ struct AxesPlan {
             let box = tex.item(s, size: size, color: color).size
             plan.texts.append(Text(latex: s, size: size, color: color, origin: at(box), box: box))
         }
+        /// 原点、轴名：能拖动，字号能改
+        func named(_ t: AxisText, _ s: String, _ size: Double, _ color: RGBA, _ at: (CGSize) -> CGPoint) {
+            guard !s.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+            let st = spec[style: t], size = st.size > 0 ? st.size : size
+            text(s, size, color) { let p = at($0); return CGPoint(x: p.x + st.offset.x, y: p.y + st.offset.y) }
+            plan.texts[plan.texts.count - 1].part = t
+        }
         if spec.showGrid {
             if n >= 1 { for k in 1...n { plan.circles.append((o, CGFloat(k) * px)) } }
             if abs(Double(n) * step - polarRadius(spec)) > 1e-9 { plan.circles.append((o, rpx)) }      // 最外圈
@@ -208,12 +239,12 @@ struct AxesPlan {
             if spec.showArrows { plan.arrows.append((tip, dir)) }
             ticks(dir, from: horizontal && !spec.showYAxis ? 1 : -n)
             if horizontal {
-                if !spec.xLabel.isEmpty { text(spec.xLabel, 16, st.color) { CGPoint(x: tip.x - $0.width - 2, y: o.y + 8) } }
-            } else if !spec.yLabel.isEmpty {
-                text(spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip.y - $0.height - 2) }
+                named(.x, spec.xLabel, 16, st.color) { CGPoint(x: tip.x - $0.width - 2, y: o.y + 8) }
+            } else {
+                named(.y, spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip.y - $0.height - 2) }
             }
         }
-        if spec.showOrigin, spec.showXAxis || spec.showYAxis { text("O", 14, numberColor) { CGPoint(x: o.x - 5 - $0.width, y: o.y - 5 - $0.height) } }
+        if spec.showOrigin, spec.showXAxis || spec.showYAxis { named(.origin, spec.originLabel, 14, numberColor) { CGPoint(x: o.x - 5 - $0.width, y: o.y - 5 - $0.height) } }
 
         // 占的范围（导出时按它裁，不用整个画面）
         var r = CGRect(x: o.x - rpx, y: o.y - rpx, width: 2 * rpx, height: 2 * rpx)

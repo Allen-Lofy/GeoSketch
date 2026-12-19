@@ -263,15 +263,15 @@ struct SpaceRenderer {
 
     private func drawLines(_ objs: [UUID: SpaceObject], visible: Bool, in ctx: some DrawingSurface) {
         if !visible && !scene.axes.dashHidden && forExport { return }
-        for line in plan.lines {
+        for (line, seen, behind) in plan.strokes(geometry) {
             guard let st = lineStyle(line, objs), st.lineWidth > 0 else { continue }
-            let segs = line.segments.filter { $0.visible == visible }
-            guard !segs.isEmpty else { continue }
+            let chains = visible ? seen : behind
+            guard !chains.isEmpty else { continue }
             let id = line.id
             let selected = !forExport && id.map(selection.contains) == true
             let hovered = !forExport && id != nil && hover == id
             let path = CGMutablePath()
-            for s in segs { path.move(to: s.a); path.addLine(to: s.b) }
+            for c in chains { path.move(to: c[0]); for q in c.dropFirst() { path.addLine(to: q) } }
             if selected || hovered {
                 ctx.addPath(path)
                 ctx.setStrokeColor(Self.accent.withAlpha(selected ? 0.35 : 0.18))
@@ -432,6 +432,8 @@ extension SpaceEditorModel {
         for g in preview {
             let id = UUID()
             var o = SpaceObject(id: id, name: "", definition: .point(x: "0", y: "0", z: "0"))
+            // 预览的球、长方体也是透明的
+            if Self.sphereTools.contains(tool), case .solid = g { o.definition = .circumsphere([]) }
             o.style = Style(color: SketchRenderer.accent, lineWidth: 1.2, dash: .dashed, pointSize: 3.5, fillOpacity: 0.08)
             o.label.visible = false
             scene.objects.append(o)

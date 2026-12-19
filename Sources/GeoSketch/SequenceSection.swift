@@ -39,6 +39,8 @@ struct SequenceSection: View {
                     set: { v in editor.editSequence(obj.id, action: "图上标注") { $0.showNotes = v } }
                 ))
                 .help("标出各项和直线的名字、不动点；画板上没有坐标系时带一套坐标轴")
+                Button("编辑坐标轴…") { editor.editAxes() }
+                    .help("改范围、刻度、原点和轴名")
 
                 LabeledContent("项数 N") {
                     LiveField(value: spec.count) { text in

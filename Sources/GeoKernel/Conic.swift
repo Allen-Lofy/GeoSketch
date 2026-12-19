@@ -243,6 +243,7 @@ extension GeoMath {
     struct Implicit {
         var value: (Vec2) -> Double
         var valid: (Vec2) -> Bool
+        var branches: [(Vec2) -> Double] = []
     }
 
     static func param(_ g: Geometry) -> Param? {
@@ -286,6 +287,8 @@ extension GeoMath {
             return Implicit(value: { ($0 - a.center).lengthSquared - a.radius * a.radius }, valid: { a.contains(point: $0) })
         case .conic(let k):
             return Implicit(value: { k.implicit($0) }, valid: { _ in true })
+        case .implicit(let f):
+            return Implicit(value: f.value, valid: { _ in true }, branches: f.intersectionBranches)
         case .function(let f) where f.isBaseGraph:
             // 变换过的图像：先变回去
             let inv = f.map?.inverse ?? .identity
@@ -311,6 +314,28 @@ extension GeoMath {
     /// 用 Brent 法找出来（变号法会漏掉相切，思路来自 GeoGebra 解四次方程能得到重根）。
     /// 返回按参数排序的交点（最多 8 个，不足补 nil）
     static func numericIntersections(_ p: Param, _ f: Implicit, selfValid: (Vec2) -> Bool = { _ in true }) -> [Vec2?] {
+        if !f.branches.isEmpty {
+            var out = [Vec2?]()
+            for branch in f.branches {
+                // 分支切口和极点也可能变号。真根处残差比两侧小，不能只看一侧的差分。
+                let part = Implicit(value: branch, valid: { q in
+                    let v = abs(branch(q))
+                    if v == 0 { return true }
+                    let h = 1e-5 * max(1, q.length)
+                    for d in [Vec2(h, 0), Vec2(0, h)] {
+                        let a = abs(branch(q - d)), b = abs(branch(q + d))
+                        if a.isFinite && b.isFinite && v < min(a, b) * 0.01 { return true }
+                    }
+                    return false
+                })
+                for q in numericIntersections(p, part, selfValid: selfValid).compactMap({ $0 }) {
+                    if !out.contains(where: { $0.map { $0.distance(to: q) < 1e-7 } ?? false }) { out.append(q) }
+                    if out.count == 8 { return out }
+                }
+            }
+            while out.count < 8 { out.append(nil) }
+            return out
+        }
         var found: [Vec2] = []
         /// q 到 F = 0 的距离（|F| / |∇F|，梯度用差分）
         func gap(_ q: Vec2) -> Double {
@@ -372,10 +397,10 @@ extension GeoMath {
         // 选择“有界的参数曲线 + 另一条的隐式方程”
         let pa = param(a), pb = param(b), fa = implicit(a), fb = implicit(b)
         if let pa, let fb, pa.bounded || pb == nil || fa == nil {
-            return numericIntersections(pa, fb, selfValid: implicit(a)?.valid ?? { _ in true })
+            return numericIntersections(pa, fb, selfValid: fa?.valid ?? { _ in true })
         }
         if let pb, let fa {
-            return numericIntersections(pb, fa, selfValid: implicit(b)?.valid ?? { _ in true })
+            return numericIntersections(pb, fa, selfValid: fb?.valid ?? { _ in true })
         }
         if let pa, let fb {
             return numericIntersections(pa, fb)

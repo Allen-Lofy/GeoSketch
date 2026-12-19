@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import GeoKernel
 
 struct LabelEditRequest: Identifiable {
-    enum Target { case object(UUID), newText(Vec2) }
+    enum Target { case object(UUID), newText(Vec2), axisText(UUID, AxisText) }
     let id = UUID()
     let target: Target
 }
@@ -305,6 +305,8 @@ final class EditorModel: ObservableObject {
         case solidHandle(id: UUID, handle: SolidHandle, offset: Vec2, base: Sketch)
         /// 拖动有限坐标轴的端点
         case axisEnd(id: UUID, axis: Int, upper: Bool, base: Sketch)
+        /// 拖动坐标轴上的字（O、x、y）
+        case axisText(id: UUID, part: AxisText, start: CGPoint, startOffset: Vec2, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
         case inverse(id: UUID, offset: Vec2, base: Sketch, handles: [UUID])
         /// 按住 ⌘（Windows 上 Ctrl）拖选中线段的端点：延长线段。from 是被拖的端点，other 是另一端；
@@ -498,10 +500,21 @@ final class EditorModel: ObservableObject {
         m.points = m.points.filter { ids.contains($0.key) }
         var groups: [String: [GeoObject]] = [:]
         for o in sketch.objects { if let key = o.definition.branchGroup?.key { groups[key, default: []].append(o) } }
-        for (_, members) in groups {
+        let objects = Dictionary(sketch.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (key, members) in groups {
             let positions = members.map { geometry[$0.id]?.branchPosition }
             guard positions.allSatisfy({ $0 != nil }) else { continue }
             for (o, p) in zip(members, positions) { m.points[o.id] = p }
+            // 和已知公共点分开着：记下这些交点都不是它。正好重合时分不清，保留原来的
+            if case .intersection(let a, let b, _)? = members.first?.definition {
+                let known = Solver.commonPoints(a, b, in: objects).compactMap { geometry[$0]?.asPoint }
+                let apart = known.allSatisfy { k in positions.allSatisfy { $0!.distance(to: k) > 1e-6 * max(1, k.length) } }
+                if known.isEmpty { m.avoidsKnown[key] = nil } else if apart {
+                    if m.avoidsKnown[key] != true { m.others[key] = nil }   // 以前可能把已知点记在里面
+                    m.avoidsKnown[key] = true
+                }
+                else if members.count > 1 { m.avoidsKnown[key] = false }
+            }
         }
         return m
     }
@@ -809,7 +822,7 @@ final class EditorModel: ObservableObject {
         zoomToFit()
     }
 
-    /// 标准视图（⌘0）：100%，有坐标系时原点在正中，没有时图形在正中；放不下就缩小到放得下
+    /// 标准视图（⌥⌘0）：100%，有坐标系时原点在正中，没有时图形在正中；放不下就缩小到放得下
     func standardView() {
         stopZooming()
         let axes = hasVisibleAxes
@@ -824,13 +837,10 @@ final class EditorModel: ObservableObject {
         document.sketch.view = v
     }
 
+    /// 适应画面（⌘0，和 Photoshop 一样）：全部图形正好放满，会放大也会缩小
     func zoomToFit() {
         stopZooming()
-        if let v = SketchRenderer.fittingView(for: sketch, geometry: geometry, size: viewSize, padding: 60, showInk: showInk) {
-            document.sketch.view = v
-        } else {
-            document.sketch.view = ViewState()
-        }
+        document.sketch.view = FigureChecks.viewAll(self) ?? ViewState()
     }
 }
 

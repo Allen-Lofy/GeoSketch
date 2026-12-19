@@ -76,7 +76,13 @@ extension ConstructionScript {
         case .planePerpendicular(let point, let line): return ("planePerpendicular", [r(point), r(line)])
         case .parallelPlane(let point, let plane): return ("parallelPlane", [r(point), r(plane)])
         case .pyramidFrom(let polygon, let apex): return ("pyramidFrom", [r(polygon), r(apex)])
+        case .net(let solid, let pattern, let amount):
+            return ("net3", [r(solid), expression(amount)] + (pattern == 0 ? [] : ["pattern=\(pattern)"]))
         case .section(let solid, let plane): return ("section3", [r(solid), r(plane)])
+        case .circumsphere(let ids): return ("circumsphere3", ids.map(r))
+        case .insphere(let ids): return ("insphere3", ids.map(r))
+        case .completion(let ids): return ("complete3", ids.map(r))
+        case .sphereCenter(let s): return ("center3", [r(s)])
         case .angle(let a, let b): return ("angleMark3", [r(a), r(b)])
         case .angleAt(let a, let v, let c): return ("angleMark3", [r(a), r(v), r(c)])
         case .frame(let o, let x, let y, let z): return ("frame3", z.map { [r(o), r(x), r(y), r($0)] } ?? [r(o), r(x), r(y)])
@@ -242,7 +248,13 @@ private extension ConstructionScript.Args {
             s.center = try vector3("o", s.center); s.normal = try vector3("a", s.normal)
             guard s.depth > 0, s.width > 0, s.normal.length > geoEpsilon else { throw fail("平面的边长要大于零，法向不能是零向量") }
             return .planePatch(s)
+        case "net3": return try .net(solid: ref(0), pattern: int("pattern", default: 0), amount: expression(1))
         case "section3": return try .section(solid: ref(0), plane: ref(1))
+        case "circumsphere3", "insphere3", "complete3":
+            guard positionalCount == 1 || positionalCount == 4 else { throw fail("\(ctor) 需要一个立体，或者四个点") }
+            let ids = try (0..<positionalCount).map { try ref($0) }
+            return ctor == "circumsphere3" ? .circumsphere(ids) : ctor == "insphere3" ? .insphere(ids) : .completion(ids)
+        case "center3": return try .sphereCenter(ref(0))
         case "slider": return try .slider(value: number(0), min: number(1), max: number(2), step: number(3), x: number(4, default: 0), y: number(5, default: 0))
         case "text3": return try .text(x: number(0), y: number(1))
         case "onEdge3": return try .pointOnSolid(solid: ref(0), on: .edge(index: int(1), t: number(2)))

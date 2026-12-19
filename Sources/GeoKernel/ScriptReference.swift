@@ -64,6 +64,7 @@ extension ConstructionScript {
     ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
                                          只要网格：axes(xAxis=false, yAxis=false)；极坐标系（同心圆网格 + 极轴）：axes(polar=true, radius=4)（radius 为网格半径，默认 5）
                                          tickStep=1、piTicks=true（横轴按 π/2、π 标刻度）、xLabel="x"、yLabel="y"
+                                         yTickStep=0.5 单独定纵轴刻度（不写和横轴一样）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
@@ -75,6 +76,7 @@ extension ConstructionScript {
                                          range=[-5,5] 限定延拓范围，端点可用滑块，留空不限，如 range=[-1,]。
                                          endpoints=true|false 控制端点标记（默认 true）。兼容 period="2"、extend=both|right。
     g = parametric("cos(t)", "sin(t)", 0, 2*pi)  参数方程 (x(t), y(t))，t 的范围
+    k = implicit("x^2+y^2=4")            隐函数曲线，省略等号时右边为 0；极坐标写 implicit("r^2=4cos(2theta)", polar=true)
     h = polar("2*cos(theta)")            极坐标方程 r = f(θ)（θ 写 theta 或 θ，弧度）；可加范围 polar("theta", 0, 4*pi)
     Z = functionPoint(f, zero, 0)        函数图像的第 0 个零点（按 x 从小到大）；extremum 为极值点
     S = region(f, "0", "2")              f 与 x 轴之间、x 从 0 到 2 的区域（填充）；region(f, g, "a", "b") 为两条曲线之间
@@ -153,6 +155,10 @@ extension ConstructionScript {
     c = cylinder3(A, 半径, 高)   c = cone3(A, 半径, 高)   c = frustum3(A, 下半径, 上半径, 高)   c = sphere3(A, 半径)
         A 是底面中心或球心；也可用 none 加 ox、oy、oz 指定固定中心。ax、ay、az 指定轴向，默认 (0,0,1)
     c = prismFrom(g, 高)   c = prismFrom(g, vector=v)   c = pyramidFrom(g, P)   sec = section3(c, p)
+    n = net3(c, 0.5)   n = net3(c, "t", pattern=3)   展开图，进度从 0（合上）到 1（展平），剪法编号从 0 起
+    S = circumsphere3(c)   S = insphere3(c)   外接球、内切球：参数是一个立体，也可以是四个点 circumsphere3(A, B, C, D)；不存在时不画
+    O = center3(S)                        球心
+    b = complete3(c)                      补形：三条棱两两垂直、对棱相等等情况的棱锥补成长方体，只有一条侧棱垂直于底面的补成直棱柱
     V = vertex3(c, i)   U = onEdge3(c, i, t)   W = onFace3(c, i, u, v)   下标从 0 起，面内参数沿首顶点的两条邻边
     p = planePatch(3, 4)                  一块平面 α：纵深 3、左右 4，中心用 ox、oy、oz，法向用 ax、ay、az（默认水平）
     k = angleMark3(A, V, C)               ∠AVC
@@ -162,7 +168,7 @@ extension ConstructionScript {
     n = normalVector(p1)                  平面或多边形的法向量（方向尽量取整）；也可指定起点 normalVector(p1, A)
     T = text3(20, 50, "体积 {{volume(c)}}")  屏幕文本。对象支持下方的样式、标注、隐藏及锁定属性
     度量：x(a)、y(a)、z(a)（点、线段或向量，可加第二个参数坐标系如 x(A,F)）、dot3(a,b)、dot3(a,b,F)、angleVec(a,b)（0…180°）、norm3(a)、
-    dist(A,B)、dist(A,l)、dist(A,p)、dist(l,m)、angle3(l,m)、angle3(l,p)、angle3(p,q)（度）、volume(c)、area(g)、area(sec)
+    dist(A,B)、dist(A,l)、dist(A,p)、dist(l,m)、angle3(l,m)、angle3(l,p)、angle3(p,q)（度）、volume(c)、surface(c)（表面积）、radius(S)（球、圆柱、圆锥的半径）、area(g)、area(sec)
 
     ## 属性（方括号里，都可省略）
     color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）

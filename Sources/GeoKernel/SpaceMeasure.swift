@@ -76,6 +76,13 @@ extension Expr {
             return u.length
         case "volume":
             if args.count == 1, case .solid(let mesh) = try object(0) { return mesh.volume }
+        case "surface":
+            if args.count == 1, case .solid(let mesh) = try object(0) { return mesh.surfaceArea }
+        case "radius":
+            if args.count == 1, case .solid(let mesh) = try object(0) {
+                if let b = mesh.ball { return b.radius }
+                if case .revolution(_, _, _, let r, _)? = mesh.surface { return r }
+            }
         case "area":
             if args.count == 1, case .polygon(let pts) = try object(0) { return spaceAreaVector(pts).length }
         case "dist":

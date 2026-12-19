@@ -99,7 +99,7 @@ private let size = CGSize(width: 800, height: 600)
     let front = SpaceView(preset: .front)
     let sphere = SpacePlan.build(SpaceScene(objects: [scene.objects[0]]), g, front, size)
     let circle = sphere.lines.filter { $0.id == s && $0.source == .contour }
-    #expect(circle.count == 48)
+    #expect(circle.count == SpacePlan.roundSteps)
     for l in circle {
         let part = try #require(l.segments.first)
         #expect(part.visible)

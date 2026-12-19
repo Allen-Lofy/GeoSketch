@@ -253,6 +253,11 @@ struct SketchRenderer {
                 ctx.fillEllipse(in: rect.insetBy(dx: r * 0.55, dy: r * 0.55))
             }
 
+        case .implicit(let f):
+            let path = CGMutablePath()
+            for run in Self.sample(f, viewport) { path.addLines(between: run) }
+            stroke(path, style: st, selected: selected, extra: extra, in: ctx)
+
         case .function(let f):
             let path = CGMutablePath()
             for run in Self.sample(f, viewport) where run.count >= 2 {
@@ -401,6 +406,10 @@ struct SketchRenderer {
     }
 
     // MARK: 函数 / 角 / 立体 / 等长标记
+
+    static func sample(_ f: ImplicitGeom, _ vp: Viewport) -> [[CGPoint]] {
+        f.samples(in: vp.worldMin, vp.worldMax, pixel: 1 / vp.scale).map { $0.map { vp.toScreen($0) } }
+    }
 
     /// 在可见范围内采样函数图像，返回若干段折线（屏幕坐标），在间断处断开。
     /// 自适应：先每 4 个屏幕点取一个，再在弯得厉害、线段太长、定义域边界的地方对半细分
@@ -938,6 +947,11 @@ struct SketchRenderer {
         case .polygon(let pts):
             guard !pts.isEmpty else { return nil }
             return vp.toScreen(pts.reduce(.zero, +) / Double(pts.count))
+        case .implicit(let f) where !functionLabelsFollowView:
+            return f.closestPoint(to: Vec2(3, 2), within: 12).map { vp.toScreen($0) }
+        case .implicit(let f):
+            let target = CGPoint(x: vp.size.width * 0.82, y: vp.size.height * 0.72)
+            return sample(f, vp).joined().min { $0.distance(to: target) < $1.distance(to: target) }
         case .function(let f) where !functionLabelsFollowView:
             return fixedFunctionAnchor(f).map { vp.toScreen($0) }
         case .function(let f):
@@ -1114,6 +1128,8 @@ struct SketchRenderer {
                 path(ring(72) { c + Vec2(cos(2 * .pi * $0), sin(2 * .pi * $0)) * r })
             case .polygon(let pts):
                 if o.style.lineWidth > 0 { path(pts.map { vp.toScreen($0) }, closed: true) }
+            case .implicit(let f):
+                for run in sample(f, vp) { path(run) }
             case .function(let f):
                 for run in coarse(f) { path(run) }
             case .conic(let k):
@@ -1253,6 +1269,10 @@ struct SketchRenderer {
                 for p in f.loops.first ?? [] { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
             case .polygon(let pts):
                 for p in pts { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
+            case .implicit(let f):
+                for run in Self.sample(f, viewport) {
+                    for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+                }
             case .function(let f):
                 for run in Self.sample(f, viewport) {
                     for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
@@ -1281,7 +1301,7 @@ struct SketchRenderer {
                 for i in 0...24 { add(CGRect(origin: viewport.toScreen(a.point(at: a.start + a.sweep * Double(i) / 24)), size: .zero)) }
                 if a.sector { add(CGRect(origin: viewport.toScreen(a.center), size: .zero)) }
             case .polyline(let runs):
-                for run in runs { for w in run { add(CGRect(origin: viewport.toScreen(w), size: .zero)) } }
+                for w in PolylineExtent.core(runs) { add(CGRect(origin: viewport.toScreen(w), size: .zero)) }
             case .slider(let sg):
                 let (p0, len) = Self.sliderTrack(sg, viewport)
                 add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
@@ -1380,6 +1400,10 @@ struct SketchRenderer {
             for p in f.loops.first ?? [] { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
         case .polygon(let pts):
             for p in pts { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
+        case .implicit(let f):
+            for run in Self.sample(f, viewport) {
+                for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
+            }
         case .function(let f):
             for run in Self.sample(f, viewport) {
                 for p in run where viewport.bounds.contains(p) { add(CGRect(origin: p, size: .zero)) }
@@ -1400,7 +1424,7 @@ struct SketchRenderer {
             for i in 0...24 { add(CGRect(origin: viewport.toScreen(a.point(at: a.start + a.sweep * Double(i) / 24)), size: .zero)) }
             if a.sector { add(CGRect(origin: viewport.toScreen(a.center), size: .zero)) }
         case .polyline(let runs):
-            for run in runs { for w in run { add(CGRect(origin: viewport.toScreen(w), size: .zero)) } }
+            for w in PolylineExtent.core(runs) { add(CGRect(origin: viewport.toScreen(w), size: .zero)) }
         default: break
         }
     }
@@ -1434,7 +1458,7 @@ struct SketchRenderer {
                 add(k.center); k.foci.forEach(add)
             case .arc(let a)?:
                 for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
-            case .polyline(let runs)?: runs.flatMap { $0 }.forEach(add)
+            case .polyline(let runs)?: PolylineExtent.core(runs).forEach(add)
             case .slider(let sg)?: add(sg.position)
             case .button(let bg)?: add(bg.position)
             case .image(let a, let b)?: add(a); add(b)
@@ -1453,7 +1477,7 @@ struct SketchRenderer {
                         k.samples(in: .zero, .zero, count: 72).flatMap { $0 }.forEach(add)
                     case .conic(let k): add(k.center); k.foci.forEach(add)
                     case .arc(let a): for i in 0...16 { add(a.point(at: a.start + a.sweep * Double(i) / 16)) }
-                    case .polyline(let runs): runs.flatMap { $0 }.forEach(add)
+                    case .polyline(let runs): PolylineExtent.core(runs).forEach(add)
                     default: break
                     }
                 }

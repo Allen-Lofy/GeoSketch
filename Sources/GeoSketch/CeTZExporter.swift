@@ -283,6 +283,11 @@ struct CeTZExporter {
             out.add("circle(\(pt(p)), radius: \(num(st.pointSize / vp.scale)), fill: \(color(st.color)), stroke: \(len(1)) + \(color(st.color.darker))) // \(obj.name)")
             if obj.locked { out.add("circle(\(pt(p)), radius: \(num(st.pointSize * 0.45 / vp.scale)), fill: white, stroke: none)") }
 
+        case .implicit(let f):
+            guard st.lineWidth > 0 else { return }
+            out.add("// \(obj.name)")
+            for run in f.samples(in: vp.worldMin, vp.worldMax, pixel: 1 / vp.scale) { out.add(polyline(run, st)) }
+
         case .function(let fg):
             guard st.lineWidth > 0 else { return }
             out.add("// \(obj.name)")
@@ -348,7 +353,8 @@ struct CeTZExporter {
 
         case .polyline(let runs):
             guard st.lineWidth > 0 else { return }
-            for run in runs where run.count >= 2 { out.add(polyline(run, st)) }
+            let span = vp.worldMax - vp.worldMin
+            for run in PolylineExtent.clip(runs, lo: vp.worldMin - span, hi: vp.worldMax + span) where run.count >= 2 { out.add(polyline(run, st)) }
 
         case .slider(let sg):
             let (p0, l) = SketchRenderer.sliderTrack(sg, vp)

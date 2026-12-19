@@ -84,21 +84,22 @@ enum SpaceExportCore {
             out.append("\\fill[color=\(color(o.style.color)), fill opacity=\(n(a))] " + f.points.map(xy).joined(separator: " -- ") + " -- cycle;")
         }
         // 线
-        for l in plan.lines {
+        for (l, seen, behind) in plan.strokes(renderer.geometry) {
             let st: Style
             if let id = l.id, let o = objs[id] { st = o.style }
             else if case .axis = l.source { st = Style(color: SpaceRenderer.axisColor, lineWidth: 1.1) }
             else { continue }
-            for s in l.segments {
-                if !s.visible && !scene.axes.dashHidden { continue }
+            for (chain, visible) in seen.map({ ($0, true) }) + behind.map({ ($0, false) }) {
+                if !visible && !scene.axes.dashHidden { continue }
+                let end = chain[chain.count - 1]
                 var opts = ["color=\(color(st.color))", "line width=\(n(st.lineWidth * 0.75))pt"]
-                if !s.visible { opts.append("dashed") }
+                if !visible { opts.append("dashed") }
                 else if st.dash == .dashed { opts.append("dashed") }
                 else if st.dash == .dotted { opts.append("dotted") }
-                let worldTip = l.id == nil && { if case .axis = l.source { return true }; return false }() && s.b == l.segments.last?.b
-                let objectTip = l.id != nil && plan.arrows.contains { $0.id == l.id && ($0.tip.vec - s.b.vec).length < 1e-3 }
-                if s.visible && (worldTip || objectTip) { opts.append("-stealth") }
-                out.append("\\draw[\(opts.joined(separator: ", "))] \(xy(s.a)) -- \(xy(s.b));")
+                let worldTip = l.id == nil && { if case .axis = l.source { return true }; return false }() && end == l.segments.last?.b
+                let objectTip = l.id != nil && plan.arrows.contains { $0.id == l.id && ($0.tip.vec - end.vec).length < 1e-3 }
+                if visible && (worldTip || objectTip) { opts.append("-stealth") }
+                out.append("\\draw[\(opts.joined(separator: ", "))] " + chain.map(xy).joined(separator: " -- ") + ";")
             }
         }
         // 点

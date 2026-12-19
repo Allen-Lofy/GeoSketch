@@ -31,7 +31,7 @@ public enum ExprParser {
         "len3d", "angle3d", "mod", "root",
     ]
     // 单独登记，避免改变二维表达式中 z(x+1)^2 等隐式乘法的优先级。
-    static let spaceMeasures: Set<String> = ["area", "volume", "dist", "angle3", "x", "y", "z", "dot3", "angleVec", "norm3"]
+    static let spaceMeasures: Set<String> = ["area", "volume", "surface", "radius", "dist", "angle3", "x", "y", "z", "dot3", "angleVec", "norm3"]
     /// LaTeX 里可以直接写的希腊字母（作变量名）
     static let greek: Set<String> = [
         "pi", "theta", "alpha", "beta", "gamma", "delta", "lambda", "mu", "omega", "phi", "varphi",

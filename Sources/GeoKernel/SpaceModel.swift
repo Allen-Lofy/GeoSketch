@@ -55,11 +55,14 @@ public struct SpaceScene: Codable, Equatable, Sendable, Identifiable {
         let used = reserved.union(objects.map(\.name))
         let letters: [String]
         switch definition.kind {
+        case .point where { if case .sphereCenter = definition { return true }; return false }(): letters = ["O"]
         case .point: letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
         case .line: letters = "abcdefghijklmnopqrstuvwxyz".map(String.init)
         case .slider: letters = "abkmnpqrsuvw".map(String.init)
         default:
-            let prefix = definition.kind == .solid ? "c" : definition.kind == .text ? "text" : definition.kind == .angle ? "ang" : definition.kind == .axes ? "F" : "p"
+            let prefix: String
+            if case .net = definition { prefix = "n" }
+            else { prefix = definition.kind == .solid ? "c" : definition.kind == .text ? "text" : definition.kind == .angle ? "ang" : definition.kind == .axes ? "F" : "p" }
             var i = 1
             while used.contains(prefix + String(i)) { i += 1 }
             return prefix + String(i)
@@ -173,7 +176,10 @@ extension SpaceScene {
             case .point(let p): add(p)
             case .line(let p, let d, let kind): add(p); if kind.isFinite { add(p + d) }
             case .polygon(let pts): pts.forEach(add)
-            case .solid(let m): m.vertices.forEach(add)
+            case .net:
+                // 按原来的立体算：展开的过程中坐标轴不跟着伸缩
+                if case .net(let id, _, _) = o.definition, case .solid(let m)? = geometry[id] { m.vertices.forEach(add) }
+            case .solid(let m): if !o.definition.isAuxiliarySolid { m.vertices.forEach(add) }   // 加一个外接球，坐标轴不跟着变长
             case .plane: if case .planePatch(let s) = o.definition { s.corners.forEach(add) }
             case .frame(let f):
                 add(f.origin)
@@ -320,6 +326,8 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     case intersectLinePlane(line: UUID, plane: UUID)
     case foot(point: UUID, target: UUID)
     case solidVertex(solid: UUID, index: Int)
+    /// 球心
+    case sphereCenter(UUID)
 
     case segment(a: UUID, b: UUID)
     case line(a: UUID, b: UUID)
@@ -338,9 +346,14 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     case parallelPlane(point: UUID, plane: UUID)
 
     case solid(SpaceSolidSpec)
+    case net(solid: UUID, pattern: Int, amount: String)
     case prismFrom(polygon: UUID, extrusion: SpaceExtrusion)
     case pyramidFrom(polygon: UUID, apex: UUID)
     case section(solid: UUID, plane: UUID)
+    /// 外接球、内切球、补形：引用一个立体，或者四个点（当成三棱锥）
+    case circumsphere([UUID])
+    case insphere([UUID])
+    case completion([UUID])
     /// 线线、线面所成的角，二面角
     case angle(a: UUID, b: UUID)
     /// ∠AVC
@@ -355,11 +368,11 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     public var kind: ObjectKind {
         switch self {
         case .point, .pointOnLine, .pointOnPlane, .pointOnSolid, .midpoint, .division,
-             .intersectLines, .intersectLinePlane, .foot, .solidVertex: return .point
+             .intersectLines, .intersectLinePlane, .foot, .solidVertex, .sphereCenter: return .point
         case .segment, .line, .ray, .vector, .normalVector, .perpendicularLine, .perpendicularToPlane,
              .parallelLine, .intersectPlanes: return .line
         case .polygon, .plane3, .planePointLine, .planePerpendicular, .parallelPlane, .section, .planePatch: return .polygon
-        case .solid, .prismFrom, .pyramidFrom: return .solid
+        case .net, .solid, .prismFrom, .pyramidFrom, .circumsphere, .insphere, .completion: return .solid
         case .angle, .angleAt: return .angle
         case .frame: return .axes
         case .slider: return .slider
@@ -368,6 +381,12 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     }
 
     var defaultStyle: Style {
+        switch self {
+        case .net: return Style(color: .blue, fillOpacity: 0.12)
+        case .circumsphere, .insphere: return Style(color: .blue, lineWidth: 1.2, fillOpacity: 0)
+        case .completion: return Style(color: .blue, lineWidth: 1, fillOpacity: 0)
+        default: break
+        }
         switch kind {
         case .point: return Style(color: .blue)
         case .polygon: return Style(color: .blue, fillOpacity: 0.12)
@@ -383,8 +402,8 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     public var dependencies: [UUID] {
         switch self {
         case .point, .text, .slider, .planePatch: return []
-        case .pointOnLine(let a, _), .pointOnPlane(let a, _, _), .pointOnSolid(let a, _),
-             .solidVertex(let a, _), .prismFrom(let a, .height): return [a]
+        case .net(let a, _, _), .pointOnLine(let a, _), .pointOnPlane(let a, _, _), .pointOnSolid(let a, _),
+             .solidVertex(let a, _), .sphereCenter(let a), .prismFrom(let a, .height): return [a]
         case .normalVector(let plane, let at): return at.map { [plane, $0] } ?? [plane]
         case .midpoint(let a, let b), .division(let a, let b, _, _), .intersectLines(let a, let b),
              .intersectLinePlane(let a, let b), .foot(let a, let b), .segment(let a, let b),
@@ -393,7 +412,7 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
              .parallelLine(let a, let b), .intersectPlanes(let a, let b), .planePointLine(let a, let b),
              .planePerpendicular(let a, let b), .parallelPlane(let a, let b), .pyramidFrom(let a, let b),
              .prismFrom(let a, .vector(let b)), .section(let a, let b), .angle(let a, let b): return [a, b]
-        case .polygon(let ids): return ids
+        case .polygon(let ids), .circumsphere(let ids), .insphere(let ids), .completion(let ids): return ids
         case .plane3(let a, let b, let c), .angleAt(let a, let b, let c): return [a, b, c]
         case .frame(let o, let x, let y, let z): return z.map { [o, x, y, $0] } ?? [o, x, y]
         case .solid(let spec): return spec.center.map { [$0] } ?? []

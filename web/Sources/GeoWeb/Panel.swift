@@ -44,7 +44,8 @@ final class Panel {
         let shown = Set(secs.flatMap(\.tools))
         let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: Tool.allCases.map(\.rawValue).filter { !shown.contains($0) },
                   titles: Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title) }), custom: w.sections != nil)
-        let json = (try? JSONEncoder().encode(l)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let enc = JSONEncoder(); enc.outputFormatting = .sortedKeys   // 顺序固定，内容没变就不重画
+        let json = (try? enc.encode(l)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         rows.append(Row(t: "layout", k: key("layout", f), v: json))
     }
     /// 标题右边带一个小按钮
@@ -185,6 +186,8 @@ final class Panel {
             return Row(t: "item", k: key(p + m.title) { _ in m.f() }, s: m.title, o: m.sub.map { items($0, p + m.title) }, d: m.off)
         }
     }
+    /// 一整行宽的预览图（内容由 thumb(id) 画）。version 变了就重画
+    func figure(_ id: String, version: Int) { rows.append(Row(t: "figure", v: id, lo: Double(version))) }
     /// 缩略图卡片。version 变了就重画缩略图
     func card(_ s: String, id: String, version: Int = 0, badge: String = "", star: Bool = false, toggleStar: (() -> Void)? = nil, menu: [Item] = [], _ f: @escaping () -> Void) {
         rows.append(Row(t: "card", k: key("card" + id) { _ in f() }, s: s, v: id, o: items(menu, "menu" + id), lo: Double(version), u: badge, on: star,

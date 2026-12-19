@@ -180,7 +180,7 @@ private struct ObjectSection: View {
             case .function:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
                 DerivativeRow(editor: editor, obj: obj)
-            case .parametric, .polarCurve, .piecewise:
+            case .parametric, .polarCurve, .piecewise, .implicit:
                 Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
             case .polarPoint(let o, let r, let a):
                 LabeledContent("长度") {
@@ -269,17 +269,19 @@ private struct PolarFields: View {
 /// 输入后立即生效的输入框：内容能算出值就应用（半截的输入不应用）；没有聚焦时跟随外部变化（拖动、撤销）
 struct LiveField: View {
     let value: String
+    let prompt: String
     let apply: (String) -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
 
-    init(value: String, apply: @escaping (String) -> Void) {
+    init(value: String, prompt: String = "", apply: @escaping (String) -> Void) {
         self.value = value
+        self.prompt = prompt
         self.apply = apply
     }
 
     var body: some View {
-        TextField("", text: $text)
+        TextField("", text: $text, prompt: prompt.isEmpty ? nil : Text(prompt))
             .font(.system(.body, design: .monospaced))
             .focused($focused)
             .onAppear { text = value }
@@ -501,6 +503,10 @@ private struct BackgroundSection: View {
             ColorField("底色", color: Binding(get: { editor.sketch.background }, set: { editor.setBackground($0) }), allowsAlpha: false)
                 .help("白色在导出时是透明底")
         }
+        Section("坐标系") {
+            Button(editor.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系") { editor.editAxes() }
+                .help("范围、刻度、原点和轴名")
+        }
     }
 }
 
@@ -536,10 +542,14 @@ private struct AxesSection: View {
     let id: UUID
     private var isPolar: Bool { if case .axes(let s)? = editor.sketch[id]?.definition { return s.polar }; return false }
 
+    private var spec: AxesSpec { if case .axes(let s)? = editor.sketch[id]?.definition { return s }; return AxesSpec() }
+    private static func step(_ v: Double) -> String { v > 0 ? AxesLayoutFormat.format(v, decimals: 4) : "" }
+
     var body: some View {
         Section("坐标轴") {
             Toggle("x 轴", isOn: editor.axesBinding(id, \.showXAxis, fallback: true))
             Toggle("y 轴", isOn: editor.axesBinding(id, \.showYAxis, fallback: true))
+            Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
             if isPolar {
                 TextField("极坐标网格半径", value: editor.axesBinding(id, \.xMax, fallback: 5), format: .number.precision(.fractionLength(0...3)))
                     .help("同心圆画到这个半径，角度标在最外圈外面；平移、缩放时不变")
@@ -547,19 +557,35 @@ private struct AxesSection: View {
                 AxisRangeRows(editor: editor, id: id, axis: 0)
                 AxisRangeRows(editor: editor, id: id, axis: 1)
             }
-            Toggle("网格", isOn: editor.axesBinding(id, \.showGrid, fallback: true))
+        }
+        Section("刻度和网格") {
             Toggle("刻度", isOn: editor.axesBinding(id, \.showTicks, fallback: true))
             Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
-            Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
-            Toggle("原点标注", isOn: editor.axesBinding(id, \.showOrigin, fallback: true))
+            Toggle("网格", isOn: editor.axesBinding(id, \.showGrid, fallback: true))
+            if !spec.xPiTicks || isPolar {
+                LabeledContent(isPolar ? "刻度间距" : "x 轴间距") {
+                    LiveField(value: Self.step(spec.tickStep), prompt: "自动") { editor.setAxisStep(id, axis: 0, $0) }.multilineTextAlignment(.trailing).id("xs-\(id)")
+                }
+            }
             if !isPolar {
+                LabeledContent("y 轴间距") {
+                    LiveField(value: Self.step(spec.yTickStep), prompt: spec.tickStep > 0 ? "和 x 轴一样" : "自动") { editor.setAxisStep(id, axis: 1, $0) }.multilineTextAlignment(.trailing).id("ys-\(id)")
+                }
                 Toggle("横轴按 π 标刻度（π/2、π、3π/2…）", isOn: editor.axesBinding(id, \.xPiTicks, fallback: false))
             }
             Toggle("极坐标网格（同心圆 + 射线）", isOn: editor.axesBinding(id, \.polar, fallback: false))
-            TextField("刻度间距（0 为自动）", value: editor.axesBinding(id, \.tickStep, fallback: 0),
-                      format: .number.precision(.fractionLength(0...4)))
+        }
+        Section("文字") {
+            Toggle("原点标注", isOn: editor.axesBinding(id, \.showOrigin, fallback: true))
+            if spec.showOrigin {
+                LabeledContent("原点写成") { FormulaField(text: editor.axesBinding(id, \.originLabel, fallback: "O"), placeholder: "LaTeX") }
+            }
             LabeledContent("x 轴名称") { FormulaField(text: editor.axesBinding(id, \.xLabel, fallback: "x"), placeholder: "LaTeX") }
             LabeledContent("y 轴名称") { FormulaField(text: editor.axesBinding(id, \.yLabel, fallback: "y"), placeholder: "LaTeX") }
+            if AxisText.allCases.contains(where: { spec[style: $0].offset != .zero }) {
+                Button("文字回到默认位置") { editor.resetAxisTexts(id) }
+            }
+            Text("画布上的这三个字可以直接拖动，双击改字和字号。").font(.caption).foregroundStyle(.secondary)
         }
         Section("样式") {
             ColorField("颜色", color: Binding(

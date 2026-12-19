@@ -14,6 +14,10 @@ enum SpaceTool: String, CaseIterable, Identifiable {
     case text, measure, angle
     // 坐标和向量
     case frame, normalVector
+    // 外接球、内切球、补形
+    case circumsphere, insphere, completion
+    // 三视图、展开图
+    case threeViews, net
 
     var id: String { rawValue }
 
@@ -44,6 +48,11 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .angle: return "空间的角"
         case .frame: return "建立空间直角坐标系"
         case .normalVector: return "平面的法向量"
+        case .circumsphere: return "外接球"
+        case .insphere: return "内切球"
+        case .completion: return "补形（补成长方体、直棱柱）"
+        case .threeViews: return "三视图"
+        case .net: return "展开图"
         }
     }
 
@@ -64,6 +73,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .angle: return "a"
         case .frame: return "x"
         case .normalVector: return "n"
+        case .circumsphere: return "o"
         default: return nil
         }
     }
@@ -94,6 +104,11 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .measure: return "选择两个对象，测距离或夹角"
         case .frame: return ["选择原点", "再点一次原点：自动用它的三条棱作轴；或者选择 x 轴上的点", "选择 y 轴上的点，z 轴按右手系自动定"][min(step, 2)]
         case .normalVector: return step == 0 ? "选择一个面、多边形或平面；想从某个点画出来就先点那个点" : "选择一个面、多边形或平面"
+        case .circumsphere: return step == 0 ? "单击一个立体，作它的外接球；也可以依次点四个点" : "再点不共面的点（\(step)/4），作过四个点的球"
+        case .insphere: return step == 0 ? "单击一个立体，作它的内切球；也可以依次点四个点（当成三棱锥）" : "再点不共面的点（\(step)/4）"
+        case .completion: return step == 0 ? "单击一个棱锥，补成长方体或直棱柱；也可以依次点四个点（当成三棱锥）" : "再点不共面的点（\(step)/4）"
+        case .threeViews: return "画出正视图、侧视图、俯视图，拷贝后粘到二维画板或 Word"
+        case .net: return "单击一个立体，播放展开成平面图形的过程"
         case .angle: return step == 0 ? "依次点三个点（中间是顶点）；或者点两条线、一线一面、两个面" : "再选一个：前面点的是点就接着点点，是线、面就点另一条线或面"
         }
     }
@@ -102,9 +117,9 @@ enum SpaceTool: String, CaseIterable, Identifiable {
     static let defaultLayout: [(name: String, groups: [[SpaceTool]])] = [
         ("点线面", [[.select], [.point], [.segment, .line, .ray], [.vector], [.planePatch, .plane], [.polygon]]),
         ("垂直平行", [[.perpSegment, .perpendicular, .foot], [.parallel, .parallelPlane], [.midpoint], [.intersection]]),
-        ("角和测量", [[.angle], [.measure]]),
-        ("坐标向量", [[.frame], [.normalVector]]),
+        ("角和坐标", [[.angle], [.measure], [.frame], [.normalVector]]),
         ("图形", [[.solid], [.preset], [.extrude], [.section]]),
+        ("球和视图", [[.circumsphere, .insphere], [.completion], [.threeViews], [.net]]),
         ("标注", [[.text]]),
     ]
 
@@ -225,6 +240,40 @@ enum SpaceTool: String, CaseIterable, Identifiable {
             line(P(0.5, 0.64), P(0.5, 0.2)); dot(P(0.5, 0.64), 2.2)
             var head = Path(); head.addLines([P(0.5, 0.02), P(0.38, 0.24), P(0.62, 0.24)]); head.closeSubpath()
             ctx.fill(head, with: shading)
+        case .circumsphere:
+            // 圆里一个三棱锥，顶点都在圆上
+            ctx.stroke(Path(ellipseIn: CGRect(x: 0.04 * w, y: 0.04 * h, width: 0.92 * w, height: 0.92 * h)), with: shading, lineWidth: 1.4)
+            poly([P(0.5, 0.04), P(0.12, 0.74), P(0.6, 0.95)], fill: 0.15)
+            line(P(0.5, 0.04), P(0.92, 0.68)); line(P(0.6, 0.95), P(0.92, 0.68)); line(P(0.12, 0.74), P(0.92, 0.68), dash: true, width: 1.1)
+        case .insphere:
+            // 三棱锥里一个球
+            poly([P(0.5, 0.02), P(0.02, 0.84), P(0.6, 0.98)])
+            line(P(0.5, 0.02), P(0.98, 0.76)); line(P(0.6, 0.98), P(0.98, 0.76))
+            let c = CGRect(x: 0.29 * w, y: 0.42 * h, width: 0.44 * w, height: 0.44 * h)
+            ctx.fill(Path(ellipseIn: c), with: .color(.primary.opacity(0.2)))
+            ctx.stroke(Path(ellipseIn: c), with: shading, lineWidth: 1.2)
+        case .completion:
+            // 长方体的一个角涂上：原来的三棱锥
+            cube()
+            poly([P(0.08, 0.92), P(0.68, 0.92), P(0.08, 0.32)], fill: 0.35)
+            line(P(0.68, 0.92), P(0.32, 0.68), width: 1.1); line(P(0.08, 0.32), P(0.32, 0.68), width: 1.1)
+        case .threeViews:
+            // 正视、侧视在上，俯视在正视下面
+            poly([P(0.06, 0.06), P(0.5, 0.06), P(0.5, 0.48), P(0.06, 0.48)], fill: 0.1)
+            poly([P(0.66, 0.06), P(0.94, 0.06), P(0.94, 0.48), P(0.66, 0.48)])
+            poly([P(0.06, 0.66), P(0.5, 0.66), P(0.5, 0.94), P(0.06, 0.94)])
+            line(P(0.28, 0.06), P(0.28, 0.48), width: 1.1)
+            line(P(0.66, 0.27), P(0.94, 0.27), dash: true, width: 1.1)
+        case .net:
+            // 正方体的十字展开图，折痕虚线
+            var cross = Path()
+            cross.addLines([P(0.35, 0.02), P(0.65, 0.02), P(0.65, 0.26), P(0.95, 0.26), P(0.95, 0.5), P(0.65, 0.5), P(0.65, 0.98), P(0.35, 0.98),
+                            P(0.35, 0.5), P(0.05, 0.5), P(0.05, 0.26), P(0.35, 0.26)])
+            cross.closeSubpath()
+            ctx.fill(cross, with: .color(.primary.opacity(0.1)))
+            ctx.stroke(cross, with: shading, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            for y in [0.26, 0.5, 0.74] { line(P(0.35, y), P(0.65, y), dash: true, width: 1.1) }
+            line(P(0.35, 0.26), P(0.35, 0.5), dash: true, width: 1.1); line(P(0.65, 0.26), P(0.65, 0.5), dash: true, width: 1.1)
         case .measure:
             var p = Path()
             p.addLines([P(0.05, 0.62), P(0.62, 0.05), P(0.95, 0.38), P(0.38, 0.95)]); p.closeSubpath()
@@ -248,6 +297,11 @@ extension SpaceDefinition {
         case .pointOnPlane: return "面上的点"
         case .pointOnSolid: return "立体上的点"
         case .solidVertex: return "立体的顶点"
+        case .sphereCenter: return "球心"
+        case .circumsphere: return "外接球"
+        case .insphere: return "内切球"
+        case .completion: return "补形"
+        case .net: return "展开图"
         case .midpoint: return "中点"
         case .division: return "等分点"
         case .intersectLines, .intersectLinePlane: return "交点"

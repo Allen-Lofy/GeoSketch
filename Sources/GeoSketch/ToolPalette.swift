@@ -14,6 +14,8 @@ struct ToolPalette: View {
     @State private var flyout: String?
     @State private var press = ToolGroupPress<String>()
     @State private var hovered: Tool?
+    /// 弹出的同组工具里正指着的那个
+    @State private var preview: Tool?
 
     private struct Slot: Identifiable {
         var tool: Tool
@@ -64,7 +66,9 @@ struct ToolPalette: View {
         let highlight = hovered == tool
         let folds = settings.value.toolbarFolded && slot.group.count > 1
         let key = slot.group[0].rawValue
-        return ToolIcon(tool: tool)
+        // 弹开时指着哪个工具，这里就先显示哪个
+        let face = flyout == key ? (preview.flatMap { slot.group.contains($0) ? $0 : nil } ?? tool) : tool
+        return ToolIcon(tool: face)
             .frame(width: 22, height: 22)
             .frame(width: 34, height: 34)
             // 选中态保持 0.18 强调色背景，未选中悬停态使用 0.10 强调色背景，悬停与选中图标均高亮为强调色
@@ -84,27 +88,12 @@ struct ToolPalette: View {
             .toolGroupGesture(key, title: tool.title, folds: folds, press: $press, flyout: $flyout) { editor.tool = tool }
             .help(tool.title + (shortcuts.combo(tool).map { "（\($0.display)）" } ?? "") + (folds ? "；双击、长按或右键换成同组的工具" : ""))
             .popover(isPresented: Binding(get: { flyout == key && folds }, set: { if !$0 { if flyout == key { press.dismissed(key, at: ProcessInfo.processInfo.systemUptime) }; flyout = nil } }), arrowEdge: .trailing) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(slot.group) { t in
-                        Button {
-                            shown[slot.group[0].rawValue] = t
-                            editor.tool = t
-                            flyout = nil
-                        } label: {
-                            HStack(spacing: 8) {
-                                ToolIcon(tool: t).frame(width: 18, height: 18)
-                                Text(t.title).lineLimit(1)
-                                Spacer(minLength: 12)
-                                if let c = shortcuts.combo(t) { Text(c.display).foregroundStyle(.secondary).font(.caption) }
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(t == editor.tool ? Color.accentColor.opacity(0.15) : .clear))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                ToolFlyoutList(tools: slot.group, current: editor.tool, preview: $preview, title: { $0.title },
+                               shortcut: { shortcuts.combo($0)?.display }, icon: { ToolIcon(tool: $0) }) { t in
+                    shown[slot.group[0].rawValue] = t
+                    editor.tool = t
+                    flyout = nil
                 }
-                .padding(6)
                 .frame(minWidth: 200)
             }
             .contextMenu {

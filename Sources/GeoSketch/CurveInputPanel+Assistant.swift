@@ -10,6 +10,7 @@ extension CurveInputPanel {
         case .graph: return .graph
         case .parametric: return .parametric
         case .polar: return .polar
+        case .implicit: return .implicit
         case .conic, .piecewise, .sequence: return nil
         }
     }
@@ -19,6 +20,7 @@ extension CurveInputPanel {
         case .graph: return [expr, minText, maxText]
         case .parametric: return [xExpr, yExpr, minText, maxText]
         case .polar: return [rExpr, minText, maxText]
+        case .implicit: return implicitExpr.split(separator: "=").map(String.init)
         case .conic: return conicKind == .parabola ? [aText, hText, kText] : [aText, bText, hText, kText]
         case .piecewise: return pieces.flatMap { [$0.expr, $0.lo, $0.hi] } + period.expressions
         case .sequence:
@@ -34,6 +36,7 @@ extension CurveInputPanel {
         case .graph, .piecewise: return ["x"]
         case .parametric: return ["t"]
         case .polar: return ["theta", "θ", "t"]
+        case .implicit: return implicitPolar ? ["r", "theta", "θ"] : ["x", "y"]
         case .conic: return []
         case .sequence: return seqMode == .explicit ? ["n"] : ["n", "a"]
         }
@@ -49,12 +52,27 @@ extension CurveInputPanel {
                 existingObjectNames: existingObjs
             )
         }
+        if mode == .implicit { return implicitMissing }
         return CurveAssistant.missingParameters(
             expressions: currentExpressions,
             independentVariables: independentVariables,
             existingVariables: existingVars,
             existingObjectNames: existingObjs
         )
+    }
+
+    /// 隐函数里还没有滑块的字母
+    var implicitMissing: [String] {
+        ImplicitGeom.freeVariables(implicitExpr, polar: implicitPolar).subtracting(variables.keys).sorted()
+    }
+
+    /// 换坐标：还是示例时跟着换成另一种坐标的示例
+    func setImplicitPolar(_ polar: Bool) {
+        guard polar != implicitPolar else { return }
+        if implicitExpr == (implicitPolar ? CurveInputExamples.implicitPolar : CurveInputExamples.implicit) {
+            implicitExpr = polar ? CurveInputExamples.implicitPolar : CurveInputExamples.implicit
+        }
+        implicitPolar = polar
     }
 
     var variablesKey: String {
@@ -111,6 +129,9 @@ extension CurveInputPanel {
             rExpr = preset.primary
             minText = preset.minText
             maxText = preset.maxText
+        case .implicit:
+            implicitPolar = preset.isPolar
+            implicitExpr = preset.primary
         }
         push()
         refreshProperties()
@@ -129,7 +150,7 @@ extension CurveInputPanel {
             VStack(alignment: .leading, spacing: 9) {
                 if mode == .sequence { sequenceSidebar }
                 if let pMode = presetMode {
-                    presetsSection(CurvePreset.presets(for: pMode))
+                    presetsSection(CurvePreset.presets(for: pMode).filter { pMode != .implicit || $0.isPolar == implicitPolar })
                 }
                 if !missingParams.isEmpty {
                     parametersSection(missingParams)

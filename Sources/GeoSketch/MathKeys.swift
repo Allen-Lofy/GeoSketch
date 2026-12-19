@@ -22,6 +22,12 @@ enum MathKeys {
     }
 }
 
+/// 曲线面板里的示例（Mac、网页共用）
+enum CurveInputExamples {
+    static let implicit = "x^{2}+y^{2}=4"
+    static let implicitPolar = #"r^{2}=4\cos(2\theta)"#
+}
+
 /// 标注编辑器里的常用片段
 enum LabelSnippets {
     static let all: [(String, String)] = [

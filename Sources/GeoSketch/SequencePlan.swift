@@ -43,7 +43,12 @@ struct SequencePlan {
 
     /// 自带坐标轴的范围：画板上没有坐标系、而且 id 是第一个看得见的数列（几个数列共用一套轴）
     static func ownFrame(_ id: UUID, in sketch: Sketch, geometry: [UUID: Geometry]) -> (lo: Vec2, hi: Vec2)? {
-        if sketch.objects.contains(where: { $0.kind == .axes && !$0.hidden }) { return nil }
+        if let ax = sketch.objects.first(where: { $0.kind == .axes && !$0.hidden }) {
+            // 有限延伸的坐标系：蛛网图的两条线也只画到轴的范围里
+            guard case .axes(let s) = ax.definition, !s.polar, s.xFinite, s.yFinite,
+                  case .sequence(let own)? = geometry[id], own.showNotes, own.plotStyle == .cobweb else { return nil }
+            return (Vec2(s.xMin, s.yMin), Vec2(s.xMax, s.yMax))
+        }
         guard case .sequence(let own)? = geometry[id], own.showNotes, var r = extent(own) else { return nil }
         for o in sketch.objects where !o.hidden && o.kind == .sequence {
             guard case .sequence(let s)? = geometry[o.id], s.showNotes, s.plotStyle.sharesAxes(with: own.plotStyle), let e = extent(s) else { continue }
@@ -53,7 +58,7 @@ struct SequencePlan {
     }
 
     private static func drawsAxes(_ id: UUID, in sketch: Sketch, geometry: [UUID: Geometry]) -> Bool {
-        sketch.objects.first { o in
+        !sketch.objects.contains { $0.kind == .axes && !$0.hidden } && sketch.objects.first { o in
             guard !o.hidden, case .sequence(let s)? = geometry[o.id] else { return false }
             return s.showNotes && !s.terms.isEmpty
         }?.id == id
@@ -151,15 +156,15 @@ struct SequencePlan {
                 place("y=" + e.latex, at: spots, [(1, 0), (-1, 1), (1, 1), (0, 1), (1, -1), (0, -1)], gaps: [7], color: main)
             }
             // a₁、a₂、a₃ 在横轴上的位置：从 y = x 上的点引虚线下来
-            let y0 = vp.toScreen(.zero).y, hasNumbers = plan.axes == nil
+            let y0 = vp.toScreen(.zero).y, hasNumbers = plan.axes == nil && sketch.objects.contains { if case .axes(let s) = $0.definition { return !$0.hidden && s.showXAxis && s.showNumbers }; return false }
             var xsDone: [CGFloat] = []
             for (i, w) in ([seq.cobwebPoints.first].compactMap { $0 } + stride(from: 2, to: seq.cobwebPoints.count, by: 2).map { seq.cobwebPoints[$0] }).prefix(6).enumerated() {
                 let p = vp.toScreen(w), foot = CGPoint(x: p.x, y: y0)
-                guard xsDone.allSatisfy({ abs($0 - p.x) > 14 }) else { continue }
+                guard xsDone.allSatisfy({ abs($0 - p.x) > 14 }) else { break }      // 挤了就到此为止，不跳着标
                 if note(name(sym, seq.startIndex + i), at: foot, dx: 0, dy: -1, gap: hasNumbers ? 20 : 6, color: second) {
                     xsDone.append(p.x)
                     if i > 0 { plan.guides.append(.init(a: p, b: foot)) }
-                }
+                } else if vp.bounds.contains(foot) { break }
             }
             // 不动点：y = g(x) 和 y = x 的交点
             for x in fixedPoints(g, left, right).prefix(3) where x > bottom && x < top && abs(x) > 1e-9 {

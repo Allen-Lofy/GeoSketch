@@ -43,7 +43,37 @@ public struct SpacePlan: Sendable {
         public let direction: Vec2
         public let label: String?
     }
+    /// 球的轮廓和赤道画成多少段：比网格密，大球看不出折角
+    static let roundSteps = 144
     public private(set) var lines: [Line] = []
+    /// 圆、球的轮廓是许多小段，按虚实连成几条折线再画：一段段画时每段都重新起虚线，看着像实线。
+    /// 别的线一条归一组
+    public func strokes(_ geometry: [UUID: SpaceGeometry]) -> [(line: Line, visible: [[CGPoint]], hidden: [[CGPoint]])] {
+        func chains(_ segments: [Segment]) -> [[CGPoint]] {
+            var out: [[CGPoint]] = []
+            for s in segments {
+                // 圆柱的上下两个圆交替着来，往回找几条
+                if let i = out.indices.suffix(4).last(where: { abs(out[$0].last!.x - s.a.x) < 1e-6 && abs(out[$0].last!.y - s.a.y) < 1e-6 }) { out[i].append(s.b) }
+                else { out.append([s.a, s.b]) }
+            }
+            return out
+        }
+        var result: [(line: Line, visible: [[CGPoint]], hidden: [[CGPoint]])] = [], round: [UUID: Int] = [:]
+        var parts: [[Segment]] = []
+        for line in lines {
+            if let id = line.id, case .solid(let m)? = geometry[id], m.surface != nil {
+                if let i = round[id] { parts[i] += line.segments; continue }
+                round[id] = result.count
+            }
+            result.append((line, [], []))
+            parts.append(line.segments)
+        }
+        for i in result.indices {
+            result[i].visible = chains(parts[i].filter(\.visible))
+            result[i].hidden = chains(parts[i].filter { !$0.visible })
+        }
+        return result
+    }
     public private(set) var faces: [Face] = []
     public private(set) var points: [Point] = []
     public private(set) var arrows: [Arrow] = []
@@ -75,6 +105,8 @@ public struct SpacePlan: Sendable {
         var plan = SpacePlan()
         plan.axes = axes ?? scene.axesRange(geometry)
         var masks: [SpaceOccluder] = []
+        // 外接球、补成的长方体是透明的：只挡自己背面的线，不挡别的图形，也不被别的图形挡住
+        let clear = Set(scene.objects.lazy.filter { $0.definition.isAuxiliarySolid }.map(\.id))
         var strokes: [(UUID?, Source, Vec3, Vec3)] = []
         var dots: [(UUID, Vec3)] = []
 
@@ -112,15 +144,20 @@ public struct SpacePlan: Sendable {
         }
         // 图里已有的线段：作角的辅助线和坐标系的轴与它们重合时不重复画
         var drawn: [(Vec3, Vec3)] = [], rights: [Vec3] = []
-        if scene.objects.contains(where: { $0.definition.kind == .angle || $0.definition.kind == .axes }) {
+        // 补形的棱和原来的棱重合时也只画原来的
+        var original: [(Vec3, Vec3)] = []
+        if !clear.isEmpty || scene.objects.contains(where: { $0.definition.kind == .angle || $0.definition.kind == .axes }) {
             for o in scene.objects where !o.hidden {
                 switch geometry[o.id] ?? .undefined {
                 case .line(let p, let d, let k) where k.isFinite:
                     drawn.append((p, p + d))
+                    original.append((p, p + d))
                 case .angle(let k) where k.value == 90:
                     rights.append(k.vertex)
                 case .solid(let m):
-                    drawn += m.edges.map { (m.vertices[$0.a], m.vertices[$0.b]) }
+                    let edges = m.edges.map { (m.vertices[$0.a], m.vertices[$0.b]) }
+                    drawn += edges
+                    if !clear.contains(o.id) { original += edges }
                 case .polygon(let pts) where pts.count >= 2:
                     for i in pts.indices { drawn.append((pts[i], pts[(i + 1) % pts.count])) }
                 case .plane:
@@ -224,12 +261,40 @@ public struct SpacePlan: Sendable {
                     }
                 }
                 anchor = f.origin
+            case .net(let net):
+                for f in net.faces {
+                    let p = f.points
+                    if f.index >= 0 {
+                        face(id, f.index, [], p, opaque: true)
+                    } else {
+                        // 侧面展开途中不共面，按母线分片遮挡，分片边界不描线。
+                        let n = SpaceMesh.steps
+                        var side = 0.0
+                        for i in 0..<n {
+                            let strip = p.count == n + 2 ? [p[i], p[i + 1], p[n + 1]]
+                                : [p[i], p[i + 1], p[2 * n - i], p[2 * n + 1 - i]]
+                            face(id, -1, [], strip, opaque: true)
+                            // 相邻两片一片朝前一片朝后：中间的母线是轮廓
+                            let now = spaceAreaVector(camera.projectedFace(strip)).z
+                            if side * now < 0 { let q = strip[strip.count - 1]; stroke(id, .contour, p[i], q - p[i]) }
+                            if abs(now) > 1e-6 { side = now }
+                        }
+                    }
+                }
+                for edge in net.edges {
+                    for (p, q) in zip(edge.points, edge.points.dropFirst()) {
+                        stroke(id, edge.fold ? .helper : .line, p, q - p)
+                    }
+                }
+                anchor = net.faces[0].points[0]
             case .solid(let mesh):
                 for (i, f) in mesh.faces.enumerated() {
-                    face(id, i, f, f.map { mesh.vertices[$0] }, opaque: true)
+                    // 透明的球不挡任何东西，不用算遮挡
+                    face(id, i, f, f.map { mesh.vertices[$0] }, opaque: !(clear.contains(id) && mesh.surface != nil))
                 }
                 for edge in mesh.edges {
-                    let p = mesh.vertices[edge.a]
+                    let p = mesh.vertices[edge.a], q = mesh.vertices[edge.b]
+                    if clear.contains(id), original.contains(where: { onSegment(p, $0) && onSegment(q, $0) }) { continue }
                     stroke(id, .edge(edge), p, mesh.vertices[edge.b] - p)
                 }
                 for contour in mesh.surface?.contours(in: view) ?? [] {
@@ -238,8 +303,8 @@ public struct SpacePlan: Sendable {
                     case .circle(let c, let n, let r):
                         let u = n.perpendicular, v = n.cross(u)
                         var p = c + u * r
-                        for i in 1...SpaceMesh.steps {
-                            let a = 2 * Double.pi * Double(i) / Double(SpaceMesh.steps)
+                        for i in 1...Self.roundSteps {
+                            let a = 2 * Double.pi * Double(i) / Double(Self.roundSteps)
                             let q = c + (u * cos(a) + v * sin(a)) * r
                             stroke(id, .contour, p, q - p)
                             p = q
@@ -247,14 +312,13 @@ public struct SpacePlan: Sendable {
                     }
                 }
                 if case .sphere(let c, let r)? = mesh.surface {
-                    // 赤道：水平大圆。按这一小段的中点在球心前面还是后面分成前后两半
-                    let cd = camera.project(c).z
+                    // 赤道：水平大圆。这一点的法向朝着眼睛就在前面半圈，分界正好是和轮廓相切的地方
                     var p = c + Vec3(r, 0, 0)
-                    for i in 1...SpaceMesh.steps {
-                        let a = 2 * Double.pi * Double(i) / Double(SpaceMesh.steps)
+                    for i in 1...Self.roundSteps {
+                        let a = 2 * Double.pi * Double(i) / Double(Self.roundSteps)
                         let q = c + Vec3(cos(a) * r, sin(a) * r, 0)
-                        let mid = camera.project((p + q) * 0.5).z
-                        stroke(id, .equator(back: mid < cd - 1e-9), p, q - p)
+                        let mid = (p + q) * 0.5, eye = camera.towardEye + (view.center - mid) * camera.inverseDistance
+                        stroke(id, .equator(back: (mid - c).dot(eye) < -1e-9), p, q - p)
                         p = q
                     }
                 }
@@ -278,12 +342,13 @@ public struct SpacePlan: Sendable {
         }
         plan.faces.sort { $0.depth < $1.depth }
         for (id, p) in dots {
-            plan.points.append(Point(id: id, position: p.screen, depth: p.z, visible: !masks.contains { $0.hides(p) }))
+            plan.points.append(Point(id: id, position: p.screen, depth: p.z, visible: !masks.contains { !clear.contains($0.id) && $0.hides(p) }))
         }
         var intervals: [(Double, Double)] = []
         for (id, source, a, b) in strokes {
             intervals.removeAll(keepingCapacity: true)
             for mask in masks {
+                if mask.id != id, clear.contains(mask.id) || id.map(clear.contains) == true { continue }
                 if mask.id == id {
                     // 解析轮廓与自身相切；普通棱仍可能被同一立体的其他面遮住。
                     switch source {

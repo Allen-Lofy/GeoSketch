@@ -17,7 +17,7 @@ enum TemplateThumbnail {
         var finite = s
         finite.objects = s.objects.filter { obj in
             switch geo[obj.id] {
-            case .axes?, .function?: return false
+            case .axes?, .function?, .implicit?: return false
             case .line(let l)?: return l.kind.isFinite
             default: return true
             }

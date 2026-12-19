@@ -56,6 +56,7 @@ extension AxesSpec {
     enum CodingKeys: String, CodingKey {
         case showGrid, showTicks, showNumbers, showArrows, tickStep, xLabel, yLabel, showOrigin, showXAxis, showYAxis
         case xFinite, yFinite, xMin, xMax, yMin, yMax, xPiTicks, polar
+        case yTickStep, originLabel, originStyle, xLabelStyle, yLabelStyle
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -78,6 +79,11 @@ extension AxesSpec {
         yMax = try c.decodeIfPresent(Double.self, forKey: .yMax) ?? yMax
         xPiTicks = try c.decodeIfPresent(Bool.self, forKey: .xPiTicks) ?? xPiTicks
         polar = try c.decodeIfPresent(Bool.self, forKey: .polar) ?? polar
+        yTickStep = try c.decodeIfPresent(Double.self, forKey: .yTickStep) ?? yTickStep
+        originLabel = try c.decodeIfPresent(String.self, forKey: .originLabel) ?? originLabel
+        originStyle = try c.decodeIfPresent(AxisTextStyle.self, forKey: .originStyle) ?? originStyle
+        xLabelStyle = try c.decodeIfPresent(AxisTextStyle.self, forKey: .xLabelStyle) ?? xLabelStyle
+        yLabelStyle = try c.decodeIfPresent(AxisTextStyle.self, forKey: .yLabelStyle) ?? yLabelStyle
     }
 }
 

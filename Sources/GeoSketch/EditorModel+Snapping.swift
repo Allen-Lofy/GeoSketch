@@ -100,8 +100,8 @@ extension EditorModel {
             // 有限的网格外面不吸附到网格
             let onGrid = (!spec.xFinite || (w.x >= spec.xMin && w.x <= spec.xMax)) && (!spec.yFinite || (w.y >= spec.yMin && w.y <= spec.yMax))
             if spec.showGrid && prefs.snapGrid && onGrid {
-                let step = AxesLayout.step(spec, scale: scale)
-                let node = Vec2((w.x / step).rounded() * step, (w.y / step).rounded() * step)
+                let sx = AxesLayout.xStep(spec, scale: scale), sy = AxesLayout.yStep(spec, scale: scale)
+                let node = Vec2((w.x / sx).rounded() * sx, (w.y / sy).rounded() * sy)
                 if node.distance(to: w) * scale <= 12 * k {
                     r.point = node
                     r.snapped = true

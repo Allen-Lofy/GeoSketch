@@ -9,7 +9,7 @@ import Testing
         #expect(CurvePreset.parametricPresets.count == 6)
         #expect(CurvePreset.polarPresets.count == 6)
 
-        for preset in CurvePreset.allPresets {
+        for preset in CurvePreset.allPresets where preset.mode != .implicit {   // 隐函数是等式，另外测
             let primaryExpr = try ExprParser.parse(preset.primary)
             let secondaryExpr = try preset.secondary.map { try ExprParser.parse($0) }
 
@@ -25,7 +25,7 @@ import Testing
             switch preset.mode {
             case .graph: indep = ["x"]
             case .parametric: indep = ["t"]
-            case .polar: indep = ["theta", "θ", "t"]
+            case .polar, .implicit: indep = ["theta", "θ", "t"]
             }
             let exprList = [preset.primary] + (preset.secondary.map { [$0] } ?? [])
             let params = CurveAssistant.missingParameters(
@@ -44,7 +44,7 @@ import Testing
                 switch preset.mode {
                 case .graph: v["x"] = t
                 case .parametric: v["t"] = t
-                case .polar: v["theta"] = t; v["t"] = t
+                case .polar, .implicit: v["theta"] = t; v["t"] = t
                 }
                 let ctx = EvalContext(variables: v)
                 let y1 = try primaryExpr.evaluate(ctx)
@@ -64,6 +64,26 @@ import Testing
             let polylines = preset.samplePolylines(samples: 60)
             #expect(!polylines.isEmpty, "预设 \(preset.id) 缩略图采样为空")
             #expect(polylines.allSatisfy { $0.count >= 2 })
+        }
+    }
+
+    /// 隐函数预设：字母和缩略图参数对得上，画出来的点都满足方程，参数全取 1 时也画得出来
+    @Test func implicitPresets() throws {
+        #expect(CurvePreset.implicitPresets.filter { !$0.isPolar }.count == 8 && CurvePreset.implicitPresets.filter(\.isPolar).count == 4)
+        for p in CurvePreset.implicitPresets {
+            #expect(ImplicitGeom.freeVariables(p.primary, polar: p.isPolar) == Set(p.thumbnailVariables.keys), "\(p.id)")
+            for vars in [p.thumbnailVariables, p.thumbnailVariables.mapValues { _ in 1 }] {
+                let g = ImplicitGeom(equation: p.primary, polar: p.isPolar, variables: vars)
+                let pts = g.samples(in: Vec2(-5, -5), Vec2(5, 5), pixel: 0.02).flatMap { $0 }
+                #expect(pts.count > 20, "\(p.id) \(vars)")
+                guard !p.isPolar else { continue }      // 极坐标的负半径点不能直接代入
+                for q in pts {
+                    let h = 1e-5, gx = (g.value(at: q + Vec2(h, 0)) - g.value(at: q - Vec2(h, 0))) / (2 * h), gy = (g.value(at: q + Vec2(0, h)) - g.value(at: q - Vec2(0, h))) / (2 * h)
+                    let slope = Vec2(gx, gy).length
+                    if slope > 0.05 { #expect(abs(g.value(at: q)) / slope < 0.01, "\(p.id) \(q)") }
+                }
+            }
+            #expect(!p.samplePolylines(samples: 60).isEmpty)
         }
     }
 

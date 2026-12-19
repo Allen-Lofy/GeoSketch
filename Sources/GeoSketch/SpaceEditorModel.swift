@@ -7,6 +7,7 @@ enum SpaceActiveSheet: Identifiable {
     case solid(at: Vec3)
     case presets
     case extrude(polygon: UUID)
+    case threeViews
     case measurement([EditorModel.Measurement], at: CGPoint)
 
     var id: String {
@@ -14,6 +15,7 @@ enum SpaceActiveSheet: Identifiable {
         case .solid: return "solid"
         case .presets: return "presets"
         case .extrude: return "extrude"
+        case .threeViews: return "threeViews"
         case .measurement: return "measurement"
         }
     }
@@ -35,6 +37,7 @@ final class SpaceEditorModel: ObservableObject {
             status.message = nil
             // 常用图形：直接打开选择窗口，不用先点画布
             if tool == .preset { tool = .select; activeSheet = .presets }
+            if tool == .threeViews { tool = .select; showThreeViews() }
         }
     }
     @Published var selection: Set<UUID> = [] { didSet { canvasChanged.send() } }
@@ -64,6 +67,8 @@ final class SpaceEditorModel: ObservableObject {
     /// 吸住的位置和说明：画布上画一个圈，旁边写吸到了什么
     var snapMark: (point: Vec3, hint: String?)?
     let labelMemory = SpaceRenderer.LabelMemory()
+    /// 正在播放展开的过程
+    var netTimer: Timer?
     var hint: String { tool.hint(step: pending.count) }
     var highlighted: Set<UUID> { selection.union(pending) }
     var selectedObjects: [SpaceObject] { scene.objects.filter { selection.contains($0.id) } }
@@ -239,18 +244,27 @@ final class SpaceEditorModel: ObservableObject {
     func toggleAxes() { updateScene { $0.axes.showAxes.toggle() } }
     func toggleGrid() { updateScene { $0.axes.showGrid.toggle() } }
     /// 回到斜二测，图形放在画布中间；放不下时缩小
-    func resetView() {
-        var v = Self.defaultView
-        if scene.objects.contains(where: { !$0.hidden && $0.definition.kind != .text && $0.definition.kind != .slider }) {
-            // 在一张大画布上排一遍，得到没被裁掉的范围
-            let big = CGSize(width: viewSize.width + 20000, height: viewSize.height + 20000)
-            if let r = SpaceExportCore.contentRect(SpacePlan.build(scene, geometry, v, big), size: big) {
-                let k = min(1, viewSize.width / r.width, viewSize.height / r.height)
-                if let c = v.unproject(CGPoint(x: r.midX, y: r.midY), in: big, onPlane: .zero, normal: .unitX) { v.center = c }
-                v.scale = max(2, v.scale * k)
-            }
-        }
+    func resetView() { setView(fitted(Self.defaultView, plane: (.zero, .unitX), enlarge: false)) }
+
+    /// 适应画面（⌘0）：角度不变，图形正好放满，会放大也会缩小
+    func zoomToFit() {
+        var v = view
+        // 标注、箭头的大小不随缩放变，透视时远近也有影响：来回算几次
+        for _ in 0..<4 { v = fitted(v, plane: (v.center, v.screenNormal), enlarge: true) }
         setView(v)
+    }
+
+    private func fitted(_ start: SpaceView, plane: (Vec3, Vec3), enlarge: Bool) -> SpaceView {
+        var v = start
+        guard scene.objects.contains(where: { !$0.hidden && $0.definition.kind != .text && $0.definition.kind != .slider }) else { return enlarge ? Self.defaultView : v }
+        // 在一张大画布上排一遍，得到没被裁掉的范围
+        let big = CGSize(width: viewSize.width + 20000, height: viewSize.height + 20000)
+        if let r = SpaceExportCore.contentRect(SpacePlan.build(scene, geometry, v, big), size: big) {
+            let k = min(enlarge ? .infinity : 1, viewSize.width / r.width, viewSize.height / r.height)
+            if let c = v.unproject(CGPoint(x: r.midX, y: r.midY), in: big, onPlane: plane.0, normal: plane.1) { v.center = c }
+            v.scale = min(5000, max(2, v.scale * k))
+        }
+        return v
     }
 
     func rotate(dx: Double, dy: Double) {

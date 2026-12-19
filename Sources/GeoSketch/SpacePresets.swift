@@ -128,6 +128,28 @@ struct SpacePreset: Identifiable {
         s = angleMark3(a, b) \(right)
         t = angleMark3(a, d) \(right)
         """),
+        SpacePreset(id: "corner-sphere", title: "墙角模型的外接球", script: """
+        P = point3(0, 0, 0)
+        A = point3(1, 0, 0)
+        B = point3(0, 2, 0)
+        C = point3(0, 0, 2)
+        g = polygon3(A, B, C) [fill=0, width=0]
+        c = pyramidFrom(g, P)
+        b = complete3(c)
+        S = circumsphere3(c)
+        O = center3(S)
+        """),
+        SpacePreset(id: "regular-sphere", title: "正四面体补成正方体", script: """
+        A = point3(-1, -1, 0)
+        B = point3(1, 1, 0)
+        C = point3(-1, 1, 2)
+        D = point3(1, -1, 2)
+        g = polygon3(A, B, C) [fill=0, width=0]
+        c = pyramidFrom(g, D)
+        b = complete3(c)
+        S = circumsphere3(c)
+        O = center3(S)
+        """),
     ]
 
     static func find(_ id: String) -> SpacePreset? { all.first { $0.id == id } }

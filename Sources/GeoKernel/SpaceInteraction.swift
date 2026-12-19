@@ -84,6 +84,7 @@ extension SpaceObject {
             }
         }
         if case .point(let x, let y, let z) = definition { collect(x); collect(y); collect(z) }
+        if case .net(_, _, let amount) = definition { collect(amount) }
         if includeLabel || definition.kind == .text, let text = label.text {
             var rest = Substring(text)
             while let start = rest.range(of: "{{"),
@@ -98,6 +99,9 @@ extension SpaceObject {
     public mutating func renameReferences(_ names: [String: String]) {
         guard !names.isEmpty else { return }
         if let text = label.text { label.text = Sketch.renamingDynamic(text, names, calls: []) }
+        if case .net(let solid, let pattern, let amount) = definition {
+            definition = .net(solid: solid, pattern: pattern, amount: Sketch.replacing(amount, names, calls: []))
+        }
         if case .point(let x, let y, let z) = definition {
             func replace(_ s: String) -> String { Sketch.replacing(s, names, calls: []) }
             definition = .point(x: replace(x), y: replace(y), z: replace(z))

@@ -3,13 +3,15 @@ import Foundation
 /// 把表达式编译成后缀指令，反复求值时（画函数、积分、求交点）快得多。
 /// 结果和 Expr.evaluate 完全一样；用到几何对象、不认识的函数时编译不了，返回 nil。
 struct CompiledExpr: Sendable {
-    private enum Op: UInt8 { case const, variable, neg, add, sub, mul, div, mod, pow, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, sqrt, cbrt, abs, ln, log10, exp, floor, ceil, round, sign, frac, recip, root, logb }
+    private enum Op: UInt8 { case const, variable, second, neg, add, sub, mul, div, mod, pow, sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, sqrt, cbrt, abs, ln, log10, exp, floor, ceil, round, sign, frac, recip, root, logb, minimum, maximum }
     private struct Ins: Sendable { let op: Op, v: Double }
     private var code: [Ins] = []
     private var depth = 0
+    private let second: String?
 
     /// name：自变量；vars：其余变量的值（滑块）
-    init?(_ e: Expr, variable name: String, vars: [String: Double]) {
+    init?(_ e: Expr, variable name: String, vars: [String: Double], second: String? = nil) {
+        self.second = second
         var d = 0
         guard emit(e, name, vars, &d) else { return nil }
     }
@@ -29,6 +31,7 @@ struct CompiledExpr: Sendable {
     /// 一个变量名：和 Expr.lookup 的规则一致
     private mutating func load(_ s: String, _ name: String, _ vars: [String: Double], _ d: inout Int) -> Bool {
         if s == name { push(.variable, 0, &d, 1); return true }
+        if s == second { push(.second, 0, &d, 1); return true }
         if let v = vars[s] { push(.const, v, &d, 1); return true }
         if s == "pi" { push(.const, .pi, &d, 1); return true }
         if s == "e" { push(.const, M_E, &d, 1); return true }
@@ -37,6 +40,7 @@ struct CompiledExpr: Sendable {
         for ch in s {
             let c = String(ch)
             if c == name { push(.variable, 0, &d, 1) }
+            else if c == second { push(.second, 0, &d, 1) }
             else if let v = vars[c] { push(.const, v, &d, 1) }
             else if c == "e" { push(.const, M_E, &d, 1) }
             else { return false }
@@ -71,6 +75,14 @@ struct CompiledExpr: Sendable {
                 for a in args { guard emit(a, name, vars, &d) else { return false }; push(.mul, 0, &d, -1) }
                 return true
             }
+            if (f == "min" || f == "max"), let first = args.first {
+                guard emit(first, name, vars, &d) else { return false }
+                for a in args.dropFirst() {
+                    guard emit(a, name, vars, &d) else { return false }
+                    push(f == "min" ? .minimum : .maximum, 0, &d, -1)
+                }
+                return true
+            }
             if args.count == 2, ["mod", "root", "log"].contains(f) {
                 guard emit(args[0], name, vars, &d), emit(args[1], name, vars, &d) else { return false }
                 push(f == "mod" ? .mod : f == "root" ? .root : .logb, 0, &d, -1)
@@ -82,13 +94,14 @@ struct CompiledExpr: Sendable {
         }
     }
 
-    func callAsFunction(_ x: Double) -> Double {
+    func callAsFunction(_ x: Double, _ y: Double = 0) -> Double {
         withUnsafeTemporaryAllocation(of: Double.self, capacity: depth + 1) { s in
             var n = -1
             for i in code {
                 switch i.op {
                 case .const: n += 1; s[n] = i.v
                 case .variable: n += 1; s[n] = x
+                case .second: n += 1; s[n] = y
                 case .neg: s[n] = -s[n]
                 case .add: n -= 1; s[n] = s[n] + s[n + 1]
                 case .sub: n -= 1; s[n] = s[n] - s[n + 1]
@@ -118,6 +131,8 @@ struct CompiledExpr: Sendable {
                 case .frac: s[n] = s[n] - Foundation.floor(s[n])
                 case .recip: s[n] = 1 / s[n]
                 case .root: n -= 1; s[n] = Expr.nthRoot(s[n], s[n + 1])
+                case .minimum: n -= 1; s[n] = min(s[n], s[n + 1])
+                case .maximum: n -= 1; s[n] = max(s[n], s[n + 1])
                 case .logb: n -= 1; s[n] = Foundation.log(s[n + 1]) / Foundation.log(s[n])
                 }
             }
@@ -159,5 +174,67 @@ final class CompiledForm: @unchecked Sendable {
             pieces = pw.pieces.map { CompiledExpr($0.expr, variable: "x", vars: vars) }
         }
         return pieces
+    }
+}
+
+extension CompiledExpr {
+    /// 把三次及以下的二元多项式合并成系数表。下标 4i+j 表示 x^i y^j。
+    /// 四叉树里每个格点都要算一次，这样能省掉反复解释指令、分配栈的开销。
+    func polynomialField(reduceSquare: Bool = true) -> (@Sendable (Double, Double) -> Double)? {
+        typealias Poly = [Int: Double]
+        func product(_ a: Poly, _ b: Poly) -> Poly? {
+            var c = Poly()
+            for (i, u) in a {
+                for (j, v) in b {
+                    guard i / 4 + i % 4 + j / 4 + j % 4 <= 3 else { return nil }
+                    c[i + j, default: 0] += u * v
+                }
+            }
+            return c
+        }
+        var stack = [Poly]()
+        for ins in code {
+            switch ins.op {
+            case .const: stack.append([0: ins.v])
+            case .variable: stack.append([4: 1])
+            case .second: stack.append([1: 1])
+            case .neg: stack.append(stack.removeLast().mapValues { -$0 })
+            case .add, .sub:
+                let b = stack.removeLast()
+                var a = stack.removeLast()
+                for (i, v) in b { a[i, default: 0] += ins.op == .add ? v : -v }
+                stack.append(a)
+            case .mul:
+                let b = stack.removeLast()
+                guard let c = product(stack.removeLast(), b) else { return nil }
+                stack.append(c)
+            case .pow:
+                let b = stack.removeLast(), a = stack.removeLast()
+                guard b == [0: 2] || b == [0: 3], let square = product(a, a) else { return nil }
+                if b[0] == 2 { stack.append(square) }
+                else if let cube = product(square, a) { stack.append(cube) }
+                else { return nil }
+            default: return nil
+            }
+        }
+        guard let c = stack.first, c.values.allSatisfy(\.isFinite) else { return nil }
+        let a = c[8] ?? 0, b = c[5] ?? 0, d = c[2] ?? 0
+        let h = c[4] ?? 0, k = c[1] ?? 0, g = c[0] ?? 0
+        let u = c[12] ?? 0, v = c[9] ?? 0, w = c[6] ?? 0, z = c[3] ?? 0
+        if u == 0 && v == 0 && w == 0 && z == 0 {
+            // 二次式是一次式的完全平方时，直接追踪一次式（原式在零点两侧同号）。
+            if reduceSquare, a != 0, b * b == 4 * a * d, h * h == 4 * a * g, b * h == 2 * a * k {
+                return { x, y in 2 * a * x + b * y + h }
+            }
+            if reduceSquare, a == 0, b == 0, h == 0, d != 0, k * k == 4 * d * g {
+                return { _, y in 2 * d * y + k }
+            }
+            return { x, y in (a * x + b * y + h) * x + (d * y + k) * y + g }
+        }
+        return { x, y in
+            let xx = (u * x + v * y + a) * x
+            let yy = (w * y + b) * y + h
+            return (xx + yy) * x + ((z * y + d) * y + k) * y + g
+        }
     }
 }

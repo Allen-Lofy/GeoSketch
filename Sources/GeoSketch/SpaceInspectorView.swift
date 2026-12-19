@@ -12,6 +12,8 @@ struct SpaceInspectorView: View {
                 SpaceSceneSection(editor: editor)
             } else if objs.count == 1, let o = objs.first {
                 SpaceObjectSection(editor: editor, object: o)
+                SpaceSphereSection(editor: editor)
+                if let id = editor.selectedNet { SpaceNetSection(editor: editor, id: id) }
                 SpaceCoordinateSection(editor: editor)
                 SpaceStyleSection(editor: editor, kind: o.definition.kind)
                 Section("标注") {
@@ -159,7 +161,13 @@ private struct SpaceObjectSection: View {
             if case .planePatch(let s) = object.definition { patchSection(s) }
         case .solid(let mesh):
             if case .solid(let spec) = object.definition { SpaceSolidDims(editor: editor, id: object.id, spec: spec) }
-            Section("测量") { LabeledContent("体积", value: fmt(mesh.volume)) }
+            // 球的表面积、体积在下面的“怎么算”里
+            if mesh.ball == nil || !object.definition.isAuxiliarySolid {
+                Section("测量") {
+                    LabeledContent("体积", value: fmt(mesh.volume))
+                    LabeledContent("表面积", value: fmt(mesh.surfaceArea))
+                }
+            }
         default:
             EmptyView()
         }
@@ -205,6 +213,74 @@ private struct SpaceObjectSection: View {
     }
 }
 
+/// 几行公式或说明
+private struct SpaceRows: View {
+    let rows: [SpaceEditorModel.CoordinateRow]
+
+    var body: some View {
+        ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+            VStack(alignment: .leading, spacing: 3) {
+                if !r.title.isEmpty { Text(r.title).font(.caption).foregroundStyle(.secondary) }
+                if let t = r.latex {
+                    LatexView(latex: t, fontSize: 15, color: .labelColor, leading: true)   // 放不下时自己缩小
+                        .frame(maxWidth: .infinity, minHeight: LatexRenderer.shared.item(t, size: 15, color: .black).size.height + 6, alignment: .leading)
+                } else {
+                    Text(r.text).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// 外接球、内切球、补形：怎么算、算出来是多少
+private struct SpaceSphereSection: View {
+    @ObservedObject var editor: SpaceEditorModel
+
+    var body: some View {
+        let rows = editor.sphereRows()
+        if !rows.isEmpty {
+            Section("怎么算") {
+                SpaceRows(rows: rows)
+                if editor.canDrawRadius { Button("在图上画出半径") { editor.drawRadius() } }
+            }
+        }
+    }
+}
+
+/// 展开图：剪法、展开程度、播放
+private struct SpaceNetSection: View {
+    @ObservedObject var editor: SpaceEditorModel
+    let id: UUID
+
+    var body: some View {
+        let patterns = editor.netPatterns(id), amount = editor.netAmount(id)
+        Section {
+            if patterns.count > 1 {
+                Picker("剪法", selection: Binding(get: { editor.netPattern(id) }, set: { editor.setNet(id, pattern: $0, action: "换剪法") })) {
+                    ForEach(patterns, id: \.id) { Text($0.name).tag($0.id) }
+                }
+            }
+            NumberField(title: "展开程度", value: Binding(get: { amount * 100 }, set: { editor.setNet(id, amount: $0 / 100) }),
+                        range: 0...100, step: 5, limits: 0...100, unit: "%", decimals: 0)
+            HStack {
+                Button { editor.netTimer == nil ? editor.playNet(id) : editor.stopNet() } label: {
+                    Label(editor.netTimer != nil ? "停止" : (amount > 0.5 ? "合上" : "展开"), systemImage: editor.netTimer != nil ? "stop.fill" : "play.fill")
+                }
+                Button("拷贝平面展开图") { editor.copyNet(id) }
+                    .help("拷成普通的线段，粘到二维画板或 Word")
+            }
+            Toggle("显示原来的立体", isOn: Binding(get: { editor.netShowsSolid(id) }, set: { editor.setNetShowsSolid(id, $0) }))
+        } header: {
+            Text("展开图")
+        } footer: {
+            Text("底面不动，其余的面摊开到底面所在的平面。删掉展开图，原来的立体会重新显示。")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 /// 坐标、数量积、法向量（按建的坐标系算）
 private struct SpaceCoordinateSection: View {
     @ObservedObject var editor: SpaceEditorModel
@@ -214,17 +290,7 @@ private struct SpaceCoordinateSection: View {
         let onFrame = editor.selectedObjects.first?.definition.kind == .axes
         if !rows.isEmpty || onFrame {
             Section {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                    VStack(alignment: .leading, spacing: 3) {
-                        if !r.title.isEmpty { Text(r.title).font(.caption).foregroundStyle(.secondary) }
-                        if let t = r.latex {
-                            LatexView(latex: t, fontSize: 15, color: .labelColor, leading: true)   // 放不下时自己缩小
-                                .frame(maxWidth: .infinity, minHeight: LatexRenderer.shared.item(t, size: 15, color: .black).size.height + 6, alignment: .leading)
-                        } else {
-                            Text(r.text).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
+                SpaceRows(rows: rows)
                 if onFrame {
                     Toggle("在图上标出点的坐标", isOn: Binding(get: { editor.showsCoordinates }, set: { editor.setShowsCoordinates($0) }))
                 }

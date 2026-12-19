@@ -15,13 +15,22 @@ extension Sketch {
         }
     }
 
+    /// 方程里的滑块按名字引用，复制片段和追踪依赖时再换成画板内的 id。
+    private func parents(of obj: GeoObject) -> [UUID] {
+        guard case .implicit(let e, let polar) = obj.definition else { return obj.parents }
+        let names = ImplicitGeom.freeVariables(e, polar: polar)
+        guard !names.isEmpty else { return [] }
+        return objects.compactMap { $0.kind == .slider && names.contains($0.name) ? $0.id : nil }
+    }
+
     /// 所有祖先（不含自身）
     public func ancestors(of ids: Set<UUID>) -> Set<UUID> {
         var result = Set<UUID>()
         var stack = Array(ids)
         let byId = Dictionary(uniqueKeysWithValues: objects.map { ($0.id, $0) })
         while let id = stack.popLast() {
-            for p in byId[id]?.parents ?? [] where !result.contains(p) {
+            guard let obj = byId[id] else { continue }
+            for p in parents(of: obj) where !result.contains(p) {
                 result.insert(p)
                 stack.append(p)
             }
@@ -34,7 +43,7 @@ extension Sketch {
         var marked = ids
         var result = Set<UUID>()
         for obj in objects where !marked.contains(obj.id) {
-            if obj.parents.contains(where: marked.contains) {
+            if parents(of: obj).contains(where: marked.contains) {
                 marked.insert(obj.id)
                 result.insert(obj.id)
             }
@@ -235,7 +244,7 @@ extension Sketch {
     public mutating func remove(_ ids: Set<UUID>) -> Set<UUID> {
         var all = ids
         for obj in objects where !all.contains(obj.id) && obj.kind != .button {
-            if obj.parents.contains(where: all.contains) {
+            if parents(of: obj).contains(where: all.contains) {
                 all.insert(obj.id)
             }
         }
@@ -294,7 +303,7 @@ extension Sketch {
             for i in objects.indices where mine.contains(objects[i].id) {
                 if let t = objects[i].label.text { objects[i].label.text = Self.renamingDynamic(t, renamed, calls: calls) }
                 if !variables.isEmpty {
-                    objects[i].definition = objects[i].definition.mapExpressions { Self.replacing($0, variables, calls: []) }
+                    objects[i].definition = objects[i].definition.renamingSliders(variables)
                 }
             }
         }
@@ -397,6 +406,7 @@ extension Sketch {
             let p = spec.periodInterval
             return p.isEmpty ? "分段函数（\(spec.pieces.count) 段）" : "分段函数（\(spec.pieces.count) 段，周期区间 \(MathText.plain(p))）"
         case .parametric(let x, let y, _, _): return "参数曲线 (\(x), \(y))"
+        case .implicit(let e, _): return "隐函数曲线 \(MathText.plain(e))"
         case .polarCurve(let e, _, _): return "极坐标曲线 r = \(MathText.plain(e))"
         case .polarPoint(let o, let r, let a): return "从 \(o.map(n) ?? "原点") 出发、长 \(MathText.plain(r))、方向 \(MathText.plain(a))° 的点"
         case .harmonicPoint(let a, let b, let c): return "\(n(c)) 关于 \(n(a))、\(n(b)) 的调和点"
@@ -424,7 +434,11 @@ extension Sketch {
             case .explicit:
                 return "数列 aₙ = \(MathText.plain(spec.expr))（\(styleTitle)）"
             case .recursive:
-                return "递推数列 aₙ₊₁ = \(MathText.plain(spec.expr))（\(styleTitle)）"
+                // a_n、a_{n-1} 写成 aₙ、aₙ₋₁
+                var e = spec.expr.replacingOccurrences(of: "_{n}", with: "ₙ")
+                for (a, b) in [("1", "₁"), ("2", "₂"), ("3", "₃")] { e = e.replacingOccurrences(of: "_{n-\(a)}", with: "ₙ₋\(b)") }
+                e = e.replacingOccurrences(of: "_n", with: "ₙ")
+                return "递推数列 aₙ₊₁ = \(MathText.plain(e))（\(styleTitle)）"
             }
         case .solidEdgePoint(let s, _, _, _): return "\(n(s)) 棱上的点"
         case .solidSurfacePoint(let s, _, let t):

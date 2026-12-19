@@ -622,6 +622,7 @@ public enum Geometry: Equatable, Sendable {
     case axes
     case text(Vec2)
     case function(FunctionGeom)
+    case implicit(ImplicitGeom)
     case angle(AngleGeom)
     case solid(SolidGeometry)
     case conic(ConicGeom)
@@ -659,7 +660,7 @@ public enum Geometry: Equatable, Sendable {
     /// 能否参与求交
     public var isCurve: Bool {
         switch self {
-        case .line, .circle, .conic, .arc: return true
+        case .line, .circle, .conic, .arc, .implicit: return true
         // 参数曲线（含极坐标曲线）有参数范围：和直线、圆、圆锥曲线、函数图像都能数值求交（两条参数曲线之间不行）
         case .function(let f): return f.isBaseGraph || (f.tMin != nil && f.tMax != nil)
         default: return false

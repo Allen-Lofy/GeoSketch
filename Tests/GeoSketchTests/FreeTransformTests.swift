@@ -4,7 +4,7 @@ import Testing
 import GeoKernel
 @testable import GeoSketch
 
-/// 自由变换（⌘T）和标准视图（⌘0）
+/// 自由变换（⌘T）和标准视图（⌥⌘0）
 @MainActor struct FreeTransformTests {
     private let triangle = """
     A = (0, 0)
@@ -180,7 +180,8 @@ import GeoKernel
     }
 
     @Test func shortcuts() {
-        #expect(EditorCommand.standardView.defaultCombo == KeyCombo("0", .command))
+        #expect(EditorCommand.zoomFit.defaultCombo == KeyCombo("0", .command))
+        #expect(EditorCommand.standardView.defaultCombo == KeyCombo("0", [.command, .option]))
         #expect(ShortcutAction.tool(.freeTransform).defaultCombo == KeyCombo("t", .command))
         let all = ShortcutAction.all.compactMap(\.defaultCombo)
         #expect(Set(all).count == all.count)

@@ -188,6 +188,8 @@ public enum Definition: Codable, Equatable, Sendable {
     case section(a: UUID, b: UUID, c: UUID)
     /// 极坐标给出的点：从 origin（nil 为坐标原点）出发，长 r、方向 angle 度（从 x 轴正方向逆时针）。r、angle 是表达式
     case polarPoint(origin: UUID?, r: String, angle: String)
+    /// 隐函数曲线，省略等号时右边为 0
+    case implicit(equation: String, polar: Bool)
     /// 极坐标方程 r = f(θ)，θ ∈ [tMin, tMax]（弧度）
     case polarCurve(expr: String, tMin: Double, tMax: Double)
     /// 调和点：直线 AB 上的 D，使 (A, B; C, D) = −1（C 不在 AB 上时取它在 AB 上的投影）
@@ -215,7 +217,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .polygon, .region, .fillArea, .fillRegion: return .polygon
         case .axes: return .axes
         case .text: return .text
-        case .function, .piecewise, .parametric, .polarCurve, .curvePiece: return .function
+        case .function, .piecewise, .parametric, .implicit, .polarCurve, .curvePiece: return .function
         case .angleMark: return .angle
         case .solid: return .solid
         case .ellipse, .hyperbola, .parabola, .conicEquation: return .conic
@@ -234,7 +236,7 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink, .sequence: return []
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence: return []
         case .polarPoint(let o, _, _): return o.map { [$0] } ?? []
         case .harmonicPoint(let a, let b, let c), .harmonicLine(let a, let b, let c): return [a, b, c]
         case .curvePiece(let c, let f, let t, _, _): return [c] + [f, t].compactMap { $0 }
@@ -287,7 +289,7 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .polarCurve, .ink, .sequence: return self
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence: return self
         case .polarPoint(let o, let rr, let a): return .polarPoint(origin: o.map(r), r: rr, angle: a)
         case .harmonicPoint(let a, let b, let c): return .harmonicPoint(a: r(a), b: r(b), c: r(c))
         case .harmonicLine(let a, let b, let c): return .harmonicLine(a: r(a), b: r(b), c: r(c))
@@ -426,6 +428,16 @@ public struct InkSpec: Codable, Equatable, Sendable {
     }
 }
 
+/// 坐标轴上能拖动、改字的文字：原点、两个轴名
+public enum AxisText: String, CaseIterable, Sendable { case origin, x, y }
+
+/// 这些文字相对默认位置挪了多少（屏幕点，y 向上）、字号（0 为默认）
+public struct AxisTextStyle: Codable, Equatable, Sendable {
+    public var offset: Vec2 = .zero
+    public var size: Double = 0
+    public init(offset: Vec2 = .zero, size: Double = 0) { self.offset = offset; self.size = size }
+}
+
 public struct AxesSpec: Codable, Equatable, Sendable {
     public var showGrid: Bool = true
     public var showTicks: Bool = true
@@ -433,9 +445,16 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var showArrows: Bool = true
     /// 刻度间距（数学单位），0 表示根据缩放自动选择
     public var tickStep: Double = 0
+    /// 纵轴的刻度间距，0 表示和横轴一样
+    public var yTickStep: Double = 0
     public var xLabel: String = "x"
     public var yLabel: String = "y"
     public var showOrigin: Bool = true
+    /// 原点的字（LaTeX）
+    public var originLabel: String = "O"
+    public var originStyle = AxisTextStyle()
+    public var xLabelStyle = AxisTextStyle()
+    public var yLabelStyle = AxisTextStyle()
     /// 横轴按 π 标刻度（π/2、π、3π/2……），三角函数用
     public var xPiTicks: Bool = false
     /// 极坐标系：网格画成同心圆和每 15° 一条的射线，圆周外标角度；只打开 x 轴时画正向极轴
@@ -457,6 +476,15 @@ public struct AxesSpec: Codable, Equatable, Sendable {
         self.showArrows = showArrows; self.tickStep = tickStep
         self.xLabel = xLabel; self.yLabel = yLabel; self.showOrigin = showOrigin
         self.showXAxis = showXAxis; self.showYAxis = showYAxis
+    }
+
+    public subscript(style t: AxisText) -> AxisTextStyle {
+        get { switch t { case .origin: return originStyle; case .x: return xLabelStyle; case .y: return yLabelStyle } }
+        set { switch t { case .origin: originStyle = newValue; case .x: xLabelStyle = newValue; case .y: yLabelStyle = newValue } }
+    }
+    public subscript(text t: AxisText) -> String {
+        get { switch t { case .origin: return originLabel; case .x: return xLabel; case .y: return yLabel } }
+        set { switch t { case .origin: originLabel = newValue; case .x: xLabel = newValue; case .y: yLabel = newValue } }
     }
 }
 
@@ -692,7 +720,7 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .gray, lineWidth: 1)
         case .text:
             return Style(color: .black)
-        case .function, .piecewise, .parametric, .polarCurve, .curvePiece:
+        case .function, .piecewise, .parametric, .implicit, .polarCurve, .curvePiece:
             return Style(color: .blue, lineWidth: 2)
         case .pointOnCurve:
             return Style(color: .blue, pointSize: 4)

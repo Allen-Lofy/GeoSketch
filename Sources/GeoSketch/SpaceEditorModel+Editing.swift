@@ -76,6 +76,7 @@ extension SpaceEditorModel {
         editRequest = nil
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch req.target {
+        case .axisText: break   // 只有二维画板用
         case .newText(let p):
             guard !value.isEmpty else { return }
             create(.text(x: p.x, y: p.y), action: "新建文本",
@@ -115,8 +116,11 @@ extension SpaceEditorModel {
     func deleteSelection() {
         guard !selection.isEmpty else { return }
         cancelSession()
-        let ids = relatedObjects(descendants: true)
-        perform("删除") { $0.objects.removeAll { ids.contains($0.id) } }
+        let ids = relatedObjects(descendants: true), shown = solidsBehindNets(ids)
+        perform("删除") { s in
+            s.objects.removeAll { ids.contains($0.id) }
+            for i in s.objects.indices where shown.contains(s.objects[i].id) { s.objects[i].hidden = false }
+        }
         selection = []
     }
 

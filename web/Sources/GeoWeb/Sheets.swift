@@ -332,8 +332,12 @@ extension Panel { func rows_cards() { section("") } }
 @MainActor
 func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
     var text = "f(x)=x^2", size = 20.0, obj: GeoObject?
+    var axisText: AxisText?
     if case .object(let id) = req.target { obj = e.sketch[id]; text = obj?.label.text ?? ""; size = obj?.label.fontSize ?? 16 }
-    let title = obj == nil ? "新建 LaTeX 文本" : obj!.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(obj!.name)"
+    if case .axisText(let id, let part) = req.target, case .axes(let spec)? = e.sketch[id]?.definition {
+        axisText = part; text = spec[text: part]; size = spec.size(part)
+    }
+    let title = axisText.map { "编辑" + $0.title } ?? (obj == nil ? "新建 LaTeX 文本" : obj!.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(obj!.name)")
     return SheetModel("label" + req.id.uuidString, title, wide: true, close: { e.editRequest = nil }, build: { p in
         let visual = SettingsStore.shared.value.visualFormula
         if visual {
@@ -344,11 +348,13 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
         }
         // 可视化模式下仅保留动态数值按键，纯 LaTeX 源码模式保留全部符号
         let snippets = visual ? Array(LabelSnippets.all.dropFirst(20)) : LabelSnippets.all
-        p.keys(snippets.map { ($0.0, $0.1, $0.1) }, target: "area")
+        if axisText == nil { p.keys(snippets.map { ($0.0, $0.1, $0.1) }, target: "area") }   // 坐标轴的字不支持动态数值
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         p.latex(DynamicText.substitute(t.isEmpty ? obj?.name ?? "" : t, context: e.evalContext))
         p.number("字号", size, 8...60, step: 1, decimals: 0) { size = $0 }
-        p.caption("{{表达式}} 会显示实时数值，拖动图形时自动更新，例如 {{len(A,B)}}、{{angle(A,B,C)}}；写成 {{len(A,B):3}} 保留 3 位小数。")
+        if axisText != nil { p.caption("留空则不显示。") } else {
+            p.caption("{{表达式}} 会显示实时数值，拖动图形时自动更新，例如 {{len(A,B)}}、{{angle(A,B,C)}}；写成 {{len(A,B):3}} 保留 3 位小数。")
+        }
         if let o = obj, o.kind != .text { p.caption("留空则使用对象名称“\(o.name)”。") }
     }, ok: { e.commitLabelEdit(req, text: text, fontSize: size) })
 }
@@ -357,7 +363,7 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
 
 @MainActor
 final class CurveModel {
-    enum Mode: Int { case graph, parametric, polar, conic, piecewise, sequence }
+    enum Mode: Int { case graph, parametric, polar, implicit, conic, piecewise, sequence }
     struct PieceDraft {
         var id = UUID().uuidString
         var expr: String
@@ -378,6 +384,7 @@ final class CurveModel {
     }
     let e: EditorModel, editing: UUID?, id: UUID
     var mode = Mode.graph, expr = "x^2-2x", x = "cos(t)", y = "sin(t)", r = #"2\cos\theta "#, lo = "", hi = ""
+    var implicitExpr = CurveInputExamples.implicit, implicitPolar = false
     var label: Bool
     var kind = ConicKind.ellipse, vertical = false, a = "3", b = "2", h = "0", k = "0"
     var pieces: [PieceDraft] = PiecewiseSpec.defaultPieces.map(PieceDraft.init) {
@@ -402,6 +409,7 @@ final class CurveModel {
             case .function(let s, let p, let q): expr = s; lo = f(p); hi = f(q)
             case .parametric(let s, let t, let p, let q): mode = .parametric; x = s; y = t; lo = f(p); hi = f(q)
             case .polarCurve(let s, let p, let q): mode = .polar; r = s; lo = p == 0 ? "" : f(p); hi = abs(q - 2 * .pi) < 1e-12 ? "" : f(q)
+            case .implicit(let s, let p): mode = .implicit; implicitExpr = s; implicitPolar = p
             case .conicEquation(let kk, let p, let q, let s, let t, let v): mode = .conic; kind = kk; a = p; b = q; h = s; k = t; vertical = v
             case .piecewise(let spec):
                 mode = .piecewise
@@ -443,6 +451,9 @@ final class CurveModel {
                 var v = vars; v["theta"] = 0.5; v["t"] = 0.5
                 _ = try ExprParser.parse(r).evaluate(EvalContext(variables: v))
                 guard let p = number(lo.isEmpty ? "0" : lo), let q = number(hi.isEmpty ? "2pi" : hi), let s = p, let t = q, t > s else { return "θ 的范围不正确" }
+            case .implicit:
+                _ = try ImplicitGeom.parse(implicitExpr, polar: implicitPolar)
+                if let k = implicitMissing.first { return "没有叫 \(k) 的滑块" }
             case .graph:
                 var v = vars; v["x"] = 0.5
                 _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
@@ -475,6 +486,9 @@ final class CurveModel {
         case .parametric: return "\\left\\{\\begin{matrix}x=\(tex(x))\\\\y=\(tex(y))\\end{matrix}\\right."
         case .graph: return "y=" + tex(expr)
         case .polar: return "\\rho=" + tex(r)
+        case .implicit:
+            let sides = implicitExpr.split(separator: "=", omittingEmptySubsequences: false).map { tex(String($0)) }
+            return sides.count == 2 ? sides[0] + "=" + sides[1] : tex(implicitExpr) + "=0"
         case .conic:
             let (u, w) = vertical ? ("y", "x") : ("x", "y"), (cu, cw) = vertical ? (k, h) : (h, k)
             if kind == .parabola {
@@ -530,6 +544,7 @@ final class CurveModel {
         case .parametric: return .parametric(x: x, y: y, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
         case .graph: return .function(expr: expr, xMin: number(lo) ?? nil, xMax: number(hi) ?? nil)
         case .polar: return .polarCurve(expr: r, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
+        case .implicit: return .implicit(equation: implicitExpr, polar: implicitPolar)
         case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
         case .piecewise: return .piecewise(currentPiecewiseSpec)
         case .sequence: return .sequence(currentSequenceSpec)
@@ -554,6 +569,7 @@ final class CurveModel {
         case .graph: return .graph
         case .parametric: return .parametric
         case .polar: return .polar
+        case .implicit: return .implicit
         case .conic, .piecewise, .sequence: return nil
         }
     }
@@ -562,6 +578,7 @@ final class CurveModel {
         case .graph: return [expr, lo, hi]
         case .parametric: return [x, y, lo, hi]
         case .polar: return [r, lo, hi]
+        case .implicit: return implicitExpr.split(separator: "=").map(String.init)
         case .conic: return kind == .parabola ? [a, h, k] : [a, b, h, k]
         case .piecewise: return pieces.flatMap { [$0.expr, $0.lo, $0.hi] } + period.expressions
         case .sequence:
@@ -576,11 +593,17 @@ final class CurveModel {
         case .graph, .piecewise: return ["x"]
         case .parametric: return ["t"]
         case .polar: return ["theta", "θ", "t"]
+        case .implicit: return implicitPolar ? ["r", "theta", "θ"] : ["x", "y"]
         case .conic: return []
         case .sequence: return seqMode == .explicit ? ["n"] : ["n", "a"]
         }
     }
+    /// 隐函数里还没有滑块的字母
+    private var implicitMissing: [String] {
+        ImplicitGeom.freeVariables(implicitExpr, polar: implicitPolar).subtracting(vars.keys).sorted()
+    }
     private var missingParameters: [String] {
+        if mode == .implicit { return implicitMissing }
         let existingVars = Set(vars.keys)
         let existingObjs = Set(e.sketch.objects.map(\.name))
         if mode == .sequence {
@@ -602,6 +625,7 @@ final class CurveModel {
         case .graph: expr = preset.primary; lo = preset.minText; hi = preset.maxText
         case .parametric: x = preset.primary; y = preset.secondary ?? "0"; lo = preset.minText; hi = preset.maxText
         case .polar: r = preset.primary; lo = preset.minText; hi = preset.maxText
+        case .implicit: implicitExpr = preset.primary; implicitPolar = preset.isPolar
         }
         push()
     }
@@ -632,7 +656,7 @@ final class CurveModel {
         let p = Panel("c" + id.uuidString)
         p.section("")
         p.text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"), "")
-        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
+        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "隐函数", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
         func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push() } }
         let range: [(String, () -> Void)]
         switch mode {
@@ -649,6 +673,18 @@ final class CurveModel {
         case .polar:
             f("ρ =", r) { self.r = $0 }
             range = [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
+        case .implicit:
+            f("方程", implicitExpr) { self.implicitExpr = $0 }
+            p.picker("坐标", ["直角坐标 x、y", "极坐标 r、θ"], implicitPolar ? 1 : 0, segmented: true) { i in
+                let polar = i == 1
+                // 还是示例时跟着换成另一种坐标的示例
+                if self.implicitExpr == (self.implicitPolar ? CurveInputExamples.implicitPolar : CurveInputExamples.implicit) {
+                    self.implicitExpr = polar ? CurveInputExamples.implicitPolar : CurveInputExamples.implicit
+                }
+                self.implicitPolar = polar; self.push()
+            }
+            p.caption("写成等式，例如 x²+y²=4；不写等号时当作等于 0")
+            range = []
         case .conic:
             p.picker("曲线", ConicKind.allCases.map(\.title), ConicKind.allCases.firstIndex(of: kind)!, segmented: true) { self.kind = ConicKind.allCases[$0]; self.push() }
             p.picker("方向", kind == .parabola ? ["开口沿 x 轴", "开口沿 y 轴"] : ["焦点在 x 轴", "焦点在 y 轴"], vertical ? 1 : 0) { self.vertical = $0 == 1; self.push() }
@@ -757,7 +793,7 @@ final class CurveModel {
             // 可视化模式下去掉符号键盘，保留已有滑块按键，并补充常用预设、缺少参数和函数性质
             if !sliderKeys.isEmpty { p.keys(Array(sliderKeys), target: "focus") }
             if let pMode = presetMode {
-                p.buttons(CurvePreset.presets(for: pMode).map { preset in
+                p.buttons(CurvePreset.presets(for: pMode).filter { pMode != .implicit || $0.isPolar == implicitPolar }.map { preset in
                     (preset.name, { self.applyPreset(preset) })
                 }, label: "常用")
             }
@@ -789,7 +825,7 @@ final class CurveModel {
                 if let notice = seq.truncationNotice { p.warn(notice) }
             }
         } else {
-            p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar ? "θ" : (mode == .sequence ? "n" : "x"))).flatMap { $0 } + sliderKeys, target: "focus")
+            p.keys(MathKeys.rows(mode == .parametric ? "t" : (mode == .polar || (mode == .implicit && implicitPolar) ? "θ" : (mode == .sequence ? "n" : "x"))).flatMap { $0 } + sliderKeys, target: "focus")
         }
         return p
     }

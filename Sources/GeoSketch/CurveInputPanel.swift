@@ -13,7 +13,7 @@ struct CurveInputPanel: View {
     @ObservedObject var editor: EditorModel
     let editing: UUID?
 
-    enum Mode: Hashable { case graph, parametric, polar, conic, piecewise, sequence }
+    enum Mode: Hashable { case graph, parametric, polar, implicit, conic, piecewise, sequence }
 
     @ObservedObject private var settings = SettingsStore.shared
     var visual: Bool { settings.value.visualFormula && VisualMathField.available }
@@ -27,6 +27,9 @@ struct CurveInputPanel: View {
     @State var xExpr = "cos(t)"
     @State var yExpr = "sin(t)"
     @State var rExpr = #"2\cos\theta "#
+    // 隐函数
+    @State var implicitExpr = CurveInputExamples.implicit
+    @State var implicitPolar = false
     @State var minText = ""
     @State var maxText = ""
     @State private var autoLabel = SettingsStore.shared.value.labelFunctions
@@ -64,7 +67,7 @@ struct CurveInputPanel: View {
     private var sliders: [String] { editor.solved.variables.keys.sorted() }
 
     private var keypad: some View {
-        let v = mode == .parametric ? "t" : (mode == .polar ? "θ" : (mode == .sequence ? "n" : "x"))
+        let v = mode == .parametric ? "t" : (mode == .polar || (mode == .implicit && implicitPolar) ? "θ" : (mode == .sequence ? "n" : "x"))
         return MathKeypad(focus: focus, variable: v, sliders: sliders)
             .padding(10)
     }
@@ -112,13 +115,14 @@ struct CurveInputPanel: View {
                                 Text("y = f(x)").tag(Mode.graph)
                                 Text("参数方程").tag(Mode.parametric)
                                 Text("极坐标").tag(Mode.polar)
+                                Text("隐函数").tag(Mode.implicit)
                                 Text("圆锥曲线").tag(Mode.conic)
                                 Text("分段").tag(Mode.piecewise)
                                 Text("数列").tag(Mode.sequence)
                             }
                             .pickerStyle(.segmented)
                             .labelsHidden()
-                            .frame(maxWidth: 480)
+                            .frame(maxWidth: 560)
                             .disabled(editing != nil)
                             Spacer(minLength: 0)
                             if dockedKeypad || width >= 540 {
@@ -224,6 +228,18 @@ struct CurveInputPanel: View {
         case .polar:
             row("ρ =", $rExpr, autofocus: true)
             domainRow("θ 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)])
+        case .implicit:
+            row("方程", $implicitExpr, autofocus: true)
+            HStack(spacing: 8) {
+                Text("坐标").font(.callout).frame(width: 52, alignment: .trailing)
+                Picker("", selection: Binding(get: { implicitPolar }, set: { setImplicitPolar($0) })) {
+                    Text("直角坐标 x、y").tag(false)
+                    Text("极坐标 r、θ").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                Text("写成等式；不写等号时当作等于 0").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+            }
         case .conic:
             HStack(spacing: 8) {
                 Picker("", selection: $conicKind) {
@@ -395,6 +411,9 @@ struct CurveInputPanel: View {
                 _ = try ExprParser.parse(rExpr).evaluate(EvalContext(variables: v))
                 guard let a = number(minText.isEmpty ? "0" : minText), let b = number(maxText.isEmpty ? "2pi" : maxText),
                       let lo = a, let hi = b, hi > lo else { return "θ 的范围不正确" }
+            case .implicit:
+                _ = try ImplicitGeom.parse(implicitExpr, polar: implicitPolar)
+                if let k = implicitMissing.first { return "没有叫 \(k) 的滑块" }
             case .graph:
                 var v = variables; v["x"] = 0.5
                 _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
@@ -444,6 +463,9 @@ struct CurveInputPanel: View {
             return "y=" + tex(expr)
         case .polar:
             return "\\rho=" + tex(rExpr)
+        case .implicit:
+            let sides = implicitExpr.split(separator: "=", omittingEmptySubsequences: false).map { tex(String($0)) }
+            return sides.count == 2 ? sides[0] + "=" + sides[1] : tex(implicitExpr) + "=0"
         case .conic:
             let (u, w) = vertical ? ("y", "x") : ("x", "y")
             let (cu, cw) = vertical ? (kText, hText) : (hText, kText)
@@ -477,6 +499,8 @@ struct CurveInputPanel: View {
             let lo = (number(minText.isEmpty ? "0" : minText) ?? nil) ?? 0
             let hi = (number(maxText.isEmpty ? "2pi" : maxText) ?? nil) ?? 2 * .pi
             return .polarCurve(expr: rExpr, tMin: lo, tMax: hi)
+        case .implicit:
+            return .implicit(equation: implicitExpr, polar: implicitPolar)
         case .conic:
             return .conicEquation(kind: conicKind, a: aText, b: bText, h: hText, k: kText, vertical: vertical)
         case .piecewise:
@@ -490,7 +514,7 @@ struct CurveInputPanel: View {
         let pwKey = pieces.map { "\($0.expr)|\($0.lo)|\($0.hi)|\($0.loClosed)|\($0.hiClosed)" }.joined(separator: ";")
         let seqKey = [seqMode.rawValue, seqExplicitExpr, seqRecursiveExpr, seqFirst, seqStartText, seqCount,
                       seqStyle.rawValue, "\(seqShowSums)", "\(seqShowLimit)", seqLimit, seqEps, "\(seqShowNotes)"].joined(separator: "|")
-        return [String(describing: mode), expr, xExpr, yExpr, rExpr, minText, maxText, conicKind.rawValue, "\(vertical)",
+        return [String(describing: mode), expr, xExpr, yExpr, rExpr, implicitExpr, "\(implicitPolar)", minText, maxText, conicKind.rawValue, "\(vertical)",
                 aText, bText, hText, kText, pwKey, period.lo, period.hi, period.rangeLo, period.rangeHi,
                 "\(period.loClosed)", "\(period.hiClosed)", "\(showEndpoints)", seqKey].joined(separator: "\u{1}")
     }
@@ -517,6 +541,8 @@ struct CurveInputPanel: View {
             mode = .parametric; xExpr = x; yExpr = y; minText = fmt(a); maxText = fmt(b)
         case .polarCurve(let e, let a, let b):
             mode = .polar; rExpr = e; minText = a == 0 ? "" : fmt(a); maxText = abs(b - 2 * .pi) < 1e-12 ? "" : fmt(b)
+        case .implicit(let e, let p):
+            mode = .implicit; implicitExpr = e; implicitPolar = p
         case .conicEquation(let k, let a, let b, let h, let kk, let v):
             mode = .conic; conicKind = k; aText = a; bText = b; hText = h; kText = kk; vertical = v
         case .piecewise(let spec):

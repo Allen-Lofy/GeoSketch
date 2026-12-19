@@ -31,6 +31,9 @@ public enum ConstructionScript {
         }
     }
 
+    /// 坐标轴文字在脚本里的参数名前缀：originDx、xLabelDy、yLabelSize……
+    static let axisTextNames: [(AxisText, String)] = [(.origin, "origin"), (.x, "xLabel"), (.y, "yLabel")]
+
     static func defaultStyle(for def: Definition, axesStyle: Style?) -> Style {
         if case .axisLine = def, let s = axesStyle { return s }
         return Style.default(for: def)
@@ -129,12 +132,20 @@ public enum ConstructionScript {
             if s.showNumbers != d.showNumbers { kw.append("numbers=\(s.showNumbers)") }
             if s.showArrows != d.showArrows { kw.append("arrows=\(s.showArrows)") }
             if s.tickStep != d.tickStep { kw.append("tickStep=\(num(s.tickStep))") }
+            if s.yTickStep != d.yTickStep { kw.append("yTickStep=\(num(s.yTickStep))") }
             if s.xPiTicks { kw.append("piTicks=true") }
             if s.polar { kw.append("polar=true") }
             if s.polar, !s.xFinite, s.xMax != d.xMax { kw.append("radius=\(num(s.xMax))") }
             if s.xLabel != d.xLabel { kw.append("xLabel=\(quote(s.xLabel))") }
             if s.yLabel != d.yLabel { kw.append("yLabel=\(quote(s.yLabel))") }
             if s.showOrigin != d.showOrigin { kw.append("origin=\(s.showOrigin)") }
+            if s.originLabel != d.originLabel { kw.append("originLabel=\(quote(s.originLabel))") }
+            for (t, name) in axisTextNames {
+                let st = s[style: t]
+                if st.offset.x != 0 { kw.append("\(name)Dx=\(num(st.offset.x))") }
+                if st.offset.y != 0 { kw.append("\(name)Dy=\(num(st.offset.y))") }
+                if st.size != 0 { kw.append("\(name)Size=\(num(st.size))") }
+            }
             if s.showXAxis != d.showXAxis { kw.append("xAxis=\(s.showXAxis)") }
             if s.showYAxis != d.showYAxis { kw.append("yAxis=\(s.showYAxis)") }
             if s.xFinite { kw += ["xMin=\(num(s.xMin))", "xMax=\(num(s.xMax))"] }
@@ -187,6 +198,7 @@ public enum ConstructionScript {
             if !spec.showEndpoints { a.append("endpoints=false") }
             return ("piecewise", a)
         case .parametric(let x, let y, let lo, let hi): return ("parametric", [quote(x), quote(y), num(lo), num(hi)])
+        case .implicit(let e, let p): return ("implicit", [quote(e)] + (p ? ["polar=true"] : []))
         case .polarCurve(let e, let lo, let hi): return ("polar", [quote(e)] + (lo == 0 && abs(hi - 2 * .pi) < 1e-12 ? [] : [num(lo), num(hi)]))
         case .polarPoint(let o, let rr, let a): return ("polarPoint", (o.map { [r($0)] } ?? []) + [quote(rr), quote(a)])
         case .harmonicPoint(let a, let b, let c): return ("harmonic", [r(a), r(b), r(c)])
@@ -732,6 +744,11 @@ public enum ConstructionScript {
                     return .polarPoint(origin: try a.ref(0, kinds: [.point]), r: try a.expression(1), angle: try a.expression(2))
                 }
                 return .polarPoint(origin: nil, r: try a.expression(0), angle: try a.expression(1))
+            case "implicit":
+                let e = try a.word(0), polar = try a.bool("polar", default: false)
+                do { _ = try ImplicitGeom.parse(e, polar: polar) }
+                catch let error as ExprError { throw fail("隐函数方程有误：\(error.message)") }
+                return .implicit(equation: e, polar: polar)
             case "polar":
                 return .polarCurve(expr: try a.expression(0), tMin: try a.number(1, default: 0), tMax: try a.number(2, default: 2 * .pi))
             case "harmonic":
@@ -793,6 +810,7 @@ public enum ConstructionScript {
                 s.showNumbers = try a.bool("numbers", default: s.showNumbers)
                 s.showArrows = try a.bool("arrows", default: s.showArrows)
                 s.tickStep = try a.number("tickStep", default: s.tickStep)
+                s.yTickStep = try a.number("yTickStep", default: s.yTickStep)
                 s.xPiTicks = try a.bool("piTicks", default: s.xPiTicks)
                 s.polar = try a.bool("polar", default: s.polar)
                 let radius = try a.number("radius", default: 0)
@@ -800,6 +818,11 @@ public enum ConstructionScript {
                 s.xLabel = try a.string("xLabel", default: s.xLabel)
                 s.yLabel = try a.string("yLabel", default: s.yLabel)
                 s.showOrigin = try a.bool("origin", default: s.showOrigin)
+                s.originLabel = try a.string("originLabel", default: s.originLabel)
+                for (t, name) in ConstructionScript.axisTextNames {
+                    s[style: t] = AxisTextStyle(offset: Vec2(try a.number("\(name)Dx", default: 0), try a.number("\(name)Dy", default: 0)),
+                                                size: try a.number("\(name)Size", default: 0))
+                }
                 s.showXAxis = try a.bool("xAxis", default: s.showXAxis)
                 s.showYAxis = try a.bool("yAxis", default: s.showYAxis)
                 // 写了范围就是有限延伸，两端要一起写

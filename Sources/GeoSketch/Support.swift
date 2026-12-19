@@ -90,6 +90,17 @@ enum AxesLayout {
         return auto
     }
 
+    /// 横轴的刻度间距（按 π 标刻度时是 π/2、π……）
+    static func xStep(_ spec: AxesSpec, scale: Double) -> Double {
+        spec.xPiTicks && !spec.polar ? piStep(scale: scale) : step(spec, scale: scale)
+    }
+
+    /// 纵轴的刻度间距：没单独设就和横轴一样
+    static func yStep(_ spec: AxesSpec, scale: Double) -> Double {
+        if spec.yTickStep > 0 && spec.yTickStep * scale >= 12 && !spec.polar { return spec.yTickStep }
+        return spec.yTickStep > 0 && !spec.polar ? niceStep(45 / scale) : step(spec, scale: scale)
+    }
+
     static func niceStep(_ raw: Double) -> Double {
         guard raw > 0, raw.isFinite else { return 1 }
         let base = pow(10, floor(log10(raw)))

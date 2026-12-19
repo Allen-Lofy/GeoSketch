@@ -49,7 +49,7 @@ extension SpaceEditorModel {
 
     private static func scalar(_ v: Double) -> String {
         let x = abs(v) < 1e-10 ? 0 : v
-        return ExactValue.latex(x) ?? AxesLayoutFormat.format(x, decimals: 3)
+        return ExactValue.surd(x) ?? ExactValue.latex(x) ?? AxesLayoutFormat.format(x, decimals: 3)
     }
     private static func degrees(_ v: Double) -> String { AxesLayoutFormat.format(v, decimals: 2) + "^\\circ" }
 

@@ -23,6 +23,10 @@ final class WebApp {
     let templates = WebTemplates()
     var canvasDirty = true, uiDirty = true
     var sheet: SheetModel? { didSet { uiDirty = true } }
+    /// 等网页拿去写剪贴板的图（三视图、平面展开图），和它的名字
+    var figure: (sketch: Sketch, what: String)?
+    /// 三视图窗口里的预览
+    var figurePreview: Sketch?
 
     // MARK: 录 MP4（WebCodecs 编码，见 site/video.js）
     struct VideoJob { var player: EditorModel; var frames: Int; var fps: Int; var w: Int; var h: Int; var size: CGSize; var background: RGBA; var name: String }
@@ -105,7 +109,7 @@ final class WebApp {
             }
             if let a = sp.activeSheet {
                 let sid = spaceSheetCacheID(a)
-                if sheetCache?.id != sid { sheetCache = spaceSheetModel(a, sp) }
+                if sheetCache?.id != sid { sheetCache = spaceSheetModel(a, sp, self) }
                 return sheetCache
             }
             sheetCache = nil
@@ -226,7 +230,7 @@ final class WebApp {
     private var cursor: String {
         if editor.freeTransform != nil { return editor.freeTransformCursor(at: editor.mouseScreen) }
         switch editor.tool {
-        case .select: if let h = editor.hover, let o = editor.sketch[h], o.kind == .button || (o.kind != .axes && !o.locked) { return "pointer" }; return "default"
+        case .select: if let h = editor.hover, let o = editor.sketch[h], o.kind == .button || (o.kind != .axes && !o.locked) { return "pointer" }; return editor.overAxisText ? "move" : "default"
         case .text: return "text"
         default: return "crosshair"
         }
@@ -458,6 +462,13 @@ final class WebApp {
             p.drawThumbnail(in: c, size: CGSize(width: 176, height: h * 176 / w))
             return c
         }
+        if id == "flat" {
+            let c = CGContext()
+            c.setFillColor(.white)
+            c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            if let s = figurePreview { SpaceFlatFigure.draw(s, in: c, size: CGSize(width: w, height: h)) }
+            return c
+        }
         let s: Sketch
         if id.hasPrefix("solid:"), let k = SolidKind(rawValue: String(id.dropFirst(6))) {
             var spec = SolidSpec(kind: k), x = Sketch()
@@ -491,7 +502,11 @@ func onMain<T>(_ f: @MainActor () -> T) -> T { MainActor.assumeIsolated { f() } 
 @_expose(wasm, "outPtr") public func outPtr() -> UnsafePointer<UInt8>? { output.withUnsafeBufferPointer { $0.baseAddress } }
 @_expose(wasm, "opsPtr") public func opsPtr() -> UnsafePointer<Double>? { opsBuffer.withUnsafeBufferPointer { $0.baseAddress } }
 private func input(_ n: Int32) -> Data { Data(bytes: inputBuffer!, count: Int(n)) }
-func reply<T: Encodable>(_ v: T) -> Int32 { output = Array((try? JSONEncoder().encode(v)) ?? Data("null".utf8)); return Int32(output.count) }
+// 键的顺序要固定：默认每次都是乱的，网页按文字比较“内容变没变”会次次误判，把整个面板重建，
+// 鼠标停在可悬停的行上时就成了“重建 → 又触发移入 → 再重建”的闪烁（issue #7）
+// 写成静态成员：main.swift 的全局变量在网页的启动方式下不会初始化
+private enum Reply { static let encoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }() }
+func reply<T: Encodable>(_ v: T) -> Int32 { output = Array((try? Reply.encoder.encode(v)) ?? Data("null".utf8)); return Int32(output.count) }
 private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((try? JSONEncoder().encode(c.strings)) ?? Data("[]".utf8)); return Int32(output.count) }
 
 /// 启动：传入浏览器里存的偏好；mac 表示 Mac 键盘
@@ -620,6 +635,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         return n
     case "act": app.act(r.k ?? "", r.v ?? ""); return done()
     case "sheetOK": app.sheetOK(); return done()
+    case "hasFigure": return reply(app.figure != nil)
     case "sheetCancel": app.sheetCancel(); return done()
     case "curveOK": app.commitCurve(); return done()
     case "curveCancel": e.closeCurveInput(); return done()
@@ -693,7 +709,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         if let sp = app.space { sp.selection = Set(sp.scene.objects.map(\.id)) } else { e.selectAll() }
         return done()
     case "fit":
-        if let sp = app.space { sp.resetView() } else { e.zoomToFit() }
+        if let sp = app.space { sp.zoomToFit() } else { e.zoomToFit() }
         return done()
     case "zoomBy":
         if let sp = app.space { sp.zoom(by: r.x ?? 1) } else { e.zoom(by: r.x ?? 1) }
@@ -791,6 +807,17 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         do { e.perform("脚本") { _ in }; app.load(Sketch(objects: try ConstructionScript.parse(r.v ?? ""))); e.zoomToFit(); _ = done(); return reply("") } catch { return reply("\(error)") }
     case "copy":
         if let sp = app.space {
+            // 三视图、平面展开图（窗口里点了“拷贝”）
+            if r.v == "figure" {
+                guard let (s, what) = app.figure else { return reply([String: String]()) }
+                app.figure = nil
+                let pb = NSPasteboard.general
+                let ok = SpaceFlatFigure.copy(s, what: what, from: sp, to: pb)
+                _ = done()
+                guard ok else { return reply([String: String]()) }
+                return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": pb.data(forType: .png)?.base64EncodedString() ?? "",
+                              "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? ""])
+            }
             // 选中了对象：拷贝脚本；什么都没选或者 v == "scene"：拷贝整个场景（二维画板的对象 + 图片）
             if r.v != "scene", !sp.selection.isEmpty {
                 let text = sp.copySelection()

@@ -23,6 +23,85 @@ enum FigureChecks {
         return v
     }
 
+    /// “适应画面”（⌘0）：图形连同标注正好放满。无限延伸的函数、曲线没有边界，看关键的地方（零点、极值、端点、原点附近）；
+    /// 只有一个点时不放大，保持 100%
+    static func viewAll(_ e: EditorModel, padding: CGFloat = 40) -> ViewState? {
+        let g = e.geometry
+        var key: [Vec2] = [], open = false
+        for o in e.sketch.objects where !o.hidden {
+            if case .axisLine = o.definition { continue }
+            switch g[o.id] {
+            case .axes?:
+                if case .axes(let a) = o.definition, a.showXAxis || a.showYAxis { key.append(.zero) }
+            case .function(let f)?:
+                if f.tMin != nil, f.tMax != nil { key += drawn(f); continue }
+                open = true
+                // 离原点最近的几个，sin x 这类有无数个
+                for ps in [FunctionFeatures.zeros(f), FunctionFeatures.extrema(f)] {
+                    key += ps.filter { abs($0.x) <= 50 && abs($0.y) < 1e4 }.sorted { abs($0.x) < abs($1.x) }.prefix(4)
+                }
+                key += [0, f.tMin, f.tMax].compactMap { $0 }.compactMap { x in f.point(at: x).flatMap { $0.y.isFinite && abs($0.y) < 1e4 ? $0 : nil } }
+            case .implicit(let c)?:
+                let pts = c.samples(in: Vec2(-10, -10), Vec2(10, 10), pixel: 0.05).flatMap { $0 }
+                if pts.contains(where: { max(abs($0.x), abs($0.y)) > 9.8 }) {
+                    open = true
+                    if let p = pts.min(by: { $0.length < $1.length }) { key.append(p) }
+                } else { key += pts }
+            case .conic(let k)? where k.kind != .ellipse:
+                open = true
+                let r = 2 * max(k.a, k.c)
+                key += [k.center + k.axis * r, k.center + k.normal * r, k.center - k.normal * r]
+                if k.kind == .hyperbola { key.append(k.center - k.axis * r) }
+            case .line(let l)? where !l.kind.isFinite: open = true
+            default: break
+            }
+        }
+        func bounds(_ more: [Vec2]) -> (lo: Vec2, hi: Vec2)? {
+            SketchRenderer.worldBounds(for: e.sketch, geometry: g, including: key + more, showInk: e.showInk)
+        }
+        guard let b = bounds([]) else { return nil }
+        if open {
+            // 曲线伸出去的样子也要看得见：四周多留一些，至少 6 × 4.5
+            let c = (b.lo + b.hi) / 2, w = max(6, (b.hi.x - b.lo.x) * 1.3) / 2, h = max(4.5, (b.hi.y - b.lo.y) * 1.3) / 2
+            key += [c - Vec2(w, h), c + Vec2(w, h)]
+        } else if max(b.hi.x - b.lo.x, b.hi.y - b.lo.y) < 1e-6 {
+            return ViewState(center: b.lo, scale: ViewState().scale)
+        }
+        func fit(_ more: [Vec2]) -> ViewState? {
+            SketchRenderer.fittingView(for: e.sketch, geometry: g, size: e.viewSize, padding: padding, including: key + more, showInk: e.showInk)
+        }
+        // 标注、滑块、按钮的大小不随缩放变，来回算几次
+        guard var v = fit([]) else { return nil }
+        for _ in 0..<4 {
+            let vp = Viewport(v, size: e.viewSize)
+            let rects = e.sketch.objects.filter { !$0.hidden }.compactMap { o -> CGRect? in
+                switch g[o.id] {
+                case .slider(let s)?:
+                    let (p, len) = SketchRenderer.sliderTrack(s, vp)
+                    return CGRect(x: p.x - 8, y: p.y - 8, width: len + 16, height: 34)
+                case .button?: return SketchRenderer.buttonRect(o, sketch: e.sketch, active: false, viewport: vp)
+                case .function?, .implicit?, .axes?: return nil       // 这些标注自己会待在画面里
+                case .line(let l)? where !l.kind.isFinite: return nil
+                default: return SketchRenderer.labelRect(o, geometry: g, viewport: vp, context: e.evalContext, layout: [:])
+                }
+            }
+            let corners = rects.filter { $0.width < vp.size.width * 0.8 }.flatMap { [vp.toWorld(CGPoint(x: $0.minX, y: $0.minY)), vp.toWorld(CGPoint(x: $0.maxX, y: $0.maxY))] }
+            guard !corners.isEmpty, let w = fit(corners) else { break }
+            v = w
+        }
+        return v
+    }
+
+    /// 有限的定义域里图像经过的地方；有渐近线的不全收进来
+    private static func drawn(_ f: FunctionGeom) -> [Vec2] {
+        guard let a = f.tMin, let b = f.tMax, b > a else { return [] }
+        let pts = (0...120).compactMap { f.point(at: a + (b - a) * Double($0) / 120) }
+        let ys = pts.map(\.y).sorted()
+        guard ys.count > 8 else { return [] }
+        let lo = ys[ys.count / 20], hi = ys[ys.count - 1 - ys.count / 20], m = max(1, hi - lo)
+        return pts.filter { $0.y > lo - m && $0.y < hi + m }
+    }
+
     /// 取景时还要看到的位置：函数、参数曲线有限的定义域里的样子；有无限长的坐标轴或函数时，原点周围
     static func framing(_ s: Sketch, _ g: [UUID: Geometry]) -> [Vec2] {
         var out: [Vec2] = [], wide = false
@@ -32,12 +111,7 @@ enum FigureChecks {
                 if case .axes(let a) = o.definition, a.showXAxis && !a.xFinite || a.showYAxis && !a.yFinite { wide = true }
             case .function(let f)?:
                 guard let a = f.tMin, let b = f.tMax, b > a else { wide = true; continue }
-                let pts = (0...120).compactMap { f.point(at: a + (b - a) * Double($0) / 120) }
-                // 有渐近线的不全收进来
-                let ys = pts.map(\.y).sorted()
-                guard ys.count > 8 else { continue }
-                let lo = ys[ys.count / 20], hi = ys[ys.count - 1 - ys.count / 20], m = max(1, hi - lo)
-                out += pts.filter { $0.y > lo - m && $0.y < hi + m }
+                out += drawn(f)
             default: break
             }
         }

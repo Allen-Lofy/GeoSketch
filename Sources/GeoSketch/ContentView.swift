@@ -246,7 +246,7 @@ struct StatusBar: View {
                 Button { editor.standardView() } label: { Image(systemName: "house") }
                     .help("标准视图：回到 100%，图形放正中，放不下就缩小" + (ShortcutStore.shared.combo(.standardView).map { "（\($0.display)）" } ?? ""))
                 Button { editor.zoomToFit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }
-                    .help("显示全部" + (ShortcutStore.shared.combo(.zoomFit).map { "（\($0.display)）" } ?? ""))
+                    .help("适应画面：全部图形正好放满" + (ShortcutStore.shared.combo(.zoomFit).map { "（\($0.display)）" } ?? ""))
             }
             .buttonStyle(.borderless)
         }

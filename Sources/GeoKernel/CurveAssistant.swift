@@ -7,6 +7,8 @@ public enum CurvePresetMode: String, Hashable, CaseIterable, Sendable {
     case graph
     case parametric
     case polar
+    /// 隐函数 F(x, y) = 0、F(r, θ) = 0
+    case implicit
 }
 
 /// 单条常用曲线预设
@@ -33,6 +35,8 @@ public struct CurvePreset: Identifiable, Hashable, Sendable {
     /// 仅 y = f(x) 缩略图使用的纵坐标显示范围（nil 表示根据采样结果自动等比居中）
     public let yMin: Double?
     public let yMax: Double?
+    /// 隐函数写成极坐标
+    public let isPolar: Bool
 
     public init(
         id: String,
@@ -47,7 +51,8 @@ public struct CurvePreset: Identifiable, Hashable, Sendable {
         sampleMin: Double,
         sampleMax: Double,
         yMin: Double? = nil,
-        yMax: Double? = nil
+        yMax: Double? = nil,
+        isPolar: Bool = false
     ) {
         self.id = id
         self.mode = mode
@@ -62,6 +67,7 @@ public struct CurvePreset: Identifiable, Hashable, Sendable {
         self.sampleMax = sampleMax
         self.yMin = yMin
         self.yMax = yMax
+        self.isPolar = isPolar
     }
 
     /// 返回指定模式下的常用预设
@@ -70,13 +76,42 @@ public struct CurvePreset: Identifiable, Hashable, Sendable {
         case .graph: return graphPresets
         case .parametric: return parametricPresets
         case .polar: return polarPresets
+        case .implicit: return implicitPresets
         }
     }
 
     /// 所有模式的全部预设（便于测试遍历）
     public static var allPresets: [CurvePreset] {
-        graphPresets + parametricPresets + polarPresets
+        graphPresets + parametricPresets + polarPresets + implicitPresets
     }
+
+    /// 隐函数常用预设：直角坐标 8 个、极坐标 4 个
+    public static let implicitPresets: [CurvePreset] = [
+        CurvePreset(id: "implicit-ellipse", mode: .implicit, name: "斜椭圆", primary: "x^{2}+xy+y^{2}=3",
+                    displayExpression: "x² + xy + y² = 3", sampleMin: -2.4, sampleMax: 2.4),
+        CurvePreset(id: "implicit-folium", mode: .implicit, name: "叶形线", primary: "x^{3}+y^{3}=3axy",
+                    displayExpression: "x³ + y³ = 3axy", thumbnailVariables: ["a": 1], sampleMin: -2.2, sampleMax: 2.2),
+        CurvePreset(id: "implicit-lemniscate", mode: .implicit, name: "双纽线", primary: "(x^{2}+y^{2})^{2}=a^{2}(x^{2}-y^{2})",
+                    displayExpression: "(x² + y²)² = a²(x² − y²)", thumbnailVariables: ["a": 2], sampleMin: -2.3, sampleMax: 2.3),
+        CurvePreset(id: "implicit-heart", mode: .implicit, name: "心形线", primary: "(x^{2}+y^{2}-1)^{3}=x^{2}y^{3}",
+                    displayExpression: "(x² + y² − 1)³ = x²y³", sampleMin: -1.5, sampleMax: 1.5),
+        CurvePreset(id: "implicit-elliptic", mode: .implicit, name: "椭圆曲线", primary: "y^{2}=x^{3}+ax+b",
+                    displayExpression: "y² = x³ + ax + b", thumbnailVariables: ["a": -2, "b": 1], sampleMin: -3, sampleMax: 3),
+        CurvePreset(id: "implicit-cassini", mode: .implicit, name: "卡西尼", primary: "(x^{2}+y^{2})^{2}-2(x^{2}-y^{2})=b",
+                    displayExpression: "(x² + y²)² − 2(x² − y²) = b", thumbnailVariables: ["b": 0.3], sampleMin: -1.8, sampleMax: 1.8),
+        CurvePreset(id: "implicit-diamond", mode: .implicit, name: "绝对值", primary: #"\left|x\right|+\left|y\right|=a"#,
+                    displayExpression: "|x| + |y| = a", thumbnailVariables: ["a": 2], sampleMin: -2.5, sampleMax: 2.5),
+        CurvePreset(id: "implicit-super", mode: .implicit, name: "超椭圆", primary: "x^{4}+y^{4}=a",
+                    displayExpression: "x⁴ + y⁴ = a", thumbnailVariables: ["a": 1], sampleMin: -1.3, sampleMax: 1.3),
+        CurvePreset(id: "implicit-polar-conic", mode: .implicit, name: "圆锥曲线", primary: #"r(1-c\cos\theta)=p"#,
+                    displayExpression: "r(1 − c·cosθ) = p（c 是离心率）", thumbnailVariables: ["c": 0.6, "p": 1], sampleMin: -2.6, sampleMax: 2.6, isPolar: true),
+        CurvePreset(id: "implicit-polar-lemniscate", mode: .implicit, name: "双纽线", primary: #"r^{2}=a^{2}\cos(2\theta)"#,
+                    displayExpression: "r² = a²·cos2θ", thumbnailVariables: ["a": 2], sampleMin: -2.3, sampleMax: 2.3, isPolar: true),
+        CurvePreset(id: "implicit-polar-line", mode: .implicit, name: "直线", primary: #"r\cos(\theta-a)=d"#,
+                    displayExpression: "r·cos(θ − a) = d", thumbnailVariables: ["a": 0.8, "d": 1], sampleMin: -2.5, sampleMax: 2.5, isPolar: true),
+        CurvePreset(id: "implicit-polar-rose", mode: .implicit, name: "四叶玫瑰", primary: #"r=a\cos(2\theta)"#,
+                    displayExpression: "r = a·cos2θ", thumbnailVariables: ["a": 2], sampleMin: -2.2, sampleMax: 2.2, isPolar: true),
+    ]
 
     /// y = f(x) 常用预设（8 个）
     public static let graphPresets: [CurvePreset] = [
@@ -233,6 +268,9 @@ public struct CurvePreset: Identifiable, Hashable, Sendable {
     public func samplePolylines(samples: Int = 80) -> [[Vec2]] {
         let n = max(16, samples)
         switch mode {
+        case .implicit:
+            let g = ImplicitGeom(equation: primary, polar: isPolar, variables: thumbnailVariables)
+            return g.samples(in: Vec2(sampleMin, sampleMin), Vec2(sampleMax, sampleMax), pixel: (sampleMax - sampleMin) / 60)
         case .graph:
             guard let e = try? ExprParser.parse(primary) else { return [] }
             let lo = sampleMin, hi = sampleMax

@@ -33,7 +33,7 @@ extension Sketch {
         for i in objects.indices {
             if let t = objects[i].label.text { objects[i].label.text = Self.renamingDynamic(t, map, calls: calls) }
             if !variables.isEmpty {
-                objects[i].definition = objects[i].definition.mapExpressions { Self.replacing($0, variables, calls: []) }
+                objects[i].definition = objects[i].definition.renamingSliders(variables)
             }
         }
         return other?.id
@@ -52,7 +52,7 @@ extension Sketch {
     }
 
     /// 把完整的名字换掉（同时替换，所以可以互换）。\sin 这样的命令、x(A) 这样的函数名不动；calls 里的名字可以当函数用
-    static func replacing(_ s: String, _ map: [String: String], calls: Set<String>) -> String {
+    static func replacing(_ s: String, _ map: [String: String], calls: Set<String>, products: Bool = false) -> String {
         let keys = map.keys.sorted { $0.count > $1.count }
         func isName(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" || c == "'" }
         var out = "", i = s.startIndex
@@ -72,7 +72,16 @@ extension Sketch {
                 let start = i
                 i = s.index(after: i)
                 while i < s.endIndex, isName(s[i]), !(s[start].isNumber && !s[i].isNumber) { i = s.index(after: i) }
-                out += String(s[start..<i])
+                let word = String(s[start..<i])
+                if products, word.allSatisfy(\.isLetter), !ExprParser.greek.contains(word),
+                   !ExprParser.isBuiltinFunction(word), word.contains(where: { map[String($0)] != nil }) {
+                    // kxy 等连写的乘积。改成带下标的名字后需要显式写乘号。
+                    let letters = word.map { map[String($0)] ?? String($0) }
+                    let product = letters.joined(separator: "*")
+                    out += letters.count > 1 ? "(" + product + ")" : product
+                } else {
+                    out += word
+                }
             } else {
                 out.append(s[i])
                 i = s.index(after: i)
@@ -83,6 +92,17 @@ extension Sketch {
 }
 
 extension Definition {
+    func renamingSliders(_ variables: [String: String]) -> Definition {
+        if case .implicit(let equation, let polar) = self {
+            let names = ImplicitGeom.freeVariables(equation, polar: polar)
+            let used = variables.filter { names.contains($0.key) }
+            guard !used.isEmpty else { return self }
+            let e = Sketch.replacing(equation, used, calls: Set(used.keys), products: true)
+            return .implicit(equation: e, polar: polar)
+        }
+        return mapExpressions { Sketch.replacing($0, variables, calls: []) }
+    }
+
     /// 改写定义里的表达式（半径、函数、区域端点、变换参数……）
     func mapExpressions(_ f: (String) -> String) -> Definition {
         switch self {
@@ -102,6 +122,7 @@ extension Definition {
             }
             return .piecewise(spec)
         case .parametric(let x, let y, let a, let b): return .parametric(x: f(x), y: f(y), tMin: a, tMax: b)
+        case .implicit(let e, let p): return .implicit(equation: f(e), polar: p)
         case .polarCurve(let e, let a, let b): return .polarCurve(expr: f(e), tMin: a, tMax: b)
         case .polarPoint(let o, let r, let a): return .polarPoint(origin: o, r: f(r), angle: f(a))
         case .conicEquation(let k, let a, let b, let h, let c, let v): return .conicEquation(kind: k, a: f(a), b: f(b), h: f(h), k: f(c), vertical: v)
