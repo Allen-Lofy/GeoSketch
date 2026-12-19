@@ -8,7 +8,9 @@ for n in ('GeoSketch.exe', 'GeoSketch.exe.config', 'Microsoft.Web.WebView2.Core.
     files[n] = os.path.join(bin_, n)
 loader = [os.path.join(d, 'WebView2Loader.dll') for d, _, f in os.walk(bin_) if 'WebView2Loader.dll' in f and 'x64' in d]
 files['WebView2Loader.dll'] = loader[0]
-for n in ('app.js', 'assistant.js', 'host.js', 'pixels.js', 'ui.js', 'video.js', 'index.html', 'style.css', 'icon.png', 'geo.wasm'):
+# 脚本按 web/site 里有的全收：漏一个，界面就打不开
+scripts = sorted(n for n in os.listdir(os.path.join(here, '..', 'web', 'site')) if n.endswith('.js'))
+for n in (*scripts, 'index.html', 'style.css', 'icon.png', 'geo.wasm'):
     files['site/' + n] = os.path.join(site, n)
 for n in ('giac.wasm', 'giac-loader.js'):
     files['site/giac/' + n] = os.path.join(here, '..', 'Resources', 'Giac', n)
