@@ -51,6 +51,25 @@ extension SpaceEditorModel {
         return true
     }
 
+    /// 这个角能不能改度数；图形里没有能动的点时不给输入框
+    func canEditAngle(_ id: UUID) -> Bool { SpaceAngleEdit.canEdit(scene, id) }
+
+    @discardableResult
+    func setAngle(_ id: UUID, to degrees: Double) -> Bool {
+        var s = scene
+        do {
+            let moved = try SpaceAngleEdit.set(&s, id, to: degrees)
+            guard !moved.isEmpty else { return true }
+            perform("设角度") { $0 = s }
+            let names = moved.compactMap { object($0)?.name }.joined(separator: "、")
+            status.message = "改成 \(AxesLayoutFormat.format(degrees, decimals: 2))°，动的是 \(names)"
+            return true
+        } catch {
+            status.message = "\(error)"
+            return false
+        }
+    }
+
     @discardableResult
     func insertSolid(kind: SolidKind, width: Double = 4, depth: Double = 3, height: Double = 3,
                      radius: Double = 2, topRadius: Double = 1, sides: Int = 4, at p: Vec3) -> UUID {

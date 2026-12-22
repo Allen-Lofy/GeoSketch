@@ -20,10 +20,13 @@ enum SpaceFigure {
         return ImageSpec(center: center, width: b.width * unit, height: b.height * unit, data: Data(), space: s)
     }
 
+    /// 有东西可以拷：看得见的图形，或者只有坐标轴
+    static func hasContent(_ s: SpaceScene) -> Bool { s.axes.showAxes || s.objects.contains { !$0.hidden } }
+
     /// 拷贝整个场景：粘到二维画板是三维场景对象，粘到 Word 等是图片，粘到三维画板是新场景
     @discardableResult
     static func copy(_ editor: SpaceEditorModel, to pb: NSPasteboard = .general) -> Bool {
-        guard editor.scene.objects.contains(where: { !$0.hidden }), let spec = spec(editor) else {
+        guard hasContent(editor.scene), let spec = spec(editor) else {
             editor.status.message = "场景是空的，没有可以拷贝的内容"
             return false
         }
@@ -33,6 +36,39 @@ enum SpaceFigure {
         guard Clipboard.copy(e, to: pb) else { return false }
         editor.status.message = "已拷贝场景：可粘贴到二维画板（还能换视角）、Word，或别的三维画板"
         return true
+    }
+
+    /// 放进开着的二维画板：画面中央，选中，能一步撤销
+    @discardableResult
+    static func put(_ editor: SpaceEditorModel, into flat: EditorModel) -> Bool {
+        let vp = flat.viewport
+        guard let o = figure(editor, room: CGSize(width: vp.size.width / vp.scale, height: vp.size.height / vp.scale), at: flat.sketch.view.center) else { return false }
+        flat.cancelSession()
+        flat.tool = .select
+        var ids: [UUID] = []
+        flat.perform("放进三维场景") { ids = $0.insert([o]) }
+        flat.selection = Set(ids)
+        flat.status.message = "已放进三维场景：拖动、缩放四角，右侧可以换视角"
+        return true
+    }
+
+    /// 只有这个场景的一张新二维画板
+    static func flatSketch(_ editor: SpaceEditorModel) -> Sketch? {
+        guard let o = figure(editor, room: CGSize(width: editor.viewSize.width / 50, height: editor.viewSize.height / 50), at: .zero) else { return nil }
+        var s = SketchDocument.fresh().sketch
+        s.objects = [o]
+        return s
+    }
+
+    /// 在三维画板里放得很大时缩到画面（room，二维画板的单位）放得下
+    private static func figure(_ editor: SpaceEditorModel, room: CGSize, at center: Vec2) -> GeoObject? {
+        guard hasContent(editor.scene), var spec = spec(editor, at: center) else {
+            editor.status.message = "场景是空的，没有可以放进去的内容"
+            return nil
+        }
+        let k = min(1, 0.85 * room.width / spec.width, 0.85 * room.height / spec.height)
+        if k > 0 { spec.width *= k; spec.height *= k }
+        return GeoObject(name: editor.scene.name, definition: .image(spec))
     }
 
     /// 剪贴板里的三维场景（从三维画板、二维画板拷来的都行），换回三维画板的坐标

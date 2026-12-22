@@ -706,7 +706,12 @@ final class EditorModel: ObservableObject {
     func insertImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image] + [UTType(filenameExtension: "docx")].compactMap { $0 }
+        #if os(macOS)
+        panel.allowedContentTypes += [UTType(filenameExtension: "wsd")].compactMap { $0 }
+        panel.message = "选择图片；也可以选 Word 文档，取回里面用 GeoSketch 画的图；或者选 EduEditor 文档（.wsd），里面的图形会变成可以编辑的对象"
+        #else
         panel.message = "选择图片；也可以选 Word 文档，取回里面用 GeoSketch 画的图"
+        #endif
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Clipboard.importFile(url, into: self)
     }
@@ -795,9 +800,15 @@ final class EditorModel: ObservableObject {
 
     // MARK: 缩放档位
 
-    /// 放大、缩小按钮和快捷键依次经过的百分比（和 Word、预览一样）；触控板、滚轮、划条是连续的
-    static let zoomLevels: [Double] = [5, 10, 25, 33, 50, 67, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
-                                       750, 1000, 1500, 2000, 3000, 5000, 7500, 10000]
+    /// 放大、缩小按钮和快捷键（网页版还有滚轮）的下一档：每档 10%，200% 以上每档 50%，1000% 以上每档 500%。
+    /// 二维、三维画板共用；不整齐的比例先跳到相邻的整档，所以总能回到 100%
+    nonisolated static func nextZoom(_ cur: Double, up: Bool) -> Double {
+        // 正好在分界上：放大用上面的间隔，缩小用下面的
+        let probe = up ? cur * 1.0001 : cur / 1.0001
+        let step: Double = probe > 1000 ? 500 : probe > 200 ? 50 : 10
+        let next = up ? (probe / step).rounded(.up) * step : (probe / step).rounded(.down) * step
+        return min(10000, max(5, next))
+    }
     /// 状态栏划条的范围（对数刻度，100% 在正中）
     static let zoomSliderRange: ClosedRange<Double> = 10...1000
 
@@ -809,11 +820,11 @@ final class EditorModel: ObservableObject {
         zoom(by: p / zoomPercent, around: anchor)
     }
 
-    /// 放大 / 缩小到下一档：137% 放大到 150%，缩小到 125%
-    func zoomStep(_ up: Bool) {
-        let cur = zoomPercent
-        let next = up ? Self.zoomLevels.first { $0 > cur * 1.001 } : Self.zoomLevels.last { $0 < cur / 1.001 }
-        if let next { zoom(toPercent: next) }
+    /// 放大 / 缩小到下一档：137% 放大到 140%，缩小到 130%
+    func zoomStep(_ up: Bool, around anchor: CGPoint? = nil) {
+        let cur = zoomPercent, next = Self.nextZoom(cur, up: up)
+        // 划条、捏合能缩到比最小一档还小：这时再缩小就不动
+        if up ? next > cur : next < cur { zoom(toPercent: next, around: anchor) }
     }
 
     /// 图形有一部分在画面外时，缩放到全部看得见（打开 GeoGebra 文件时用：窗口大小和原来不一样）

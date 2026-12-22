@@ -291,7 +291,7 @@ func handle(_ msg: [String: Any]) {
         reply([
             "protocolVersion": requested,
             "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.4.0"],
+            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.4.1"],
             "instructions": serverInstructions,
         ])
     case "ping":

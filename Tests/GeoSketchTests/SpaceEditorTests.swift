@@ -400,6 +400,31 @@ import Testing
 
     // MARK: 放进二维画板
 
+    /// 不经过剪贴板直接放进去：画面中央、选中、放得下，重名自动改
+    @Test func putsSceneOnABoard() throws {
+        let e = editor()
+        // 只有坐标轴也能放；坐标轴也藏起来才算空的
+        guard case .image(let bare)? = SpaceFigure.flatSketch(e)?.objects.first?.definition else { Issue.record("只有坐标轴时放不进去"); return }
+        #expect(bare.width > 1 && bare.height > 1)
+        e.toggleAxes()
+        #expect(SpaceFigure.flatSketch(e) == nil)
+        e.toggleAxes()
+        e.insertSolid(kind: .cuboid, width: 4, depth: 4, height: 4, at: .zero)
+        let flat = EditorModel(document: SketchDocument(sketch: Sketch()))
+        flat.viewSize = CGSize(width: 1000, height: 800)
+        flat.document.sketch.view.center = Vec2(3, 2)
+        for _ in 0..<2 { #expect(SpaceFigure.put(e, into: flat)) }
+        let o = try #require(flat.selection.first.flatMap { flat.sketch[$0] })
+        guard case .image(let spec) = o.definition else { Issue.record(); return }
+        #expect(spec.space != nil && (spec.center - Vec2(3, 2)).length < 1e-9)
+        #expect(flat.selection.count == 1 && Set(flat.sketch.objects.map(\.name)).count == 2)
+        // 三维里放大到画面外，放过来也看得全
+        e.updateScene { $0.view.scale *= 40 }
+        let s = try #require(SpaceFigure.flatSketch(e))
+        guard case .image(let big)? = s.objects.first?.definition else { Issue.record(); return }
+        #expect(s.objects.count == 1 && s.space == nil && big.width * 50 < e.viewSize.width && big.height * 50 < e.viewSize.height)
+    }
+
     @Test func sceneGoesIntoTheFlatBoardAndBack() throws {
         let e = editor()
         e.insertSolid(kind: .cuboid, width: 4, depth: 4, height: 4, at: .zero)
@@ -589,6 +614,141 @@ import Testing
         e.insertPreset(SpacePreset.all[0])
         #expect(e.scene.objects.count == 2 * first && Set(e.scene.objects.map(\.name)).count == 2 * first)
         #expect(e.scene.objects.allSatisfy { e.geometry[$0.id] != .undefined })
+    }
+
+    @Test func presetAnglesCanBeChanged() throws {
+        for (id, values) in [("line-plane", [30.0, 60, 45]), ("dihedral", [60, 120, 90, 45]), ("skew", [40, 70])] {
+            let e = editor()
+            e.insertPreset(try #require(SpacePreset.find(id)))
+            let k = try #require(e.scene.objects.first { if case .angle? = e.geometry[$0.id] { return $0.label.visible } else { return false } }).id
+            #expect(e.canEditAngle(k), "\(id)")
+            let before = e.scene
+            for v in values {
+                #expect(e.setAngle(k, to: v), "\(id) \(v)：\(e.status.message)")
+                guard case .angle(let a)? = e.geometry[k] else { Issue.record("\(id) 没有角"); continue }
+                #expect(abs(a.value - v) < 1e-6, "\(id) \(v) → \(a.value)")
+                #expect(e.scene.objects.allSatisfy { e.geometry[$0.id] != .undefined })
+            }
+            #expect(e.scene != before)
+        }
+        // 二面角的角点可以拖，另一个角点跟着走，面仍是平的
+        let e = editor()
+        e.insertPreset(try #require(SpacePreset.find("dihedral")))
+        func p(_ n: String) throws -> Vec3 { try #require(e.scene.objects.first { $0.name == n }.flatMap { e.geometry[$0.id]?.asPoint }) }
+        let was = try p("E")
+        drag(e, was, was + Vec3(0, 1, 0))
+        #expect(try p("E").distance(to: was) > 0.3)
+        #expect(((try p("F")) - (try p("E")) - ((try p("A")) - (try p("B")))).length < 1e-9)
+    }
+
+    private func named(_ e: SpaceEditorModel, _ n: String) throws -> UUID { try #require(e.scene.objects.first { $0.name == n }).id }
+    private func at(_ e: SpaceEditorModel, _ n: String) throws -> Vec3 { try #require(e.geometry[try named(e, n)]?.asPoint) }
+    private func preset(_ id: String) throws -> SpaceEditorModel {
+        let e = editor()
+        e.settings = SettingsStore(defaults: scratchDefaults(), live: false)
+        e.settings.value.snapGrid = false
+        e.insertPreset(try #require(SpacePreset.find(id)))
+        return e
+    }
+
+    @Test func footStaysInPlaneAndCanBeDragged() throws {
+        // 常用图形：O 拖到哪 P 都在正上方，O 出不了平面，P 只上下动
+        for id in ["line-plane", "perpendicular", "three-perp"] {
+            let e = try preset(id)
+            drag(e, try at(e, "O"), Vec3(-1, 0.4, 0))
+            var o = try at(e, "O"), p = try at(e, "P")
+            #expect(o.distance(to: Vec3(-1, 0.4, 0)) < 0.2 && abs(p.x - o.x) < 1e-9 && abs(p.y - o.y) < 1e-9 && abs(p.z - 2) < 1e-9, "\(id) \(o) \(p)")
+            drag(e, p, p + Vec3(0, 0.6, 0.8))
+            let up = try at(e, "P")
+            #expect(try at(e, "O") == o && abs(up.z - 2) > 0.3, "\(id)")
+            drag(e, o, Vec3(0, 9, 0))
+            (o, p) = (try at(e, "O"), try at(e, "P"))
+            #expect(abs(o.y) <= 2.2 + 1e-6 && abs(o.x) <= 1.7 + 1e-6 && abs(p.y - o.y) < 1e-9, "\(id) \(o)")
+        }
+        // 自己作的：P 是自由点，O 是垂足
+        let e = editor()
+        e.settings = SettingsStore(defaults: scratchDefaults(), live: false)
+        e.settings.value.snapGrid = false
+        e.setAxes(SpaceAxes(showAxes: false))
+        let a = e.insertPatch(SpacePlanePatch())
+        let p = e.create(.point(x: "0", y: "0", z: "2"), action: "点")
+        let o = e.create(.foot(point: p, target: a), action: "垂足")
+        e.tool = .select
+        drag(e, Vec3(0, 0, 0), Vec3(0.5, 1, 0))
+        #expect(e.geometry[o]!.asPoint!.distance(to: Vec3(0.5, 1, 0)) < 0.2 && e.geometry[p]!.asPoint!.z == 2)
+        // 拖 P 出去：垂足停在边上
+        drag(e, e.geometry[p]!.asPoint!, Vec3(0.5, 6, 2))
+        #expect(abs(e.geometry[o]!.asPoint!.y - 2) < 1e-6 && e.geometry[p]!.asPoint!.z == 2)
+        // 平面一起拖：P 跟着
+        let was = e.geometry[p]!.asPoint!
+        let u = UndoManager()
+        e.undoManager = u
+        drag(e, Vec3(-0.7, -1, 0), Vec3(-0.7, 0.2, 0))
+        #expect(e.geometry[p]!.asPoint!.y > was.y + 0.8 && abs(e.geometry[o]!.asPoint!.y - e.geometry[p]!.asPoint!.y) < 1e-9)
+        guard case .planePatch(let s)? = e.object(a)?.definition else { return }
+        #expect(abs(s.center.y + 2 - e.geometry[o]!.asPoint!.y) < 1e-6)
+        u.undo()
+        #expect(e.geometry[p]!.asPoint! == was)
+    }
+
+    @Test func dihedralFacesStayRectangles() throws {
+        let e = try preset("dihedral")
+        func check(_ note: String) throws {
+            let (a, b, c, d, x, f) = (try at(e, "A"), try at(e, "B"), try at(e, "C"), try at(e, "D"), try at(e, "E"), try at(e, "F"))
+            #expect((d - c - (a - b)).length < 1e-9 && (f - x - (a - b)).length < 1e-9, "\(note)")
+            #expect(abs((c - b).dot(a - b)) < 1e-9 && abs((x - b).dot(a - b)) < 1e-9 && abs(c.z) < 1e-9, "\(note)")
+        }
+        #expect(try at(e, "C").distance(to: Vec3(-1.3, 2.6, 0)) < 1e-9)
+        #expect(try at(e, "E").distance(to: Vec3(-1.3, 0.8, 2.2)) < 1e-9)
+        try check("刚放进来")
+        for n in ["E", "F", "C", "D", "A", "B"] {
+            let was = try at(e, n)
+            drag(e, was, was + (n == "E" || n == "F" ? Vec3(0, -0.9, 0.3) : n == "C" || n == "D" ? Vec3(0, 0.6, 0) : Vec3(0.2, 0.3, 0)))
+            #expect(try at(e, n).distance(to: was) > 0.15, "\(n) 拖不动")
+            try check("拖 \(n)")
+        }
+        // 指着面时显出能拖的角点
+        e.selection = []
+        e.hover = try named(e, "h")
+        #expect(e.handles == [try named(e, "E"), try named(e, "F")])
+    }
+
+    @Test func formulaCoordinatesSurviveDragging() throws {
+        // PA ⊥ 底面：拖 P 只改高度，拖 A 时 P 仍在正上方
+        for id in ["tetra", "quad"] {
+            let e = try preset(id)
+            let p = try at(e, "P")
+            drag(e, p, p + Vec3(0, 0.8, 0.9))
+            let up = try at(e, "P")
+            #expect(abs(up.z - 2) > 0.3 && up.x == 0 && up.y == 0, "\(id)")
+            drag(e, .zero, Vec3(-0.5, -0.4, 0))
+            let (a, q) = (try at(e, "A"), try at(e, "P"))
+            #expect(a.length > 0.3 && a.x == q.x && a.y == q.y, "\(id)")
+        }
+    }
+
+    @Test func patchCornersResize() throws {
+        let e = try preset("line-plane")
+        let p = try named(e, "p"), o = try at(e, "O"), a = try at(e, "A")
+        guard case .planePatch(let s)? = e.object(p)?.definition else { return }
+        let u = UndoManager()
+        u.groupsByEvent = false
+        e.undoManager = u
+        u.beginUndoGrouping()
+        drag(e, s.corners[2], s.corners[2] + Vec3(0.5, 1, 0))
+        guard case .planePatch(let big)? = e.object(p)?.definition else { return }
+        #expect(abs(big.width - 5) < 0.11 && abs(big.depth - 3.5) < 0.11 && big.corners[0].distance(to: s.corners[0]) < 1e-9)
+        let (o1, a1) = (try at(e, "O"), try at(e, "A"))
+        #expect(o1.distance(to: o) < 1e-9 && a1.distance(to: a) < 1e-9)
+        u.endUndoGrouping()
+        // 缩小时点仍在里面
+        u.beginUndoGrouping()
+        drag(e, big.corners[2], big.corners[0])
+        u.endUndoGrouping()
+        guard case .planePatch(let small)? = e.object(p)?.definition else { return }
+        #expect(small.width < 4 && small.corners[2].y >= o.y - 1e-9 && small.corners[2].x >= a.x - 1e-9)
+        u.undo(); u.undo()
+        #expect(e.object(p)?.definition == .planePatch(s))
     }
 
     // MARK: 拖动时的强吸附

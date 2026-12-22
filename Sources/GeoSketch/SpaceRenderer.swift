@@ -12,6 +12,10 @@ struct SpaceRenderer {
     var size: CGSize
     var selection: Set<UUID> = []
     var hover: UUID? = nil
+    /// 没画圆点、但现在能拖的端点：画成小空心圆
+    var handles: Set<UUID> = []
+    /// 平面的角能不能拖（选择工具时）
+    var resizable = false
     /// 动态标注 {{…}} 的求值环境
     var context: EvalContext = EvalContext()
     /// 导出时不画选中、悬停高亮
@@ -38,6 +42,7 @@ struct SpaceRenderer {
         drawLines(objs, visible: true, in: ctx)
         drawArrows(objs, labels, in: ctx)
         if scene.axes.showAxes { drawAxisDecorations(labels, in: ctx) }
+        if !forExport { drawCorners(objs, in: ctx) }
         drawPoints(objs, in: ctx)
         drawLabels(objs, labels, in: ctx)
     }
@@ -373,6 +378,24 @@ struct SpaceRenderer {
         return result
     }
 
+    /// 指着或选中一块平面：四个角显出小方块，拖它改大小
+    private func drawCorners(_ objs: [UUID: SpaceObject], in ctx: some DrawingSurface) {
+        for id in selection.union(hover.map { [$0] } ?? []) {
+            guard resizable, let o = objs[id], !o.locked, case .planePatch(let s) = o.definition else { continue }
+            for q in s.corners {
+                let c = scene.view.project(q, in: size).point, box = CGRect(x: c.x - 3.5, y: c.y - 3.5, width: 7, height: 7)
+                ctx.setLineDash(phase: 0, lengths: [])
+                ctx.addPath(CGPath(rect: box, transform: nil))
+                ctx.setFillColor(.white)
+                ctx.fillPath(using: .winding)
+                ctx.addPath(CGPath(rect: box, transform: nil))
+                ctx.setStrokeColor(Self.accent.cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.strokePath()
+            }
+        }
+    }
+
     // MARK: 点
 
     private func drawPoints(_ objs: [UUID: SpaceObject], in ctx: some DrawingSurface) {
@@ -388,7 +411,17 @@ struct SpaceRenderer {
                 ctx.setFillColor(Self.accent.withAlpha(0.35))
                 ctx.fillEllipse(in: CGRect(x: c.x - r - 4, y: c.y - r - 4, width: 2 * r + 8, height: 2 * r + 8))
             }
-            guard st.showDot else { continue }
+            guard st.showDot || (!forExport && (handles.contains(o.id) || hovered)) else { continue }
+            if !st.showDot {
+                let h = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+                ctx.setFillColor(.white)
+                ctx.fillEllipse(in: h)
+                ctx.setStrokeColor(Self.accent.cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.setLineDash(phase: 0, lengths: [])
+                ctx.strokeEllipse(in: h)
+                continue
+            }
             let rect = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
             if p.visible {
                 ctx.setFillColor(st.color.cgColor)
@@ -444,6 +477,8 @@ extension SpaceEditorModel {
         var r = SpaceRenderer(scene: scene, geometry: geo, plan: plan, size: viewSize)
         r.selection = highlighted
         r.hover = hover
+        r.handles = handles
+        r.resizable = tool == .select
         r.context = evalContext
         r.memory = labelMemory
         r.draw(in: ctx)

@@ -137,6 +137,19 @@ enum Clipboard {
             e.status.message = "已从 \(url.lastPathComponent) 取回图形，可以继续编辑"
             return true
         }
+        #if os(macOS)
+        if url.pathExtension.lowercased() == "wsd" {
+            // EduEditor 文档。Windows 版由 app.js 处理
+            // 空的文字标注在文件里是一个 NUL，JSON 里不能有
+            guard let json = WsdImport.objects(d), let f = Fragment(text: json.replacingOccurrences(of: "\0", with: "")) else {
+                e.status.message = "\(url.lastPathComponent) 里没有可识别的图形"
+                return false
+            }
+            guard insert(f, into: e, at: w) else { return false }
+            e.status.message = "已把 \(url.lastPathComponent) 里的图形还原成可编辑对象"
+            return true
+        }
+        #endif
         if url.pathExtension.lowercased() == "docx" {
             do {
                 let found = try Docx.images(d).compactMap(Fragment.init(png:))

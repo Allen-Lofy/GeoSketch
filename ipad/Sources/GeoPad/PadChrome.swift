@@ -158,19 +158,19 @@ struct PadRail: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(t.title)
             .accessibilityAddTraits(editor.tool == t ? [.isButton, .isSelected] : .isButton)
-            .onTapGesture {
+            // 长按要排在单击前面：反过来的话，要等单击判定失败（约 0.75 秒）才轮到长按
+            .gesture(LongPressGesture(minimumDuration: 0.25).onEnded { _ in
+                guard s.tools.count > 1 else { use(t, in: s); return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                state.showAll = false
+                state.flyout = s.id
+            }.exclusively(before: TapGesture().onEnded {
                 let now = ProcessInfo.processInfo.systemUptime
                 // 第一下立刻选中，不等第二下
                 if s.tools.count > 1, lastTap.key == s.id, now - lastTap.at < 0.4 { state.showAll = false; state.flyout = s.id; lastTap = ("", 0); return }
                 lastTap = (s.id, now)
                 if state.flyout == s.id { state.flyout = nil } else { use(t, in: s) }
-            }
-            .onLongPressGesture(minimumDuration: 0.25) {
-                guard s.tools.count > 1 else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                state.showAll = false
-                state.flyout = s.id
-            }
+            }))
     }
 
     private func flyout(_ s: Slot) -> some View {

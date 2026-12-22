@@ -67,6 +67,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.makeFirstResponder(self)
+            OpenBoards.shared.register(self)
         }
     }
 
@@ -219,7 +220,9 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
     override func scrollWheel(with e: NSEvent) {
         // ⌘ 或 ⌥（和 Photoshop 一样）加滚动：缩放
         let zoomKey = !e.modifierFlags.intersection([.command, .option]).isEmpty
-        if e.hasPreciseScrollingDeltas && !zoomKey {
+        if e.isSmoothWheel {
+            editor.zoom(by: exp(e.scrollingDeltaY * 0.004), around: point(e))
+        } else if e.hasPreciseScrollingDeltas && !zoomKey {
             // 触控板双指：平移
             editor.pan(byScreen: CGSize(width: e.scrollingDeltaX, height: -e.scrollingDeltaY))
         } else if e.hasPreciseScrollingDeltas {
@@ -323,4 +326,12 @@ struct CanvasRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> CanvasNSView { CanvasNSView(editor: editor) }
     func updateNSView(_ v: CanvasNSView, context: Context) { v.needsDisplay = true }
+}
+
+extension NSEvent {
+    /// 装了平滑滚动软件（Mos、罗技驱动等）的鼠标滚轮：数值和触控板一样精细，但没有手指按下、抬起的阶段。
+    /// 当成滚轮（缩放），不当成触控板（平移）
+    var isSmoothWheel: Bool {
+        hasPreciseScrollingDeltas && phase.isEmpty && momentumPhase.isEmpty && scrollingDeltaX == 0 && scrollingDeltaY != 0
+    }
 }

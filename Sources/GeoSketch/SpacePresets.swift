@@ -14,8 +14,9 @@ struct SpacePreset: Identifiable {
         SpacePreset(id: "line-plane", title: "线面角", script: """
         p = planePatch(3, 4) [label="\\\\alpha", autoLabel=true]
         A = onPlane3(p, 0.5, -1.2)
-        P = point3(-0.2, 0.9, 2)
-        O = foot3(P, p)
+        O = onPlane3(p, -0.2, 0.9)
+        n = perp3(O, p) [hidden]
+        P = onLine3(n, 2)
         a = segment3(P, A)
         b = segment3(P, O)
         c = segment3(A, O)
@@ -53,15 +54,21 @@ struct SpacePreset: Identifiable {
         t = angleMark3(c, l) \(right)
         """),
         SpacePreset(id: "dihedral", title: "二面角", script: """
-        A = point3(1.3, 0, 0)
-        B = point3(-1.3, 0, 0)
-        C = point3(-1.3, 2.6, 0) [dot=false, showLabel=false]
-        D = point3(1.3, 2.6, 0) [dot=false, showLabel=false]
-        E = point3(-1.3, 0.8, 2.2) [dot=false, showLabel=false]
-        F = point3(1.3, 0.8, 2.2) [dot=false, showLabel=false]
+        p = planePatch(20, 20) [hidden]
+        A = onPlane3(p, 1.3, 0)
+        B = onPlane3(p, -1.3, 0)
+        l = segment3(A, B) [label="l", autoLabel=true]
+        q = planePerpendicular(B, l) [hidden]
+        m = intersectPlanes(q, p) [hidden]
+        n = perp3(B, p) [hidden]
+        N = onLine3(n, 1) [hidden]
+        r = planePointLine(N, m) [hidden]
+        C = onLine3(m, 2.6) [dot=false, showLabel=false]
+        D = point3("x(C)+x(A)-x(B)", "y(C)+y(A)-y(B)", "z(C)+z(A)-z(B)") [dot=false, showLabel=false]
+        E = onPlane3(r, 0.8, 1.2) [dot=false, showLabel=false]
+        F = point3("x(E)+x(A)-x(B)", "y(E)+y(A)-y(B)", "z(E)+z(A)-z(B)") [dot=false, showLabel=false]
         g = polygon3(A, B, C, D)
         h = polygon3(A, B, E, F)
-        l = segment3(A, B) [label="l", autoLabel=true]
         k = angleMark3(h, g) \(deg)
         """),
         SpacePreset(id: "skew", title: "异面直线", script: """
@@ -69,10 +76,10 @@ struct SpacePreset: Identifiable {
         A = onPlane3(p, 1, -1.5) [dot=false, showLabel=false]
         B = onPlane3(p, 0.8, -0.1) [dot=false, showLabel=false]
         a = segment3(A, B) [label="a", autoLabel=true]
+        O = onPlane3(p, -0.3, 0.75)
         C = point3(-0.9, 1.1, 1.8) [dot=false, label="b", autoLabel=true]
-        D = point3(0.1, 0.5, -1.3) [dot=false, showLabel=false]
+        D = point3("x(O)-0.7*(x(C)-x(O))", "y(O)-0.7*(y(C)-y(O))", "z(O)-0.7*(z(C)-z(O))") [dot=false, showLabel=false]
         b = segment3(C, D)
-        O = intersectLinePlane(b, p)
         n = parallel3(O, a) [hidden]
         E = onLine3(n, 0.8) [dot=false, label="a\'", autoLabel=true]
         c = segment3(O, E) [dash=dashed]
@@ -83,7 +90,8 @@ struct SpacePreset: Identifiable {
         A = onPlane3(p, 0.2, -1.2)
         B = onPlane3(p, -0.2, 1.2)
         m = segment3(A, B) [label="m", autoLabel=true]
-        C = point3(0.2, -1.2, 1.7)
+        q = perp3(A, p) [hidden]
+        C = onLine3(q, 1.7)
         n = parallel3(C, m) [hidden]
         D = onLine3(n, 1)
         l = segment3(C, D) [label="l", autoLabel=true]
@@ -199,7 +207,11 @@ extension SpaceEditorModel {
         selection = []
         if empty {
             updateScene { $0.axes.showAxes = false; $0.axes.showGrid = false }
-            status.message = "拖动点可以改图形；坐标轴已收起，顶栏可以再打开"
+            // 带度数的角：告诉人度数在哪改
+            let angle = scene.objects.contains { o in
+                if case .angle? = geometry[o.id] { return o.label.visible } else { return false }
+            }
+            status.message = angle ? "单击红色的角，右侧可以改度数；点、线的端点、平面的角都能拖" : "点、线的端点、平面的角都能拖；坐标轴已收起，顶栏可以再打开"
         }
         // 新图形在画面外时把图放回画面
         let size = viewSize

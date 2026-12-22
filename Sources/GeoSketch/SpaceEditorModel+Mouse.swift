@@ -93,7 +93,7 @@ extension SpaceEditorModel {
             return .pointOnLine(line: id, t: t)
         case .plane, .polygon:
             // 只在画出来的这块面里：拖到外面就停在边上
-            guard let o = object(id), let q = view.closestPoint(p, in: viewSize, outline: scene.outline(of: o, geometry)),
+            guard let q = surfacePoint(id, at: p),
                   case .plane(let a, _, let u, let v) = g.supportingPlane else { return nil }
             return .pointOnPlane(plane: id, u: (q - a).dot(u), v: (q - a).dot(v))
         case .solid(let mesh):
@@ -121,6 +121,8 @@ extension SpaceEditorModel {
         /// 放点：松开才落下，往上拖就抬高
         case place(CGPoint)
         case patch(CGPoint)
+        /// 拖平面的角改大小
+        case corner(UUID, Int, base: SpaceBoard)
     }
 
     var changingContinuously: Bool { drag != nil }
@@ -145,6 +147,11 @@ extension SpaceEditorModel {
         let toggle = multi && selection.contains(id)
         if multi { selection.insert(id) }
         else if !selection.contains(id) { selection = [id] }
+        if !multi, let i = patchCorner(id, at: p) {
+            selection = [id]
+            drag = .corner(id, i, base: board)
+            return
+        }
         drag = .move(start: p, base: board, positions: movablePositions(), toggle: toggle ? id : nil)
     }
 
@@ -155,11 +162,18 @@ extension SpaceEditorModel {
         func add(_ id: UUID) {
             guard visited.insert(id).inserted, let o = object(id), !o.locked else { return }
             switch o.definition {
-            case .point, .pointOnLine, .pointOnPlane, .pointOnSolid:
+            case .point:
+                if let d = driver(of: id) { add(d) } else { result[id] = g[id]?.asPoint }
+            case .pointOnLine, .pointOnPlane, .pointOnSolid:
                 result[id] = g[id]?.asPoint
             case .solid(let s):
                 if let c = s.center { add(c) } else { result[id] = s.origin }
-            case .planePatch(let s): result[id] = s.center
+            case .planePatch(let s):
+                result[id] = s.center
+                // 平面上的图形跟着平面走：决定垂足、交点的自由点也一起平移
+                for child in followers(of: [id]) where child != id {
+                    for x in ancestors(of: child) { if case .point? = object(x)?.definition { add(x) } }
+                }
             case .text(let x, let y): result[id] = Vec3(x, y, 0)
             case .line, .segment, .vector, .ray, .polygon, .plane3, .prismFrom, .pyramidFrom,
                  .circumsphere, .insphere, .completion:
@@ -168,7 +182,14 @@ extension SpaceEditorModel {
             }
         }
         for id in selection { add(id) }
-        return result
+        // 附着在别的对象上的点，那个对象自己会动时不用再拖一遍
+        let keys = Set(result.keys)
+        return result.filter { id, _ in
+            switch object(id)?.definition {
+            case .pointOnLine, .pointOnPlane, .pointOnSolid: return ancestors(of: id).isDisjoint(with: keys)
+            default: return true
+            }
+        }
     }
 
     func mouseDragged(to p: CGPoint, shift: Bool? = nil) {
@@ -188,12 +209,18 @@ extension SpaceEditorModel {
             let delta = p.vec - start.vec
             let original = base.scenes[base.current]
             guard original.id == scene.id else { return }
+            if selection.count == 1, let id = selection.first, let objects = dragFoot(id, by: delta, in: original) {
+                updateScene { $0.objects = objects }
+                return
+            }
             var objects = original.objects
             let shift = freeShift(original, positions, delta: delta)
             for i in objects.indices {
                 guard let q = positions[objects[i].id] else { continue }
                 let target = CGPoint(view.project(q, in: viewSize).point.vec + delta)
-                if positions.count == 1, let def = magnetDefinition(objects[i], from: q, to: target, shift: shift) {
+                if positions.count == 1, case .point = objects[i].definition, Self.numericAxes(objects[i].definition).count < 3 {
+                    if let def = movedAlongFreeAxes(objects[i], from: q, to: target) { objects[i].definition = def }
+                } else if positions.count == 1, let def = magnetDefinition(objects[i], from: q, to: target, shift: shift) {
                     objects[i].definition = def
                 } else if let def = movedDefinition(objects[i].definition, from: q, to: target, delta: delta, shift: shift) {
                     objects[i].definition = def
@@ -201,6 +228,11 @@ extension SpaceEditorModel {
             }
             updateScene { $0.objects = objects }
         case .place: refreshSnap(); canvasChanged.send()
+        case .corner(let id, let i, let base):
+            let original = base.scenes[base.current]
+            guard original.id == scene.id, let objects = resizePatch(id, corner: i, to: p, in: original) else { return }
+            moved = true
+            updateScene { $0.objects = objects }
         case .extrude, .patch: canvasChanged.send()
         case nil: break
         }
@@ -266,7 +298,11 @@ extension SpaceEditorModel {
     private func freeShift(_ scene: SpaceScene, _ positions: [UUID: Vec3], delta: Vec2) -> Vec3? {
         let free = scene.objects.filter { o in
             guard positions[o.id] != nil else { return false }
-            switch o.definition { case .point, .solid, .planePatch: return true; default: return false }
+            switch o.definition {
+            case .point: return Self.numericAxes(o.definition).count == 3
+            case .solid, .planePatch: return true
+            default: return false
+            }
         }
         guard case .move(let start, _, _, _) = drag,
               let lead = free.min(by: { view.project(positions[$0.id]!, in: viewSize).point.distance(to: start)
@@ -292,8 +328,10 @@ extension SpaceEditorModel {
                 snap = snapSolid(spec, to: dest, excluding: moving)
             } else { snap = snapFree(dest, excluding: moving) }
         }
+        let shift = keepingFeet(snap.point - q, moving: Set(positions.keys), in: scene)
+        if (q + shift).distance(to: snap.point) > 1e-9 { snap = Snap(point: q + shift, hint: "垂足到平面的边了") }
         show(snap)
-        return snap.point - q
+        return shift
     }
 
     private func movedDefinition(_ def: SpaceDefinition, from q: Vec3, to p: CGPoint, delta: Vec2, shift: Vec3?) -> SpaceDefinition? {
@@ -334,7 +372,10 @@ extension SpaceEditorModel {
         if case .planePatch(var s) = def { s.center = q + shift; return .planePatch(s) }
         guard case .point(let x, let y, let z) = def else { return nil }
         let dest = q + shift
-        return dragShift ? .point(x: x, y: y, z: Self.number(dest.z)) : .point(x: Self.number(dest.x), y: Self.number(dest.y), z: z)
+        // 写成公式的坐标自己会跟着变，不改
+        let free = Self.numericAxes(def)
+        if dragShift { return free.contains(2) ? .point(x: x, y: y, z: Self.number(dest.z)) : nil }
+        return .point(x: free.contains(0) ? Self.number(dest.x) : x, y: free.contains(1) ? Self.number(dest.y) : y, z: z)
     }
 
     func mouseUp(at p: CGPoint) {
@@ -353,6 +394,9 @@ extension SpaceEditorModel {
         case .move(_, let base, _, let toggle):
             if moved { registerUndo(from: base, action: "移动") }
             else if let toggle { selection.remove(toggle) }
+        case .corner(_, _, let base):
+            if moved { registerUndo(from: base, action: "平面大小") }
+            status.smartHint = nil
         case .extrude(let id, let start):
             if abs(p.y - start.y) > 2 { extrude(id, height: (p.y - start.y) / view.scale) }
             else { activeSheet = .extrude(polygon: id) }

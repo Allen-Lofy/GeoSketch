@@ -275,9 +275,14 @@ namespace GeoSketch
                         lastWasPt = true;
                         i++; continue;
                     }
-                    if (kind == "op" && (val == "--" || val == "cycle" || val == "bezier" || val == "rectangle"))
+                    // Tokenize 把 cycle 当成一个词（kind 就是 "cycle"），不是 op：以前写在下面的 op 分支里从没执行过，多边形少最后一条边
+                    if (kind == "cycle")
                     {
-                        if (val == "cycle") { closed = true; Flush(); }
+                        closed = true; Flush(); lastWasPt = false;
+                        i++; continue;
+                    }
+                    if (kind == "op" && (val == "--" || val == "bezier" || val == "rectangle"))
+                    {
                         lastWasPt = false;
                         i++; continue;
                     }
@@ -734,8 +739,8 @@ namespace GeoSketch
         {
             var rec = new List<byte>(Hex(TikzWsdData.TextNormalProtoHex));
             rec[0x15] = 0x4a;                                        // FS Math Type 斜体
-            PutU16(rec, 0x0d, (int)x & 0xffff);
-            PutU16(rec, 0x11, (int)y & 0xffff);
+            PutI32(rec, 0x0d, (int)x);                               // 坐标各 4 字节（和线段的一样）；只写低 16 位时，163 毫米以外的文字会绕回去
+            PutI32(rec, 0x11, (int)y);
             byte[] textBytes = Encoding.Unicode.GetBytes(text);
             int nChars = textBytes.Length / 2;
             const int textStart = 0x26;

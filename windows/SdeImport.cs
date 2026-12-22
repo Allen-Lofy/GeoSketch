@@ -13,7 +13,7 @@ namespace GeoSketch
     ///   0f 33 ff 00 … 0x4701 线段：0x10 线宽、0x0c 线型、0x1f 段类型、0x21 mflag+变换矩阵、0x22+ 点数/点
     ///   0f 33 ff 00 … 0x4307 圆弧：… 点之后 4 字节 0、r、angle1、angle2、cx、cy、0x64
     ///   0f 33 cf 10 … 闭合形状：0x4284 圆（r,cx,cy）、0x4702 多边形（点串）；同样带 mflag
-    ///   09 31 文字标注：0x0d 的 u16 x、0x11 的 u16 y；0x26 起 UTF-16LE，到 01 ff 结束（后面 10 字节）
+    ///   09 31 文字标注：0x0d 的 i32 x、0x11 的 i32 y；0x26 起 UTF-16LE，到 01 ff 结束（后面 10 字节）
     /// 每条记录里的 mflag 按位给 a,b,c,d,tx,ty（bit0..5；只读有值的 bit）。
     /// 世界坐标 = WSD / 4233.4（30bp×1/400mm），再把 y 翻上来。
     static class SdeImport
@@ -274,7 +274,7 @@ namespace GeoSketch
                     int tmf = b[p + 0x0a];
                     int delta = 4 * Pop(tmf & 0x3f);
                     if (p + 0x26 + delta > b.Length) break;
-                    int x = U16(b, p + 0x0d + delta), y = U16(b, p + 0x11 + delta);
+                    int x = I32(b, p + 0x0d + delta), y = I32(b, p + 0x11 + delta);
                     int j = -1;
                     for (int k2 = p + 0x26 + delta; k2 + 1 < b.Length; k2++)
                         if (b[k2] == 0x01 && b[k2 + 1] == 0xff) { j = k2; break; }

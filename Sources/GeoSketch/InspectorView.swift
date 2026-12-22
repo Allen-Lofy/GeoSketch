@@ -452,7 +452,7 @@ private struct SpaceFigureSection: View {
         } header: {
             Text("三维场景")
         } footer: {
-            Text("这是放进来的一份拷贝。要改图形，在三维画板里打开，改好后不选任何对象按 ⌘C，再粘贴回来。")
+            Text("这是放进来的一份拷贝。要改图形，在三维画板里打开，改好后点右上角“导出 → 放进二维画板”。")
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

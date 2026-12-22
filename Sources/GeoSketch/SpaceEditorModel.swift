@@ -296,5 +296,11 @@ final class SpaceEditorModel: ObservableObject {
         setView(v)
     }
 
+    /// 放大 / 缩小一档，档位和二维画板一样
+    func zoomStep(_ up: Bool, around p: CGPoint? = nil) {
+        let cur = view.scale / Self.baseScale * 100, next = EditorModel.nextZoom(cur, up: up)
+        if up ? next > cur : next < cur { zoom(by: next / cur, around: p) }
+    }
+
     func scroll(deltaY: Double, at p: CGPoint) { zoom(by: exp(deltaY * 0.01), around: p) }
 }

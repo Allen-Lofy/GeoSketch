@@ -54,7 +54,9 @@ struct SpaceContentView: View {
                     Button("导出 PNG…") { SpaceExporter.exportPNG(editor) }
                     Button("导出 SVG…") { SpaceExporter.exportSVG(editor) }
                     Divider()
-                    Button("拷贝整个场景（放进二维画板、Word）") { SpaceFigure.copy(editor) }
+                    PutOnBoardMenu(editor: editor)
+                    Divider()
+                    Button("拷贝整个场景") { SpaceFigure.copy(editor) }
                     Button("拷贝为 PDF") { SpaceExporter.copyPDF(editor) }
                     Divider()
                     Button("拷贝 TikZ 代码") { SpaceExporter.copyTikZ(editor) }
@@ -145,9 +147,9 @@ struct SpaceBottomBar: View {
                 .foregroundStyle(.secondary)
             Spacer(minLength: 8)
             HStack(spacing: 6) {
-                Button { editor.zoom(by: 1 / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }.help("缩小")
+                Button { editor.zoomStep(false) } label: { Image(systemName: "minus.magnifyingglass") }.help("缩小")
                 Text("\(Int((editor.view.scale / SpaceEditorModel.baseScale * 100).rounded()))%").monospacedDigit().frame(minWidth: 40)
-                Button { editor.zoom(by: 1.25) } label: { Image(systemName: "plus.magnifyingglass") }.help("放大")
+                Button { editor.zoomStep(true) } label: { Image(systemName: "plus.magnifyingglass") }.help("放大")
                 Button { editor.resetView() } label: { Image(systemName: "house") }
                     .help("标准视图：回到斜二测，图形放正中，放不下就缩小" + (ShortcutStore.shared.combo(.standardView).map { "（\($0.display)）" } ?? ""))
                 Button { editor.zoomToFit() } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }

@@ -39,6 +39,28 @@ async function checkSegmentHover(page) {
   await page.click('#palette [data-t="select"]')
 }
 
+// 鼠标滚轮：一格一档，以光标为中心；Windows 显示缩放 150% 时 deltaY 是 66.67，也要认得出。触控板双指仍是平移
+async function checkWheel(page) {
+  const zoom = () => page.evaluate(() => geo.call('state', { p: [0, 0] }).zoom)
+  const box = await page.locator('#canvas').boundingBox()
+  const roll = (deltaY, wheelDeltaY, deltaX = 0) => page.evaluate(([deltaY, wheelDeltaY, deltaX, x, y]) => {
+    const e = new WheelEvent('wheel', { deltaY, deltaX, clientX: x, clientY: y, bubbles: true, cancelable: true })
+    Object.defineProperty(e, 'wheelDeltaY', { value: wheelDeltaY })
+    document.getElementById('canvas').dispatchEvent(e)
+    return new Promise(done => setTimeout(done, 120))
+  }, [deltaY, wheelDeltaY, deltaX, box.x + 300, box.y + 200])
+  assert.equal(await zoom(), 100)
+  await page.mouse.move(box.x + 300, box.y + 200)
+  await page.mouse.wheel(0, -100)
+  await page.waitForFunction(() => geo.call('state', { p: [0, 0] }).zoom === 110)
+  await page.waitForTimeout(120)
+  await roll(-200 / 3, 120); assert.equal(await zoom(), 120, '显示缩放 150% 时滚轮也要能缩放')
+  await roll(200 / 3, -120); assert.equal(await zoom(), 110)
+  await roll(-13, 39); await roll(-40, 120, 3); assert.equal(await zoom(), 110, '触控板双指滑动不缩放')
+  await roll(100, -120); assert.equal(await zoom(), 100)
+  await page.evaluate(() => geo.call('run', { v: 'cmd:standardView' }))
+}
+
 async function check(browser, native) {
   const page = await browser.newPage({ viewport: { width: 1420, height: 900 }, deviceScaleFactor: 1.25 })
   const errors = []
@@ -60,6 +82,7 @@ async function check(browser, native) {
     await page.goto('https://geosketch.test/index.html')
   } else await page.goto(pathToFileURL(path.join(site, 'GeoSketch.html')).href)
   await page.waitForFunction(() => window.geo)
+  await checkWheel(page)
   await checkSegmentHover(page)
   assert.equal(await page.evaluate(() => geo.call('script', { v: 'A = (-2,0)\nB = (2,0)\ns = segment(A,B)\nC = midpoint(A,B)' })), '')
   const canvas = page.locator('#canvas')

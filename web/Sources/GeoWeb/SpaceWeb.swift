@@ -121,6 +121,12 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
         p.section("测量")
         p.text("面积", fmt3D(spacePolygonArea(pts)))
     case .angle(let k):
+        if e.canEditAngle(o.id) {
+            let r = SpaceAngleEdit.limits(k)
+            p.section("改角度")
+            p.number("度数", k.value, r, step: 1, unit: "°") { if !e.setAngle(o.id, to: $0) { app.uiDirty = true } }
+            p.caption("图形里能动的点会跟着转，长度尽量不变。")
+        }
         p.section("测量")
         for r in k.rows { p.text(r.0, r.1) }
     case .plane:
@@ -442,5 +448,5 @@ func spaceFigure(_ p: Panel, _ e: EditorModel, _ app: WebApp, _ id: UUID, _ scen
         e.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = min(89, max(-89, v)) }
     }
     p.toggle("显示坐标轴", scene.axes.showAxes) { v in e.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v } }
-    p.caption("这是放进来的一份拷贝。要改图形：选中它按 ⌘C，粘贴到三维画板里改；改好后不选任何对象按 ⌘C，再粘贴回来。")
+    p.caption("这是放进来的一份拷贝。要改图形：选中它按 ⌘C，粘贴到三维画板里改；改好后在那边点“拷贝整个场景”，再粘贴回来。")
 }

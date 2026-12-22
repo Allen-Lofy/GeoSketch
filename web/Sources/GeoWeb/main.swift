@@ -732,7 +732,9 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         }
         return done()
     case "zoomStep":
-        if let sp = app.space { sp.zoom(by: r.f == true ? 1.25 : 1 / 1.25) } else { e.zoomStep(r.f == true) }
+        // 滚轮带着光标位置，以它为中心；按钮和快捷键以画面中心
+        let at = r.x.flatMap { x in r.y.map { CGPoint(x: x, y: $0) } }
+        if let sp = app.space { sp.zoomStep(r.f == true, around: at) } else { e.zoomStep(r.f == true, around: at) }
         return done()
     // 三维画板专属操作：视角预设、投影、坐标轴/网格、场景、导出
     case "spacePreset":
@@ -798,6 +800,9 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = (try? enc.encode(SketchDocument.fresh3D().sketch)) ?? Data()
         return reply(String(decoding: data, as: UTF8.self))
+    case "flatJSON":   // 三维场景放进二维画板：只有这个场景的新画板
+        guard let sp = app.space, let s = SpaceFigure.flatSketch(sp) else { _ = done(); return reply("") }
+        return reply(String(decoding: (try? JSONEncoder().encode(s)) ?? Data(), as: UTF8.self))
     case "load":
         guard let s = try? JSONDecoder().decode(Sketch.self, from: Data((r.v ?? "").utf8)) else { return reply("这不是 GeoSketch 画板，或者文件已损坏") }
         app.load(s)

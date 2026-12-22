@@ -1,0 +1,33 @@
+% 导言区：\usepackage{tikz}
+% 标注用了 \fontsize 指定字号；pdfLaTeX 下建议加 \usepackage{lmodern}（任意字号都能缩放）
+% GeoSketch 导出的 TikZ（粘贴到正文；导言区需要的宏包见下方说明）
+\begin{tikzpicture}[x=30bp, y=30bp, line cap=round, line join=round, inner sep=0pt, outer sep=0pt]
+\definecolor{gsInk}{rgb}{0.16,0.18,0.24}
+\definecolor{gsBlue}{rgb}{0.13,0.4,0.85}
+\definecolor{gsColor3}{rgb}{0.091,0.28,0.595}
+\clip (-2.24,-2.24) rectangle (2.6,2.58);
+% 点
+\coordinate (O) at (0,0);
+\coordinate (A) at (2,0);
+\coordinate (B) at (0,2);
+\coordinate (E) at (1,0);
+% c
+\draw[gsInk, line width=0.9bp] (O) circle[radius=2];
+% d
+\fill[fill=gsBlue, fill opacity=0.3] (O) circle[radius=1];
+\draw[gsBlue, line width=0.9bp] (O) circle[radius=1];
+% a
+\draw[gsInk, line width=0.9bp] (A) arc[start angle=0, end angle=90, radius=2];
+% b
+\fill[fill=gsInk, fill opacity=0.2] (O) -- (B) arc[start angle=90, end angle=360, radius=2] -- cycle;
+\draw[gsInk, line width=0.9bp] (O) -- (B) arc[start angle=90, end angle=360, radius=2] -- cycle;
+\filldraw[fill=gsBlue, draw=gsColor3, line width=0.6bp] (O) circle[radius=2.4bp];
+\filldraw[fill=gsBlue, draw=gsColor3, line width=0.6bp] (A) circle[radius=2.4bp];
+\filldraw[fill=gsBlue, draw=gsColor3, line width=0.6bp] (B) circle[radius=2.4bp];
+\filldraw[fill=gsBlue, draw=gsColor3, line width=0.6bp] (E) circle[radius=2.4bp];
+% 标注
+\node[font=\fontsize{9.64}{11.56}\selectfont] at (0.2421,0.2362) {$O$};
+\node[font=\fontsize{9.64}{11.56}\selectfont] at (2.24,0.2346) {$A$};
+\node[font=\fontsize{9.64}{11.56}\selectfont] at (0.2414,2.2293) {$B$};
+\node[font=\fontsize{9.64}{11.56}\selectfont] at (1.2422,0.2288) {$E$};
+\end{tikzpicture}

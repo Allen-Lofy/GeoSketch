@@ -131,6 +131,7 @@ struct ContentView: View {
                         Button("导出 PDF…") { Exporter.exportPDF(editor) }
                         Button("导出 PNG…") { Exporter.exportPNG(editor) }
                         Button("导出 SVG…") { Exporter.exportSVG(editor) }
+                        Button("导出 WSD（EduEditor）…") { Exporter.exportWSD(editor) }
                         Divider()
                         Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
                         Button("拷贝为 SVG") { Exporter.copySVG(editor) }
@@ -368,10 +369,15 @@ struct EditorCommands: Commands {
                 .disabled(editor?.hasInk != true)
         }
         CommandGroup(after: .importExport) {
+            if let space {
+                PutOnBoardMenu(editor: space)
+                Divider()
+            }
             item(.insertImage)
             item(.exportPDF)
             item(.exportPNG)
             item(.exportSVG)
+            item(.exportWSD)
             item(.copyPDF)
             item(.copySVG)
             item(.exportTikZ)

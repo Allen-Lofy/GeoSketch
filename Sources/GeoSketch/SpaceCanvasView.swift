@@ -94,7 +94,9 @@ final class SpaceCanvasNSView: NSView, NSMenuItemValidation {
     override func scrollWheel(with e: NSEvent) {
         // 触控板双指滑动：平移；⌘ / ⌥ + 滚轮或鼠标滚轮：缩放（和二维画板一致）
         let p = point(e)
-        if e.hasPreciseScrollingDeltas, !e.modifierFlags.contains(.command), !e.modifierFlags.contains(.option) {
+        if e.isSmoothWheel {
+            editor.zoom(by: exp(e.scrollingDeltaY * 0.004), around: p)
+        } else if e.hasPreciseScrollingDeltas, !e.modifierFlags.contains(.command), !e.modifierFlags.contains(.option) {
             editor.pan(byScreen: CGSize(width: e.scrollingDeltaX, height: -e.scrollingDeltaY))
         } else {
             let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 8
@@ -147,7 +149,7 @@ final class SpaceCanvasNSView: NSView, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(cut(_:)), #selector(delete(_:)): return !editor.selection.isEmpty
-        case #selector(copy(_:)): return !editor.scene.objects.isEmpty
+        case #selector(copy(_:)): return SpaceFigure.hasContent(editor.scene)
         case #selector(paste(_:)):
             return NSPasteboard.general.availableType(from: [Clipboard.objectsType, .string, .png]) != nil
         default: return true

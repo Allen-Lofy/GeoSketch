@@ -4,7 +4,11 @@ import GeoKernel
 /// 菜单命令：菜单、快捷键共用
 enum EditorCommand: String, CaseIterable {
     // 文件
-    case insertImage, exportPDF, exportPNG, exportSVG, copyPDF, copySVG, exportTikZ, exportVideo
+    case insertImage, exportPDF, exportPNG, exportSVG
+    #if os(macOS)
+    case exportWSD   // Windows 版的在网页的导出菜单里（app.js）
+    #endif
+    case copyPDF, copySVG, exportTikZ, exportVideo
     // 操作
     case hideSelection, hideAllPoints, showAllHidden
     case toggleLabels, showPointLabels, hideAllLabels, resetLabels
@@ -21,6 +25,9 @@ enum EditorCommand: String, CaseIterable {
     var group: Group {
         switch self {
         case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ, .exportVideo: return .file
+        #if os(macOS)
+        case .exportWSD: return .file
+        #endif
         case .zoomIn, .zoomOut, .standardView, .zoomFit, .toggleShowHidden, .toggleShowInk, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
         default: return .operate
         }
@@ -32,6 +39,9 @@ enum EditorCommand: String, CaseIterable {
         case .exportPDF: return "导出 PDF…"
         case .exportPNG: return "导出 PNG…"
         case .exportSVG: return "导出 SVG…"
+        #if os(macOS)
+        case .exportWSD: return "导出 WSD（EduEditor）…"
+        #endif
         case .copyPDF: return "拷贝为 PDF"
         case .copySVG: return "拷贝为 SVG"
         case .exportTikZ: return "导出 TikZ…"
@@ -108,6 +118,9 @@ extension EditorModel {
         case .exportPDF: Exporter.exportPDF(self)
         case .exportPNG: Exporter.exportPNG(self)
         case .exportSVG: Exporter.exportSVG(self)
+        #if os(macOS)
+        case .exportWSD: Exporter.exportWSD(self)
+        #endif
         case .copyPDF: Exporter.copyToPasteboard(self)
         case .copySVG: Exporter.copySVG(self)
         case .exportTikZ: activeSheet = .tikz
@@ -262,8 +275,8 @@ extension SpaceEditorModel {
     @discardableResult
     func run(_ c: EditorCommand) -> Bool {
         switch c {
-        case .zoomIn: zoom(by: 1.25)
-        case .zoomOut: zoom(by: 1 / 1.25)
+        case .zoomIn: zoomStep(true)
+        case .zoomOut: zoomStep(false)
         case .standardView: resetView()
         case .zoomFit: zoomToFit()
         case .toggleAxes: toggleAxes()

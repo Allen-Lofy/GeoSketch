@@ -154,6 +154,18 @@ private struct SpaceObjectSection: View {
                 LabeledContent("面积", value: fmt(Self.area(pts)))
             }
         case .angle(let k):
+            if editor.canEditAngle(object.id) {
+                let r = SpaceAngleEdit.limits(k)
+                Section {
+                    NumberField(title: "度数", value: Binding(get: { k.value }, set: { editor.setAngle(object.id, to: $0) }),
+                                range: r, step: 1, unit: "°")
+                } header: {
+                    Text("改角度")
+                } footer: {
+                    Text("图形里能动的点会跟着转，长度尽量不变。").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Section("测量") {
                 ForEach(k.rows, id: \.0) { r in LabeledContent(r.0, value: r.1) }
             }

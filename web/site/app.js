@@ -530,7 +530,9 @@ const exportItems = () => state.is3D
   ? [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
      { t: '导出 SVG', run: () => { call('spaceExport', { v: 'svg' }); ui.changed() } },
      { sep: 1 },
-     { t: '拷贝整个场景（放进二维画板、Word）', run: () => copy(false, false, null, true) },
+     { t: '放进新的二维画板', run: putOnBoard },
+     { sep: 1 },
+     { t: '拷贝整个场景', run: () => copy(false, false, null, true) },
      { t: '拷贝 TikZ 代码', run: copySpaceTikZ }]
   : (native && native.exportAny)
     ? [{ t: '导出…（PNG / SVG / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
@@ -539,7 +541,7 @@ $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect()
 
 const menus = {
   文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '新建三维画板', k: native ? '⇧⌘N' : '', run: newSpaceDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, ...(native.register ? [{ sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : [])] : []), ...(state.is3D ? [] : [{ sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }]), { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
-  编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, ...(state.is3D ? [] : [{ sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }])],
+  编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects && !state.space?.showAxes, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, ...(state.is3D ? [] : [{ sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }])],
   操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - toggleLock markCenters divide fillHoles fillCommon'),
     { t: '变换', sub: call('transforms').map(c => ({ t: c[1], k: c[2], run: run(c[0]) })) }, { sep: 1 }, { t: '设置快捷键…', run: () => openPrefs(6) }],
   显示: () => state.is3D
@@ -639,16 +641,26 @@ function smoothZoom(amount, x, y) {
   }
   zoomAnim = requestAnimationFrame(tick)
 }
+// 鼠标滚轮还是触控板。滚轮一格的 wheelDelta 总是 120 的倍数；deltaY 会随 Windows 的显示缩放变（150% 时是 66.67），不能只看它
+function isWheel(e) {
+  if (e.deltaMode !== 0) return true
+  const d = Math.abs(e.deltaY), n = Math.abs(e.wheelDeltaY || 0)
+  if (e.deltaX !== 0 || !d) return false
+  if (d >= 80 && Number.isInteger(e.deltaY)) return true
+  if (e.ctrlKey && d < 40) return false   // 触控板捏合
+  // 触控板的 wheelDelta 正好是 deltaY 的 3 倍；显示缩放 250% 时滚轮也是 3 倍，再用一格 100 像素来认
+  const r = d * devicePixelRatio / 100
+  return n >= 120 && n % 120 === 0 && (Math.abs(n - 3 * d) > 1 || Math.abs(r - Math.round(r)) < 0.01)
+}
 cv.addEventListener('wheel', e => {
   e.preventDefault(); const [x, y] = pos(e)
-  const wheel = e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 80 && e.deltaX === 0 && Number.isInteger(e.deltaY))
+  const wheel = isWheel(e)
   // Ctrl / ⌘，或者和 Photoshop 一样按住 Alt（⌥）：缩放；触控板捏合在浏览器里也是 Ctrl + 滚动
-  if (wheel) {   // [改动] 滚轮一格 = 一档（10%，>200 按 50），锚在光标上
+  if (wheel) {   // [改动] 滚轮一格 = 一档（和放大、缩小按钮同一套档位），锚在光标上
     const _now = performance.now()
     if (_now - (globalThis.__zoomAt || 0) > 90) {
       globalThis.__zoomAt = _now
-      const _z0 = call('state', { p: [0, 0] }).zoom || 100, _t = zoomTarget(e.deltaY < 0)
-      if (Math.abs(_t - _z0) > 0.01) X.zoom(_t / _z0, x, y)
+      call('zoomStep', { f: e.deltaY < 0, x, y })
     }
   }
   else if (e.ctrlKey || e.metaKey || e.altKey) X.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.004)), x, y)
@@ -929,6 +941,14 @@ function newSpaceDoc() {
   if (changed() && !confirm('现在的画板还没有存成文件，新建会清空它。继续吗？')) return
   if (state.banner) call('bannerEnd'); call('newSpace'); handle = null; savedJSON = ''; $('doc-name').value = '未命名'; ui.changed()
 }
+/** 三维场景放进一张新的二维画板：桌面端开新窗口；浏览器里只有一张画板，换掉现在这张 */
+function putOnBoard() {
+  const text = call('flatJSON'); ui.changed()
+  if (!text) return
+  if (native) return void native.newWindow({ path: '', name: '未命名', text })
+  if (changed() && !confirm('浏览器里一次只能开一张画板，三维画板还没有存成文件，继续会清空它。\n想留着的话，先点“取消”再存储。')) return
+  if (openText(text, '未命名')) savedJSON = ''
+}
 function pick(accept, f) { const i = $('file'); i.accept = accept; i.value = ''; i.onchange = () => i.files[0] && f(i.files[0]); i.click() }
 function openText(text, name, p = '') {
   if (text.startsWith('ggb:')) return openGgb(text.slice(4), name)   // 桌面端读来的 GeoGebra 文件
@@ -991,7 +1011,7 @@ function autosave() {
 }
 const kept = localStorage.getItem('geosketch-autosave' + slot)
 if (native?.initial && kept) { const other = '.' + (100 + Date.now() % 1e9); localStorage.setItem('geosketch-autosave' + other, kept); localStorage.setItem('geosketch-name' + other, localStorage.getItem('geosketch-name' + slot) || '未命名') }
-if (native?.initial) openText(native.initial.text, native.initial.name, native.initial.path)
+if (native?.initial) { if (openText(native.initial.text, native.initial.name, native.initial.path) && !native.initial.path && hasContent()) savedJSON = '' }   // 没有文件却有内容（从三维画板放过来的）：关窗口时要问
 else if (kept) { call('load', { v: kept }); $('doc-name').value = localStorage.getItem('geosketch-name' + slot) || '未命名' }
 addEventListener('beforeunload', () => { if (!closing) try { backup() } catch {} })
 if (native) {

@@ -1,0 +1,38 @@
+% 导言区：\usepackage{tikz}
+\begin{tikzpicture}[x=30bp, y=30bp, line cap=round]
+\definecolor{gsInk}{rgb}{0.1608,0.1804,0.2392}
+\definecolor{h}{HTML}{3366cc}
+\clip (-3,-3) rectangle (5,5);
+\coordinate (A) at (0,0);
+\coordinate (Bp) at (3.1234,2);
+\draw[h, dash pattern=on 3.6bp off 2.4bp, line width=1bp, opacity=0.5] (A) -- (Bp) -- (1,3);
+\draw[red, draw opacity=0.07, dash pattern=on 0.006bp off 2.1bp] (0,0) -- (1,1) (2,2) -- (3,3)  (0,3) -- (1,3) -- (1,4);
+\draw[densely dashed, draw=blue] (A) -- (1,2) -- (0,3) -- (A);
+\draw[dashed] (A) -- (1,2) -- (0,3) -- cycle;
+\draw[dotted, very thick] (.5,-.5) -- (1.25,-2.5);
+\fill[h, fill opacity=0.25] (A) -- (Bp) -- (1,3) -- cycle;
+\fill[h] (A) -- (Bp) -- (1,3) -- (A) -- cycle;
+\fill[h] (A) -- (1,1) -- (2,0) -- cycle (3,3) -- (4,4) -- (5,3) -- cycle;
+\filldraw[fill=h, draw=gsInk, line width=0.6bp] (A) circle[radius=2.4bp];
+\fill[white] (A) circle[radius=1bp];
+\draw[gsInk, draw opacity=0.5] (Bp) circle[radius=1.7321];
+\draw (1,1) circle (0.5);
+\fill[h, fill opacity=0.2] (1,1) circle[radius=2];
+\draw[red] (2,0) arc[start angle=0, end angle=90, radius=2];
+\draw[red, opacity=0.3] (2,0) arc[start angle=30, delta angle=300, radius=2];
+\draw[red] (2,0) arc[start angle=400, end angle=-20, radius=1.5];
+\draw[red] (A) -- (2,0) arc[start angle=0, end angle=60, radius=2] -- cycle;
+\draw (0,0) rectangle (1,1);
+\draw[rotate around={30:(1,2)}, red] (1,2) ellipse[x radius=2, y radius=1];
+\begin{scope}[even odd rule]
+  \clip (A) circle[radius=2];
+  \fill[h] (-3,-3) rectangle (5,5);
+\end{scope}
+\draw (0,0) -- (1,1);
+\draw (0,0) -- (2,1);
+\foreach \n in {1,...,3} {
+  \fill[h] (\n, {1}) circle[radius=2bp];
+}
+\draw (0,0) -- (3,1);
+\draw[red] plot[smooth] coordinates {(0,0) (1,1) (2,1)};
+\end{tikzpicture}

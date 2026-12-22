@@ -93,6 +93,33 @@ enum Exporter {
         save(editor, type: .svg, ext: "svg") { svgData(editor) }
     }
 
+    #if os(macOS)
+    /// EduEditor 文档：从 TikZ 代码转换，大小和“导出 TikZ”里选的比例一致（和 Windows 版的 tikzTeXForExport 用同一套参数）
+    static func wsd(_ editor: EditorModel, defaults: UserDefaults = .standard) throws -> WsdExport.Result? {
+        let includeButtons = editor.settings.value.exportButtons
+        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
+        guard let rect = TikZExporter.exportRect(r) else { return nil }
+        var o = TikZExporter.Options(settings: editor.settings)
+        o.factor = (defaults.object(forKey: "tikzFactor") as? Double ?? 60) / 100
+        o.documentFontSize = defaults.bool(forKey: "tikzDocumentFont")
+        o.background = editor.settings.value.exportBackground
+        let res = TikZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, rect: rect, options: o,
+                               showInk: editor.showInk, showButtons: includeButtons).export()
+        guard let wsd = try WsdExport.convert(res.tex(standalone: false)) else { throw WsdExport.Failure(reason: "图太大，放不进 EduEditor 文档") }
+        return wsd
+    }
+
+    static func exportWSD(_ editor: EditorModel) {
+        var skipped: [String] = []
+        let saved = save(editor, type: UTType(filenameExtension: "wsd") ?? .data, ext: "wsd") {
+            let r = try wsd(editor)
+            skipped = r?.skipped ?? []
+            return r?.data
+        }
+        if saved, !skipped.isEmpty { editor.status.message = (editor.status.message ?? "") + "；没能写进去：" + skipped.joined(separator: "、") }
+    }
+    #endif
+
     /// 拷贝为 SVG：Illustrator、Affinity、Figma、Inkscape 粘贴后是可以编辑的路径和文字
     static func copySVG(_ editor: EditorModel) {
         let ids = Clipboard.sourceIDs(editor)
@@ -127,21 +154,30 @@ enum Exporter {
         editor.status.message = "已拷贝为 PDF，可直接粘贴到 Keynote / Word / 预览"
     }
 
-    private static func save(_ editor: EditorModel, type: UTType, ext: String, make: @escaping () -> Data?) {
+    /// 返回 true 表示已经存好
+    @discardableResult
+    private static func save(_ editor: EditorModel, type: UTType, ext: String, make: () throws -> Data?) -> Bool {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [type]
         panel.nameFieldStringValue = "图形.\(ext)"
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = make() else {
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        let made: Data?
+        do { made = try make() } catch {
+            editor.status.message = "转换 \(ext.uppercased()) 失败：\(error.localizedDescription)"
+            return false
+        }
+        guard let data = made else {
             editor.status.message = "画板是空的，没有可导出的内容"
-            return
+            return false
         }
         do {
             try data.write(to: url)
             editor.status.message = "已导出到 \(url.lastPathComponent)"
+            return true
         } catch {
             NSAlert(error: error).runModal()
+            return false
         }
     }
 }
