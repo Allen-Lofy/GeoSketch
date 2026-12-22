@@ -828,7 +828,7 @@ namespace GeoSketch
                 {
                     var pts = sh.Pts.Select(p => P(p[0], p[1])).ToList();
                     int lw = 80;   // [改动 2026-12-20] 导出默认 0.2mm 线宽（晚上测试：0x10 = 80 → EE「宽度 0.20 毫米」）
-                    int lt = (bool)sh.Style["dash"] ? 1 : 0;
+                    int lt = (bool)sh.Style["dash"] ? 3 : 0;   // [改动 2026-12-22] EE 线型：1=点线，3=虚线（短虚线，1mm 左右，接近画板 3.6bp/2.4bp 的虚线）
                     // [改动] 开放折线 → ff00+0x4701 线段（线帽可调）；闭合多边形（cycle，首尾点相同）仍用 cf10+0x4702
                     bool closedPoly = pts.Count >= 4 && pts[0][0] == pts[pts.Count - 1][0] && pts[0][1] == pts[pts.Count - 1][1];
                     var rec = closedPoly ? BuildPolylineRecord(pts, false, lw, lt) : BuildLineRecord(pts, lw, lt);
