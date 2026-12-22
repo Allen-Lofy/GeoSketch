@@ -22,10 +22,10 @@ final class SheetModel {
 func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel {
     let close = { e.activeSheet = nil }
     func value(_ t: String) -> Double? {
-        guard let x = try? ExprParser.parse(t), let v = try? x.evaluate(EvalContext(variables: e.solved.variables)), v.isFinite else { return nil }
+        guard let x = try? ExprParser.parse(t), let v = try? x.evaluate(e.evalContext), v.isFinite else { return nil }
         return v
     }
-    func problem(_ t: String) -> String? { (try? ExprParser.parse(t)) == nil ? "表达式不正确" : value(t) == nil ? "无法计算（滑块名字写对了吗？）" : nil }
+    func problem(_ t: String) -> String? { (try? ExprParser.parse(t)) == nil ? "表达式不正确" : value(t) == nil ? "无法计算（滑块或角的名字写对了吗？）" : nil }
     func name(_ id: UUID) -> String { e.sketch[id]?.name ?? "?" }
     switch s {
     case .solid(let at):
@@ -118,24 +118,24 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
         m.okTitle = "完成"
         return m
     case .valuePrompt(let vp):
-        var sides = false, isAngle = false, title = "半径"
+        var sides = false, isAngle = false, title = "半径", preset: String? = nil
         let fixed = e.fixedValuePrompt(vp)   // 给已有的线段、角设值
         switch vp {
         case .sides: sides = true; title = "正多边形的边数"
-        case .angle: isAngle = true; title = "角度（°）"
+        case .angle(_, _, let p0): isAngle = true; title = "角度（°）"; preset = p0
         case .length: title = "线段长度"
         case .radius: break
         case .setAngle: isAngle = true; title = fixed?.title ?? ""
         case .setLength: title = fixed?.title ?? ""
         }
-        var (t, radians) = isAngle ? EditorModel.splitRadians(fixed?.value ?? "60") : (fixed?.value ?? (sides ? "4" : "3"), false)
+        var (t, radians) = isAngle ? EditorModel.splitRadians(preset ?? fixed?.value ?? "60") : (fixed?.value ?? (sides ? "4" : "3"), false)
         var copy: EditorModel.KnownAngle?, clockwise = false
         var dir = "", dirRadians = false
         var lengthStart: UUID?
         if case .length(let a) = vp { lengthStart = a }
         func dirExpr() -> String? { let d = dir.trimmingCharacters(in: .whitespaces); return d.isEmpty ? nil : EditorModel.degreesExpression(d, radians: dirRadians) }
         var newAngle: (UUID, UUID)?
-        if case .angle(let a, let v) = vp { newAngle = (a, v) }
+        if case .angle(let a, let v, _) = vp { newAngle = (a, v) }
         let known = newAngle != nil ? Array(e.knownAngles().prefix(5)) : []
         func expr() -> String { isAngle ? EditorModel.degreesExpression(t, radians: radians) : t }
         func error() -> String? {
@@ -179,7 +179,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
                 p.caption("或者等于已有的角（它变，新角跟着变）：")
                 p.buttons(known.map { k in ("\(k.title) \(AxesLayoutFormat.format(k.degrees, decimals: 1))°", { copy = k }) })
             }
-            p.caption(fixed?.note ?? (sides ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。" : isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。可以写滑块的名字，拖动滑块角度会跟着变。" : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。"))
+            p.caption(fixed?.note ?? (sides ? "从第一个点到第二个点为一条边，逆时针方向作图。拖动这两个点可以平移、旋转、缩放整个图形。" : isAngle ? "从第一条边逆时针转过这个角度（顺时针写负数），得到另一条边。\n· 直接写：60、-45，或者滑块名、角标记名（如 α、-α）\n· 点画布：点一个角标记；或依次点三个点 —— 先点第一条边上的点，再点顶点，最后点第二条边上的点。\n三个点定的角，就是从第一条边逆时针转到第二条边的那个角（超过 180° 也照样算；把第一、第三个点对调，得到的是另一个角）。也可以直接点下面“等于已有的角”。" : "单位与坐标轴相同；可以写表达式或滑块的名字（例如 2a），之后拖动滑块长度会跟着变。"))
         }, enabled: { error() == nil }, ok: {
             if let k = copy, let (a, v) = newAngle { e.commitCopiedAngle(side: a, vertex: v, from: k, clockwise: clockwise) }
             else if let a = lengthStart { e.commitFixedSegment(start: a, length: expr().trimmingCharacters(in: .whitespaces), direction: dirExpr()) }

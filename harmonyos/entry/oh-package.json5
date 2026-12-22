@@ -1,0 +1,7 @@
+{
+  "name": "entry",
+  "version": "0.3.9",
+  "description": "GeoSketch桌面端",
+  "license": "AGPL-3.0-only",
+  "dependencies": {}
+}

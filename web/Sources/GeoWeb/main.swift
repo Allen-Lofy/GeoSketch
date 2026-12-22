@@ -642,6 +642,8 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "act": app.act(r.k ?? "", r.v ?? ""); return done()
     case "sheetOK": app.sheetOK(); return done()
     case "hasFigure": return reply(app.figure != nil)
+    case "sheetPick": e.sheetPick(at: CGPoint(x: r.x ?? 0, y: r.y ?? 0)); return done()
+    case "tikzTex": return reply(tikzTeXForExport(e) ?? "")   // [改动] 给转 WSD 用
     case "sheetCancel": app.sheetCancel(); return done()
     case "curveOK": app.commitCurve(); return done()
     case "curveCancel": e.closeCurveInput(); return done()
@@ -847,7 +849,8 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         let svgOnly = r.v == "svg" || e.settings.value.copyFormat == .svg
         return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": svgOnly ? "" : pb.data(forType: .png)?.base64EncodedString() ?? "",
                       "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? "",
-                      "emf": r.v != "svg" && e.settings.value.copyFormat == .emf ? "1" : ""])
+                      "emf": r.v != "svg" && e.settings.value.copyFormat == .emf ? "1" : "",
+                      "sde": r.v != "svg" && e.settings.value.copyFormat == .sde ? "1" : ""])
     case "pasteSpace":
         guard let sp = app.space else { return reply(false) }
         let ok = sp.paste(r.v ?? "")

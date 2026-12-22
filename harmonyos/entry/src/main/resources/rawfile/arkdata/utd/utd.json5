@@ -1,0 +1,10 @@
+{
+  "UniformDataTypeDeclarations": [{
+    "TypeId": "com.allenlofy.geosketch.board",
+    "BelongingToTypes": ["general.object"],
+    "FilenameExtensions": [".geosketch"],
+    "MIMETypes": ["application/x-geosketch"],
+    "Description": "GeoSketch 画板",
+    "ReferenceURL": "https://github.com/Allen-Lofy/GeoSketch"
+  }]
+}

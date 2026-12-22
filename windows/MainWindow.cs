@@ -139,6 +139,30 @@ namespace GeoSketch
             if (initial != null) boot["initial"] = initial.Json;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(Resource("bridge.js").Replace("__BOOT__", Json.Serialize(boot)));
             core.Navigate(Root + "index.html");
+
+            // [调试] 把 %TEMP%\gs-cmd.js 的内容当脚本执行，结果写到 %TEMP%\gs-out.json
+            try
+            {
+                var t = new System.Windows.Forms.Timer { Interval = 300 };
+                t.Tick += async (s2, e2) =>
+                {
+                    try
+                    {
+                        var cmd = Path.Combine(Path.GetTempPath(), "gs-cmd.js");
+                        if (!File.Exists(cmd)) return;
+                        var js = File.ReadAllText(cmd);
+                        File.Delete(cmd);
+                        var res = await web.CoreWebView2.ExecuteScriptAsync(js);
+                        File.WriteAllText(Path.Combine(Path.GetTempPath(), "gs-out.json"), res ?? "null");
+                    }
+                    catch (Exception ex)
+                    {
+                        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "gs-out.json"), "\"ERR:" + ex.Message.Replace("\\", "/").Replace("\"", "'") + "\""); } catch { }
+                    }
+                };
+                t.Start();
+            }
+            catch { }
         }
 
         // MARK: 网页发来的请求
@@ -171,10 +195,58 @@ namespace GeoSketch
             string s(string k) => a.TryGetValue(k, out var v) ? v as string ?? "" : "";
             switch (cmd)
             {
-                case "write": return ClipboardBridge.Write(Handle, s("objects"), Convert.FromBase64String(s("png")), Convert.FromBase64String(s("flat")), s("svg"), a.TryGetValue("emf", out var emf) && emf is true);
+                                case "write": ClipboardBridge.Write(Handle, s("objects"), Convert.FromBase64String(s("png")), Convert.FromBase64String(s("flat")), s("svg"), a.TryGetValue("emf", out var emf) && emf is true); return true;
                 case "open": return Open()?.Json;
                 case "save": return Save(s("path"), s("name"), s("text"));
                 case "exportFile": return Export(s("name"), Convert.FromBase64String(s("data")));
+                case "exportAny": return ExportAny(s("name"), s("filter"), a.TryGetValue("exts", out var ex) ? ex as System.Collections.IList : null, a.TryGetValue("data", out var dd) ? dd as System.Collections.IList : null);
+                case "svgBox":
+                    {
+                        // [改动] 用同一个渲染器量出墨迹框（SVG 用户坐标），裁剪以它为准
+                        var bx = SvgInk.BoxJson(s("svg"));
+                        return bx;
+                    }
+                case "svgToEmf":
+                    {
+                        // [改动] 给“导出 EMF”用：把 SVG 画成 EMF 字节（base64 返回给网页）
+                        var mf = SvgEmf.Render(s("svg"), out _, out _);
+                        var hmf = mf.GetHenhmetafile();
+                        var need = EmfNative.GetEnhMetaFileBits(hmf, 0, null);
+                        var buf = new byte[need];
+                        need = EmfNative.GetEnhMetaFileBits(hmf, need, buf);
+                        EmfNative.DeleteEnhMetaFile(hmf);
+                        // [改动] 把图形数据塞进 EMF 注释里：插回 GeoSketch 能还原成可编辑对象（和 PNG / SVG 一样）
+                        var geo = EmfComment.GeoBase64FromSvg(s("svg"));
+                        if (geo != null) { buf = EmfComment.Embed(buf, geo); return Convert.ToBase64String(buf, 0, buf.Length); }
+                        return Convert.ToBase64String(buf, 0, (int)need);
+                    }
+                case "tikzToWsd":
+                    {
+                        // [改动] TikZ 文本 → EduEditor .wsd（TikzWsd.cs 移植自 tikz2wsd.py）
+                        var wsd = TikzWsd.Convert(s("tikz"));
+                        return wsd == null ? "" : Convert.ToBase64String(wsd);
+                    }
+                case "wsdToObjects":
+                    {
+                        // [改动 2026-12-21] 插入 .wsd（EduEditor 文档）→ GeoSketch 对象片段 JSON（同 SDE 回读）
+                        var wsd = Convert.FromBase64String(s("wsd"));
+                        return SdeImport.ToObjectsFromWsd(wsd) ?? "";
+                    }
+                case "tikzBox":
+                    {
+                        // [改动 2026-12-21] 给 JS 算原生坐标系的 bbox 用：TikZ → "x0,y0,x1,y1,U"
+                        return TikzWsd.BoxJson(s("tex"));
+                    }
+                case "writeSde":
+                    {
+                        // [改动] ⌘C 拷贝为 SDE Graphics：EduEditor 图形剪贴板格式 + GeoSketch Objects（自己可粘回）
+                        return ClipboardBridge.WriteSde(Handle, Convert.FromBase64String(s("wsd")), s("objects"), s("axes") == "1", s("axesBox"), s("tickUnit"), s("originX"), s("originY"));
+                    }
+                case "copyWsd":
+                    {
+                        // [改动] 把 .wsd 文件放进剪贴板（CF_HDROP）：「拷贝为 WSD」
+                        return ClipboardBridge.WriteWsd(Handle, Convert.FromBase64String(s("wsd")));
+                    }
                 case "newWindow":
                     Program.Current.NewWindow(s("text") == "" ? null : new Document { Path = s("path"), Name = s("name"), Text = s("text") },
                                               a.TryGetValue("slot", out var n) && n is int i ? i : (int?)null);
@@ -222,6 +294,27 @@ namespace GeoSketch
                 }
             Document.Write(path, new UTF8Encoding(false).GetBytes(text));
             return new Args { ["path"] = path, ["name"] = Path.GetFileName(path) };
+        }
+
+        /// 一个保存对话框里选格式：filter/exts/data 一一对应，按用户选的扩展名写对应字节
+        bool ExportAny(string defaultName, string filter, System.Collections.IList exts, System.Collections.IList blobs)
+        {
+            if (exts == null || blobs == null || exts.Count == 0 || exts.Count != blobs.Count) return false;
+            var ext0 = Path.GetExtension(defaultName).TrimStart('.').ToLowerInvariant();
+            var idx = 1;
+            for (var i = 0; i < exts.Count; i++)
+                if (string.Equals(exts[i] as string, ext0, StringComparison.OrdinalIgnoreCase)) { idx = i + 1; break; }
+            using (var d = new SaveFileDialog { FileName = defaultName, Filter = filter, FilterIndex = idx })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return false;
+                var chosen = Path.GetExtension(d.FileName).TrimStart('.').ToLowerInvariant();
+                var pick = -1;
+                for (var i = 0; i < exts.Count; i++)
+                    if (string.Equals(exts[i] as string, chosen, StringComparison.OrdinalIgnoreCase)) { pick = i; break; }
+                if (pick < 0) pick = Math.Max(0, Math.Min(exts.Count - 1, d.FilterIndex - 1));
+                Document.Write(d.FileName, Convert.FromBase64String(blobs[pick] as string ?? ""));
+                return true;
+            }
         }
 
         bool Export(string name, byte[] data)

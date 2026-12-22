@@ -5,6 +5,7 @@ import { syncKeypad } from './keypad.js'
 import { setupAssistant, checkModels } from './assistant.js'
 import { recordVideo } from './video.js'
 
+const BUILD = document.documentElement.dataset.build || 'dev'   // BUILD-TAG
 const $ = id => document.getElementById(id)
 const PRE = 'geosketch.'
 const native = window.geoNative   // Windows 桌面端（windows/bridge.js）：系统剪贴板、文件、窗口；在浏览器里没有
@@ -46,7 +47,7 @@ const note = s => { extraNote = s; noteAt = performance.now(); ui.changed() }
 // ---------- 启动 ----------
 try {
   await MathJax.startup.promise
-  await loadKernel('geo.wasm', prefs)
+  await loadKernel('geo.wasm?v=' + encodeURIComponent(document.documentElement.dataset.build || String(Date.now())), prefs)
 } catch (e) { $('load-text').textContent = '打不开：' + (e.message || e) + '。请换用较新的 Chrome、Edge、Firefox 或 Safari。'; throw e }
 $('app').hidden = false; $('loading').remove()
 window.geo = { call, X }
@@ -450,7 +451,28 @@ const zs = $('z-slider'), toPct = v => 10 ** (1 + 2 * v / 1000)
 zs.onpointerdown = () => { zsDragging = true }; zs.onpointerup = zs.onpointercancel = () => { zsDragging = false }
 zs.oninput = () => { call('zoomTo', { x: toPct(+zs.value) }); ui.changed() }
 zs.ondblclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
-$('zoom').onclick = () => { call('zoomTo', { x: 100 }); ui.changed() }
+$('zoom').style.cursor = 'pointer'; $('zoom').title = '点这里输入缩放百分比'
+$('zoom').onclick = () => {
+  if (document.getElementById('zoom-input')) return
+  const z0 = (call('state', { p: [0, 0] }).zoom || 100), r = $('zoom').getBoundingClientRect(), inp = el('input')
+  inp.id = 'zoom-input'; inp.type = 'text'; inp.value = String(Math.round(z0))
+  inp.style.cssText = 'position:fixed;z-index:9999;width:' + Math.max(44, Math.round(r.width)) + 'px;'
+    + 'height:' + Math.round(r.height) + 'px;box-sizing:border-box;font:inherit;font-size:12px;text-align:center;'
+    + 'border:1px solid var(--accent);border-radius:6px;background:#fff;color:#1a1a1f;outline:none;padding:0 2px;'
+    + 'left:' + Math.round(r.left) + 'px;top:' + Math.round(r.top) + 'px'
+  let finished = false
+  const done = ok => {
+    if (finished) return
+    finished = true
+    const t = parseFloat(String(inp.value).replace('%', '').trim())
+    inp.remove()
+    if (ok && isFinite(t) && t > 0) call('zoomTo', { x: Math.min(1000, Math.max(10, t)) })
+    ui.changed()
+  }
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); done(true) } else if (e.key === 'Escape') { e.preventDefault(); done(false) } }
+  inp.onblur = () => done(true)
+  document.body.appendChild(inp); inp.focus(); inp.select()
+}
 const run = v => () => { zoomLeft = 0; call('run', { v }); ui.changed() }
 async function copySpaceTikZ() {
   const code = call('spaceExport', { v: 'tikz' }); ui.changed()
@@ -458,17 +480,65 @@ async function copySpaceTikZ() {
   try { await navigator.clipboard.writeText(code) }
   catch { note('浏览器不让写剪贴板，请授权剪贴板权限后重试') }
 }
+// [改动] 三种格式一次导出：不依赖「⌘C 拷贝为」设置——直接从内核的导出命令截下带图形数据的 PNG / SVG 字节
+// （原来用 call('copy') 取 PNG，而 copy 的 png 会随拷贝格式设置变成空，导致导出对话框里根本没有 PNG）
+const grabExport = cmd => new Promise(resolve => {
+  const orig = hooks.download
+  let done = false
+  const finish = b => { if (done) return; done = true; hooks.download = orig; clearTimeout(timer); resolve(b) }
+  const timer = setTimeout(() => finish(null), 5000)
+  hooks.download = (n, t, b) => finish(b)
+  try { call('run', { v: cmd }) } catch (e) { finish(null) }
+})
+async function exportAny3() {
+  if (!native || !native.exportAny) { run('cmd:exportPNG')(); return }
+  const pngB = await grabExport('cmd:exportPNG')
+  const svgB = await grabExport('cmd:exportSVG')
+  const png = pngB && pngB.length ? b64(pngB) : ''
+  const svgText = svgB && svgB.length ? new TextDecoder().decode(svgB) : ''
+  const emf = (native.svgToEmf && svgText) ? await native.svgToEmf({ svg: svgText }).catch(() => '') : ''
+  // [改动] WSD（EduEditor 文档里的可编辑图形）：由 TikZ 转
+  let wsd = ''
+  try {
+    const tex = call('tikzTex') || ''
+    if (tex && native.tikzToWsd) wsd = (await native.tikzToWsd({ tikz: tex }).catch(() => '')) || ''
+  } catch (e) {}
+  const items = []
+  if (png) items.push(['png', 'PNG 图片', png])
+  if (svgText) items.push(['svg', 'SVG 矢量', b64(new TextEncoder().encode(svgText))])
+  if (emf) items.push(['emf', 'EMF 矢量图', emf])
+  if (wsd) items.push(['wsd', 'EduEditor 图形 (WSD)', wsd])
+  if (!items.length) { note('画板是空的，没有可导出的内容'); return }
+  const ok = await native.exportAny({
+    name: docName() + '.png',
+    filter: items.map(i => i[1] + '|*.' + i[0]).join('|'),
+    exts: items.map(i => i[0]),
+    data: items.map(i => i[2])
+  })
+  if (ok) note('已导出')
+}
+// [改动] 转 WSD（EduEditor 文档里的可编辑图形）：GeoSketch 的 TikZ → 桌面端 TikzWsd.Convert 生成 .wsd
+async function wsdFromCurrent() {
+  if (!native || !native.tikzToWsd) { note('这个版本不支持 WSD（需要桌面端）'); return '' }
+  const tex = call('tikzTex') || ''
+  if (!tex) { note('画板是空的，没有可导出的内容'); return '' }
+  const wsd = await native.tikzToWsd({ tikz: tex }).catch(() => '')
+  if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
+  return wsd || ''
+}
 const exportItems = () => state.is3D
   ? [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
      { t: '导出 SVG', run: () => { call('spaceExport', { v: 'svg' }); ui.changed() } },
      { sep: 1 },
      { t: '拷贝整个场景（放进二维画板、Word）', run: () => copy(false, false, null, true) },
      { t: '拷贝 TikZ 代码', run: copySpaceTikZ }]
-  : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+  : (native && native.exportAny)
+    ? [{ t: '导出…（PNG / SVG / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+    : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
 
 const menus = {
-  文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '新建三维画板', k: native ? '⇧⌘N' : '', run: newSpaceDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, { sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : []), ...(state.is3D ? [] : [{ sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }]), { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
+  文件: () => [{ t: '新建', k: native ? '⌘N' : '', run: newDoc }, { t: '新建三维画板', k: native ? '⇧⌘N' : '', run: newSpaceDoc }, { t: '打开…', k: '⌘O', run: openFile }, { t: '存储', k: '⌘S', run: () => save() }, ...(native ? [{ t: '另存为…', k: '⇧⌘S', run: () => save(true) }, ...(native.register ? [{ sep: 1 }, { t: '双击 .geosketch 文件时用 GeoSketch 打开', run: () => native.register().then(() => note('已设好，双击 .geosketch 文件会用 GeoSketch 打开')).catch(e => note('没有设成：' + e.message)) }] : [])] : []), ...(state.is3D ? [] : [{ sep: 1 }, { t: '插入图片或 Word 文档…', run: insertFile }]), { sep: 1 }, ...exportItems(), { sep: 1 }, { t: '设置…', k: '⌘,', run: () => openPrefs(-1) }],
   编辑: () => [{ t: '撤销', k: '⌘Z', off: !state.undo, run: () => call('undo') }, { t: '重做', k: '⇧⌘Z', off: !state.redo, run: () => call('redo') }, { sep: 1 }, { t: '剪切', k: '⌘X', off: !state.selected, run: () => copy(true) }, { t: '拷贝', k: '⌘C', off: !state.objects, run: () => copy(false) }, { t: '粘贴', k: '⌘V', run: pasteMenu }, { t: '删除', k: '⌫', off: !state.selected, run: () => call('delete') }, { t: '全选', k: '⌘A', off: !state.objects, run: () => call('selectAll') }, ...(state.is3D ? [] : [{ sep: 1 }, { t: '清除所有手写批注', off: !state.hasInk, run: run('cmd:clearInk') }])],
   操作: () => [...commandMenu('hideSelection hideAllPoints showAllHidden - toggleLabels showPointLabels hideAllLabels resetLabels - selectParents selectChildren selectSameKind selectAllPoints invertSelection - toggleLock markCenters divide fillHoles fillCommon'),
     { t: '变换', sub: call('transforms').map(c => ({ t: c[1], k: c[2], run: run(c[0]) })) }, { sep: 1 }, { t: '设置快捷键…', run: () => openPrefs(6) }],
@@ -494,6 +564,14 @@ const touches = new Map(); let pinch = null
 // 检测到手写笔（Apple Pencil）后，手写工具下手指只用于平移缩放，写字时忽略手掌误触
 let seenPen = false, activePen = null
 cv.addEventListener('pointerdown', e => {
+  // 输入面板开着时，这一下用来挑角标记/滑块（面板不挡画布）
+  if (!$('modal').hidden) {
+    const [px, py] = pos(e)
+    e.preventDefault()
+    call('sheetPick', { x: px, y: py })
+    ui.changed()
+    return
+  }
   closeMenus(); ui.focusCanvas(); cv.setPointerCapture(e.pointerId)
   const [x, y] = pos(e)
   if (e.pointerType === 'pen') {
@@ -533,6 +611,8 @@ cv.addEventListener('pointermove', e => {
   dirty |= 3
 })
 function up(e) {
+  // 输入面板开着时，抬手也不能当一次作图点击（否则工具会多建点、还会把刚点的两个点连起来）
+  if (!$('modal').hidden) { e.preventDefault(); buttons = -1; return }
   const [x, y] = pos(e)
   if (e.pointerType === 'touch') { touches.delete(e.pointerId); if (activePen !== null) return; if (buttons === -2) { if (!touches.size) { buttons = -1; pinch = null } return } }
   if (activePen !== null) { if (e.pointerId !== activePen) return; activePen = null }
@@ -563,7 +643,14 @@ cv.addEventListener('wheel', e => {
   e.preventDefault(); const [x, y] = pos(e)
   const wheel = e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 80 && e.deltaX === 0 && Number.isInteger(e.deltaY))
   // Ctrl / ⌘，或者和 Photoshop 一样按住 Alt（⌥）：缩放；触控板捏合在浏览器里也是 Ctrl + 滚动
-  if (wheel) smoothZoom(-e.deltaY * (e.deltaMode ? 0.06 : 0.0016), x, y)
+  if (wheel) {   // [改动] 滚轮一格 = 一档（10%，>200 按 50），锚在光标上
+    const _now = performance.now()
+    if (_now - (globalThis.__zoomAt || 0) > 90) {
+      globalThis.__zoomAt = _now
+      const _z0 = call('state', { p: [0, 0] }).zoom || 100, _t = zoomTarget(e.deltaY < 0)
+      if (Math.abs(_t - _z0) > 0.01) X.zoom(_t / _z0, x, y)
+    }
+  }
   else if (e.ctrlKey || e.metaKey || e.altKey) X.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.004)), x, y)
   else X.pan(-e.deltaX, e.deltaY)
   dirty |= 3
@@ -641,15 +728,60 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
   if (!r.objects) return
   copied = r.objects
   try {
+    // [改动] 拷贝为 SDE Graphics（EduEditor 的图形剪贴板格式）：TikZ → WSD → SDE Graphics；失败退回图片
+    if (r.sde) {
+      // [改动 2026-12-21] 图里有坐标系（axes）时：TikZ 里先把坐标系藏起来（不再画线+文字），
+      // 再让 writeSde 在 SDE 记录流末尾追加一条 EE 原生「坐标轴和曲线」记录 → EE 里 Ctrl+V 出来就是原生坐标系。
+      // 原生块的「范围框」（4 个 i32：x0,y0,x1,y1）按 GeoSketch 坐标系的画布范围（TikZ 的 clip 矩形）换算后写进去，
+      // 并把原点对齐 → 原生坐标系的大小/位置跟 GeoSketch 里一致。
+      let axesOn = false
+      try { const st = call('state', { p: [0, 0] }); axesOn = !!(st && st.toolbar && st.toolbar.axesOn) } catch {}
+      let wsd = '', axesBox = '', tickUnit = '', originX = '', originY = ''
+      if (axesOn) {
+        try { const ins = (call('state', { p: [0, 0] }).inspector || []); const f = ins.find(x => x && x.s && String(x.s).indexOf('刻度间距') === 0); if (f && f.v != null) tickUnit = String(f.v) } catch {}
+        try {
+          const t1 = call('tikzTex') || ''
+          const cm = t1.match(/\\clip\s*\(([-0-9.]+),([-0-9.]+)\)\s*rectangle\s*\(([-0-9.]+),([-0-9.]+)\)/)
+          call('toggleAxes')
+          const t2 = call('tikzTex') || ''
+          if (cm && t2) {
+            const clip = [parseFloat(cm[1]), parseFloat(cm[2]), parseFloat(cm[3]), parseFloat(cm[4])]
+            const box = await native.tikzBox({ tex: t2 }).catch(() => '')
+            const p = box ? box.split(',').map(Number) : []
+            if (p.length >= 5 && p.every(isFinite)) {
+              const bx0 = p[0], by1 = p[3], U = p[4], org = 800
+              // [改动 2026-12-21] 新做法：有坐标系时不换原生坐标系，只在画板 world (0,0) 的位置放一个「O」原点标注，供手动画坐标系用
+              originX = String(Math.round(org + (0 - bx0) * U)); originY = String(Math.round(org + (by1 - 0) * U))
+              const L0 = org + (clip[0] - bx0) * U, R0 = org + (clip[2] - bx0) * U
+              const T0 = org + (by1 - clip[3]) * U, B0 = org + (by1 - clip[1]) * U
+              const ox = org + (0 - bx0) * U, oy = org + (by1 - 0) * U
+              const w = R0 - L0, h = B0 - T0
+              if (w > 1 && h > 1) {
+                const fL = (ox - L0) / w, fT = (oy - T0) / h
+                if (fL > 0 && fL < 1 && fT > 0 && fT < 1)
+                  axesBox = [Math.round(-fL * w), Math.round(-fT * h), Math.round((1 - fL) * w), Math.round((1 - fT) * h)].join(',')
+              }
+            }
+            wsd = await native.tikzToWsd({ tikz: t2 }).catch(() => '') || ''
+            if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
+          } else if (t2) wsd = await native.tikzToWsd({ tikz: t2 }).catch(() => '') || ''
+        } finally { call('toggleAxes'); ui.changed() }
+      } else {
+        wsd = await wsdFromCurrent()
+      }
+      const ok = wsd ? await native.writeSde({ wsd, objects: r.objects, axes: '0', axesBox, tickUnit, originX, originY }).catch(() => false) : false
+      if (ok) return void (copied = '')
+      note('没能生成 SDE Graphics，这次按图片拷贝了')
+    }
     if (!r.png) {   // 拷贝成 SVG：只给 SVG 源码
-      if (native) await native.write({ objects: r.objects, png: '', flat: '', svg: r.svg })
+      if (native) await native.write({ objects: r.objects, png: '', flat: '', svg: r.svg, emf: !!r.svg })
       else await navigator.clipboard.writeText(r.svg)
       return void (copied = '')
     }
     const png = new Blob([bytes(r.png)], { type: 'image/png' })
     if (native) {
       // flat：像素里藏了数据的图，给只认位图的软件
-      const ok = await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.emf })
+      const ok = await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.svg })
       if (r.emf && ok === false) note('没能生成 EMF，这次按图片拷贝了')
       return void (copied = '')
     }
@@ -660,10 +792,53 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
 }
 /** 图片里有 GeoSketch 的图形就还原：先看像素，再看 PNG 的附加数据 */
 async function restore(b, x, y) {
+  // [改动] SVG 文件：里面带着和剪贴板一样的图形数据（<geosketch> 里是 base64 的 JSON），解析出来直接还原成可编辑对象
+  const head = new TextDecoder().decode(b.subarray(0, Math.min(b.length, 512)))
+  if (/<svg[\s>]/i.test(head)) {
+    const svg = new TextDecoder().decode(b)
+    const m = /<geosketch[^>]*>([\s\S]*?)<\/geosketch>/.exec(svg)
+    if (m) {
+      try {
+        const bin = atob(m[1].trim())
+        const arr = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+        const text = new TextDecoder().decode(arr)
+        if (call('objects', { v: text, x, y })) return true
+      } catch (e) {}
+    }
+    return false
+  }
+  // [改动] EMF 文件：导出时在 EMR_COMMENT 里塞了 "GeoSketchEMF1:<base64>"，解析出来还原对象
+  if (b.length > 48 && b[0] === 1 && b[40] === 0x20 && b[41] === 0x45 && b[42] === 0x4D && b[43] === 0x46) {
+    const ascii = new TextDecoder('latin1').decode(b)
+    const magic = 'GeoSketchEMF1:'
+    const k = ascii.indexOf(magic)
+    if (k >= 0) {
+      let end = k + magic.length
+      while (end < ascii.length && /[A-Za-z0-9+/=]/.test(ascii[end])) end++
+      try {
+        const bin = atob(ascii.slice(k + magic.length, end))
+        const arr = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+        const text = new TextDecoder().decode(arr)
+        if (call('objects', { v: text, x, y })) return true
+      } catch (e) {}
+    }
+    return false
+  }
   const t = await find(new Blob([b]))
   return t ? call('objects', { v: t, x, y }) : call('restore', { v: b64(b), x, y })
 }
-async function insertImage(f, x, y) { const b = new Uint8Array(await f.arrayBuffer()); if (!await restore(b, x, y)) { call('import', { v: b64(b), x, y }); note('图里没有图形数据，已作为图片插入。从 Word 来的图：存盘后把 .docx 拖进来可以取回') } }
+async function insertImage(f, x, y) {
+  const b = new Uint8Array(await f.arrayBuffer())
+  if (await restore(b, x, y)) return
+  // [改动] SVG：只有带 GeoSketch 数据的才能插（还原成对象）；没有数据的 SVG 网页版当不了图片
+  const head = new TextDecoder().decode(b.subarray(0, Math.min(b.length, 512)))
+  if (/<svg[\s>]/i.test(head) || /\.svg$/i.test(f.name || '')) { note('这个 SVG 里没有 GeoSketch 的图形数据，插不进来（请用 GeoSketch 导出的 SVG）'); return }
+  // [改动] EMF：同样只认带 GeoSketch 数据的
+  if (b.length > 48 && b[0] === 1 && b[40] === 0x20 && b[41] === 0x45 && b[42] === 0x4D && b[43] === 0x46) { note('这个 EMF 里没有 GeoSketch 的图形数据，插不进来（请用 GeoSketch 导出的 EMF）'); return }
+  call('import', { v: b64(b), x, y }); note('图里没有图形数据，已作为图片插入。从 Word 来的图：存盘后把 .docx 拖进来可以取回')
+}
 /** 文字和图一起拷贝时，RTF 里可能有原图。只拷一张图时 Word（Mac）不给 RTF，给的图按显示大小重画过，像素里的数据已经没了 */
 const rtfImages = t => (t.match(/89504e470d0a1a0a[0-9a-f\s]+/gi) || []).map(h => Uint8Array.from(h.replace(/\s+/g, '').match(/../g), x => parseInt(x, 16)))
 async function paste(rtf, files) {
@@ -783,11 +958,17 @@ async function openFile() {
   if (changed() && !confirm('现在的画板还没有存成文件，打开别的会清空它。继续吗？')) return
   pick('.geosketch,.ggb,application/json', openDoc)
 }
-const insertFile = () => pick('image/png,image/jpeg,.docx', f => importFile(f))
+const insertFile = () => pick('image/png,image/jpeg,.docx,.svg,.emf,.wsd', f => importFile(f))   // [改动] 也收 .svg / .emf / .wsd（带 GeoSketch 数据 / EduEditor 文档的能还原成对象）
 async function importFile(f, x, y) {
   const n = f.name.toLowerCase()
   if (/\.(geosketch|json|ggb)$/.test(n)) return openDoc(f)
-  if (n.endsWith('.docx')) {
+  if (n.endsWith('.wsd')) {
+    // [改动 2026-12-21] 插入 .wsd（EduEditor 文档）→ 还原成可编辑的 GeoSketch 对象（和 SDE 回读同一套解析）
+    if (!native) { note('浏览器版不能插入 .wsd；桌面版可以把 .wsd 还原成可编辑对象'); ui.changed(); return }
+    const objs = await native.wsdToObjects({ wsd: b64(new Uint8Array(await f.arrayBuffer())) })
+    if (objs) { call('objects', { v: objs, x, y }); note('已把 .wsd 里的图形还原成可编辑对象') }
+    else note('这个 .wsd 里没有可识别的图形')
+  } else if (n.endsWith('.docx')) {
     const list = call('docx', { v: b64(new Uint8Array(await f.arrayBuffer())) }); let k = 0
     for (const b of list || []) if (await restore(bytes(b), x, y)) k++
     note(!list ? '这不是有效的 .docx 文件' : k ? `已从文档取回 ${k} 个图形` : '文档里没有 GeoSketch 的图')
@@ -830,3 +1011,30 @@ state = call('state', { p: [0, 0] }); if (!state.showInspector) $('side').hidden
 // 第一次打开：右侧显示入门，只这一次
 if (!localStorage.getItem('geosketch-intro-shown')) { localStorage.setItem('geosketch-intro-shown', '1'); showIntro() }
 requestAnimationFrame(loop); ui.focusCanvas()
+
+
+// [改动] 输入面板标题可拖动
+{
+  const modal = document.getElementById('modal')
+  const sheet = modal && modal.firstElementChild
+  const h2 = sheet && sheet.querySelector('h2')
+  if (h2) {
+    let dx = 0, dy = 0, sx = 0, sy = 0, dragging = false
+    h2.style.cursor = 'move'; h2.style.userSelect = 'none'; h2.style.touchAction = 'none'
+    h2.addEventListener('pointerdown', e => {
+      dragging = true; sx = e.clientX - dx; sy = e.clientY - dy
+      try { h2.setPointerCapture(e.pointerId) } catch (err) {}
+      e.preventDefault()
+    })
+    h2.addEventListener('pointermove', e => {
+      if (!dragging) return
+      dx = e.clientX - sx; dy = e.clientY - sy
+      sheet.style.transform = 'translate(' + dx + 'px,' + dy + 'px)'
+    })
+    const stop = e => { dragging = false; try { h2.releasePointerCapture(e.pointerId) } catch (err) {} }
+    h2.addEventListener('pointerup', stop); h2.addEventListener('pointercancel', stop)
+    new MutationObserver(() => { if (modal.hidden) { dx = 0; dy = 0; sheet.style.transform = '' } })
+      .observe(modal, { attributes: true, attributeFilter: ['hidden'] })
+    sheet.dataset.sheetDragReady = '1'
+  }
+}
