@@ -51,7 +51,7 @@ enum Clipboard {
         pb.setString(text, forType: objectsType)
         Exporter.addCopyFormats(e, ids: ids, to: pb)
         // 选了 SVG 就不放 PNG：Affinity 等软件只要剪贴板里有图片就粘成图片，SVG 源码（纯文本）排在图片后面
-        if e.settings.value.copyFormat != .svg, let png = Exporter.pngData(e, only: ids) {
+        if e.settings.value.copyFormat != .svg, let png = Exporter.pngData(e, scale: 8, only: ids) {   // [改动] 8 倍 = 576 DPI
             pb.setData(PNGMetadata.embed(text, keyword: keyword, in: png), forType: .png)
         }
         let what = e.selection.isEmpty ? "整个画板" : "所选的 \(e.selection.count) 个对象"
@@ -60,6 +60,7 @@ enum Clipboard {
         case .pdf: e.status.message = "已拷贝\(what)（PDF），可粘贴到 Pages、Keynote、Illustrator 等软件"
         case .svg: e.status.message = "已拷贝\(what)（SVG），可粘贴到 Affinity、Illustrator、Figma、Inkscape；Word 请用 PNG 或 PDF"
         case .emf: e.status.message = "已拷贝\(what)（EMF 矢量），粘到 Word、WPS 里放大也清楚"
+        case .sde: e.status.message = "已拷贝\(what)（SDE Graphics），粘到 EduEditor 绘图页就是可编辑图形"
         }
         return true
     }

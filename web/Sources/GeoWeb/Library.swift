@@ -222,10 +222,6 @@ extension WebApp {
         case 3:
             p.section("旋转")
             t("保留原图形", \.rotateKeepsOriginal); t("标出旋转角", \.rotateMarksAngle, disabled: !st.value.rotateKeepsOriginal)
-            p.section("延长线段")
-            let dashes: [DashStyle] = [.dashed, .solid, .dotted]
-            p.picker("延长部分的线型", ["虚线", "实线", "点线"], dashes.firstIndex(of: st.value.extensionDash) ?? 0, segmented: true) { st.value.extensionDash = dashes[$0] }
-            p.caption("按住 Ctrl（Mac 上 ⌘）拖线段的端点往外拉时，延长出来的那段的线型。已经画好的在右侧属性里改。")
             p.section("立体图形")
             t("新插入的立体图形保形（拖动只改大小）", \.solidKeepsShape)
             p.section("手写批注")
@@ -246,10 +242,12 @@ extension WebApp {
             t("导出和拷贝时带上底色", \.exportBackground)
             t("导出时包含按钮", \.exportButtons)
             p.section("")
-            let formats: [CopyFormat] = native ? [.png, .emf, .svg] : [.png, .svg]
+            let formats: [CopyFormat] = native ? [.png, .emf, .svg, .sde] : [.png, .svg]
             p.picker("⌘C 拷贝为", formats.map(\.title), formats.firstIndex(of: st.value.copyFormat) ?? 0) { st.value.copyFormat = formats[$0] }
-            if native { p.caption("EMF：矢量，粘到 Word、WPS 里放大也清楚；但从 Word 里再拷回 GeoSketch 时不能编辑，需要那样做的用 PNG。") }
-            p.caption("PNG：粘到 Word、WPS、PPT，拷回来还能编辑。SVG：矢量，适合 Illustrator、Affinity、Inkscape，每个对象一组，线条和文字都能接着改；Office 仍会粘成图片。无论选哪种，粘回 GeoSketch 都能编辑。")
+                        p.caption("PNG：分辨率够打印，图形数据藏在像素里，粘到 Word、WPS、PPT 后再拷回来还能继续编辑。")
+            p.caption("EMF：矢量图，放大不糊、重设大小也不失真；代价是再拷回来只是一张图片。")
+            p.caption("SVG：同样是矢量图，剪贴板里给 image/svg+xml——WPS 能直接当图片插入，Illustrator、Affinity、Inkscape 也能接着改；但部分软件不认这个格式，可能会粘成一串源码；再拷回来同样只是一张图片。")
+            p.caption("SDE Graphics：EduEditor 的图形剪贴板格式——在 EduEditor 绘图页里 Ctrl+V 直接粘出可编辑的图形（不是文件图标）；GeoSketch 里也能粘回来继续编辑。")
             p.caption("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
         case 5:
             p.section("拖动和放置点时")

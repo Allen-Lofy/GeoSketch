@@ -688,19 +688,29 @@ struct SketchRenderer {
             return
         }
         let clockwise = a.sweep < 0
+        // [改动] 弧可能超过 180°（角标记也按方向画）：拆成 ≤180° 的几段，SVG 导出和画布都能画
+        let parts = max(1, Int(ceil(abs(a.sweep) / (.pi * 0.98))))
         let end = a.start + a.sweep
         if let fill {
             ctx.setFillColor(fill)
             ctx.move(to: c)
-            ctx.addArc(center: c, radius: r, startAngle: a.start, endAngle: end, clockwise: clockwise)
+            for k in 0..<parts {
+                let s0 = a.start + a.sweep * Double(k) / Double(parts)
+                let s1 = a.start + a.sweep * Double(k + 1) / Double(parts)
+                ctx.addArc(center: c, radius: r, startAngle: s0, endAngle: s1, clockwise: clockwise)
+            }
             ctx.closePath()
             ctx.fillPath()
         }
         let path = CGMutablePath()
         for i in 0..<max(1, st.marks) {
             let ri = r + CGFloat(i) * 3.5
-            path.move(to: CGPoint(x: c.x + ri * cos(a.start), y: c.y + ri * sin(a.start)))
-            path.addArc(center: c, radius: ri, startAngle: a.start, endAngle: end, clockwise: clockwise)
+            for k in 0..<parts {
+                let s0 = a.start + a.sweep * Double(k) / Double(parts)
+                let s1 = a.start + a.sweep * Double(k + 1) / Double(parts)
+                path.move(to: CGPoint(x: c.x + ri * cos(s0), y: c.y + ri * sin(s0)))
+                path.addArc(center: c, radius: ri, startAngle: s0, endAngle: s1, clockwise: clockwise)
+            }
         }
         stroke(path, style: Style(color: st.color, lineWidth: st.lineWidth), selected: selected, extra: extra, in: ctx)
     }

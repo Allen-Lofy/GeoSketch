@@ -41,7 +41,14 @@ public enum Solver {
         var r = SolveResult(geometry: [:], variables: [:], space: [:])
         loci(sketch, &ctx, previous: previous, draft: false, into: &r)
         iterations(sketch, &ctx, previous: previous, draft: false, into: &r)
-        r.geometry = ctx.geometry; r.variables = ctx.variables; r.space = ctx.space
+        // [改动] 角标记的量（度）也当成变量，这样「定角」里可以直接写角的名字
+        var vars = ctx.variables
+        for obj in sketch.objects {
+            if case .angle(let a) = ctx.geometry[obj.id] ?? .undefined, !obj.name.isEmpty, vars[obj.name] == nil {
+                vars[obj.name] = abs(a.sweep) * 180 / .pi
+            }
+        }
+        r.geometry = ctx.geometry; r.variables = vars; r.space = ctx.space
         return r
     }
 
@@ -113,7 +120,14 @@ public enum Solver {
             guard let k = k >= 0 ? k : ctx.parked[id] else { continue }
             if let old = ctx.objects[id]?.definition.branchGroup?.branch, old != k { branches[id] = k }
         }
-        r.geometry = ctx.geometry; r.variables = ctx.variables; r.space = ctx.space
+        // [改动] 角标记的量（度）也当成变量，这样「定角」里可以直接写角的名字
+        var vars = ctx.variables
+        for obj in sketch.objects {
+            if case .angle(let a) = ctx.geometry[obj.id] ?? .undefined, !obj.name.isEmpty, vars[obj.name] == nil {
+                vars[obj.name] = abs(a.sweep) * 180 / .pi
+            }
+        }
+        r.geometry = ctx.geometry; r.variables = vars; r.space = ctx.space
         return (r, branches, ctx.remembered(memory))
     }
 
@@ -642,8 +656,15 @@ struct SolverContext {
 
     func evalContext() -> EvalContext {
         let geom = geometry, names = byName, defSeq = defaultSequenceID, sp = space
+        // [改动] 角标记的名字（如 ang1）也能当数值用：定角/旋转里写角名时，求解过程中要能查到
+        var vars = variables
+        for o in objects.values where !o.name.isEmpty && vars[o.name] == nil {
+            if case .angle(let a) = geom[o.id] ?? .undefined {
+                vars[o.name] = abs(a.sweep) * 180 / .pi
+            }
+        }
         return EvalContext(
-            variables: variables,
+            variables: vars,
             object: { name in
                 if name == EvalContext.defaultSequenceKey { return defSeq.flatMap { geom[$0] } }
                 return names[name].flatMap { geom[$0] }
@@ -1160,8 +1181,11 @@ struct SolverContext {
             guard let pa = pt(a), let pv = pt(v), let pc = pt(c) else { return .undefined }
             let u = pa - pv, w = pc - pv
             guard u.length > geoEpsilon, w.length > geoEpsilon else { return .undefined }
-            let sweep = atan2(u.cross(w), u.dot(w))
-            var isRight = abs(abs(sweep) - .pi / 2) < 1e-4
+            // [改动] 和 directedAngle 同口径：从第一条边逆时针转到第二条边，0–2π
+            // 三个点的顺序决定标记画哪个角（对调第一、第三个点 = 另一个角）
+            var sweep = atan2(u.cross(w), u.dot(w))
+            if sweep < 0 { sweep += 2 * .pi }
+            var isRight = abs(sweep - .pi / 2) < 1e-4
             // 立体图形中的角：按空间角度判断直角
             if let (_, ps) = sameSolid([a, v, c]) {
                 let u3 = ps[0] - ps[1], w3 = ps[2] - ps[1]

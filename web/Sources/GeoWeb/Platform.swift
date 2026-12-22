@@ -281,7 +281,7 @@ enum Exporter {
         }
     }
     static func exportPNG(_ e: EditorModel) {
-        guard let png = pngData(e, scale: 3) else { e.status.message = "画板是空的，没有可导出的内容"; return }
+        guard let png = pngData(e, scale: 8) else { e.status.message = "画板是空的，没有可导出的内容"; return }   // [改动] 导出 8 倍
         let f = Clipboard.Fragment(objects: e.sketch.objects)
         download?("图形.png", "image/png", f.text.map { PNGMetadata.embed($0, keyword: Clipboard.keyword, in: png) } ?? png)
     }

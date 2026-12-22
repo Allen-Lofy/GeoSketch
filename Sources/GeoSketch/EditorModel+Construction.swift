@@ -295,7 +295,8 @@ extension EditorModel {
 
     /// 定角：A 绕顶点 V 转过已有的 ∠PQR，原来的角变，新角跟着变
     func commitCopiedAngle(side a: UUID, vertex v: UUID, from k: KnownAngle, clockwise: Bool) {
-        var mark: UUID?
+        // [改动] 新角不再生成角度标记，只选中新点
+        var newPoint: UUID?
         perform("作等角") { s in
             let want = (s[a]?.name ?? "A") + "'"
             let name = s.objects.contains { $0.name == want } ? s.nextName(for: .point) : want
@@ -307,13 +308,9 @@ extension EditorModel {
             }
             if !hasSide { s.add(.lineThrough(a: v, b: a, kind: .segment)) }
             s.add(.lineThrough(a: v, b: a2, kind: .segment))
-            mark = s.add(clockwise ? .angleMark(a: a2, vertex: v, c: a, radius: 20) : .angleMark(a: a, vertex: v, c: a2, radius: 20),
-                         label: LabelSpec(visible: false, offset: .zero, fontSize: 14))
+            newPoint = a2
         }
-        if let mark {
-            setAngleValueShown(mark, true)
-            selection = [mark]
-        }
+        if let newPoint { selection = [newPoint] }
         status.message = "已作出等于 \(k.title) 的角；拖动 \(k.title) 的点，新角跟着变"
     }
 
@@ -323,9 +320,9 @@ extension EditorModel {
         switch prompt {
         case .setLength, .setAngle:
             commitFixedValue(prompt, value: value)
-        case .angle(let a, let v):
-            // 定角：A 绕顶点 V 旋转得到 A′，画出边 VA′ 和角标记（显示度数）
-            var mark: UUID?
+        case .angle(let a, let v, _):
+            // 定角：A 绕顶点 V 旋转得到 A′，画出两条边（[改动] 不再生成角度标记）
+            var newPoint: UUID?
             perform("定角") { s in
                 let want = (s[a]?.name ?? "A") + "'"
                 let name = s.objects.contains { $0.name == want } ? s.nextName(for: .point) : want
@@ -337,12 +334,9 @@ extension EditorModel {
                 }
                 if !hasSide { s.add(.lineThrough(a: v, b: a, kind: .segment)) }
                 s.add(.lineThrough(a: v, b: a2, kind: .segment))
-                mark = s.add(.angleMark(a: a, vertex: v, c: a2, radius: 20), label: LabelSpec(visible: false, offset: .zero, fontSize: 14))
+                newPoint = a2
             }
-            if let mark {
-                setAngleValueShown(mark, true)
-                selection = [mark]
-            }
+            if let newPoint { selection = [newPoint] }
         case .radius(let c):
             var id: UUID?
             perform("圆（圆心 + 半径）") { s in id = s.add(.circleRadius(center: c, radius: value)) }

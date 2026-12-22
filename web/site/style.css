@@ -135,3 +135,11 @@ math-field::part(virtual-keyboard-toggle):hover,math-field::part(menu-toggle):ho
 .period-row{gap:5px;flex-wrap:wrap;font-size:12px}.period-row>input[type=text]{min-width:48px;max-width:78px}.period-row>.tog{gap:4px;margin-left:auto}.period-warning{color:#b45309}.dark .period-warning{color:#ffad54}
 .piece-list{max-height:176px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding:2px 0;break-inside:avoid}
 .piece-row{gap:4px!important;min-height:28px}.piece-row>math-field,.piece-row>.p-expr{flex:1;min-width:90px;width:0}.piece-row>.p-num{width:48px!important;flex:none!important;text-align:center}.piece-row>.p-br{width:24px;padding:2px 0;font-family:ui-monospace,Menlo,Consolas,monospace;flex:none}.piece-row>.p-sep{color:var(--dim);flex:none}.piece-row>.p-del{color:var(--muted);flex:none;padding:2px 4px}
+
+/* [改动] 去掉缩放划条（用 ± 按钮 / 滚轮，10 一档） */
+#z-slider{display:none}
+
+/* [改动] 输入面板：画布可点、面板可拖 */
+#modal{pointer-events:none;background:none}
+#modal>.sheet{pointer-events:auto}
+#modal>.sheet h2{cursor:move;user-select:none}

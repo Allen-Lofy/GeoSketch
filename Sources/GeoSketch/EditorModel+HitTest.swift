@@ -320,4 +320,38 @@ extension EditorModel {
         }
         return best.map { ($0.0, $0.1, $0.2) }
     }
+
+    /// 输入面板开着时点画布：命中角标记/滑块 → 填名字；命中点 → 攒三个点写 directedAngle
+    func sheetPick(at p: CGPoint) {
+        guard case .valuePrompt(.angle(let a, let v, _))? = activeSheet else { return }
+        // 先在点击处找；角标记的弧很细，找不到就在附近几个像素再试
+        var hitAngle: UUID? = hitTest(p, kinds: [.angle, .slider])
+        if hitAngle == nil {
+            for d in [CGPoint(x: 4, y: 0), CGPoint(x: -4, y: 0), CGPoint(x: 0, y: 4), CGPoint(x: 0, y: -4),
+                      CGPoint(x: 8, y: 0), CGPoint(x: -8, y: 0), CGPoint(x: 0, y: 8), CGPoint(x: 0, y: -8),
+                      CGPoint(x: 12, y: 0), CGPoint(x: -12, y: 0), CGPoint(x: 0, y: 12), CGPoint(x: 0, y: -12)] {
+                if let h = hitTest(CGPoint(x: p.x + d.x, y: p.y + d.y), kinds: [.angle, .slider]) { hitAngle = h; break }
+            }
+        }
+        if let hit = hitAngle, let name = sketch[hit]?.name {
+            sheetPickPoints = []
+            activeSheet = .valuePrompt(.angle(side: a, vertex: v, preset: name))
+            return
+        }
+        guard let hit = hitTest(p, kinds: [.point]), let name = sketch[hit]?.name else { return }
+        let _ = name
+        sheetPickPoints.append(hit)
+        if sheetPickPoints.count == 3 {
+            let names = sheetPickPoints.compactMap { sketch[$0]?.name }
+            sheetPickPoints = []
+            if names.count == 3 {
+                activeSheet = .valuePrompt(.angle(side: a, vertex: v,
+                                                  preset: "directedAngle(\(names[0]), \(names[1]), \(names[2]))"))
+                // [改动 2026-12-20] 3 个点选好后底部要有提示（之前只在 1/3、2/3 时设 message，第三个点选完没有提示、还停在「已选 2/3」）
+                status.message = "已选 3/3 个点：已填好 directedAngle(\(names[0]), \(names[1]), \(names[2]))，按「确定」"
+            }
+        } else {
+            status.message = "已选 \(sheetPickPoints.count)/3 个点：先点角的一边，再点顶点，再点另一边"
+        }
+    }
 }
