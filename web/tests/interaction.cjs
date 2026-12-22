@@ -48,7 +48,7 @@ async function check(browser, native) {
     localStorage.setItem('geosketch-intro-shown', '1')
     Object.defineProperty(navigator, 'platform', { value: 'Win32' })
     window.copies = []
-    if (win) window.geoNative = { slot: 1, title() {}, write: async r => { copies.push([r.png, r.flat]); (window.vectors ??= []).push(r.svg) } }
+    if (win) window.geoNative = { slot: 1, title() {}, write: async r => { copies.push([r.png, r.flat]); (window.vectors ??= []).push(r.svg); (window.emfs ??= []).push(!!r.emf) } }
     else Object.defineProperty(navigator, 'clipboard', { value: { async write([item]) {
       const reader = new FileReader()
       reader.onload = () => copies.push([reader.result.split(',')[1]])
@@ -122,6 +122,8 @@ async function check(browser, native) {
       assert.deepEqual(png, flat)
       assert.deepEqual(views[i], png.map(n => n / 6))
     }
+    // 默认拷 PNG：不能要求画 EMF，否则 Windows 端只放 EMF，从 Word 里拷回来就不能编辑了
+    assert.deepEqual(await page.evaluate(() => emfs), [false, false], '拷 PNG 时不要 EMF')
     assert.ok(await page.evaluate(async () => {
       const { find } = await import('./pixels.js')
       const result = await find(new Blob([Uint8Array.from(atob(copies[1][1]), c => c.charCodeAt(0))]))

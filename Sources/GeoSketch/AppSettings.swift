@@ -173,7 +173,7 @@ struct AppSettings: Codable, Equatable {
     /// 导出（PNG/PDF/SVG/TikZ/CeTZ）和 ⌘C 拷贝图片时是否包含操作按钮（默认关）
     var exportButtons = false
     /// ⌘C 拷贝出去的格式（总会附带 PNG，粘回 GeoSketch 仍能编辑）
-    var copyFormat = CopyFormat.emf   // [改动] 默认按 EMF 矢量拷贝
+    var copyFormat = CopyFormat.png
     // 手写批注
     var inkMode = InkMode.pen
     var inkColor = RGBA.red

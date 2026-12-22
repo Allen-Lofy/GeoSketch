@@ -192,7 +192,6 @@ const ai = nativeDesktop ? setupAssistant(aiTransport, () => openPrefs(8)) : nul
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
 call('platform', { v: (deviceFiles ? 'HarmonyOS 版 ' : '离线预览 ') + releaseVersion + '|' + navigator.userAgent })
 if (ai) { call('native'); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
-setTimeout(loadGiac, 1500)
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */
 function drawHelpNow() {

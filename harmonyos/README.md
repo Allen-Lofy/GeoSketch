@@ -16,7 +16,7 @@ $node = "C:\Program Files\Huawei\DevEco Studio\tools\node\node.exe"
 
 3. 用 DevEco Studio 打开 `harmonyos` 目录，选择 `entry` 和电脑模拟器（如 MateBook Pro），编译运行。真机调试需要自行配置签名。
 
-若已有 [Web 构建产物](../web/README.md) `build/web-dist`，可省略命令的最后一个参数。修改画板源码或更新上游版本后，请重新运行脚本。脚本使用 Node.js 内置模块，直接读取仓库中的 `web/site`、MathJax、MathLive 和 Giac，无需下载 npm 依赖。
+若已有 [Web 构建产物](../web/README.md) `build/web-dist`，可省略命令的最后一个参数。修改画板源码或更新上游版本后，请重新运行脚本。脚本使用 Node.js 内置模块，直接读取仓库中的 `web/site`、MathJax 和 MathLive，无需下载 npm 依赖。
 
 ## 版本与发布
 
@@ -29,6 +29,6 @@ $node = "C:\Program Files\Huawei\DevEco Studio\tools\node\node.exe"
 ## 验证要点
 
 - 在两扇窗口之间复制图形，保存并重新打开 `.geosketch`，确认关闭未保存的画板时可取消操作。
-- 在公式输入框中使用 MathLive，检查函数零点和定积分的 Giac 精确值。首次加载 Giac 需要等待 WebAssembly 编译完成。
+- 在公式输入框中使用 MathLive，检查函数零点和定积分的精确值。
 - 选取有运动对象的画板，导出 MP4 并检查播放和取消录制。编码能力取决于设备的 WebCodecs 和 H.264 支持。
 - AI 助手需要用户自行配置服务商。提问时会向所选服务发送请求和相关画板内容。仅支持 HTTPS 和设备回环地址的 HTTP 服务。独立浏览器预览没有鸿蒙系统桥接能力。

@@ -774,14 +774,14 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
       note('没能生成 SDE Graphics，这次按图片拷贝了')
     }
     if (!r.png) {   // 拷贝成 SVG：只给 SVG 源码
-      if (native) await native.write({ objects: r.objects, png: '', flat: '', svg: r.svg, emf: !!r.svg })
+      if (native) await native.write({ objects: r.objects, png: '', flat: '', svg: r.svg })
       else await navigator.clipboard.writeText(r.svg)
       return void (copied = '')
     }
     const png = new Blob([bytes(r.png)], { type: 'image/png' })
     if (native) {
       // flat：像素里藏了数据的图，给只认位图的软件
-      const ok = await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.svg })
+      const ok = await native.write({ objects: r.objects, png: r.png, flat: b64(new Uint8Array(await (await hide(png, r.objects)).arrayBuffer())), svg: r.svg || '', emf: !!r.emf })
       if (r.emf && ok === false) note('没能生成 EMF，这次按图片拷贝了')
       return void (copied = '')
     }

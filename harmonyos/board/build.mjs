@@ -12,7 +12,6 @@ const inRepo = existsSync('../../web/site/app.js')
 const web = inRepo ? '../../web/site' : '.'
 const vendor = inRepo ? '../../web/vendor' : 'vendor'
 const mathlive = inRepo ? '../../Resources/MathLive' : 'vendor/mathlive'
-const giac = inRepo ? '../../Resources/Giac' : 'giac'
 const media = '../entry/src/main/resources/base/media/app_icon.png'
 const out = '../entry/src/main/resources/rawfile'
 const dist = site || (inRepo ? '../../build/web-dist' : '.')
@@ -90,9 +89,8 @@ for (const file of ['host','pixels','keypad','ui','video','assistant','desktop',
     '\nconst {'+names.join(',')+'} = (()=>{\n'+body+'\nreturn {'+names.join(',')+'}\n})();\n'
 }
 const wasm = (id,path) => '<script type="text/plain" id="'+id+'">'+gzipSync(read(path),{level:9}).toString('base64')+'</script>\n'
-replace('<script type="module" src="app.js"></script>', wasm('kernel',kernel)+wasm('giac-wasm',join(giac,'giac.wasm'))+
-  '<script type="text/plain" id="giac-js">'+inline(load(join(giac,'giac-loader.js')))+'</script>\n'+
+replace('<script type="module" src="app.js"></script>', wasm('kernel',kernel)+
   '<script type="module">\n'+inline(js)+'</script>')
-replace('<!doctype html>', '<!doctype html>\n<!-- GeoSketch ' + version + ' · HarmonyOS port of Allen-Lofy/GeoSketch (AGPL-3.0-only). Sources in board/ and https://github.com/Allen-Lofy/GeoSketch/tree/v' + version + ' · Giac GPL-3.0-or-later · MathJax Apache-2.0 · MathLive MIT -->')
+replace('<!doctype html>', '<!doctype html>\n<!-- GeoSketch ' + version + ' · HarmonyOS port of Allen-Lofy/GeoSketch (AGPL-3.0-only). Sources in board/ and https://github.com/Allen-Lofy/GeoSketch/tree/v' + version + ' · MathJax Apache-2.0 · MathLive MIT -->')
 writeFileSync(out+'/index.html',html)
 console.log('Offline board: ' + Buffer.byteLength(html) + ' bytes')

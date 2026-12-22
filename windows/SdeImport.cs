@@ -386,7 +386,7 @@ namespace GeoSketch
             {
                 var s = segs[k2];
                 double lwPt = s.Lw * 72.0 / 25.4 / 400.0;   // WSD 线宽 → pt（400 单位 = 1mm）
-                string dash = s.Lt == 0 ? "solid" : "dashed";
+                string dash = s.Lt == 0 ? "solid" : s.Lt == 1 ? "dotted" : "dashed";   // EE 线型：1 点线，3 虚线
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(segNameList[k2]).Append("\"");
                 sb.Append(",\"definition\":{\"lineThrough\":{\"a\":\"").Append(s.A.Id).Append("\",\"b\":\"").Append(s.B.Id).Append("\",\"kind\":\"segment\"}}");

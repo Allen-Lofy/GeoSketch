@@ -13,6 +13,7 @@ static class Tests
     static int Main(string[] args)
     {
         SvgTests(args.Length > 2 ? args[2] : null);
+        WsdDashTests();
         var png = File.ReadAllBytes(args[0]);
         Check(Formats.PixelsPerMeter(png) == 8504, "PNG 的分辨率");
         Check(Formats.PixelsPerMeter(png.Take(40).ToArray()) == 3780, "没写完的 PNG 按 96 dpi");
@@ -71,6 +72,18 @@ static class Tests
         foreach (var f in Directory.GetFiles(args[1], "*.dib")) File.WriteAllBytes(f + ".bmp", Formats.BmpFile(File.ReadAllBytes(f)));
         Console.WriteLine(failed == 0 ? "全部通过" : failed + " 项没有通过");
         return failed;
+    }
+
+    /// 线型写进 EduEditor 图形再读回来：实线、虚线、点线各是各的
+    static void WsdDashTests()
+    {
+        foreach (var (option, dash) in new[] { ("", "solid"), ("dash pattern=on 6bp off 4bp, ", "dashed"), ("dash pattern=on 0.01bp off 3.5bp, ", "dotted"), ("dashed, ", "dashed"), ("dotted, ", "dotted") })
+        {
+            var tex = "\\begin{tikzpicture}[x=1cm,y=1cm]\n\\draw[" + option + "line width=0.8bp] (0,0) -- (3,2);\n\\end{tikzpicture}";
+            var json = SdeImport.ToObjectsFromWsd(TikzWsd.Convert(tex)) ?? "";
+            var got = System.Text.RegularExpressions.Regex.Matches(json, "\"lineThrough\".*?\"dash\":\"(\\w+)\"").Select(m => m.Groups[1].Value).ToList();
+            Check(got.Count == 1 && got[0] == dash, "EduEditor 线型往返：" + (option == "" ? "实线" : option.Trim(' ', ',')) + " → " + string.Join(",", got));
+        }
     }
 
     /// SVG → 要画的形状（EMF 用）

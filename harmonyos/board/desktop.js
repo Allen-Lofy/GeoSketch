@@ -47,28 +47,6 @@ async function unpackWasm(id) {
   return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 }
 window.GEO_WASM = () => unpackWasm('kernel')
-async function loadGiac() {
-  try {
-    const binary = await unpackWasm('giac-wasm')
-    window.giacModule = window.Module = {
-      print() {}, printErr() {},
-      instantiateWasm(imports, done) {
-        WebAssembly.instantiate(binary,imports).then(m=>done(m.instance,m.module)).catch(()=>note('Giac 没有加载'))
-        return {}
-      },
-      onRuntimeInitialized() {
-        window.giacReady = true
-        call('giacReady')
-        ui.changed()
-      }
-    }
-    const tag = document.getElementById('giac-js'), script = document.createElement('script')
-    script.textContent = tag.textContent
-    tag.remove()
-    document.head.append(script)
-    script.remove()
-  } catch { note('Giac 没有加载') }
-}
 
 // Hand off only one block at a time. Videos can exceed the document bridge's size limit.
 async function saveMovie(name, data) {

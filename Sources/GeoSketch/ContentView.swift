@@ -551,7 +551,9 @@ struct FloatingPromptCard<Content: View>: View {
                 .gesture(DragGesture().updating($drag) { v, s, _ in s = v.translation }.onEnded { offset.width += $0.translation.width; offset.height += $0.translation.height })
             content
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .fixedSize(horizontal: true, vertical: false)   // 宽度跟内容走，不被把手撑满画布
+        // 底色不透明：画布总是白的，半透明材质在深色外观下会发灰、看不清说明文字
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
         .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
         .padding(12)
         .offset(x: offset.width + drag.width, y: offset.height + drag.height)

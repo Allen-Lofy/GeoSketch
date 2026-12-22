@@ -10,5 +10,9 @@
     <Compile Include="Tests.cs" />
     <Compile Include="../Formats.cs" />
     <Compile Include="../SvgScene.cs" />
+    <Compile Include="../TikzWsd.cs" />
+    <Compile Include="../TikzWsdData.cs" />
+    <Compile Include="../EeAxesNative.cs" />
+    <Compile Include="../SdeImport.cs" />
   </ItemGroup>
 </Project>
