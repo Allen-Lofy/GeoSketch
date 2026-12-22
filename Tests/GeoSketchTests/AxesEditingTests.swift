@@ -72,9 +72,80 @@ struct AxesEditingTests {
         let s = try axes(e).spec
         #expect(s.tickStep == 2 && s.yTickStep == 0.5)
         let texts = try #require(AxesPlan.make(s, style: SequencePlan.axesStyle, viewport: e.viewport)).texts.map(\.latex)
-        #expect(texts.contains("4") && texts.contains("0.5") && texts.contains("1.5"))
+        #expect(texts.contains("4") && texts.contains("\\frac{1}{2}") && texts.contains("\\frac{3}{2}"))
         #expect(e.setAxisStep(id, axis: 1, ""))
-        #expect(AxesLayout.yStep(try axes(e).spec, scale: e.viewport.scale) == 2)
+        // 纵轴空着是自动，和横轴无关；改横轴也不动纵轴
+        let auto = AxesLayout.niceStep(45 / e.viewport.scale)
+        #expect(AxesLayout.yStep(try axes(e).spec, scale: e.viewport.scale) == auto)
+        #expect(e.setAxisStep(id, axis: 0, "3"))
+        #expect(AxesLayout.yStep(try axes(e).spec, scale: e.viewport.scale) == auto)
+    }
+
+    /// π、e、分数照原样标；密了隔几个写一个，数字之间、和原点的字都不重叠
+    @Test(arguments: [(#"\pi/2"#, #"\frac{3\pi}{2}"#), ("e", "2e"), ("1/7", #"\frac{4}{7}"#), (#"\sqrt{2}/2"#, #"\sqrt{2}"#),
+                      ("113/335", #"\frac{226}{335}"#), (#"1+\sqrt{2}"#, #"2+2\sqrt{2}"#), (#"\ln 2"#, #"2\ln 2"#), (#"\frac{\sqrt{5}+1}{2}"#, #"1+\sqrt{5}"#),
+                      ("π/2+1/3", #"\frac{2}{3}+\pi"#), ("355/113", #"\frac{710}{113}"#)])
+    func exactSteps(_ input: String, _ label: String) throws {
+        let e = try makeEditor("ax = axes()"), id = try axes(e).id
+        for axis in 0...1 { #expect(e.setAxisStep(id, axis: axis, input)) }
+        let s = try axes(e).spec
+        // 框里就是输入的写法；存文件、导出脚本再读回来，式子还在
+        #expect(AxisStep.fieldText(s.tickStep, s.tickText) == input)
+        #expect(try JSONDecoder().decode(AxesSpec.self, from: JSONEncoder().encode(s)) == s)
+        let script = ConstructionScript.export(e.sketch.objects)
+        guard case .axes(let back)? = try ConstructionScript.parse(script).first?.definition else { Issue.record(); return }
+        #expect(back.tickText == s.tickText && back.yTickText == s.yTickText && back.tickStep == s.tickStep, "\(script)")
+        var seen = Set<String>()
+        for scale in [18.0, 40, 90, 140, 400] as [Double] {
+            let vp = Viewport(ViewState(center: Vec2(1, 0.5), scale: scale), size: CGSize(width: 900, height: 600))
+            let plan = try #require(AxesPlan.make(s, style: SequencePlan.axesStyle, viewport: vp))
+            let nums = plan.texts.filter { $0.part == nil }
+            #expect(!nums.contains { $0.latex.contains(".") }, "不应出现小数：\(nums.map(\.latex))")
+            seen.formUnion(nums.map(\.latex))
+            let boxes = plan.texts.filter { $0.part == nil || $0.part == .origin }.map { CGRect(origin: $0.origin, size: $0.box).insetBy(dx: 1.5, dy: 1.5) }
+            let clash = boxes.indices.contains { i in boxes[(i + 1)...].contains { $0.intersects(boxes[i]) } }
+            #expect(!clash, "\(input) 在 \(scale) 倍下有数字重叠")
+        }
+        #expect(seen.contains(label))
+    }
+
+    /// 写小数就标小数，位数按写的来，不再截成四位；数值和式子对不上时听数值的
+    @Test func decimalsKeepTheirDigits() throws {
+        let e = try makeEditor("ax = axes()"), id = try axes(e).id
+        #expect(e.setAxisStep(id, axis: 0, "0.12345"))
+        var s = try axes(e).spec
+        #expect(s.tickText.isEmpty && AxisStep.fieldText(s.tickStep, s.tickText) == "0.12345")
+        #expect(AxesLayout.x(s, scale: 1000).text(3) == "0.37035")
+        #expect(AxesLayout.x(s, scale: 1000).subdivides)
+        #expect(e.setAxisStep(id, axis: 0, "1/3"))
+        s = try axes(e).spec
+        s.tickStep = 2
+        #expect(AxesLayout.x(s, scale: 50).text(1) == "2")
+    }
+
+    /// 缩得很小时按整数倍画疏，写法仍然精确
+    @Test func zoomedOutStaysExact() throws {
+        var s = AxesSpec()
+        s.setStep(axis: 0, 113.0 / 335, "113/335")
+        for scale in [0.5, 3, 12, 30] as [Double] {
+            let x = AxesLayout.x(s, scale: scale)
+            #expect(x.step * scale >= 12 && !x.text(1).contains(".") && !x.text(-7).contains("."))
+        }
+    }
+
+    /// 旧文件：纵轴空着是“和横轴一样”，π 开关换成间距 π/2，打开后样子不变
+    @Test func oldFilesKeepTheirLook() throws {
+        func load(_ json: String) throws -> AxesSpec { try JSONDecoder().decode(AxesSpec.self, from: Data(json.utf8)) }
+        var s = try load(#"{"tickStep":1,"yTickStep":0}"#)
+        #expect(s.tickStep == 1 && s.yTickStep == 1)
+        s = try load(#"{"tickStep":0,"xPiTicks":true}"#)
+        #expect(s.tickStep == .pi / 2 && s.yTickStep == 0)
+        s = try load(#"{"tickStep":2,"yTickStep":0,"xPiTicks":true}"#)
+        #expect(s.tickStep == .pi / 2 && s.yTickStep == 2)
+        // 新文件里的 0 就是自动
+        s = AxesSpec(); s.tickStep = 1
+        let back = try JSONDecoder().decode(AxesSpec.self, from: JSONEncoder().encode(s))
+        #expect(back == s && back.yTickStep == 0)
     }
 
     @Test func scriptAndFileKeepEverything() throws {

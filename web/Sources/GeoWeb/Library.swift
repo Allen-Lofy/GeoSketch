@@ -218,7 +218,7 @@ extension WebApp {
         case 2:
             p.section("")
             t("新插入的坐标系有限延伸", \.axesFinite)
-            p.caption("x 轴默认 −5 到 5，y 轴默认 −4 到 4。已有的坐标系在属性栏里改，选中后可以拖动四个端点。")
+            p.caption("$x$ 轴默认 −5 到 5，$y$ 轴默认 −4 到 4。已有的坐标系在属性栏里改，选中后可以拖动四个端点。")
         case 3:
             p.section("旋转")
             t("保留原图形", \.rotateKeepsOriginal); t("标出旋转角", \.rotateMarksAngle, disabled: !st.value.rotateKeepsOriginal)

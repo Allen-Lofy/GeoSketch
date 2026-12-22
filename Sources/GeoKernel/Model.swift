@@ -445,8 +445,13 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var showArrows: Bool = true
     /// 刻度间距（数学单位），0 表示根据缩放自动选择
     public var tickStep: Double = 0
-    /// 纵轴的刻度间距，0 表示和横轴一样
+    /// 纵轴的刻度间距，0 同样表示自动，和横轴无关
     public var yTickStep: Double = 0
+    /// 输入间距时写的式子（113/335、1+\sqrt{2}），刻度照它精确地标；直接写的小数为空
+    public var tickText: String = ""
+    public var yTickText: String = ""
+    /// 存进文件的记号：没有它的是旧文件，那时纵轴空着表示和横轴一样（读入时换算，见 Compat）
+    private(set) var ownSteps = true
     public var xLabel: String = "x"
     public var yLabel: String = "y"
     public var showOrigin: Bool = true
@@ -455,8 +460,6 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var originStyle = AxisTextStyle()
     public var xLabelStyle = AxisTextStyle()
     public var yLabelStyle = AxisTextStyle()
-    /// 横轴按 π 标刻度（π/2、π、3π/2……），三角函数用
-    public var xPiTicks: Bool = false
     /// 极坐标系：网格画成同心圆和每 15° 一条的射线，圆周外标角度；只打开 x 轴时画正向极轴
     public var polar: Bool = false
     public var showXAxis: Bool = true
@@ -474,6 +477,7 @@ public struct AxesSpec: Codable, Equatable, Sendable {
                 showXAxis: Bool = true, showYAxis: Bool = true) {
         self.showGrid = showGrid; self.showTicks = showTicks; self.showNumbers = showNumbers
         self.showArrows = showArrows; self.tickStep = tickStep
+        implyY()
         self.xLabel = xLabel; self.yLabel = yLabel; self.showOrigin = showOrigin
         self.showXAxis = showXAxis; self.showYAxis = showYAxis
     }

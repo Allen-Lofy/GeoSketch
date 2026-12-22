@@ -166,9 +166,8 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .ray:
             line(P(0.15, 0.85), P(1, 0)); dot(P(0.15, 0.85)); dot(P(0.6, 0.4))
         case .vector:
-            line(P(0.15, 0.85), P(0.85, 0.15)); dot(P(0.15, 0.85))
-            var head = Path(); head.addLines([P(0.85, 0.15), P(0.58, 0.24), P(0.76, 0.42)]); head.closeSubpath()
-            ctx.fill(head, with: shading)
+            Tool.drawArrow(&ctx, from: P(0.12, 0.88), to: P(0.94, 0.06), w)
+            dot(P(0.12, 0.88), 2.1)
         case .polygon:
             poly([P(0.1, 0.8), P(0.55, 0.9), P(0.9, 0.45), P(0.4, 0.15)])
             for q in [P(0.1, 0.8), P(0.55, 0.9), P(0.9, 0.45), P(0.4, 0.15)] { dot(q, 2.2) }

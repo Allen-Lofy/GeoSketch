@@ -5,6 +5,46 @@ import { setupKeypad, syncKeypad } from './keypad.js'
 /** 快捷键符号按平台显示 */
 // 单独出现的键（“按住 ⌘ 单击”）不带加号，组合键（⌘Z）带
 const pcNames = { '⌃': 'Ctrl', '⌥': 'Alt', '⇧': 'Shift', '⌘': 'Ctrl' }
+/** 夹在文字里的公式：$…$、\\(…\\) 行内，$$…$$、\\[…\\] 单独一行。两头有空格、后面紧跟数字的 $ 是钱，不是公式 */
+const mathRE = /(`[^`\n]+`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|\$(?!\s)((?:\\.|[^$\\\n])*?(?:\\.|[^\s$\\]))\$(?!\d)/g
+export function splitMath(s) {
+  const out = []; let i = 0
+  for (const m of s.matchAll(mathRE)) {
+    if (m[1]) continue
+    if (m.index > i) out.push({ t: s.slice(i, m.index) })
+    const block = m[2] ?? m[3]
+    out.push({ tex: (block ?? m[4] ?? m[5]).trim(), block: block !== undefined }); i = m.index + m[0].length
+  }
+  if (i < s.length) out.push({ t: s.slice(i) })
+  return out
+}
+const texCache = new Map()
+/** 一个公式的 SVG：大小跟着字号，颜色跟着文字；写错了就显示原文 */
+export function texNode(tex, block = false) {
+  const key = block + tex
+  if (!texCache.has(key)) {
+    let node = null
+    try {
+      const svg = MathJax.tex2svg(tex, { display: block, em: 16, ex: 8, containerWidth: 1e7 }).querySelector('svg')
+      if (svg && !svg.querySelector('[data-mml-node="merror"]')) {
+        const [, y, w, h] = svg.getAttribute('viewBox').split(/[\s,]+/).map(Number), k = 1.12 / 1000
+        svg.removeAttribute('width'); svg.removeAttribute('height')
+        svg.style.cssText = `width:${w * k}em;height:${h * k}em;vertical-align:${-(h + y) * k}em;max-width:100%;overflow:visible`
+        svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', tex); svg.classList.add('tx')
+        node = svg
+      }
+    } catch {}
+    if (texCache.size > 2000) texCache.clear()
+    texCache.set(key, node)
+  }
+  const n = texCache.get(key)
+  return n ? n.cloneNode(true) : document.createTextNode(tex)
+}
+/** 界面文字：公式排好，其余原样 */
+export const mathText = s => { const f = document.createDocumentFragment(); for (const p of splitMath(s)) f.append(p.t ?? texNode(p.tex, p.block)); return f }
+/** 不能放公式的地方（提示、旁白、下拉菜单）：去掉记号 */
+export const plainMath = s => splitMath(s).map(p => p.t ?? p.tex.replace(/\\theta/g, 'θ').replace(/\\rho/g, 'ρ')).join('')
+const say = (tag, cls, s) => { const e = el(tag, cls); if (s?.includes('$')) e.append(mathText(s)); else e.textContent = s ?? ''; return e }
 export const keys = s => isMac ? s : s.replace(/[⌃⌥⇧⌘](?=[\s，、。；）)+]|$)/g, k => pcNames[k]).replace(/⌃/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌫/g, 'Backspace').replace(/⎋/g, 'Esc')
 export const el = (tag, cls = '', text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
 const act = (k, v = '') => { call('act', { k, v: String(v) }); ui.afterAct(); ui.changed() }
@@ -41,7 +81,7 @@ export function loadMathLive() {
   return mathLive
 }
 function mathField(r) {
-  const m = el('math-field'); m.dataset.k = r.k; m.setAttribute('aria-label', r.s || 'LaTeX'); m.style.fontSize = (r.lo || 18) + 'px'
+  const m = el('math-field'); m.dataset.k = r.k; m.setAttribute('aria-label', plainMath(r.s || 'LaTeX')); m.style.fontSize = (r.lo || 18) + 'px'
   if (r.u) m.setAttribute('placeholder', r.u)
   // 要等它放进页面（mount）后才能设置；还没放进去就被换掉的，什么也不做
   const setup = () => {
@@ -89,7 +129,7 @@ function intervalControls([lb, lf, hf, hb]) {
 
 function textField(r, cls = '') {
   const i = el('input', cls); i.type = r.tip === 'secret' ? 'password' : 'text'; i.value = r.v; i.placeholder = keys(r.u || ''); i.dataset.k = r.k; i.spellcheck = false; i.autocomplete = 'off'
-  i.setAttribute('aria-label', r.s)
+  i.setAttribute('aria-label', plainMath(r.s))
   if (r.on) i.oninput = () => act(r.k, i.value)
   else i.onchange = () => act(r.k, i.value)
   i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (i.closest('#curve')) document.getElementById('curve-ok')?.click(); else { i.blur(); ui.focusCanvas() } } }
@@ -113,7 +153,7 @@ const makers = {
     return h
   },
   check(r) { const d = el('label', 'chk-tool'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = r.s; d.append(i); d.insertAdjacentHTML('beforeend', ui.icon(r.u)); d.append(el('span', '', r.s)); return d },
-  text(r) { const d = el('div', 'row'); d.append(el('span', 'lab', keys(r.s)), el('span', 'val', r.v)); return d },
+  text(r) { const d = el('div', 'row'); d.append(say('span', 'lab', keys(r.s)), el('span', 'val', r.v)); return d },
   // 工作区的分栏、分组：拖动工具换组、换栏、隐藏（HTML 拖放，iPad 上也能拖）
   layout(r) {
     // 左边是分栏（一个虚线框一组，只显示图标），右边单独一栏放没用到的工具
@@ -159,33 +199,33 @@ const makers = {
     box.append(main, side)
     return box
   },
-  caption(r) { return el('p', 'cap', keys(r.s)) },
+  caption(r) { return say('p', 'cap', keys(r.s)) },
   link(r) { const d = el('div', 'row btns'), a = el('a', r.on ? 'btn primary' : 'btn', r.s); a.href = r.v; a.target = '_blank'; a.rel = 'noopener'; d.append(a); return d },
   warn(r) { return el('p', 'warn', keys(r.s)) },
   latex(r) { const d = el('div', 'tex'), c = el('canvas'); d.append(c); callPaint('tex', { v: r.v, x: 18 }, c); return d },
   button(r) { const b = el('button', r.on ? 'danger' : '', keys(r.s)); b.disabled = r.d; b.title = keys(r.tip); b.onclick = () => act(r.k); const d = el('div', 'row btns'); d.append(b); return d },
-  buttons(r) { const d = el('div', 'row btns'); if (r.s) d.append(el('span', 'lab', r.s)); for (const o of r.o) { const b = el('button', o.s.startsWith('删除') ? 'danger' : '', keys(o.s)); b.onclick = () => act(o.k); d.append(b) } return d },
+  buttons(r) { const d = el('div', 'row btns'); if (r.s) d.append(say('span', 'lab', r.s)); for (const o of r.o) { const b = el('button', o.s.startsWith('删除') ? 'danger' : '', keys(o.s)); b.onclick = () => act(o.k); d.append(b) } return d },
   menu(r) { const d = el('div', 'row'), s = el('select'); s.append(new Option(r.s, '')); for (const o of r.o) s.append(new Option(o.s, o.k)); s.onchange = () => { if (s.value) act(s.value) }; d.append(s); return d },
-  toggle(r) { const d = el('label', 'row tog'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = keys(r.tip); d.append(el('span', 'lab', keys(r.s)), i); return d },
+  toggle(r) { const d = el('label', 'row tog'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = keys(r.tip); d.append(say('span', 'lab', keys(r.s)), i); return d },
   number(r) {
     const d = el('div', 'row num'), s = el('input'), t = el('input'); s.type = 'range'; s.min = r.lo; s.max = r.hi; s.step = r.st; s.value = r.v; s.dataset.k = r.k + '~'
-    s.setAttribute('aria-label', r.s)
+    s.setAttribute('aria-label', plainMath(r.s))
     if (r.u === 'mm' || r.u === 'px') t.style.width = '72px'
-    t.type = 'text'; t.value = r.v; t.dataset.k = r.k; t.setAttribute('aria-label', r.s); s.oninput = () => { t.value = +(+s.value).toFixed(4); act(r.k, s.value) }; t.onchange = () => act(r.k, t.value.replace(r.u, ''))
+    t.type = 'text'; t.value = r.v; t.dataset.k = r.k; t.setAttribute('aria-label', plainMath(r.s)); s.oninput = () => { t.value = +(+s.value).toFixed(4); act(r.k, s.value) }; t.onchange = () => act(r.k, t.value.replace(r.u, ''))
     t.onkeydown = e => { if (e.key === 'Enter') { e.stopPropagation(); t.blur() } }
-    d.append(el('span', 'lab', r.s), s, t); if (r.u) d.append(el('span', 'unit', r.u)); return d
+    d.append(say('span', 'lab', r.s), s, t); if (r.u) d.append(el('span', 'unit', r.u)); return d
   },
-  field(r) { const d = el('div', 'row'); d.append(el('span', 'lab', r.s), textField(r)); return d },
-  fields(r) { const d = el('div', 'row fields'); for (const o of r.o) d.append(el('span', 'lab', o.s), textField(o)); return d },
+  field(r) { const d = el('div', 'row'); d.append(say('span', 'lab', r.s), textField(r)); return d },
+  fields(r) { const d = el('div', 'row fields'); for (const o of r.o) d.append(say('span', 'lab', o.s), textField(o)); return d },
   picker(r) {
-    const d = el('div', 'row'); if (r.s) d.append(el('span', 'lab', keys(r.s)))
-    if (r.on) { const g = el('div', 'seg'); r.o.forEach((o, i) => { const b = el('button', String(i) === r.v ? 'on' : '', keys(o.s)); b.onclick = () => act(r.k, i); g.append(b) }); d.append(g) }
-    else { const s = el('select'); s.dataset.k = r.k; s.setAttribute('aria-label', r.s); r.o.forEach((o, i) => s.append(new Option(o.s, i))); s.value = r.v; s.onchange = () => act(r.k, s.value); d.append(s) }
+    const d = el('div', 'row'); if (r.s) d.append(say('span', 'lab', keys(r.s)))
+    if (r.on) { const g = el('div', 'seg'); r.o.forEach((o, i) => { const b = say('button', String(i) === r.v ? 'on' : '', keys(o.s)); b.onclick = () => act(r.k, i); g.append(b) }); d.append(g) }
+    else { const s = el('select'); s.dataset.k = r.k; s.setAttribute('aria-label', plainMath(r.s)); r.o.forEach((o, i) => s.append(new Option(plainMath(o.s), i))); s.value = r.v; s.onchange = () => act(r.k, s.value); d.append(s) }
     return d
   },
   color(r) {
-    const d = el('div', 'row'), b = el('button', 'swatch'); b.style.setProperty('--c', r.v); b.style.setProperty('--a', r.lo); b.setAttribute('aria-label', r.s)
-    b.onclick = () => colorPopup(b, r); d.append(el('span', 'lab', r.s), b); return d
+    const d = el('div', 'row'), b = el('button', 'swatch'); b.style.setProperty('--c', r.v); b.style.setProperty('--a', r.lo); b.setAttribute('aria-label', plainMath(r.s))
+    b.onclick = () => colorPopup(b, r); d.append(say('span', 'lab', r.s), b); return d
   },
   swatches(r) {
     const d = el('div', 'row swatches')
@@ -196,7 +236,7 @@ const makers = {
     return d
   },
   measure(r) {
-    const d = el('div', 'row mea'); d.append(el('span', 'lab', r.s))
+    const d = el('div', 'row mea'); d.append(say('span', 'lab', r.s))
     if (r.u) { const c = el('canvas'); callPaint('tex', { v: r.u, x: 16 }, c); d.append(c) }
     d.append(el('span', r.u ? 'val dim' : 'val', r.v))
     const b = r.tip ? el('button', '', r.tip) : el('button', 'icon', '＋')
@@ -216,7 +256,7 @@ const makers = {
   },
   area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.placeholder = r.u; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
   keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v, o.u); d.append(b) } return d },
-  math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(el('span', 'lab', r.s), m); return d },
+  math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(say('span', 'lab', r.s), m); return d },
   piece(r) {
     const d = el('div', 'row piece-row')
     const e = r.o[0], del = r.o[5]
@@ -226,7 +266,7 @@ const makers = {
   },
   period(r) {
     const d = el('div', 'row piece-row period-row')
-    d.append(el('span', 'lab', r.s), ...intervalControls(r.o), el('span', 'dim', r.v))
+    d.append(say('span', 'lab', r.s), ...intervalControls(r.o), el('span', 'dim', r.v))
     return d
   },
   periodRange(r) {
@@ -254,7 +294,7 @@ const makers = {
     return d
   },
   shortcut(r) {
-    const d = el('div', 'row sc'), b = el('button', 'kbd', keys(r.v)); d.insertAdjacentHTML('beforeend', r.u ? ui.icon(r.u) : '<svg></svg>'); d.append(el('span', 'lab', r.s), el('span', 'sp'))
+    const d = el('div', 'row sc'), b = el('button', 'kbd', keys(r.v)); d.insertAdjacentHTML('beforeend', r.u ? ui.icon(r.u) : '<svg></svg>'); d.append(say('span', 'lab', r.s), el('span', 'sp'))
     if (r.on) { const u = el('button', 'icon', '↩'); u.title = keys(r.tip); u.setAttribute('aria-label', u.title); u.onclick = () => ui.assign(r.k); d.append(u) }
     b.setAttribute('aria-label', r.s + ' 的快捷键'); b.onclick = () => ui.record(r.k, b); d.append(b)
     const x = el('button', 'icon clr', '✕'); x.title = '清除快捷键'; x.setAttribute('aria-label', x.title); x.style.visibility = r.d ? 'hidden' : ''; x.onclick = () => ui.assign(r.k, ''); d.append(x); return d
@@ -397,7 +437,7 @@ function colorPopup(b, r) {
   }
   for (const o of r.o) { const s = el('button', 'swatch'); s.style.setProperty('--c', o.v); s.title = o.v; s.onclick = () => set(o.v); g.append(s) }
   hex.type = 'text'; hex.className = 'hex'; hex.setAttribute('aria-label', '颜色代码'); hex.oninput = () => { const t = hex.value.replace('#', ''); if (/^[0-9a-f]{6}$/i.test(t)) set('#' + t); else if (/^[0-9a-f]{3}$/i.test(t)) set('#' + t.replace(/./g, '$&$&')) }
-  row.append(el('span', 'lab', '#'), hex, el('span', 'sp'))
+  row.append(say('span', 'lab', '#'), hex, el('span', 'sp'))
   if (window.EyeDropper) { const e = el('button', 'icon', '取色'); e.title = '从屏幕上取色'; e.onclick = () => new EyeDropper().open().then(x => set(x.sRGBHex.toUpperCase()), () => {}); row.append(e) }
   row.append(sw); m.append(sv, hue, ...(al ? [al] : []), g, row); update()
   const q = m.getBoundingClientRect(); m.style.top = Math.max(6, Math.min(p.bottom + 4, innerHeight - q.height - 6)) + 'px'; m.style.left = Math.max(6, Math.min(p.right - q.width, innerWidth - q.width - 6)) + 'px'

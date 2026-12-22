@@ -65,55 +65,59 @@ extension RGBA {
 // MARK: - 坐标轴刻度
 
 enum AxesLayout {
-    /// 实际使用的刻度间距
-    /// 按 π 标刻度时的间隔：π/2，挤了就 π、2π
-    static func piStep(scale: Double) -> Double {
-        for k in [0.5, 1, 2, 4] where k * .pi * scale >= 44 { return k * .pi }
-        return 8 * .pi
-    }
+    /// 一根轴实际的刻度：间距、每个数字的写法和字号
+    struct Labels {
+        /// 一格多长（数学单位）
+        let step: Double
+        private let exact: AxisStep?
+        /// 一格是设定间距的几倍（设得太密时画疏一些）
+        private let times: Int
+        private let places: Int
 
-    /// 第 i 个刻度的写法（LaTeX）：\frac{\pi}{2}、\pi、\frac{3\pi}{2}、2\pi、-\pi……
-    static func piLabel(_ i: Int, step: Double) -> String {
-        // 以 π/2 为单位
-        let halves = Int((Double(i) * step / (.pi / 2)).rounded())
-        let sign = halves < 0 ? "-" : "", n = abs(halves)
-        if n % 2 == 0 {
-            let m = n / 2
-            return sign + (m == 1 ? "\\pi" : "\(m)\\pi")
+        /// 没设就自动；设得太密时画疏一些：有精确写法的取它的整数倍，小数的用自动
+        init(_ v: Double, _ exact: AxisStep?, scale: Double) {
+            var (step, base, k) = (v, exact, 1)
+            if v <= 0 || (v * scale < 12 && exact == nil) { (step, base) = (AxesLayout.niceStep(45 / scale), nil) }
+            else if v * scale < 12, let q = exact?.q {
+                if let n = AxisStep.skips(q).first(where: { v * Double($0) * scale >= 30 }) { (step, k) = (v * Double(n), n) }
+                else { (step, base) = (AxesLayout.niceStep(45 / scale), nil) }
+            }
+            (self.step, self.exact, times) = (step, base, k)
+            places = AxisStep.places(step)
         }
-        return sign + (n == 1 ? "\\frac{\\pi}{2}" : "\\frac{\(n)\\pi}{2}")
+
+        private func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
+        /// 分数会缩小一号，字号放大一点
+        var size: Double { exact.map { $0.latex(times)?.contains("\\frac") == true ? 15 : 13 } ?? 12 }
+        func text(_ i: Int) -> String { exact?.latex(i * times) ?? AxesLayoutFormat.format(Double(i) * step, decimals: places) }
+        /// 整格是小数时才画五等分的细网格
+        var subdivides: Bool { exact == nil }
+
+        /// 每隔几个写一个数字才不会挤在一起。extent 为一个数字沿轴占的长度，spacing 为一格的长度（像素）
+        func skip(_ indices: [Int], spacing: Double, gap: Double, extent: (String) -> Double) -> Int {
+            let q = exact.map { $0.q / gcd($0.q, times) } ?? 1, all = AxisStep.skips(q)
+            for k in all {
+                let room = spacing * Double(k) - gap
+                // 连最窄的字都放不下时不用一个个量
+                if room < 5 { continue }
+                if indices.allSatisfy({ $0 == 0 || $0 % k != 0 || extent(text($0)) <= room }) { return k }
+            }
+            return all.last ?? 1
+        }
     }
 
-    static func step(_ spec: AxesSpec, scale: Double) -> Double {
-        let auto = niceStep(45 / scale)
-        if spec.tickStep > 0 && spec.tickStep * scale >= 12 { return spec.tickStep }
-        return auto
-    }
-
-    /// 横轴的刻度间距（按 π 标刻度时是 π/2、π……）
-    static func xStep(_ spec: AxesSpec, scale: Double) -> Double {
-        spec.xPiTicks && !spec.polar ? piStep(scale: scale) : step(spec, scale: scale)
-    }
-
-    /// 纵轴的刻度间距：没单独设就和横轴一样
-    static func yStep(_ spec: AxesSpec, scale: Double) -> Double {
-        if spec.yTickStep > 0 && spec.yTickStep * scale >= 12 && !spec.polar { return spec.yTickStep }
-        return spec.yTickStep > 0 && !spec.polar ? niceStep(45 / scale) : step(spec, scale: scale)
-    }
+    /// 横轴（极坐标为半径）的刻度
+    static func x(_ spec: AxesSpec, scale: Double) -> Labels { Labels(spec.tickStep, spec.xExact, scale: scale) }
+    /// 纵轴的刻度，和横轴互不相干
+    static func y(_ spec: AxesSpec, scale: Double) -> Labels { Labels(spec.polar ? spec.tickStep : spec.yTickStep, spec.yExact, scale: scale) }
+    static func xStep(_ spec: AxesSpec, scale: Double) -> Double { x(spec, scale: scale).step }
+    static func yStep(_ spec: AxesSpec, scale: Double) -> Double { y(spec, scale: scale).step }
 
     static func niceStep(_ raw: Double) -> Double {
         guard raw > 0, raw.isFinite else { return 1 }
         let base = pow(10, floor(log10(raw)))
         for m in [1.0, 2.0, 5.0, 10.0] where m * base >= raw { return m * base }
         return 10 * base
-    }
-
-    static func format(_ v: Double) -> String {
-        if abs(v - v.rounded()) < 1e-9 { return String(Int(v.rounded())) }
-        var s = String(format: "%.4f", v)
-        while s.hasSuffix("0") { s.removeLast() }
-        if s.hasSuffix(".") { s.removeLast() }
-        return s
     }
 }
 

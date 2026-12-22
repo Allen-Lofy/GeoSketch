@@ -82,8 +82,8 @@ struct SliderSheet: View {
                 TextField("初始值", value: $value, format: .number)
             }
             .formStyle(.columns)
-            Text("名字可以直接用在函数（如 y = a x²）、圆锥曲线方程、旋转角、位似比和动态文本 {{a}} 中。拖动滑块或点“播放”，相关图形会实时变化。")
-                .font(.caption).foregroundStyle(.secondary)
+            MathText("名字可以直接用在函数（如 $y=ax^2$）、圆锥曲线方程、旋转角、位似比和动态文本 {{a}} 中。拖动滑块或点“播放”，相关图形会实时变化。", size: 10, dim: true)
+                .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -334,10 +334,10 @@ struct ValuePromptSheet: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 100)
                 }
-                Text(direction.trimmingCharacters(in: .whitespaces).isEmpty
-                     ? "方向空着：终点可以绕起点转动。写了方向（从 x 轴正方向逆时针量）：终点固定在这个方向上（极坐标）。"
-                     : "终点由极坐标确定：从起点出发，这个长度、这个方向；之后在右侧属性里可以改。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                MathText(direction.trimmingCharacters(in: .whitespaces).isEmpty
+                     ? "方向空着：终点可以绕起点转动。写了方向（从 $x$ 轴正方向逆时针量）：终点固定在这个方向上（极坐标）。"
+                     : "终点由极坐标确定：从起点出发，这个长度、这个方向；之后在右侧属性里可以改。", size: 10, dim: true)
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
             }
             if newAngle != nil, copy == nil, !known.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -422,11 +422,11 @@ struct RegionSheet: View {
     }
 
     var body: some View {
-        let un = editor.sketch[upper]?.name ?? "?", ln = lower.flatMap { editor.sketch[$0]?.name } ?? "x 轴"
+        let un = editor.sketch[upper]?.name ?? "?", ln = lower.flatMap { editor.sketch[$0]?.name } ?? "$x$ 轴"
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(un) 与 \(ln) 之间的区域").font(.headline)
+            MathText("$\(un)$ 与 \(lower == nil ? ln : "$\(ln)$") 之间的区域").font(.headline)
             HStack {
-                Text("x 从")
+                MathText("$x$ 从")
                 TextField("a", text: $aText).frame(width: 90).font(.system(.body, design: .monospaced))
                 Text("到")
                 TextField("b", text: $bText).frame(width: 90).font(.system(.body, design: .monospaced))

@@ -70,7 +70,7 @@ private struct SpaceSceneSection: View {
         }
         Section("坐标轴") {
             Toggle("显示坐标轴", isOn: axes(\.showAxes))
-            Toggle("xOy 平面网格", isOn: axes(\.showGrid))
+            Toggle(isOn: axes(\.showGrid)) { MathText("$xOy$ 平面网格") }
             Toggle("刻度", isOn: axes(\.showTicks))
             if s.axes.showTicks || s.axes.showGrid {
                 NumberField(title: "刻度间距", value: axes(\.tickStep), range: 0.5...5, step: 0.5, limits: 0.05...100)
@@ -191,14 +191,14 @@ private struct SpaceObjectSection: View {
     }
 
     private func coordField(_ label: String, _ text: Binding<String>) -> some View {
-        LabeledContent(label) {
+        LabeledContent {
             TextField("", text: text)
                 .multilineTextAlignment(.trailing)
                 .font(.system(.body, design: .monospaced))
                 .onSubmit {
                     if !editor.setPointCoordinates(object.id, x: x, y: y, z: z) { loadCoordinates() }
                 }
-        }
+        } label: { MathText("$\(label)$") }
     }
 
     private func loadCoordinates() {

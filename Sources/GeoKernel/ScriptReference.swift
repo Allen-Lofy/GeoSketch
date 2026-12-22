@@ -63,8 +63,8 @@ extension ConstructionScript {
     ## 坐标轴、函数、圆锥曲线
     ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
                                          只要网格：axes(xAxis=false, yAxis=false)；极坐标系（同心圆网格 + 极轴）：axes(polar=true, radius=4)（radius 为网格半径，默认 5）
-                                         tickStep=1、piTicks=true（横轴按 π/2、π 标刻度）、xLabel="x"、yLabel="y"
-                                         yTickStep=0.5 单独定纵轴刻度（不写和横轴一样）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）
+                                         tickStep=1 刻度间距（两根轴都用；可以写式子，刻度照样精确地标：113/335、sqrt(2)、1+sqrt(2)、ln(2)、pi/2；含 π、e、根号的只管横轴，纵轴自动）、xLabel="x"、yLabel="y"
+                                         yTickStep=0.5 单独定纵轴刻度（0 为自动）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略

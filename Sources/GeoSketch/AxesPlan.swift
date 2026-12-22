@@ -40,10 +40,11 @@ struct AxesPlan {
     @MainActor
     static func make(_ spec: AxesSpec, style st: Style, viewport vp: Viewport) -> AxesPlan? {
         let w = vp.size.width, h = vp.size.height
-        let step = AxesLayout.step(spec, scale: vp.scale), yStep = AxesLayout.yStep(spec, scale: vp.scale)
+        let xNumbers = AxesLayout.x(spec, scale: vp.scale), yNumbers = AxesLayout.y(spec, scale: vp.scale)
+        let xStep = xNumbers.step, yStep = yNumbers.step
         let lo = vp.worldMin, hi = vp.worldMax
         let o = vp.toScreen(.zero)
-        if spec.polar { return polar(spec, style: st, viewport: vp, step: step) }
+        if spec.polar { return polar(spec, style: st, viewport: vp, numbers: xNumbers) }
         // 实际画的范围（世界坐标），有限的轴和画面取交集
         let x0 = spec.xFinite ? max(lo.x, spec.xMin) : lo.x, x1 = spec.xFinite ? min(hi.x, spec.xMax) : hi.x
         let y0 = spec.yFinite ? max(lo.y, spec.yMin) : lo.y, y1 = spec.yFinite ? min(hi.y, spec.yMax) : hi.y
@@ -53,8 +54,6 @@ struct AxesPlan {
             guard j - i < 2000 else { return nil }
             return j >= i ? Array(i...j) : []
         }
-        // 横轴按 π 标刻度时：间隔取 π/2、π 或 2π 里屏幕上不挤的那个
-        let xStep = spec.xPiTicks ? AxesLayout.piStep(scale: vp.scale) : step
         guard let ix = multiples(xStep, x0, x1), let iy = multiples(yStep, y0, y1) else { return nil }
         var plan = AxesPlan()
         let sx0 = vp.toScreen(Vec2(x0, 0)).x, sx1 = vp.toScreen(Vec2(x1, 0)).x
@@ -63,11 +62,11 @@ struct AxesPlan {
         if spec.showGrid, x1 > x0, y1 > y0 {
             func vertical(_ x: Double) -> Line { let s = vp.toScreen(Vec2(x, 0)).x; return Line(a: CGPoint(x: s, y: sy0), b: CGPoint(x: s, y: sy1)) }
             func horizontal(_ y: Double) -> Line { let s = vp.toScreen(Vec2(0, y)).y; return Line(a: CGPoint(x: sx0, y: s), b: CGPoint(x: sx1, y: s)) }
-            let minorX = step / 5, minorY = yStep / 5
-            if !spec.xPiTicks, minorX * vp.scale >= 9, let mx = multiples(minorX, x0, x1) {
+            let minorX = xStep / 5, minorY = yStep / 5
+            if xNumbers.subdivides, minorX * vp.scale >= 9, let mx = multiples(minorX, x0, x1) {
                 plan.minorGrid += mx.filter { $0 % 5 != 0 }.map { vertical(Double($0) * minorX) }
             }
-            if minorY * vp.scale >= 9, let my = multiples(minorY, y0, y1) {
+            if yNumbers.subdivides, minorY * vp.scale >= 9, let my = multiples(minorY, y0, y1) {
                 plan.minorGrid += my.filter { $0 % 5 != 0 }.map { horizontal(Double($0) * minorY) }
             }
             plan.majorGrid = ix.map { vertical(Double($0) * xStep) } + iy.map { horizontal(Double($0) * yStep) }
@@ -87,6 +86,18 @@ struct AxesPlan {
             text(s, size, color) { let p = at($0); return CGPoint(x: p.x + st.offset.x, y: p.y + st.offset.y) }
             plan.texts[plan.texts.count - 1].part = t
         }
+        // 原点的字先占好位置：密的刻度数字碰到它就不写
+        let originInX = !spec.xFinite || (spec.xMin <= 0 && spec.xMax >= 0)
+        if showX && spec.showOrigin && originInX {
+            named(.origin, showY || spec.originLabel != "O" ? spec.originLabel : "0", showY ? 14 : 12, numberColor) {
+                CGPoint(x: showY ? o.x - 5 - $0.width : o.x - $0.width / 2, y: o.y - 5 - $0.height)
+            }
+        }
+        let originBox = plan.texts.first.map { CGRect(origin: $0.origin, size: $0.box).insetBy(dx: 1.5, dy: 1.5) }
+        func number(_ s: String, _ size: Double, _ at: (CGSize) -> CGPoint) {
+            text(s, size, numberColor, at)
+            if let b = originBox, let t = plan.texts.last, b.intersects(CGRect(origin: t.origin, size: t.box)) { plan.texts.removeLast() }
+        }
 
         if showX {
             let tip = spec.xFinite ? sx1 : w - 1
@@ -94,13 +105,13 @@ struct AxesPlan {
             let tipVisible = !spec.xFinite || spec.xMax <= hi.x
             plan.axes.append(Line(a: CGPoint(x: spec.xFinite ? sx0 : 0, y: o.y), b: CGPoint(x: tip, y: o.y)))
             if spec.showArrows, tipVisible { plan.arrows.append((CGPoint(x: tip, y: o.y), CGPoint(x: 1, y: 0))) }
+            let skip = !spec.showNumbers ? 1 : xNumbers.skip(ix, spacing: xStep * vp.scale, gap: 6) { Double(tex.item($0, size: xNumbers.size, color: numberColor).size.width) }
             for i in ix where i != 0 {
                 let x = vp.toScreen(Vec2(Double(i) * xStep, 0)).x
                 guard x < (spec.xFinite ? (spec.showArrows && tipVisible ? tip - 9 : tip + 0.5) : w - 22) else { continue }
                 if spec.showTicks { plan.ticks.append(Line(a: CGPoint(x: x, y: o.y), b: CGPoint(x: x, y: o.y + 4))) }
-                if spec.showNumbers {
-                    let s = spec.xPiTicks ? AxesLayout.piLabel(i, step: xStep) : AxesLayout.format(Double(i) * xStep)
-                    text(s, spec.xPiTicks ? 15 : 12, numberColor) { CGPoint(x: x - $0.width / 2, y: o.y - 5 - $0.height) }   // 分数小一号，字号放大一点
+                if spec.showNumbers, i % skip == 0 {
+                    number(xNumbers.text(i), xNumbers.size) { CGPoint(x: x - $0.width / 2, y: o.y - 5 - $0.height) }
                 }
             }
             if tipVisible {
@@ -112,22 +123,17 @@ struct AxesPlan {
             let tipVisible = !spec.yFinite || spec.yMax <= hi.y
             plan.axes.append(Line(a: CGPoint(x: o.x, y: spec.yFinite ? sy0 : 0), b: CGPoint(x: o.x, y: tip)))
             if spec.showArrows, tipVisible { plan.arrows.append((CGPoint(x: o.x, y: tip), CGPoint(x: 0, y: 1))) }
+            let skip = !spec.showNumbers ? 1 : yNumbers.skip(iy, spacing: yStep * vp.scale, gap: 2) { Double(tex.item($0, size: yNumbers.size, color: numberColor).size.height) }
             for i in iy where i != 0 {
                 let y = vp.toScreen(Vec2(0, Double(i) * yStep)).y
                 guard y < (spec.yFinite ? (spec.showArrows && tipVisible ? tip - 9 : tip + 0.5) : h - 22) else { continue }
                 if spec.showTicks { plan.ticks.append(Line(a: CGPoint(x: o.x, y: y), b: CGPoint(x: o.x + 4, y: y))) }
-                if spec.showNumbers {
-                    text(AxesLayout.format(Double(i) * yStep), 12, numberColor) { CGPoint(x: o.x - 6 - $0.width, y: y - $0.height / 2) }
+                if spec.showNumbers, i % skip == 0 {
+                    number(yNumbers.text(i), yNumbers.size) { CGPoint(x: o.x - 6 - $0.width, y: y - $0.height / 2) }
                 }
             }
             if tipVisible {
                 named(.y, spec.yLabel, 16, st.color) { CGPoint(x: o.x + 8, y: tip + 1 - $0.height - 6) }
-            }
-        }
-        let originInX = !spec.xFinite || (spec.xMin <= 0 && spec.xMax >= 0)
-        if showX && spec.showOrigin && originInX {
-            named(.origin, showY || spec.originLabel != "O" ? spec.originLabel : "0", showY ? 14 : 12, numberColor) {
-                CGPoint(x: showY ? o.x - 5 - $0.width : o.x - $0.width / 2, y: o.y - 5 - $0.height)
             }
         }
 
@@ -185,7 +191,8 @@ struct AxesPlan {
     }
 
     @MainActor
-    static func polar(_ spec: AxesSpec, style st: Style, viewport vp: Viewport, step: Double) -> AxesPlan? {
+    static func polar(_ spec: AxesSpec, style st: Style, viewport vp: Viewport, numbers: AxesLayout.Labels) -> AxesPlan? {
+        let step = numbers.step
         guard let layout = PolarLayout(spec, viewport: vp, step: step) else { return nil }
         let o = layout.origin, rpx = layout.radius, px = layout.spacing, n = layout.count
         var plan = AxesPlan()
@@ -225,13 +232,17 @@ struct AxesPlan {
         }
         func ticks(_ dir: CGPoint, from k0: Int) {
             guard n >= 1, k0 <= n else { return }
+            let skip = !spec.showNumbers ? 1 : numbers.skip(Array(k0...n), spacing: Double(px), gap: dir.x != 0 ? 6 : 2) {
+                let b = tex.item($0, size: numbers.size, color: numberColor).size
+                return Double(dir.x != 0 ? b.width : b.height)
+            }
             for k in k0...n where k != 0 {
                 let x = o.x + dir.x * CGFloat(k) * px, y = o.y + dir.y * CGFloat(k) * px
                 if spec.showTicks { plan.ticks.append(Line(a: CGPoint(x: x, y: y), b: CGPoint(x: x + dir.y * 4, y: y + dir.x * 4))) }
-                guard spec.showNumbers else { continue }
-                let s = AxesLayout.format(Double(k) * step)
-                if dir.x != 0 { text(s, 12, numberColor) { CGPoint(x: x - $0.width / 2, y: y - 5 - $0.height) } }
-                else { text(s, 12, numberColor) { CGPoint(x: x - 6 - $0.width, y: y - $0.height / 2) } }
+                guard spec.showNumbers, k % skip == 0 else { continue }
+                let s = numbers.text(k)
+                if dir.x != 0 { text(s, numbers.size, numberColor) { CGPoint(x: x - $0.width / 2, y: y - 5 - $0.height) } }
+                else { text(s, numbers.size, numberColor) { CGPoint(x: x - 6 - $0.width, y: y - $0.height / 2) } }
             }
         }
         for line in plan.axes {

@@ -240,7 +240,7 @@ struct StatusBar: View {
                     .buttonStyle(.borderless)
             }
             if settings.value.showCoordinates, let c = status.coordinate {
-                Text(String(format: "x: %.2f   y: %.2f", c.x, c.y))
+                MathText(String(format: "$x$: %.2f   $y$: %.2f", c.x, c.y), size: 11, dim: true)
                     .monospacedDigit()
             }
             Divider().frame(height: 14)

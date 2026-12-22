@@ -190,8 +190,8 @@ private struct ObjectSection: View {
                 LabeledContent("方向（°）") {
                     LiveField(value: a) { editor.editPolarPoint(obj.id, r: nil, angle: $0) }.multilineTextAlignment(.trailing).id("pa-\(obj.id)")
                 }
-                Text("从 \(o.flatMap { editor.sketch[$0]?.name } ?? "原点") 出发；方向从 x 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
-                    .font(.caption).foregroundStyle(.secondary)
+                MathText("从 \(o.flatMap { editor.sketch[$0]?.name } ?? "原点") 出发；方向从 $x$ 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。", size: 10, dim: true)
+                    .font(.caption)
             case .conicEquation:
                 Button("编辑方程…") { editor.curveInput = CurveInput(editing: obj.id) }
             case .sequence:
@@ -231,9 +231,9 @@ private struct CoordinateFields: View {
 
     var body: some View {
         HStack {
-            Text("x").foregroundStyle(.secondary)
+            MathText("$x$", dim: true)
             LiveField(value: current(0)) { apply(0, $0) }
-            Text("y").foregroundStyle(.secondary)
+            MathText("$y$", dim: true)
             LiveField(value: current(1)) { apply(1, $0) }
         }
         .id(id)
@@ -253,11 +253,11 @@ private struct PolarFields: View {
     var body: some View {
         let pc = editor.polarCoordinates(of: id)
         HStack {
-            Text("r").foregroundStyle(.secondary)
+            MathText("$r$", dim: true)
             LiveField(value: pc.map { AxesLayoutFormat.format($0.r, decimals: 4) } ?? "") { t in
                 if let r = value(t), let pc { editor.setPolar(id, r: r, degrees: pc.degrees) }
             }
-            Text("θ°").foregroundStyle(.secondary)
+            MathText(#"$\theta$（°）"#, dim: true)
             LiveField(value: pc.map { AxesLayoutFormat.format($0.degrees, decimals: 3) } ?? "") { t in
                 if let d = value(t), let pc { editor.setPolar(id, r: pc.r, degrees: d) }
             }
@@ -525,10 +525,10 @@ private struct AxisRangeRows: View {
         if case .axes(let spec)? = editor.sketch[id]?.definition {
             let finite = axis == 0 ? spec.xFinite : spec.yFinite
             let lo = axis == 0 ? spec.xMin : spec.yMin, hi = axis == 0 ? spec.xMax : spec.yMax
-            Picker(axis == 0 ? "x 轴延伸" : "y 轴延伸", selection: Binding(get: { finite }, set: { editor.setAxisFinite(id, axis: axis, $0) })) {
+            Picker(selection: Binding(get: { finite }, set: { editor.setAxisFinite(id, axis: axis, $0) })) {
                 Text("无限").tag(false)
                 Text("有限").tag(true)
-            }
+            } label: { MathText(axis == 0 ? "$x$ 轴延伸" : "$y$ 轴延伸") }
             .pickerStyle(.segmented)
             if finite {
                 HStack {
@@ -548,12 +548,12 @@ private struct AxesSection: View {
     private var isPolar: Bool { if case .axes(let s)? = editor.sketch[id]?.definition { return s.polar }; return false }
 
     private var spec: AxesSpec { if case .axes(let s)? = editor.sketch[id]?.definition { return s }; return AxesSpec() }
-    private static func step(_ v: Double) -> String { v > 0 ? AxesLayoutFormat.format(v, decimals: 4) : "" }
+    private static let stepHelp = #"可以写式子：\pi/2、113/335、1+\sqrt{2}、\ln 2，刻度照着精确地标；写小数就标小数，空着为自动"#
 
     var body: some View {
         Section("坐标轴") {
-            Toggle("x 轴", isOn: editor.axesBinding(id, \.showXAxis, fallback: true))
-            Toggle("y 轴", isOn: editor.axesBinding(id, \.showYAxis, fallback: true))
+            Toggle(isOn: editor.axesBinding(id, \.showXAxis, fallback: true)) { MathText("$x$ 轴") }
+            Toggle(isOn: editor.axesBinding(id, \.showYAxis, fallback: true)) { MathText("$y$ 轴") }
             Toggle("箭头", isOn: editor.axesBinding(id, \.showArrows, fallback: true))
             if isPolar {
                 TextField("极坐标网格半径", value: editor.axesBinding(id, \.xMax, fallback: 5), format: .number.precision(.fractionLength(0...3)))
@@ -567,16 +567,15 @@ private struct AxesSection: View {
             Toggle("刻度", isOn: editor.axesBinding(id, \.showTicks, fallback: true))
             Toggle("刻度数字", isOn: editor.axesBinding(id, \.showNumbers, fallback: true))
             Toggle("网格", isOn: editor.axesBinding(id, \.showGrid, fallback: true))
-            if !spec.xPiTicks || isPolar {
-                LabeledContent(isPolar ? "刻度间距" : "x 轴间距") {
-                    LiveField(value: Self.step(spec.tickStep), prompt: "自动") { editor.setAxisStep(id, axis: 0, $0) }.multilineTextAlignment(.trailing).id("xs-\(id)")
-                }
-            }
+            LabeledContent {
+                LiveField(value: AxisStep.fieldText(spec.tickStep, spec.tickText), prompt: "自动") { editor.setAxisStep(id, axis: 0, $0) }.multilineTextAlignment(.trailing).id("xs-\(id)")
+            } label: { MathText(isPolar ? "刻度间距" : "$x$ 轴间距") }
+            .help(Self.stepHelp)
             if !isPolar {
-                LabeledContent("y 轴间距") {
-                    LiveField(value: Self.step(spec.yTickStep), prompt: spec.tickStep > 0 ? "和 x 轴一样" : "自动") { editor.setAxisStep(id, axis: 1, $0) }.multilineTextAlignment(.trailing).id("ys-\(id)")
-                }
-                Toggle("横轴按 π 标刻度（π/2、π、3π/2…）", isOn: editor.axesBinding(id, \.xPiTicks, fallback: false))
+                LabeledContent {
+                    LiveField(value: AxisStep.fieldText(spec.yTickStep, spec.yTickText), prompt: "自动") { editor.setAxisStep(id, axis: 1, $0) }.multilineTextAlignment(.trailing).id("ys-\(id)")
+                } label: { MathText("$y$ 轴间距") }
+                .help(Self.stepHelp)
             }
             Toggle("极坐标网格（同心圆 + 射线）", isOn: editor.axesBinding(id, \.polar, fallback: false))
         }
@@ -585,8 +584,8 @@ private struct AxesSection: View {
             if spec.showOrigin {
                 LabeledContent("原点写成") { FormulaField(text: editor.axesBinding(id, \.originLabel, fallback: "O"), placeholder: "LaTeX") }
             }
-            LabeledContent("x 轴名称") { FormulaField(text: editor.axesBinding(id, \.xLabel, fallback: "x"), placeholder: "LaTeX") }
-            LabeledContent("y 轴名称") { FormulaField(text: editor.axesBinding(id, \.yLabel, fallback: "y"), placeholder: "LaTeX") }
+            LabeledContent { FormulaField(text: editor.axesBinding(id, \.xLabel, fallback: "x"), placeholder: "LaTeX") } label: { MathText("$x$ 轴名称") }
+            LabeledContent { FormulaField(text: editor.axesBinding(id, \.yLabel, fallback: "y"), placeholder: "LaTeX") } label: { MathText("$y$ 轴名称") }
             if AxisText.allCases.contains(where: { spec[style: $0].offset != .zero }) {
                 Button("文字回到默认位置") { editor.resetAxisTexts(id) }
             }
@@ -642,7 +641,7 @@ private struct MeasureSection: View {
         }
     }
 
-    private func title(_ m: EditorModel.Measurement) -> some View { Text(m.title).lineLimit(1).fixedSize() }
+    private func title(_ m: EditorModel.Measurement) -> some View { MathText(m.title.count == 1 ? "$\(m.title)$" : m.title).lineLimit(1).fixedSize() }
     private func approximate(_ m: EditorModel.Measurement) -> some View {
         Text("≈" + AxesLayoutFormat.format(m.value, decimals: 3)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
     }
@@ -881,7 +880,7 @@ private struct ExtraDefinitionSection: View {
         case .region(_, _, let a, let b):
             Section("区域范围") {
                 HStack {
-                    Text("x 从")
+                    MathText("$x$ 从")
                     LiveField(value: a) { editor.editRegionBounds(obj.id, a: $0, b: b) }
                     Text("到")
                     LiveField(value: b) { editor.editRegionBounds(obj.id, a: a, b: $0) }
@@ -892,7 +891,7 @@ private struct ExtraDefinitionSection: View {
         case .circleRadius(_, let r):
             Section("半径") {
                 HStack {
-                    Text("r =")
+                    MathText("$r=$")
                     LiveField(value: r) { editor.editRadius(obj.id, $0) }
                 }
                 .id(obj.id)

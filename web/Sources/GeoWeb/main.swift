@@ -197,7 +197,7 @@ final class WebApp {
         let w = WorkspaceStore.shared.current
         let st = editor.status
         var state = State(tool: editor.tool.rawValue, hint: st.smartHint ?? st.message ?? editor.hint,
-                     coord: SettingsStore.shared.value.showCoordinates ? st.coordinate.map { "x: " + String(format: "%.2f", $0.x) + "   y: " + String(format: "%.2f", $0.y) } ?? "" : "",
+                     coord: SettingsStore.shared.value.showCoordinates ? st.coordinate.map { "$x$: " + String(format: "%.2f", $0.x) + "   $y$: " + String(format: "%.2f", $0.y) } ?? "" : "",
                      zoom: Int((editor.sketch.view.scale / 50 * 100).rounded()), undo: undo.canUndo, redo: undo.canRedo, smart: st.smartHint != nil,
                      animating: !editor.animating.isEmpty, traced: !editor.traced.isEmpty, cursor: cursor, selected: editor.selection.count, objects: editor.sketch.objects.count,
                      groups: Tool.groups.map { $0.filter(w.contains).map(\.rawValue) }.filter { !$0.isEmpty }, workspace: w.name, background: "#" + editor.sketch.background.hex,

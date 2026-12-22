@@ -131,9 +131,11 @@ public enum ConstructionScript {
             if s.showTicks != d.showTicks { kw.append("ticks=\(s.showTicks)") }
             if s.showNumbers != d.showNumbers { kw.append("numbers=\(s.showNumbers)") }
             if s.showArrows != d.showArrows { kw.append("arrows=\(s.showArrows)") }
-            if s.tickStep != d.tickStep { kw.append("tickStep=\(num(s.tickStep))") }
-            if s.yTickStep != d.yTickStep { kw.append("yTickStep=\(num(s.yTickStep))") }
-            if s.xPiTicks { kw.append("piTicks=true") }
+            func step(_ v: Double, _ t: String) -> String { AxisStep.of(v, t)?.script ?? num(v) }
+            var implied = s
+            implied.implyY()
+            if s.tickStep != d.tickStep { kw.append("tickStep=\(step(s.tickStep, s.tickText))") }
+            if s.yTickStep != implied.yTickStep || s.yTickText != implied.yTickText { kw.append("yTickStep=\(step(s.yTickStep, s.yTickText))") }
             if s.polar { kw.append("polar=true") }
             if s.polar, !s.xFinite, s.xMax != d.xMax { kw.append("radius=\(num(s.xMax))") }
             if s.xLabel != d.xLabel { kw.append("xLabel=\(quote(s.xLabel))") }
@@ -809,10 +811,11 @@ public enum ConstructionScript {
                 s.showTicks = try a.bool("ticks", default: s.showTicks)
                 s.showNumbers = try a.bool("numbers", default: s.showNumbers)
                 s.showArrows = try a.bool("arrows", default: s.showArrows)
-                s.tickStep = try a.number("tickStep", default: s.tickStep)
-                s.yTickStep = try a.number("yTickStep", default: s.yTickStep)
-                s.xPiTicks = try a.bool("piTicks", default: s.xPiTicks)
+                if let (v, t) = try a.step("tickStep") { s.setStep(axis: 0, v, t) }
+                if let (v, t) = try a.step("yTickStep") { s.setStep(axis: 1, v, t) } else { s.implyY() }
                 s.polar = try a.bool("polar", default: s.polar)
+                // 旧写法 piTicks=true 就是横轴间距 π/2
+                if try a.bool("piTicks", default: false), !s.polar, s.xExact?.irrational != true { s.setStep(axis: 0, .pi / 2, "pi/2") }
                 let radius = try a.number("radius", default: 0)
                 if radius > 0 { s.xMax = radius }
                 s.xLabel = try a.string("xLabel", default: s.xLabel)
@@ -1418,6 +1421,13 @@ public enum ConstructionScript {
         mutating func number(_ k: String, default d: Double) throws -> Double {
             guard let t = kw(k) else { return d }
             return try numberValue(t)
+        }
+
+        /// 刻度间距：数值和写的式子（可以带引号，写 LaTeX）
+        mutating func step(_ k: String) throws -> (Double, String)? {
+            guard let raw = kw(k) else { return nil }
+            let t = ConstructionScript.unquote(raw) ?? raw, v = try numberValue(t)
+            return (v, AxisStep.source(t))
         }
 
         mutating func optionalNumber(_ k: String) throws -> Double? {

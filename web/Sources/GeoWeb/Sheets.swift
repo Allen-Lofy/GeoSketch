@@ -43,7 +43,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             for (t, get, set) in [("最小值", { lo }, { lo = $0 }), ("最大值", { hi }, { hi = $0 }), ("步长", { step }, { step = $0 }), ("初始值", { v }, { v = $0 })] as [(String, () -> Double, (Double) -> Void)] {
                 p.field(t, AxesLayoutFormat.format(get()), live: true) { if let d = Double($0), d.isFinite { set(d) } }
             }
-            p.caption("名字可以直接用在函数（如 y = a x²）、圆锥曲线方程、旋转角、位似比和动态文本 {{a}} 中。拖动滑块或点“播放”，相关图形会实时变化。")
+            p.caption("名字可以直接用在函数（如 $y=ax^2$）、圆锥曲线方程、旋转角、位似比和动态文本 {{a}} 中。拖动滑块或点“播放”，相关图形会实时变化。")
         }, enabled: { e.sliderNameProblem(n) == nil && hi != lo }, ok: {
             e.insertSlider(at: at, name: n, min: min(lo, hi), max: max(lo, hi), step: max(0, step), value: min(max(v, min(lo, hi)), max(lo, hi)))
         })
@@ -172,7 +172,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             if lengthStart != nil {
                 p.field(dirRadians ? "方向（弧度，可空）" : "方向（°，可空）", dir, live: true) { dir = $0 }
                 p.picker("方向单位", ["度", "弧度"], dirRadians ? 1 : 0, segmented: true) { dirRadians = $0 == 1 }
-                p.caption(dir.trimmingCharacters(in: .whitespaces).isEmpty ? "方向空着：终点可以绕起点转动。写了方向（从 x 轴正方向逆时针量）：终点固定在这个方向上（极坐标）。"
+                p.caption(dir.trimmingCharacters(in: .whitespaces).isEmpty ? "方向空着：终点可以绕起点转动。写了方向（从 $x$ 轴正方向逆时针量）：终点固定在这个方向上（极坐标）。"
                                                                          : "终点由极坐标确定：从起点出发，这个长度、这个方向；之后在右侧属性里可以改。")
             }
             if !known.isEmpty {
@@ -188,7 +188,7 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
     case .region(let u, let l):
         var (a, b) = e.suggestedBounds(upper: u, lower: l)
         return SheetModel(s.id, "\(name(u)) 与 \(l.map(name) ?? "x 轴") 之间的区域", close: close, build: { p in
-            p.fields([("x 从", a, { a = $0 }), ("到", b, { b = $0 })])
+            p.fields([("$x$ 从", a, { a = $0 }), ("到", b, { b = $0 })])
             if let x = value(a), let y = value(b), x != y {
                 if let r = e.regionIntegrals(upper: u, lower: l, a: x, b: y) {
                     p.text("定积分 ≈ " + AxesLayoutFormat.format(r.signed, decimals: 4), "面积 ≈ " + AxesLayoutFormat.format(r.area, decimals: 4))
@@ -668,26 +668,26 @@ final class CurveModel {
         let p = Panel("c" + id.uuidString)
         p.section("")
         p.text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"), "")
-        if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "隐函数", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
+        if editing == nil { p.picker("类型", ["$y=f(x)$", "参数方程", "极坐标", "隐函数", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
         func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push(typing: true) } }
         let range: [(String, () -> Void)]
         switch mode {
         case .graph:
-            f("y =", expr) { self.expr = $0 }
+            f("$y=$", expr) { self.expr = $0 }
             if [#"\int"#, #"\intop"#].contains(expr) {
                 p.button("使用定积分示例 ∫₀ˣ t dt") { self.expr = MathKeys.integralExample; self.push() }
             }
             range = [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
         case .parametric:
-            f("x(t) =", x) { self.x = $0 }
-            f("y(t) =", y) { self.y = $0 }
+            f("$x(t)=$", x) { self.x = $0 }
+            f("$y(t)=$", y) { self.y = $0 }
             range = [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
         case .polar:
-            f("ρ =", r) { self.r = $0 }
+            f(#"$\rho=$"#, r) { self.r = $0 }
             range = [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)].map { r in (r.0, { self.lo = r.1; self.hi = r.2; self.push() }) }
         case .implicit:
             f("方程", implicitExpr) { self.implicitExpr = $0 }
-            p.picker("坐标", ["直角坐标 x、y", "极坐标 r、θ"], implicitPolar ? 1 : 0, segmented: true) { i in
+            p.picker("坐标", ["直角坐标 $x$、$y$", #"极坐标 $r$、$\theta$"#], implicitPolar ? 1 : 0, segmented: true) { i in
                 let polar = i == 1
                 // 还是示例时跟着换成另一种坐标的示例
                 if self.implicitExpr == (self.implicitPolar ? CurveInputExamples.implicitPolar : CurveInputExamples.implicit) {
@@ -695,13 +695,13 @@ final class CurveModel {
                 }
                 self.implicitPolar = polar; self.push()
             }
-            p.caption("写成等式，例如 x²+y²=4；不写等号时当作等于 0")
+            p.caption("写成等式，例如 $x^2+y^2=4$；不写等号时当作等于 0")
             range = []
         case .conic:
             p.picker("曲线", ConicKind.allCases.map(\.title), ConicKind.allCases.firstIndex(of: kind)!, segmented: true) { self.kind = ConicKind.allCases[$0]; self.push() }
             p.picker("方向", kind == .parabola ? ["开口沿 x 轴", "开口沿 y 轴"] : ["焦点在 x 轴", "焦点在 y 轴"], vertical ? 1 : 0) { self.vertical = $0 == 1; self.push() }
             let set = { (kp: ReferenceWritableKeyPath<CurveModel, String>) in { (s: String) in self[keyPath: kp] = s; self.push() } }
-            p.fields(kind == .parabola ? [("p =", a, set(\.a)), ("顶点 x", h, set(\.h)), ("y", k, set(\.k))] : [("a =", a, set(\.a)), ("b =", b, set(\.b)), ("中心 x", h, set(\.h)), ("y", k, set(\.k))])
+            p.fields(kind == .parabola ? [("$p=$", a, set(\.a)), ("顶点 $x$", h, set(\.h)), ("$y$", k, set(\.k))] : [("$a=$", a, set(\.a)), ("$b=$", b, set(\.b)), ("中心 $x$", h, set(\.h)), ("$y$", k, set(\.k))])
             range = []
         case .piecewise:
             for item in pieces {
@@ -794,7 +794,7 @@ final class CurveModel {
             range = []
         }
         if !range.isEmpty {
-            p.fields([(mode == .graph ? "x 从" : (mode == .polar ? "θ 从" : "t 从"), lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
+            p.fields([(mode == .graph ? "$x$ 从" : (mode == .polar ? #"$\theta$ 从"# : "$t$ 从"), lo, { self.lo = $0; self.push() }), ("到", hi, { self.hi = $0; self.push() })])
             p.buttons(range, label: "常用范围")
         }
         if let x = error { p.warn(x) } else { p.latex(latex) }
@@ -822,7 +822,7 @@ final class CurveModel {
             if mode == .graph, error == nil, let props = properties() {
                 p.text("零点", props.zerosText)
                 p.text("极值", props.extremaText)
-                p.text("y 轴交点", props.yInterceptText)
+                p.text("$y$ 轴交点", props.yInterceptText)
             }
             if mode == .sequence, error == nil, let seq = SequenceSolver.solve(currentSequenceSpec, context: e.evalContext, name: currentSequenceName) {
                 let sym = SequenceSpec.baseSymbol(currentSequenceName)

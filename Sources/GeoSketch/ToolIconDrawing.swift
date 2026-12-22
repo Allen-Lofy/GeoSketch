@@ -1,6 +1,17 @@
 import SwiftUI
 
 extension Tool {
+    /// 向量的箭头：细长、尾部内收，线画到箭头根部为止（画到尖上会露出线头）
+    static func drawArrow(_ ctx: inout GraphicsContext, from a: CGPoint, to b: CGPoint, _ w: CGFloat, head k: CGFloat = 1, dash: Bool = false) {
+        let l = hypot(b.x - a.x, b.y - a.y), u = CGPoint(x: (b.x - a.x) / l, y: (b.y - a.y) / l)
+        let len = w * 0.4 * k, half = w * 0.155 * k, notch = len * 0.76
+        func at(_ back: CGFloat, _ side: CGFloat) -> CGPoint { CGPoint(x: b.x - u.x * back - u.y * side, y: b.y - u.y * back + u.x * side) }
+        var shaft = Path(); shaft.move(to: a); shaft.addLine(to: at(notch, 0))
+        ctx.stroke(shaft, with: .foreground, style: StrokeStyle(lineWidth: 1.5, lineCap: .butt, dash: dash ? [2.5, 2] : []))
+        var head = Path(); head.addLines([b, at(len, half), at(notch, 0), at(len, -half)]); head.closeSubpath()
+        ctx.fill(head, with: .foreground)
+    }
+
     /// 用路径画的工具图标
     func drawIcon(_ ctx: inout GraphicsContext, _ size: CGSize) {
         let w = size.width, h = size.height
@@ -80,25 +91,14 @@ extension Tool {
             top.move(to: P(0.02, 0.6)); top.addCurve(to: P(0.98, 0.05), control1: P(0.4, 0.55), control2: P(0.7, 0.4))
             ctx.stroke(top, with: shading, lineWidth: 1.5)
             line(P(0, 0.88), P(1, 0.88))
-        case .vector, .vectorAt:
-            let a = self == .vector ? P(0.15, 0.85) : P(0.1, 0.6), b = self == .vector ? P(0.85, 0.15) : P(0.62, 0.08)
-            line(a, b); dot(a)
-            var head = Path()
-            let d = CGPoint(x: (b.x - a.x), y: (b.y - a.y)), l = hypot(d.x, d.y)
-            let u = CGPoint(x: d.x / l, y: d.y / l), n = CGPoint(x: -u.y, y: u.x), s = w * 0.28
-            head.addLines([b, CGPoint(x: b.x - u.x * s + n.x * s * 0.45, y: b.y - u.y * s + n.y * s * 0.45),
-                           CGPoint(x: b.x - u.x * s - n.x * s * 0.45, y: b.y - u.y * s - n.y * s * 0.45)])
-            head.closeSubpath()
-            ctx.fill(head, with: shading)
-            if self == .vectorAt {
-                let a2 = P(0.38, 0.92), b2 = P(0.9, 0.4)
-                line(a2, b2, dash: true); dot(a2)
-                var h2 = Path()
-                h2.addLines([b2, CGPoint(x: b2.x - u.x * s + n.x * s * 0.45, y: b2.y - u.y * s + n.y * s * 0.45),
-                             CGPoint(x: b2.x - u.x * s - n.x * s * 0.45, y: b2.y - u.y * s - n.y * s * 0.45)])
-                h2.closeSubpath()
-                ctx.fill(h2, with: shading)
-            }
+        case .vector:
+            Self.drawArrow(&ctx, from: P(0.12, 0.88), to: P(0.94, 0.06), w)
+            dot(P(0.12, 0.88), 2.1)
+        case .vectorAt:
+            Self.drawArrow(&ctx, from: P(0.06, 0.62), to: P(0.64, 0.04), w, head: 0.85)
+            dot(P(0.06, 0.62), 2.1)
+            Self.drawArrow(&ctx, from: P(0.38, 0.94), to: P(0.96, 0.36), w, head: 0.85, dash: true)
+            dot(P(0.38, 0.94), 2.1)
         case .circleRadius:
             circle(P(0.5, 0.5), w * 0.4); dot(P(0.5, 0.5))
             line(P(0.5, 0.5), P(0.9, 0.5))

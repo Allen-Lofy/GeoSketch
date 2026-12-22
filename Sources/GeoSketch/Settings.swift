@@ -304,8 +304,8 @@ struct SettingsView: View {
             Section {
                 Toggle("新插入的坐标系有限延伸", isOn: $settings.value.axesFinite)
             } footer: {
-                Text("x 轴默认 −5 到 5，y 轴默认 −4 到 4。已有的坐标系在属性栏里改，选中后可以拖动四个端点。")
-                    .font(.caption).foregroundStyle(.secondary)
+                MathText("$x$ 轴默认 −5 到 5，$y$ 轴默认 −4 到 4。已有的坐标系在属性栏里改，选中后可以拖动四个端点。", size: 10, dim: true)
+                    .font(.caption)
             }
         }
         .formStyle(.grouped)

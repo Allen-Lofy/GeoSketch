@@ -65,8 +65,7 @@ extension CurveInputPanel {
 
             // 第二行：主表达式输入框
             HStack(spacing: 8) {
-                Text(seqMode == .explicit ? "\(sym)ₙ =" : "\(sym)ₙ₊₁ =")
-                    .font(.system(size: 15, design: .serif)).italic()
+                MathText(seqMode == .explicit ? "$\(sym)_n=$" : "$\(sym)_{n+1}=$", size: 15)
                     .fixedSize()
                     .frame(minWidth: 46, alignment: .trailing)
                 exprField(seqMode == .explicit ? "seq-explicit" : "seq-recursive", exprBinding, autofocus: true)

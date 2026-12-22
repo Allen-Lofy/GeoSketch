@@ -139,8 +139,10 @@ async function check(browser, native) {
     assert.ok(bitmap, '含导入位图时使用 PNG')
   }
   await page.click('[data-t=function]')
-  for (const mode of ['y = f(x)', '参数方程', '分段']) {
-    if (mode !== 'y = f(x)') await page.locator('#curve button').getByText(mode, { exact: true }).click()
+  // 第一种的名字是排好的公式
+  await page.locator('#curve .seg button.on svg[aria-label="y=f(x)"]').waitFor()
+  for (const mode of ['参数方程', '分段']) {
+    await page.locator('#curve button').getByText(mode, { exact: true }).click()
     await page.locator('#curve .seg button.on').getByText(mode, { exact: true }).waitFor()
     await page.waitForFunction(() => document.querySelector('#curve math-field') && !document.querySelector('#curve math-field:not([data-ready])'))
     const field = page.locator('#curve math-field').first()

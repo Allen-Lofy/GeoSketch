@@ -1,6 +1,6 @@
 import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.js'
 import { hide, find } from './pixels.js'
-import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst } from './ui.js'
+import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst, mathText } from './ui.js'
 import { syncKeypad } from './keypad.js'
 import { setupAssistant, checkModels } from './assistant.js'
 import { recordVideo } from './video.js'
@@ -154,7 +154,7 @@ function refresh() {
   for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
-  $('coord').hidden = is3D; $('coord').textContent = state.coord; $('zoom').textContent = state.zoom + '%'
+  $('coord').hidden = is3D; $('coord').replaceChildren(mathText(state.coord)); $('zoom').textContent = state.zoom + '%'
   $('z-slider').hidden = is3D
   if (!is3D && !zsDragging) $('z-slider').value = Math.round((Math.log10(Math.min(1000, Math.max(10, state.zoom))) - 1) / 2 * 1000)
   // 三维画板：顶栏视角预设/投影、坐标轴/网格开关、画布底部场景标签

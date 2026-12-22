@@ -48,7 +48,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     func live(_ id: UUID, _ axis: Int) -> (String, String, (String) -> Void) {
         let q = e.geometry[id]?.asPoint
-        return (axis == 0 ? "x" : "y", q.map { AxesLayoutFormat.format(axis == 0 ? $0.x : $0.y, decimals: 4) } ?? "", { text in
+        return (axis == 0 ? "$x$" : "$y$", q.map { AxesLayoutFormat.format(axis == 0 ? $0.x : $0.y, decimals: 4) } ?? "", { text in
             guard e.evaluates(text), let x = try? ExprParser.parse(text), let v = try? x.evaluate(EvalContext(variables: e.solved.variables)) else { return }
             if case .freePoint(let a, let b)? = e.sketch[id]?.definition {
                 e.edit([id], action: "修改坐标", coalesce: true) { $0.definition = axis == 0 ? .freePoint(x: v, y: b) : .freePoint(x: a, y: v) }
@@ -83,7 +83,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         case .polarPoint(let origin, let r, let a):
             p.field("长度", r, live: true) { e.editPolarPoint(o.id, r: $0, angle: nil) }
             p.field("方向（°）", a, live: true) { e.editPolarPoint(o.id, r: nil, angle: $0) }
-            p.caption("从 \(origin.flatMap { e.sketch[$0]?.name } ?? "原点") 出发；方向从 x 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
+            p.caption("从 \(origin.flatMap { e.sketch[$0]?.name } ?? "原点") 出发；方向从 $x$ 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
         case .conicEquation: p.button("编辑方程…") { e.curveInput = CurveInput(editing: o.id) }
         case .sequence: p.button("编辑数列…") { e.curveInput = CurveInput(editing: o.id) }
         default: break
@@ -156,8 +156,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.section("测量")
     for m in items {
         if let ex = m.exact {
-            p.measure(m.title, tex: ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ"), "≈" + AxesLayoutFormat.format(m.value, decimals: 3)) { e.addMeasurementText(m, near: o) }
-        } else { p.measure(m.title, tex: nil, m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit)) { e.addMeasurementText(m, near: o) } }
+            p.measure(m.title.count == 1 ? "$\(m.title)$" : m.title, tex: ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ"), "≈" + AxesLayoutFormat.format(m.value, decimals: 3)) { e.addMeasurementText(m, near: o) }
+        } else { p.measure(m.title.count == 1 ? "$\(m.title)$" : m.title, tex: nil, m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit)) { e.addMeasurementText(m, near: o) } }
     }
 }
 
@@ -195,8 +195,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
 @MainActor private func axes(_ p: Panel, _ e: EditorModel, _ id: UUID) {
     guard case .axes(let s)? = e.sketch[id]?.definition else { return }
     p.section("坐标轴")
-    p.toggle("x 轴", e.axesBinding(id, \.showXAxis, fallback: true))
-    p.toggle("y 轴", e.axesBinding(id, \.showYAxis, fallback: true))
+    p.toggle("$x$ 轴", e.axesBinding(id, \.showXAxis, fallback: true))
+    p.toggle("$y$ 轴", e.axesBinding(id, \.showYAxis, fallback: true))
     p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
     if s.polar {
         let r = e.axesBinding(id, \.xMax, fallback: 5)
@@ -205,7 +205,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     } else {
         for a in 0...1 {
             let finite = a == 0 ? s.xFinite : s.yFinite, lo = a == 0 ? s.xMin : s.yMin, hi = a == 0 ? s.xMax : s.yMax
-            p.picker(a == 0 ? "x 轴延伸" : "y 轴延伸", ["无限", "有限"], finite ? 1 : 0, segmented: true) { e.setAxisFinite(id, axis: a, $0 == 1) }
+            p.picker(a == 0 ? "$x$ 轴延伸" : "$y$ 轴延伸", ["无限", "有限"], finite ? 1 : 0, segmented: true) { e.setAxisFinite(id, axis: a, $0 == 1) }
             if finite {
                 p.fields([("从", AxesLayoutFormat.format(lo, decimals: 4), { _ = e.setAxisBound(id, axis: a, upper: false, $0) }),
                           ("到", AxesLayoutFormat.format(hi, decimals: 4), { _ = e.setAxisBound(id, axis: a, upper: true, $0) })])
@@ -216,13 +216,9 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.toggle("刻度", e.axesBinding(id, \.showTicks, fallback: true))
     p.toggle("刻度数字", e.axesBinding(id, \.showNumbers, fallback: true))
     p.toggle("网格", e.axesBinding(id, \.showGrid, fallback: true))
-    func step(_ v: Double) -> String { v > 0 ? AxesLayoutFormat.format(v, decimals: 4) : "" }
-    if !s.xPiTicks || s.polar {
-        p.field(s.polar ? "刻度间距" : "x 轴间距", step(s.tickStep), placeholder: "自动") { _ = e.setAxisStep(id, axis: 0, $0) }
-    }
+    p.field(s.polar ? "刻度间距" : "$x$ 轴间距", AxisStep.fieldText(s.tickStep, s.tickText), placeholder: "自动") { _ = e.setAxisStep(id, axis: 0, $0) }
     if !s.polar {
-        p.field("y 轴间距", step(s.yTickStep), placeholder: s.tickStep > 0 ? "和 x 轴一样" : "自动") { _ = e.setAxisStep(id, axis: 1, $0) }
-        p.toggle("横轴按 π 标刻度（π/2、π、3π/2…）", e.axesBinding(id, \.xPiTicks, fallback: false))
+        p.field("$y$ 轴间距", AxisStep.fieldText(s.yTickStep, s.yTickText), placeholder: "自动") { _ = e.setAxisStep(id, axis: 1, $0) }
     }
     p.toggle("极坐标网格（同心圆 + 射线）", e.axesBinding(id, \.polar, fallback: false))
     p.section("文字")
@@ -230,8 +226,8 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     let ol = e.axesBinding(id, \.originLabel, fallback: "O")
     if s.showOrigin { p.formula("原点写成", ol.wrappedValue, placeholder: "LaTeX") { ol.wrappedValue = $0 } }
     let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
-    p.formula("x 轴名称", xl.wrappedValue, placeholder: "LaTeX") { xl.wrappedValue = $0 }
-    p.formula("y 轴名称", yl.wrappedValue, placeholder: "LaTeX") { yl.wrappedValue = $0 }
+    p.formula("$x$ 轴名称", xl.wrappedValue, placeholder: "LaTeX") { xl.wrappedValue = $0 }
+    p.formula("$y$ 轴名称", yl.wrappedValue, placeholder: "LaTeX") { yl.wrappedValue = $0 }
     if AxisText.allCases.contains(where: { s[style: $0].offset != .zero }) { p.button("文字回到默认位置") { e.resetAxisTexts(id) } }
     p.caption("画布上的这三个字可以直接拖动，双击改字和字号。")
     p.section("样式")
@@ -555,10 +551,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         }
     case .region(_, _, let a, let b):
         p.section("区域范围")
-        p.fields([("x 从", a, { e.editRegionBounds(o.id, a: $0, b: b) }), ("到", b, { e.editRegionBounds(o.id, a: a, b: $0) })])
+        p.fields([("$x$ 从", a, { e.editRegionBounds(o.id, a: $0, b: b) }), ("到", b, { e.editRegionBounds(o.id, a: a, b: $0) })])
         p.caption(tip)
     case .circleRadius(_, let r):
-        p.section("半径"); p.field("r =", r, live: true) { e.editRadius(o.id, $0) }; p.caption(tip)
+        p.section("半径"); p.field("$r=$", r, live: true) { e.editRadius(o.id, $0) }; p.caption(tip)
     case .lineThrough(_, _, .segment):
         if let c = e.fixedLengthCircle(of: o), case .circleRadius(_, let r)? = e.sketch[c]?.definition {
             p.section("定长线段"); p.field("长度", r, live: true) { e.editRadius(c, $0) }; p.caption("拖动终点可以绕起点转动，长度不变。" + tip)

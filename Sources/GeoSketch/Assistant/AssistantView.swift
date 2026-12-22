@@ -233,14 +233,15 @@ private struct ItemView: View {
             VStack(alignment: .trailing, spacing: 5) {
                 ForEach(Array(images.enumerated()), id: \.offset) { _, d in Thumbnail(data: d, size: 120) }
                 if !t.isEmpty {
-                    Text(t).textSelection(.enabled)
+                    MathText(t).textSelection(.enabled)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.18)))
                 }
             }
             .padding(.leading, 30)
         case .reply(let t):
-            Text(Self.markdown(t)).textSelection(.enabled)
+            MathText(t, markdown: true).textSelection(.enabled)
+                .contextMenu { Button("拷贝全文") { copy(t) } }
         case .step(let t):
             Label(t, systemImage: "checkmark").font(.caption).foregroundStyle(.secondary).lineLimit(3).help(t)
         case .error(let t):
@@ -254,8 +255,10 @@ private struct ItemView: View {
         }
     }
 
-    private static func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    /// 原文，公式保留 LaTeX 写法
+    private func copy(_ s: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
     }
 }
 
@@ -278,7 +281,7 @@ private struct ReasoningView: View {
             }
             .buttonStyle(.plain)
             if expanded {
-                Text(text).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                MathText(text, size: 10, markdown: true, maxWidth: 270, dim: true).font(.caption).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))

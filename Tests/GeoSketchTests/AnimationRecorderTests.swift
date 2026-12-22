@@ -42,28 +42,53 @@ import GeoKernel
     }
 }
 
-/// 横轴按 π 标刻度、滑块显示自己的标注
-@MainActor struct PiTicksTests {
-    @Test func labels() {
-        let h = Double.pi / 2
-        #expect(AxesLayout.piLabel(1, step: h) == "\\frac{\\pi}{2}")
-        #expect(AxesLayout.piLabel(2, step: h) == "\\pi")
-        #expect(AxesLayout.piLabel(3, step: h) == "\\frac{3\\pi}{2}")
-        #expect(AxesLayout.piLabel(-4, step: h) == "-2\\pi")
-        #expect(AxesLayout.piLabel(3, step: .pi) == "3\\pi")
-        #expect(AxesLayout.piStep(scale: 50) == h)         // π/2 ≈ 78 点
-        #expect(AxesLayout.piStep(scale: 10) == 2 * .pi)   // 太挤就放宽
+/// 刻度间距的精确写法
+@MainActor struct AxisStepTests {
+    @Test func labels() throws {
+        // 只有数值时也认得出常见的
+        let h = try #require(AxisStep.of(.pi / 2, ""))
+        #expect([1, 2, 3, -4].map(h.latex) == ["\\frac{\\pi}{2}", "\\pi", "\\frac{3\\pi}{2}", "-2\\pi"])
+        #expect(h.text == "π/2")
+        #expect(AxisStep.of(3 * .pi / 4, "")?.script == "3*pi/4")
+        #expect(AxisStep.of(M_E, "")?.latex(3) == "3e")
+        #expect(AxisStep.of(1.0 / 7, "")?.latex(-7) == "-1")
+        #expect(AxisStep.of(2.0.squareRoot(), "")?.text == "\\sqrt{2}")
+        #expect(AxisStep.of(113.0 / 335, "113/335")?.latex(5) == "\\frac{113}{67}")
+        // 写得完的小数、碰巧接近的数都照常写
+        for v in [1, 0.5, 0.25, 0.125, 0.03125, 2, 3.14, 3.1416, 2.718, 0.3333, 1.4142] { #expect(AxisStep.of(v, "") == nil) }
     }
 
-    @Test func axesPlanUsesPiAndScriptKeepsIt() throws {
-        let objs = try ConstructionScript.parse("ax = axes(piTicks=true)")
+    @Test(arguments: ["tickStep=pi/2", "piTicks=true"]) func scriptUsesPi(_ kw: String) throws {
+        let objs = try ConstructionScript.parse("ax = axes(\(kw))")
         guard case .axes(let spec) = objs[0].definition else { Issue.record(); return }
-        #expect(spec.xPiTicks)
-        #expect(ConstructionScript.export(objs).contains("piTicks=true"))
+        #expect(spec.tickStep == .pi / 2 && spec.yTickStep == 0)
+        #expect(ConstructionScript.export(objs).contains("tickStep=pi/2"))
         let vp = Viewport(ViewState(center: Vec2(3, 0), scale: 50), size: CGSize(width: 800, height: 400))
         let plan = try #require(AxesPlan.make(spec, style: objs[0].style, viewport: vp))
         #expect(plan.texts.contains { $0.latex == "\\frac{3\\pi}{2}" })
         #expect(plan.texts.filter { $0.latex == "2" }.count <= 1)   // 横轴不再标 1、2、3（纵轴照旧可能有一个）
+    }
+
+    /// tickStep=1 两根轴都用；导出再读回来不变
+    @Test func scriptRoundTrip() throws {
+        for (kw, x, y) in [("tickStep=1", 1.0, 1.0), ("tickStep=1, yTickStep=0", 1, 0), ("tickStep=e, yTickStep=1/3", M_E, 1.0 / 3), ("yTickStep=sqrt(2)/2", 0, 2.0.squareRoot() / 2), ("tickStep=3*pi/4", 3 * .pi / 4, 0)] {
+            let objs = try ConstructionScript.parse("ax = axes(\(kw))")
+            for o in [objs[0], try ConstructionScript.parse(ConstructionScript.export(objs))[0]] {
+                guard case .axes(let s) = o.definition else { Issue.record(); return }
+                #expect(abs(s.tickStep - x) < 1e-12 && abs(s.yTickStep - y) < 1e-12, "\(kw)")
+            }
+        }
+    }
+}
+
+/// 话里夹的公式：切分规则
+struct MathMarkupTests {
+    @Test func split() {
+        #expect(MathMarkup.split("设 $x^2$，则\\(y\\)。") == [.text("设 "), .math("x^2", display: false), .text("，则"), .math("y", display: false), .text("。")])
+        #expect(MathMarkup.split("得$$\\frac{1}{2}$$好") == [.text("得"), .math("\\frac{1}{2}", display: true), .text("好")])
+        for s in ["一支 $5，两支 $9", "$ x $", "还没写完 $x^2", "`$x$` 是代码"] { #expect(MathMarkup.split(s) == [.text(s)]) }
+        #expect(MathMarkup.split("\\$5") == [.text("$5")])
+        #expect(MathMarkup.plain("$x$ 轴") == "x 轴")
     }
 }
 

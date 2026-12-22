@@ -74,7 +74,7 @@ extension EditorModel {
             guard case .axes(let spec) = obj.definition else { continue }
             if spec.polar {
                 // 极坐标网格：同心圆和每 15° 一条射线的交点 12px；否则吸到最近的圆（沿半径方向）或射线 6px
-                let R = AxesPlan.polarRadius(spec), step = AxesLayout.step(spec, scale: scale)
+                let R = AxesPlan.polarRadius(spec), step = AxesLayout.xStep(spec, scale: scale)
                 let rho = w.length
                 if spec.showGrid && prefs.snapGrid && rho <= R + 6 / scale {
                     let unit = Double.pi / 12

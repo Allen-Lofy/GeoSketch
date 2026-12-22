@@ -321,7 +321,7 @@ extension EditorModel {
         edit([id], action: on ? "坐标轴有限延伸" : "坐标轴无限延伸") { $0.definition = .axes(spec) }
     }
 
-    /// 刻度间距：空着或 0 为自动（纵轴为和横轴一样），可以写 1/2、\sqrt{2}；写错了返回 false
+    /// 刻度间距：空着或 0 为自动，可以写 \pi/2、113/335、1+\sqrt{2}、\ln 2，刻度照这样精确地标；两根轴互不影响。写错了返回 false
     @discardableResult
     func setAxisStep(_ id: UUID, axis: Int, _ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -330,8 +330,13 @@ extension EditorModel {
             guard let e = try? ExprParser.parse(t), let x = try? e.evaluate(EvalContext(variables: solved.variables)), x.isFinite, x >= 0 else { return false }
             v = x
         }
-        axesBinding(id, axis == 0 ? \.tickStep : \.yTickStep, fallback: 0).wrappedValue = v
-        if v > 0, v * viewport.scale < 12 { status.message = "刻度间距太密，现在先按自动的画；放大后就会用 \(AxesLayoutFormat.format(v, decimals: 4))" }
+        let source = AxisStep.source(t)
+        edit([id], action: "刻度间距", coalesce: true) { o in
+            guard case .axes(var spec) = o.definition else { return }
+            spec.setStep(axis: axis, v, v > 0 ? source : "")
+            o.definition = .axes(spec)
+        }
+        if v > 0, v * viewport.scale < 12 { status.message = "刻度间距太密，现在先画疏一些；放大后就会用 \(AxisStep.fieldText(v, source))" }
         return true
     }
 

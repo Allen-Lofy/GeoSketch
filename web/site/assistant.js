@@ -1,7 +1,7 @@
 // AI 助手（Windows 桌面版）：对话、联网、右侧面板。画板上的工具在内核里（AssistantCanvas，和 Mac 版共用），
 // 这里只管和服务商来回。联网经桌面程序转发（geoNative.http），网页直接请求会被跨域限制挡住
 import { call, hooks } from './host.js'
-import { el, ui } from './ui.js'
+import { el, splitMath, texNode, ui } from './ui.js'
 import { recordVideo } from './video.js'
 
 const $ = id => document.getElementById(id)
@@ -314,13 +314,22 @@ function clear() {
 // ---------- 面板 ----------
 
 const examples = ['画三角形 ABC，作它的外接圆和垂心', '画 y=x²−2x−3 的图像，标出零点和顶点', '正方体 ABCD-A₁B₁C₁D₁，作过 A、C、B₁ 的截面', '帮我画一个九点圆与欧拉线定理']
-/** 粗体、行内代码，其余原样（不当 HTML） */
+/** 粗体、行内代码、公式，其余原样（不当 HTML）。公式先换成占位符，粗体里也能夹公式 */
 function rich(text) {
+  const tex = []
+  const s = splitMath(text.replaceAll('\uFFFC', '')).map(p => p.t ?? (tex.push(p), '\uFFFC')).join('')
+  const put = (to, t) => {
+    t.split('\uFFFC').forEach((x, i) => {
+      if (i) { const p = tex.shift(), n = texNode(p.tex, p.block); if (p.block) { const d = el('span', 'ai-tex'); d.append(n); to.append(d) } else to.append(n) }
+      if (x) to.append(x)
+    })
+    return to
+  }
   const f = document.createDocumentFragment()
-  for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
-    if (/^\*\*.+\*\*$/.test(part)) f.append(el('b', '', part.slice(2, -2)))
+  for (const part of s.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+    if (/^\*\*.+\*\*$/s.test(part)) f.append(put(el('b'), part.slice(2, -2)))
     else if (/^`.+`$/.test(part)) f.append(el('code', '', part.slice(1, -1)))
-    else f.append(part)
+    else put(f, part)
   }
   return f
 }
@@ -349,12 +358,12 @@ function draw() {
   for (const i of items) {
     if ((i.kind === 'reasoning' || i.kind === 'reasoning-note') && !c.showReasoning) continue
     const d = el('div', 'ai-' + i.kind)
-    if (i.kind === 'user') { for (const b of i.images ?? []) d.append(thumb(b)); if (i.text) d.append(el('p', '', i.text)) }
+    if (i.kind === 'user') { for (const b of i.images ?? []) d.append(thumb(b)); if (i.text) { const p = el('p'); p.append(rich(i.text)); d.append(p) } }
     else if (i.kind === 'reply') d.append(rich(i.text))
     else if (i.kind === 'reasoning') {
       const s = el('details'); s.open = !!i.open
       const sum = el('summary', '', '思考过程'); sum.onclick = () => { i.open = !s.open }
-      s.append(sum, el('div', 'ai-reasoning-text', i.text))
+      const body = el('div', 'ai-reasoning-text'); body.append(rich(i.text)); s.append(sum, body)
       d.append(s)
     }
     else if (i.kind === 'reasoning-note') d.append(i.text)

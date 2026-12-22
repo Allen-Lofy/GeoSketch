@@ -223,15 +223,15 @@ struct CurveInputPanel: View {
     private var fields: some View {
         switch mode {
         case .graph:
-            row("y =", $expr, autofocus: true)
-            domainRow("x 从", "不限", "不限", presets: [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)])
+            row("y=", $expr, autofocus: true)
+            domainRow("$x$ 从", "不限", "不限", presets: [("不限", "", ""), ("x ≥ 0", "0", ""), ("−5 ~ 5", "-5", "5"), ("0 ~ 2π", "0", #"2\pi"#)])
         case .parametric:
-            row("x(t) =", $xExpr, autofocus: true)
-            row("y(t) =", $yExpr)
-            domainRow("t 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")])
+            row("x(t)=", $xExpr, autofocus: true)
+            row("y(t)=", $yExpr)
+            domainRow("$t$ 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#), ("0 ~ 1", "0", "1"), ("−5 ~ 5", "-5", "5")])
         case .polar:
-            row("ρ =", $rExpr, autofocus: true)
-            domainRow("θ 从", "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)])
+            row("\\rho=", $rExpr, autofocus: true)
+            domainRow(#"$\theta$ 从"#, "0", "2pi", presets: [("0 ~ 2π", "0", #"2\pi"#), ("0 ~ π", "0", #"\pi"#), ("0 ~ 4π", "0", #"4\pi"#), ("−π ~ π", #"-\pi"#, #"\pi"#)])
         case .implicit:
             row("方程", $implicitExpr, autofocus: true)
             HStack(spacing: 8) {
@@ -258,10 +258,10 @@ struct CurveInputPanel: View {
             }
             HStack(spacing: 10) {
                 if conicKind == .parabola {
-                    small("p =", $aText, autofocus: true)
+                    small("$p=$", $aText, autofocus: true)
                 } else {
-                    small("a =", $aText, autofocus: true)
-                    small("b =", $bText)
+                    small("$a=$", $aText, autofocus: true)
+                    small("$b=$", $bText)
                 }
                 small(conicKind == .parabola ? "顶点 (" : "中心 (", $hText)
                 small(",", $kText)
@@ -356,14 +356,14 @@ struct CurveInputPanel: View {
 
     private func row(_ title: String, _ text: Binding<String>, autofocus: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(.system(size: 15, design: .serif)).italic().frame(width: 52, alignment: .trailing)
+            MathText(title == "方程" ? title : "$\(title)$", size: title == "方程" ? 13 : 15).font(title == "方程" ? .callout : .system(size: 15)).fixedSize().frame(width: 52, alignment: .trailing)
             exprField(title, text, autofocus: autofocus).frame(maxWidth: .infinity).frame(height: visual ? 44 : 26)
         }
     }
 
     private func small(_ title: String, _ text: Binding<String>, autofocus: Bool = false) -> some View {
         HStack(spacing: 4) {
-            Text(title).font(.callout)
+            MathText(title, size: 12).font(.callout)
             MathField(text: text, focus: focus, autofocus: autofocus, fontSize: 13, onSubmit: commit, onCancel: cancel)
                 .frame(width: 64, height: 24)
         }
@@ -371,7 +371,7 @@ struct CurveInputPanel: View {
 
     private func domainRow(_ title: String, _ lo: String, _ hi: String, presets: [(String, String, String)]) -> some View {
         HStack(spacing: 6) {
-            Text(title).font(.callout).frame(width: 52, alignment: .trailing)
+            MathText(title, size: 12).font(.callout).frame(width: 52, alignment: .trailing)
             MathField(text: $minText, placeholder: lo, focus: focus, fontSize: 13, onSubmit: commit, onCancel: cancel)
                 .frame(width: 66, height: 24)
             Text("到").font(.callout).fixedSize()

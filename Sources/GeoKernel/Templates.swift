@@ -65,7 +65,7 @@ public enum BuiltinTemplates {
     static func gridOnly() -> SketchTemplate {
         var s = Sketch()
         var spec = AxesSpec(showGrid: true, showXAxis: false, showYAxis: false)
-        spec.tickStep = 1
+        (spec.tickStep, spec.yTickStep) = (1, 1)
         s.add(.axes(spec), label: LabelSpec(visible: false))
         return SketchTemplate(id: tid(9), name: "网格（无坐标轴）", category: "坐标系", objects: s.objects)
     }
@@ -75,7 +75,7 @@ public enum BuiltinTemplates {
         var s = Sketch()
         var spec = AxesSpec(showGrid: true, showYAxis: false)
         spec.polar = true
-        spec.tickStep = 1
+        (spec.tickStep, spec.yTickStep) = (1, 1)
         spec.xMax = 4
         s.add(.axes(spec), label: LabelSpec(visible: false))
         return SketchTemplate(id: tid(10), name: "极坐标系", category: "坐标系", objects: s.objects)

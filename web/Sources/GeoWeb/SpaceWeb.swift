@@ -70,7 +70,7 @@ private func spaceSceneInspector(_ p: Panel, _ e: SpaceEditorModel) {
 
     p.section("坐标轴")
     p.toggle("显示坐标轴", s.axes.showAxes) { v in var a = e.scene.axes; a.showAxes = v; e.setAxes(a) }
-    p.toggle("xOy 平面网格", s.axes.showGrid) { v in var a = e.scene.axes; a.showGrid = v; e.setAxes(a) }
+    p.toggle("$xOy$ 平面网格", s.axes.showGrid) { v in var a = e.scene.axes; a.showGrid = v; e.setAxes(a) }
     p.toggle("刻度", s.axes.showTicks) { v in var a = e.scene.axes; a.showTicks = v; e.setAxes(a) }
     if s.axes.showTicks || s.axes.showGrid {
         p.number("刻度间距", s.axes.tickStep, 0.5...5, step: 0.5, limits: 0.05...100) { v in
@@ -108,9 +108,9 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
     case .point(let pt):
         p.section("坐标")
         if case .point(let px, let py, let pz) = o.definition {
-            p.field("x", px) { if !e.setPointCoordinates(o.id, x: $0, y: py, z: pz) { app.uiDirty = true } }
-            p.field("y", py) { if !e.setPointCoordinates(o.id, x: px, y: $0, z: pz) { app.uiDirty = true } }
-            p.field("z", pz) { if !e.setPointCoordinates(o.id, x: px, y: py, z: $0) { app.uiDirty = true } }
+            p.field("$x$", px) { if !e.setPointCoordinates(o.id, x: $0, y: py, z: pz) { app.uiDirty = true } }
+            p.field("$y$", py) { if !e.setPointCoordinates(o.id, x: px, y: $0, z: pz) { app.uiDirty = true } }
+            p.field("$z$", pz) { if !e.setPointCoordinates(o.id, x: px, y: py, z: $0) { app.uiDirty = true } }
             p.caption("可以写表达式或滑块名字，回车生效。")
         } else {
             p.text("坐标", fmt3D(pt))

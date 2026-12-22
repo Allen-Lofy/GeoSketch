@@ -59,7 +59,7 @@ extension EditorModel {
                 if case .axes(let spec) = obj.definition {
                     var d = Double.infinity
                     if spec.polar {
-                        let step = AxesLayout.step(spec, scale: vp.scale)
+                        let step = AxesLayout.xStep(spec, scale: vp.scale)
                         guard let layout = AxesPlan.PolarLayout(spec, viewport: vp, step: step) else { continue }
                         if spec.showGrid { d = abs(Double(layout.origin.distance(to: p) - layout.radius)) }
                         for l in layout.axes {
