@@ -60,7 +60,8 @@ extension EditorModel {
     private func resolvePoint(at p: CGPoint) -> UUID {
         if let id = hitTest(p, kinds: [.point]) { return id }
         if let m = smartResult(at: p) {
-            return prefs.smartRelations ? SmartSnap.apply(m.recipe, at: m.point, to: &document.sketch)
+            // iPad 上吸附一直开着：方向只对齐位置，不然点会在不知情时被限制在一条线上
+            return prefs.smartRelations && !(Self.alwaysSmart && Self.isDirection(m)) ? SmartSnap.apply(m.recipe, at: m.point, to: &document.sketch)
                                         : document.sketch.add(.freePoint(x: m.point.x, y: m.point.y))
         }
         let vp = viewport, g = geometry
@@ -423,12 +424,14 @@ extension EditorModel {
             }
 
         case .angleWithSize:
+            // [改动] 先点顶点，再点角一边上的点（和 0.3.4 改版一致）
             let id = resolvePoint(at: p)
             if pending.contains(id) { return }
             pending.append(id)
             if pending.count == 2 {
-                let (a, v) = (pending[0], pending[1])
+                let (v, a) = (pending[0], pending[1])
                 pending = []
+                sheetPickPoints = []
                 activeSheet = .valuePrompt(.angle(side: a, vertex: v))
             }
 

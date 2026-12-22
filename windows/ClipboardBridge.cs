@@ -25,7 +25,7 @@ namespace GeoSketch
         const uint Dib = 8, DibV5 = 17, UnicodeText = 13, EnhMetafile = 14;
 
         /// png：带图形数据和分辨率，原样写。flat：像素里也藏了数据的同一张图，做成位图给只认位图的软件。
-        /// svg：拷贝成 SVG 时才有，这时 png 为空：设计软件只要有图片就粘成图片。
+        /// svg：普通拷贝只放在 Office 包里；单独拷贝成 SVG 时 png 为空，才直接写 SVG 格式。
         /// emf：拷贝成 EMF 时为 true，svg 是用来画 EMF 的；画出来了就只放 EMF（Word、WPS 见到 GVML、PNG 就粘成图片）
         /// 返回 false 表示要的是 EMF 但没画出来（这时按图片拷贝）
         public static bool Write(IntPtr owner, string objects, byte[] png, byte[] flat, string svg = "", bool emf = false)
@@ -36,11 +36,11 @@ namespace GeoSketch
                 try { hemf = EmfRenderer.Create(svg); } catch { hemf = IntPtr.Zero; }   // 画不出来就只给图片
             }
             var items = new List<KeyValuePair<uint, byte[]>> { new KeyValuePair<uint, byte[]>(Objects, Encoding.UTF8.GetBytes(objects + "\0")) };
-            if (!string.IsNullOrEmpty(svg) && !emf) items.Add(new KeyValuePair<uint, byte[]>(Svg, Encoding.UTF8.GetBytes(svg)));
+            if (png.Length == 0 && !string.IsNullOrEmpty(svg) && !emf) items.Add(new KeyValuePair<uint, byte[]>(Svg, Encoding.UTF8.GetBytes(svg)));
             // 有 EMF 时不再放 PNG、位图：WPS 不按顺序挑，见到 PNG 就粘成 PNG。只认位图的软件由系统从 EMF 转出
             if (png.Length > 0 && hemf == IntPtr.Zero)
             {
-                items.Add(new KeyValuePair<uint, byte[]>(Gvml, Formats.Gvml(png)));
+                items.Add(new KeyValuePair<uint, byte[]>(Gvml, Formats.Gvml(png, emf ? null : svg)));
                 items.Add(new KeyValuePair<uint, byte[]>(Png, png));
                 items.Add(new KeyValuePair<uint, byte[]>(Dib, ToDib(flat, Formats.PixelsPerMeter(png))));
             }

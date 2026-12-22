@@ -7,6 +7,9 @@ import GeoKernel
 extension EditorModel {
     // MARK: - 命中检测（屏幕坐标）
 
+    /// 命中范围的倍数：手指比鼠标粗，iPad 上放宽（Apple Pencil、触控板仍是 1）
+    static var reach = 1.0
+
     private var acceptsImplicitCurve: Bool {
         switch tool {
         case .trim, .tangent, .region, .fill: return false
@@ -20,7 +23,7 @@ extension EditorModel {
     /// 锁定的图片当作背景，平时点不到；右键菜单用 includeLockedImages 才能选中它来解锁
     func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, includeLockedImages: Bool = false) -> UUID? {
         let vp = viewport
-        let g = geometry
+        let g = geometry, near = 6 * Self.reach
         var best: (id: UUID, priority: Int, dist: Double)?
         for obj in sketch.objects.reversed() where !obj.hidden || showHidden {
             if obj.kind == .ink && !showInk { continue }
@@ -32,17 +35,17 @@ extension EditorModel {
             switch geo {
             case .point(let w):
                 let d = vp.toScreen(w).distance(to: p)
-                if d <= obj.style.pointSize + 5 { cand = (0, Double(d)) }
+                if d <= obj.style.pointSize + 5 * Self.reach { cand = (0, Double(d)) }
             case .text:
                 if let r = SketchRenderer.labelRect(obj, geometry: g, viewport: vp, context: evalContext, layout: labelLayout), r.insetBy(dx: -3, dy: -3).contains(p) {
                     cand = (0, 0)
                 }
             case .line(let l):
                 let d = vp.toScreen(l).distance(to: p.vec)
-                if d <= 6 { cand = (1, d) }
+                if d <= near { cand = (1, d) }
             case .circle(let c, let r):
                 let d = abs(Double(vp.toScreen(c).distance(to: p)) - r * vp.scale)
-                if d <= 6 { cand = (1, d) }
+                if d <= near { cand = (1, d) }
             case .polygon(let pts):
                 let sp = pts.map { vp.toScreen($0).vec }
                 var dmin = Double.infinity
@@ -50,7 +53,7 @@ extension EditorModel {
                     let e = LineGeom(p: sp[i], q: sp[(i + 1) % sp.count], kind: .segment)
                     dmin = min(dmin, e.distance(to: p.vec))
                 }
-                if dmin <= 6 { cand = (1, dmin) }
+                if dmin <= near { cand = (1, dmin) }
                 else if GeoMath.polygonContains(sp, p.vec) { cand = (2, 0) }
             case .axes:
                 if case .axes(let spec) = obj.definition {
@@ -68,13 +71,13 @@ extension EditorModel {
                         if spec.showXAxis, !spec.xFinite || (w.x > spec.xMin - pad && w.x < spec.xMax + pad) { d = min(d, Double(abs(p.y - o.y))) }
                         if spec.showYAxis, !spec.yFinite || (w.y > spec.yMin - pad && w.y < spec.yMax + pad) { d = min(d, Double(abs(p.x - o.x))) }
                     }
-                    if d <= 5 { cand = (3, d) }
+                    if d <= 5 * Self.reach { cand = (3, d) }
                 }
             case .implicit:
                 guard acceptsImplicitCurve, tool != .point else { continue }
-                if let d = curveScreenDistance(geo, to: p, vp), d <= 6 { cand = (1, d) }
+                if let d = curveScreenDistance(geo, to: p, vp), d <= near { cand = (1, d) }
             case .function(let f):
-                if let d = functionDistance(f, to: p, vp), d <= 6 { cand = (1, d) }
+                if let d = functionDistance(f, to: p, vp), d <= near { cand = (1, d) }
             case .angle(let a):
                 let c = vp.toScreen(a.vertex)
                 let d = Double(c.distance(to: p))
@@ -86,7 +89,7 @@ extension EditorModel {
                     if ang <= abs(a.sweep) { cand = (2, d) }
                 }
             case .conic, .arc, .polyline:
-                if let d = curveScreenDistance(geo, to: p, vp), d <= 6 { cand = (1, d) }
+                if let d = curveScreenDistance(geo, to: p, vp), d <= near { cand = (1, d) }
                 else if case .arc(let a) = geo, a.sector, a.contains(point: vp.toWorld(p)),
                         vp.toWorld(p).distance(to: a.center) <= a.radius {
                     cand = (2, 0)
@@ -106,7 +109,7 @@ extension EditorModel {
                         dmin = min(dmin, Double(vp.toScreen(arc.point(t)).distance(to: p)))
                     }
                 }
-                if dmin <= 6 { cand = (1, dmin) }
+                if dmin <= near { cand = (1, dmin) }
             case .fill(let f):
                 if f.contains(vp.toWorld(p)) { cand = (2, 1) }   // 和多边形内部同级，略让给多边形
             case .image(let a, let b):
@@ -154,7 +157,7 @@ extension EditorModel {
                 if d <= dotTol { bestDist = min(bestDist, d) }
                 if seq.plotStyle == .polyline, let prev, t.n == prevN + 1 {
                     let segD = LineGeom(p: prev.vec, q: sp.vec, kind: .segment).distance(to: p.vec)
-                    if segD <= 6 { bestDist = min(bestDist, segD) }
+                    if segD <= 6 * Self.reach { bestDist = min(bestDist, segD) }
                 }
                 prev = sp
                 prevN = t.n
@@ -186,10 +189,10 @@ extension EditorModel {
                     let a = vp.toScreen(seq.cobwebPoints[i - 1]).vec
                     let b = vp.toScreen(seq.cobwebPoints[i]).vec
                     let d = LineGeom(p: a, q: b, kind: .segment).distance(to: p.vec)
-                    if d <= 6 { bestDist = min(bestDist, d) }
+                    if d <= 6 * Self.reach { bestDist = min(bestDist, d) }
                 }
             }
-            if let fn = seq.cobwebFunc, let d = functionDistance(fn, to: p, vp), d <= 6 {
+            if let fn = seq.cobwebFunc, let d = functionDistance(fn, to: p, vp), d <= 6 * Self.reach {
                 bestDist = min(bestDist, d)
             }
         }
@@ -210,11 +213,11 @@ extension EditorModel {
                 let xL = vp.toScreen(Vec2(band.limit, 0)).x
                 let y0 = vp.toScreen(Vec2(0, 0)).y
                 let d = Double(abs(p.x - xL))
-                if d <= 6 && abs(p.y - y0) <= 36 { bestDist = min(bestDist, d) }
+                if d <= 6 * Self.reach && abs(p.y - y0) <= 36 { bestDist = min(bestDist, d) }
             } else {
                 let yL = vp.toScreen(Vec2(0, band.limit)).y
                 let d = Double(abs(p.y - yL))
-                if d <= 6 { bestDist = min(bestDist, d) }
+                if d <= 6 * Self.reach { bestDist = min(bestDist, d) }
             }
         }
 
@@ -337,5 +340,39 @@ extension EditorModel {
             }
         }
         return best.map { ($0.0, $0.1, $0.2) }
+    }
+
+    /// 输入面板开着时点画布：命中角标记/滑块 → 填名字；命中点 → 攒三个点写 directedAngle
+    func sheetPick(at p: CGPoint) {
+        guard case .valuePrompt(.angle(let a, let v, _))? = activeSheet else { return }
+        // 先在点击处找；角标记的弧很细，找不到就在附近几个像素再试
+        var hitAngle: UUID? = hitTest(p, kinds: [.angle, .slider])
+        if hitAngle == nil {
+            for d in [CGPoint(x: 4, y: 0), CGPoint(x: -4, y: 0), CGPoint(x: 0, y: 4), CGPoint(x: 0, y: -4),
+                      CGPoint(x: 8, y: 0), CGPoint(x: -8, y: 0), CGPoint(x: 0, y: 8), CGPoint(x: 0, y: -8),
+                      CGPoint(x: 12, y: 0), CGPoint(x: -12, y: 0), CGPoint(x: 0, y: 12), CGPoint(x: 0, y: -12)] {
+                if let h = hitTest(CGPoint(x: p.x + d.x, y: p.y + d.y), kinds: [.angle, .slider]) { hitAngle = h; break }
+            }
+        }
+        if let hit = hitAngle, let name = sketch[hit]?.name {
+            sheetPickPoints = []
+            activeSheet = .valuePrompt(.angle(side: a, vertex: v, preset: name))
+            return
+        }
+        guard let hit = hitTest(p, kinds: [.point]), let name = sketch[hit]?.name else { return }
+        let _ = name
+        sheetPickPoints.append(hit)
+        if sheetPickPoints.count == 3 {
+            let names = sheetPickPoints.compactMap { sketch[$0]?.name }
+            sheetPickPoints = []
+            if names.count == 3 {
+                activeSheet = .valuePrompt(.angle(side: a, vertex: v,
+                                                  preset: "directedAngle(\(names[0]), \(names[1]), \(names[2]))"))
+                // [改动 2026-12-20] 3 个点选好后底部要有提示（之前只在 1/3、2/3 时设 message，第三个点选完没有提示、还停在「已选 2/3」）
+                status.message = "已选 3/3 个点：已填好 directedAngle(\(names[0]), \(names[1]), \(names[2]))，按「确定」"
+            }
+        } else {
+            status.message = "已选 \(sheetPickPoints.count)/3 个点：先点角的一边，再点顶点，再点另一边"
+        }
     }
 }

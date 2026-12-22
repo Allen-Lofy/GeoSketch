@@ -29,14 +29,24 @@ private func png(_ w: Int, _ h: Int) -> Data {
         let only = NSBitmapImageRep(data: data)!, all = NSBitmapImageRep(data: Exporter.pngData(e)!)!
         #expect(only.pixelsHigh < all.pixelsHigh / 2)
         #expect(only.colorAt(x: 1, y: 1)!.alphaComponent == 0)
-        // 分辨率写对了：3 倍像素，大小等于画布上的点数
-        #expect(abs(only.size.width * 3 - Double(only.pixelsWide)) < 2)
+        // 分辨率写对了：6 倍像素，大小等于画布上的点数
+        #expect(abs(only.size.width * 6 - Double(only.pixelsWide)) < 2)
+    }
+
+    @Test func pngResolutionLimits() {
+        #expect(Clipboard.pngScale(for: CGSize(width: 600, height: 400), requested: 2) == 2)
+        let scale = Clipboard.pngScale(for: CGSize(width: 3000, height: 2000), requested: 6)
+        #expect(abs(6_000_000 * scale * scale - 30_000_000) < 1)
+        #expect(Clipboard.pngScale(for: CGSize(width: 5000, height: 20), requested: 6) * 5000 <= 16_384)
     }
 
     @Test func nothingSelectedCopiesAll() throws {
         let e = try makeEditor(script), pb = board()
         #expect(Clipboard.copy(e, to: pb))
         #expect(Clipboard.Fragment(text: pb.string(forType: Clipboard.objectsType)!)!.objects.count == 5)
+        let png = try #require(pb.data(forType: .png))
+        let all = try #require(NSBitmapImageRep(data: png))
+        #expect(abs(all.size.width * 6 - Double(all.pixelsWide)) < 2)
         #expect(!Clipboard.copy(try makeEditor(""), to: board()))
     }
 

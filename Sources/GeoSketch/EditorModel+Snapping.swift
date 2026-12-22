@@ -15,7 +15,7 @@ extension EditorModel {
 
     func attachTarget(for w: Vec2, excluding: Set<UUID>) -> AttachTarget? {
         guard prefs.snapAttach else { return nil }
-        let k = prefs.snapStrength
+        let k = prefs.snapStrength * Self.snapScale
         let vp = viewport, g = geometry
         let sp = vp.toScreen(w)
         // 拖动时不附着到坐标轴（坐标轴只做坐标吸附），避免点被“困”在轴上
@@ -66,7 +66,7 @@ extension EditorModel {
     func snap(_ w: Vec2, excluding: Set<UUID> = []) -> SnapResult {
         var r = SnapResult(point: w)
         if snapPaused { return r }
-        let scale = viewport.scale, k = prefs.snapStrength
+        let scale = viewport.scale, k = prefs.snapStrength * Self.snapScale
         var xCands: [(value: Double, tol: Double, guide: Bool)] = []
         var yCands: [(value: Double, tol: Double, guide: Bool)] = []
 
@@ -152,12 +152,42 @@ extension EditorModel {
     // MARK: - 智能吸附
 
     var snapPaused: Bool { modifiers.contains(prefs.pauseKey.flag) }
+    /// iPad 上没有按键可按：智能吸附一直开着，按住拇指键（相当于暂停吸附键）时停
+    static var alwaysSmart = false
+    /// 吸附范围的倍数：iPad 上用放大镜瞄准时看得更细，范围跟着缩小
+    static var snapScale = 1.0
+
+    /// 吸到的是方向（平行、垂直、水平、竖直），不是一个确定的点
+    static func isDirection(_ m: SmartSnap.Result) -> Bool {
+        switch m.recipe {
+        case .parallel, .perpendicular, .horizontal, .vertical: return true
+        default: return false
+        }
+    }
+
+    /// 不按键时的智能吸附：中点、垂足这些点照常吸；平行、垂直这些方向只在很接近时才吸，免得乱跳
+    private func quietSmart(_ g: [UUID: Geometry], start: UUID?, mouse w: Vec2, radius r: Double) -> SmartSnap.Result? {
+        let from = Self.directionTools.contains(tool) ? start : nil
+        var found = [SmartSnap.relation(sketch, g, space: space, start: from, mouse: w, radius: r)]
+        if let from { found.append(SmartSnap.axisOrPerpendicular(sketch, g, space: space, start: from, mouse: w, radius: r)) }
+        else if pending.isEmpty { found.append(SmartSnap.center(sketch, g, space: space, mouse: w, radius: r, nearOnly: true)) }
+        // 已经在某条线上、吸附网格上时不让方向抢走
+        return found.compactMap { $0 }.filter { !Self.isDirection($0) || $0.point.distance(to: w) <= r * 0.45 }
+            .min { (Self.isDirection($0) ? 1 : 0, $0.point.distance(to: w)) < (Self.isDirection($1) ? 1 : 0, $1.point.distance(to: w)) }
+    }
 
     /// 点 p 处的智能吸附；没按键、这个工具用不上、或者正指着已有的点时为 nil
     func smartResult(at p: CGPoint) -> SmartSnap.Result? {
         guard prefs.smartSnap, Self.smartTools.contains(tool), !snapPaused, hitTest(p, kinds: [.point]) == nil else { return nil }
-        let g = geometry, w = viewport.toWorld(p), r = 14 * prefs.snapStrength / viewport.scale
+        let g = geometry, w = viewport.toWorld(p), r = 14 * prefs.snapStrength * Self.snapScale / viewport.scale
         let start = pending.last { g[$0]?.asPoint != nil }
+        if Self.alwaysSmart {
+            // 几个候选挨得很近（比如三角形的几个心）：已经吸住的那个不轻易换，除非手指明显更靠近另一个
+            let found = quietSmart(g, start: start, mouse: w, radius: r)
+            if let old = smart, let found, old.recipe != found.recipe, old.point.distance(to: w) <= r,
+               found.point.distance(to: w) > old.point.distance(to: w) * 0.6 { return old }
+            return found
+        }
         if modifiers.contains(prefs.relationKey.flag) {
             return SmartSnap.relation(sketch, g, space: space, start: Self.directionTools.contains(tool) ? start : nil, mouse: w, radius: r)
         }

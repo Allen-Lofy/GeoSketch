@@ -207,16 +207,18 @@ struct AxesPlan {
             if abs(Double(n) * step - polarRadius(spec)) > 1e-9 { plan.circles.append((o, rpx)) }      // 最外圈
             for i in 0..<24 {
                 let a = Double(i) * .pi / 12
-                let l = Line(a: o, b: CGPoint(x: o.x + rpx * cos(a), y: o.y + rpx * sin(a)))
+                let u = (CGFloat(cos(a)), CGFloat(sin(a)))
+                let l = Line(a: o, b: CGPoint(x: o.x + rpx * u.0, y: o.y + rpx * u.1))
                 if i % 2 == 0 { plan.majorGrid.append(l) } else { plan.minorGrid.append(l) }
             }
             if spec.showNumbers {
                 for i in 1..<12 where !(spec.showYAxis && (i == 3 || i == 9)) {
                     let a = Double(i) * .pi / 6
-                    let c = CGPoint(x: o.x + (rpx + 6) * cos(a), y: o.y + (rpx + 6) * sin(a))
+                    let u = (CGFloat(cos(a)), CGFloat(sin(a)))
+                    let c = CGPoint(x: o.x + (rpx + 6) * u.0, y: o.y + (rpx + 6) * u.1)
                     // 标注框贴着圆外：沿方向往外推半个框
                     text(angleLabel(i), 13, numberColor) { b in
-                        CGPoint(x: c.x - b.width / 2 + cos(a) * b.width / 2, y: c.y - b.height / 2 + sin(a) * b.height / 2)
+                        CGPoint(x: c.x - b.width / 2 + u.0 * b.width / 2, y: c.y - b.height / 2 + u.1 * b.height / 2)
                     }
                 }
             }

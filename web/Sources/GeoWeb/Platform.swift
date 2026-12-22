@@ -280,15 +280,13 @@ enum Exporter {
         }
         return n > 0 ? Data(takeBytes(n)) : nil
     }
-    /// 拷贝用 3 倍（288 ppi）：2 倍在高分屏和放大时发糊（用户反馈 WPS 里糊）。图太大时降低倍数，像素总数不超过约 3000 万
-    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 6, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
         record(editor, only: only, opaque: opaque).flatMap { ctx, size in
-            let area = max(1, size.width * size.height)
-            return rasterize(ctx, size, scale: min(Double(scale), max(1, (30_000_000 / Double(area)).squareRoot())))
+            rasterize(ctx, size, scale: Clipboard.pngScale(for: size, requested: scale))
         }
     }
     static func exportPNG(_ e: EditorModel) {
-        guard let png = pngData(e, scale: 3) else { e.status.message = "画板是空的，没有可导出的内容"; return }
+        guard let png = pngData(e) else { e.status.message = "画板是空的，没有可导出的内容"; return }
         let f = Clipboard.Fragment(objects: e.sketch.objects)
         download?("图形.png", "image/png", f.text.map { PNGMetadata.embed($0, keyword: Clipboard.keyword, in: png) } ?? png)
     }
@@ -317,8 +315,13 @@ enum Exporter {
     static func copySVG(_ e: EditorModel) { _ = Clipboard.copy(e) }
     /// ⌘C 时按设置附带的格式（网页版没有 PDF）
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
-        // SVG：拷贝成 SVG；EMF：Windows 版用这份 SVG 画出 EMF
-        guard [.svg, .emf].contains(editor.settings.value.copyFormat), let svg = svgData(editor, only: ids) else { return }
+        // Windows 普通拷贝也给 Office 一份矢量图。网页 SVG 暂不能画导入的位图，遇到它就只用高清 PNG。
+        let format = editor.settings.value.copyFormat
+        let office = app.native && format == .png && !editor.sketch.objects.contains {
+            guard ids.contains($0.id), !$0.hidden, case .image(let image) = $0.definition else { return false }
+            return image.space == nil
+        }
+        guard office || format == .svg || format == .emf, let svg = svgData(editor, only: ids) else { return }
         pb.setData(svg, forType: Clipboard.svgType)
     }
     static func addCopyText(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {}

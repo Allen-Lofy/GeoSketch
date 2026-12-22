@@ -50,6 +50,14 @@ struct ContentView: View {
         _editor = StateObject(wrappedValue: EditorModel(document: document))
     }
 
+    /// 定角弹窗是浮动面板，其余弹窗照旧是模态 sheet
+    private var modalSheet: Binding<ActiveSheet?> {
+        Binding(
+            get: { editor.floatingAnglePrompt == nil ? editor.activeSheet : nil },
+            set: { if editor.floatingAnglePrompt == nil || $0 != nil { editor.activeSheet = $0 } }
+        )
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             ToolPalette(editor: editor)
@@ -61,6 +69,11 @@ struct ContentView: View {
                 ZStack(alignment: .bottom) {
                     CanvasRepresentable(editor: editor)
                         .overlay(alignment: .top) { FreeTransformBar(editor: editor) }
+                        .overlay(alignment: .topTrailing) {
+                            if let prompt = editor.floatingAnglePrompt {
+                                FloatingPromptCard { ValuePromptSheet(editor: editor, prompt: prompt) }
+                            }
+                        }
                     VStack(spacing: 0) {
                         if editor.showMotionConsole {
                             MotionConsole(editor: editor)
@@ -79,7 +92,7 @@ struct ContentView: View {
                         .transition(.move(edge: .bottom))
                 }
             }
-            .sheet(item: $editor.activeSheet) { sheet in
+            .sheet(item: modalSheet) { sheet in
                 switch sheet {
                 case .solid(let p): SolidPickerSheet(editor: editor, at: p)
                 case .slider(let p): SliderSheet(editor: editor, at: p)
@@ -521,5 +534,26 @@ struct ZoomSlider: NSViewRepresentable {
         var set: (Double) -> Void
         init(set: @escaping (Double) -> Void) { self.set = set }
         @MainActor @objc func changed(_ s: NSSlider) { set(pow(10, s.doubleValue)) }
+    }
+}
+
+
+/// 画布上的浮动面板：不挡画布，顶上的把手可以拖动
+struct FloatingPromptCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var offset = CGSize.zero
+    @GestureState private var drag = CGSize.zero
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule().fill(.secondary.opacity(0.5)).frame(width: 36, height: 4)
+                .padding(.vertical, 6).frame(maxWidth: .infinity).contentShape(Rectangle())
+                .gesture(DragGesture().updating($drag) { v, s, _ in s = v.translation }.onEnded { offset.width += $0.translation.width; offset.height += $0.translation.height })
+            content
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
+        .padding(12)
+        .offset(x: offset.width + drag.width, y: offset.height + drag.height)
     }
 }

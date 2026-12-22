@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import WebKit
 import GeoKernel
 
@@ -98,8 +99,15 @@ struct VisualMathField: NSViewRepresentable {
         let cfg = WKWebViewConfiguration()
         cfg.userContentController.add(WeakHandler(context.coordinator), name: "geo")
         let w = WKWebView(frame: .zero, configuration: cfg)
+        #if os(macOS)
         w.setValue(false, forKey: "drawsBackground")
         w.allowsMagnification = false
+        #else
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.scrollView.isScrollEnabled = false
+        w.scrollView.backgroundColor = .clear
+        #endif
         context.coordinator.web = w
         if let dir = Self.resourceDir {
             w.loadFileURL(dir.appendingPathComponent("editor.html"), allowingReadAccessTo: dir)
@@ -146,26 +154,40 @@ struct VisualMathField: NSViewRepresentable {
             }
         }
 
+        private func focusWeb() {
+            guard let w = web else { return }
+            #if os(macOS)
+            w.window?.makeFirstResponder(w)
+            #else
+            w.becomeFirstResponder()
+            #endif
+        }
+
         func perform(_ script: String) {
-            if let w = web { w.window?.makeFirstResponder(w) }
+            focusWeb()
             js(script)
         }
 
         func useExample(_ example: String) { perform("geo.useExample(\(Self.quote(example)))") }
         func insert(_ template: String) { perform("geo.insert(\(Self.quote(template)))") }
+        /// MathLive 的编辑命令（deleteBackward、moveToNextChar……）
+        func command(_ name: String) { perform("geo.cmd(\(Self.quote(name)))") }
+        /// iPad：网页准备好以后挂上原生公式键盘
+        static var attach: ((WKWebView, Coordinator) -> Void)?
 
         func userContentController(_ uc: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any], let t = body["t"] as? String else { return }
             switch t {
             case "ready":
                 ready = true
+                if let w = web { Self.attach?(w, self) }
                 value = parent.text
                 shownSize = parent.fontSize
                 js("geo.size(\(parent.fontSize))")
                 if !parent.placeholder.isEmpty { js("geo.placeholder(\(Self.quote(parent.placeholder)))") }
                 push()
-                if parent.autofocus, let w = web {
-                    w.window?.makeFirstResponder(w)
+                if parent.autofocus {
+                    focusWeb()
                     js("geo.focus(true)")
                     parent.focus?.visual = self
                 }

@@ -174,7 +174,7 @@ struct SectionEditor: View {
                                         }
                                     }
                                     zone("n\(si)", target: .newGroup(si)) {
-                                        Image(systemName: "plus").foregroundStyle(.tertiary).frame(width: 30, height: 30)
+                                        Image(systemName: "plus").foregroundStyle(.tertiary).frame(width: Self.chipSide, height: Self.chipSide)
                                     }
                                     .help("拖到这里另起一组")
                                 }
@@ -204,7 +204,7 @@ struct SectionEditor: View {
                 }
                 .frame(width: 146)
             }
-            Label(hovered?.title ?? "悬停查看工具名称", systemImage: "cursorarrow")
+            Label(hovered?.title ?? Self.nameHint.0, systemImage: Self.nameHint.1)
                 .font(.callout).foregroundStyle(hovered == nil ? Color.secondary : Color.primary)
                 .lineLimit(1)
         }
@@ -225,14 +225,23 @@ struct SectionEditor: View {
             } isTargeted: { on in over = on ? key : (over == key ? nil : over) }
     }
 
+    #if os(iOS)
+    /// 手指点得准：格子大一点
+    private static let chipSide: CGFloat = 42, iconSide: CGFloat = 24
+    static let nameHint = ("按住图标拖动；点一下看名字", "hand.tap")
+    #else
+    private static let chipSide: CGFloat = 30, iconSide: CGFloat = 18
+    static let nameHint = ("悬停查看工具名称", "cursorarrow")
+    #endif
+
     /// 一个工具（只显示图标，名字在鼠标提示里）：可以拖；拖到它上面时插在它前面
     private func chip(_ raw: String, before: (Int, Int)?) -> some View {
         let t = Tool(rawValue: raw)
         let highlighted = t != nil && hovered == t
         return Group {
-            if let t { ToolIcon(tool: t).frame(width: 18, height: 18) } else { Text("?") }
+            if let t { ToolIcon(tool: t).frame(width: Self.iconSide, height: Self.iconSide) } else { Text("?") }
         }
-        .frame(width: 30, height: 30)
+        .frame(width: Self.chipSide, height: Self.chipSide)
         .foregroundStyle(highlighted ? Color.accentColor : Color.primary)
         .background(RoundedRectangle(cornerRadius: 6).fill(highlighted ? Color.accentColor.opacity(0.20) : Color.secondary.opacity(0.14)))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(highlighted ? Color.accentColor : .clear))
@@ -249,9 +258,22 @@ struct SectionEditor: View {
         .onHover { inside in
             if inside { hovered = t } else if hovered == t { hovered = nil }
         }
+        .modifier(TapToName { hovered = t })
         .onDisappear { if hovered == t { hovered = nil } }
         .help(t?.title ?? raw)
         .accessibilityLabel(t?.title ?? raw)
+    }
+}
+
+/// iPad 上没有悬停：点一下显示名字
+private struct TapToName: ViewModifier {
+    let action: () -> Void
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.onTapGesture(perform: action)
+        #else
+        content
+        #endif
     }
 }
 
@@ -288,6 +310,7 @@ struct FlowLayout: Layout {
     }
 }
 
+#if os(macOS)
 /// 菜单栏“窗口 → 工作区”
 struct WorkspaceMenu: View {
     @ObservedObject var store = WorkspaceStore.shared
@@ -304,3 +327,4 @@ struct WorkspaceMenu: View {
         }
     }
 }
+#endif

@@ -125,7 +125,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .perpendicular, .parallel: return "选择一条线和一个点（顺序不限）"
         case .angleBisector: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)]
         case .triangleCenters: return step == 0 ? "单击一个三角形，或依次选择三个顶点" : "继续选择顶点（\(step)/3）"
-        case .angleWithSize: return step == 0 ? "选择角一边上的点" : "选择角的顶点，然后输入角度"
+        case .angleWithSize: return step == 0 ? "单击角的顶点" : "再单击角一边上的点，然后输入角度或点角标记/滑块"
         case .compass: return step == 0 ? "选择一条线段（或依次选两个点）作为半径" : (step == 1 ? "选择半径的另一个端点" : "选择圆心")
         case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
         case .parabola: return "选择焦点和准线（顺序不限）"
@@ -169,7 +169,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .divide: return [.point, .line, .arc, .circle]
         case .harmonic: return [.point, .line]
         case .triangleCenters: return [.point, .polygon]
-        case .angleWithSize: return [.point]
+        case .angleWithSize: return [.point, .angle, .slider]
         case .intersection: return [.line, .circle, .function, .conic, .arc]
         case .tangent: return [.point, .circle, .function, .conic, .arc]
         case .functionPoints: return [.function]

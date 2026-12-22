@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GeoKernel
 
 /// 保存为模板：输入名字、选择分类（或新建分类）

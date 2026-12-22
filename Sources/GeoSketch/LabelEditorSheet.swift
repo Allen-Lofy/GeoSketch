@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GeoKernel
 
 /// 编辑 LaTeX 标注 / 文本

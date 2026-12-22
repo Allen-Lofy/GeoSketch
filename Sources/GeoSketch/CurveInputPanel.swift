@@ -64,6 +64,9 @@ struct CurveInputPanel: View {
     @State var cachedPropsKey = ""
     @State var cachedProps: CurveProperties? = nil
 
+    /// 可视化输入时也给符号键（现在 iPad 有自己的公式键盘，不用了）
+    private static let needsKeys = false
+
     private var sliders: [String] { editor.solved.variables.keys.sorted() }
 
     private var keypad: some View {
@@ -129,10 +132,11 @@ struct CurveInputPanel: View {
                                 Text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"))
                                     .font(.callout).foregroundStyle(.secondary).fixedSize()
                             }
-                            if !visual && !dockedKeypad {
+                            if (!visual && !dockedKeypad) || Self.needsKeys {
                                 Button("符号") { showingKeypad.toggle() }
                                     .popover(isPresented: $showingKeypad) { keypad }
-                            } else if hasAssistant && !dockedAssistant {
+                            }
+                            if hasAssistant && !dockedAssistant {
                                 Button(missingParams.isEmpty ? "更多" : "更多 (\(missingParams.count))") {
                                     showingAssistant.toggle()
                                 }

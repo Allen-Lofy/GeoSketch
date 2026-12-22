@@ -9,6 +9,12 @@ extension EditorModel {
 
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
         EditorModel.current = self
+        // 定角弹窗开着：这一下用来挑角标记 / 点，不当作图点击
+        if floatingAnglePrompt != nil {
+            sheetPick(at: p)
+            canvasChanged.send()
+            return
+        }
         // 选择工具普通单击按钮时直接响应按钮，不打断正在播放的动画（否则动画按钮无法判断“正在播放 → 停止”）
         if !panning, rotating == nil, freeTransform == nil, tool == .select, !shift, !command,
            let bid = hitTest(p, kinds: [.button]) {
@@ -86,7 +92,7 @@ extension EditorModel {
             }
         }
 
-        if !shift, !command, let c = imageCorners().filter({ $0.point.distance(to: p) <= 9 }).min(by: { $0.point.distance(to: p) < $1.point.distance(to: p) }) {
+        if !shift, !command, let c = imageCorners().filter({ $0.point.distance(to: p) <= 9 * Self.reach }).min(by: { $0.point.distance(to: p) < $1.point.distance(to: p) }) {
             drag = .imageCorner(id: c.id, anchor: c.opposite, base: sketch)
             return
         }
@@ -105,10 +111,11 @@ extension EditorModel {
 
         let pointHit = hitTest(p, kinds: [.point, .text, .button])
         // ⌘（Windows 上 Ctrl）拖选中线段的端点：从这一端拖出延长线
-        if command, !shift, let pid = pointHit, let (other, st) = extendableSegment(endpoint: pid) {
-            drag = .extend(from: pid, other: other, style: st, base: sketch, made: nil)
+        if command, !shift, let pid = pointHit, let (other, segId, _) = extendableSegment(endpoint: pid),
+           let po = geometry[other]?.asPoint, let pf = geometry[pid]?.asPoint {
+            drag = .extend(from: pid, other: other, segment: segId, origin: po, end: pf, base: sketch)
             let names = [other, pid].compactMap { sketch[$0]?.name }.joined()
-            status.message = "沿 \(names) 的方向拖出延长线，松手完成"
+            status.message = "沿 \(names) 的方向拖动：往外延长、往里缩短，松手完成"
             return
         }
         // 没选中线段也行：⌘ 按在某条线段的端点上，等拖动方向出来再决定（顺着线段往外拖就是延长，单击仍是多选）
@@ -181,22 +188,53 @@ extension EditorModel {
     }
 
     /// 选中的线段里以 endpoint 为端点的那条：另一端和它的样式
-    private func extendableSegment(endpoint: UUID) -> (UUID, Style)? {
+    private func extendableSegment(endpoint: UUID) -> (other: UUID, segment: UUID, style: Style)? {
         for id in selection {
             guard let o = sketch[id], case .lineThrough(let a, let b, .segment) = o.definition, a == endpoint || b == endpoint else { continue }
-            return (a == endpoint ? b : a, o.style)
+            if isPolygonEdge(a: a, b: b) { continue }   // 多边形自己的边不改端点
+            return (a == endpoint ? b : a, id, o.style)
         }
         return nil
     }
 
-    /// 延长线段：鼠标在 other → from 方向上的位置（from 处为 1）。靠近 2 时吸到 2（延长的部分和原线段一样长）
-    private func extensionParameter(from: UUID, other: UUID, mouse: Vec2) -> (t: Double, doubled: Bool)? {
-        guard let a = geometry[other]?.asPoint, let b = geometry[from]?.asPoint else { return nil }
+    /// 这条线段是不是某个多边形自己的边（多边形的边改端点会和它的顶点对不上，不参与延长）
+    private func isPolygonEdge(a: UUID, b: UUID) -> Bool {
+        let pair = Set([a, b])
+        for o in sketch.objects {
+            guard case .polygon(let pts) = o.definition, pts.count >= 2 else { continue }
+            for i in pts.indices where Set([pts[i], pts[(i + 1) % pts.count]]) == pair { return true }
+        }
+        return false
+    }
+
+    /// 延长线段：鼠标在 other → from 方向上的位置（from 处为 1）。靠近 2 时吸到 2（长度加倍）
+    private func extensionParameter(origin a: Vec2, end b: Vec2, mouse: Vec2) -> (t: Double, doubled: Bool)? {
         let d = b - a, l2 = d.lengthSquared
         guard l2 > 1e-18 else { return nil }
         let t = (mouse - a).dot(d) / l2, len = l2.squareRoot() * viewport.scale
         if !snapPaused, abs(t - 2) * len < 8 { return (2, true) }
         return (t, false)
+    }
+
+    /// 把点直接挪到 p：自由点改坐标、线上的点改参数 t；其它（交点、中点等）不能直接移，返回 false
+    private func movePoint(_ s: inout Sketch, id: UUID, to p: Vec2) -> Bool {
+        guard let obj = s[id] else { return false }
+        switch obj.definition {
+        case .freePoint:
+            s[id]?.definition = .freePoint(x: p.x, y: p.y)
+            return true
+        case .pointOnLine(let line, _):
+            if case .line(let l)? = geometry[line] {
+                let d = l.q - l.p, l2 = d.lengthSquared
+                if l2 > 1e-18 {
+                    s[id]?.definition = .pointOnLine(line: line, t: (p - l.p).dot(d) / l2)
+                    return true
+                }
+            }
+            return false
+        default:
+            return false
+        }
     }
 
     private func beginObjectDrag(at p: CGPoint, pressed: UUID) {
@@ -230,10 +268,16 @@ extension EditorModel {
         drag = .objects(start: viewport.toWorld(p), base: base, handles: handles, onObject: onObject)
     }
 
-    /// 以 endpoint 为端点的可见线段：(线段, 另一端, 样式)
+    /// 以 endpoint 为端点的可见线段：(线段, 另一端, 样式)；多边形的边不算
     private func segments(withEndpoint endpoint: UUID) -> [(id: UUID, other: UUID, style: Style)] {
-        sketch.objects.compactMap { o in
+        var edgePairs = Set<[UUID]>()
+        for o in sketch.objects {
+            guard case .polygon(let pts) = o.definition, pts.count >= 2 else { continue }
+            for i in pts.indices { edgePairs.insert([pts[i], pts[(i + 1) % pts.count]].sorted { $0.uuidString < $1.uuidString }) }
+        }
+        return sketch.objects.compactMap { o in
             guard !o.hidden, case .lineThrough(let a, let b, .segment) = o.definition, a == endpoint || b == endpoint else { return nil }
+            if edgePairs.contains([a, b].sorted { $0.uuidString < $1.uuidString }) { return nil }
             return (o.id, a == endpoint ? b : a, o.style)
         }
     }
@@ -244,18 +288,20 @@ extension EditorModel {
         pendingExtend = nil
         guard let from = geometry[pe.point]?.asPoint else { return false }
         let dir = (viewport.toWorld(p) - viewport.toWorld(pe.start)).normalized
-        let best = segments(withEndpoint: pe.point).compactMap { s -> (UUID, Style, Double)? in
+        // 沿着线段方向（往外或往里都行）拖动：往外延长、往里缩短
+        let best = segments(withEndpoint: pe.point).compactMap { s -> (id: UUID, other: UUID, style: Style, dot: Double)? in
             guard let o = geometry[s.other]?.asPoint else { return nil }
             let u = (from - o).normalized
-            return u == .zero ? nil : (s.other, s.style, u.dot(dir))
-        }.max { $0.2 < $1.2 }
-        guard let best, best.2 > cos(50 * Double.pi / 180) else { return false }
+            return u == .zero ? nil : (s.id, s.other, s.style, abs(u.dot(dir)))
+        }.max { $0.dot < $1.dot }
+        guard let best, best.dot > cos(50 * Double.pi / 180) else { return false }
         // 按下时的多选不算
         selection = pe.selection
         deselectOnUp = nil
         selectOnlyOnUp = nil
-        drag = .extend(from: pe.point, other: best.0, style: best.1, base: sketch, made: nil)
-        status.message = "沿 \([best.0, pe.point].compactMap { sketch[$0]?.name }.joined()) 的方向拖出延长线，松手完成"
+        guard let po = geometry[best.other]?.asPoint else { return false }
+        drag = .extend(from: pe.point, other: best.other, segment: best.id, origin: po, end: from, base: sketch)
+        status.message = "沿 \([best.other, pe.point].compactMap { sketch[$0]?.name }.joined()) 的方向拖动：往外延长、往里缩短，松手完成"
         return true
     }
 
@@ -289,6 +335,7 @@ extension EditorModel {
     }
 
     func mouseDragged(to p: CGPoint) {
+        if floatingAnglePrompt != nil { return }
         mouseScreen = p
         if rotating != nil, case .none = drag { updateDragRotation(to: p); return }
         if let pr = press, !pr.moved {
@@ -399,32 +446,25 @@ extension EditorModel {
             setSketchContinuously(InverseDrag.solve(document.sketch, point: id, to: viewport.toWorld(p) + offset, handles: handles))
             recordTraces()
 
-        case .extend(let from, let other, let st, let base, let made):
-            guard tool == .select, let (t, doubled) = extensionParameter(from: from, other: other, mouse: viewport.toWorld(p)) else { break }
-            // 还没拖过端点：不延长（已经拖出来的收回去）
-            guard t > 1 + 3 / max(1e-9, (geometry[from]?.asPoint).flatMap { b in geometry[other]?.asPoint.map { b.distance(to: $0) } } ?? 1) / viewport.scale else {
-                if made != nil {
-                    setSketchContinuously(base)
-                    drag = .extend(from: from, other: other, style: st, base: base, made: nil)
-                }
-                status.message = "继续往外拖，拖出延长线"
+        case .extend(let from, let other, let segId, let origin, let end, let base):
+            guard tool == .select, let (t, doubled) = extensionParameter(origin: origin, end: end, mouse: viewport.toWorld(p)) else { break }
+            // [改动] 端点本身移动：往外是延长、往里是缩短；不新建点、不接新线段
+            // 端点到另一端点之间至少留 3 像素，别压成一个点
+            let len = (end - origin).length
+            let minT = 3 / max(1e-9, len * viewport.scale)
+            let tt = max(minT, t)
+            var s = base
+            s.view = document.sketch.view
+            guard movePoint(&s, id: from, to: origin + (end - origin) * tt) else {
+                if document.sketch != base { setSketchContinuously(base) }
+                status.message = "这个端点不是自由点，不能直接延长或缩短"
                 break
             }
-            var s = document.sketch, m = made
-            if m == nil {
-                s = base
-                let ray = s.add(.lineThrough(a: other, b: from, kind: .ray), hidden: true)
-                let pt = s.add(.pointOnLine(line: ray, t: t))
-                var dashed = st
-                dashed.dash = prefs.extensionDash
-                let seg = s.add(.lineThrough(a: from, b: pt, kind: .segment), style: dashed)
-                m = Extension(ray: ray, point: pt, segment: seg)
-                drag = .extend(from: from, other: other, style: st, base: base, made: m)
-            }
-            s[m!.point]?.definition = .pointOnLine(line: m!.ray, t: t)
+            _ = segId
             setSketchContinuously(s)
             let n = { (id: UUID) in s[id]?.name ?? "" }
-            status.message = "延长 \(n(other))\(n(from)) 至 \(n(m!.point))" + (doubled ? "：\(n(from))\(n(m!.point)) = \(n(other))\(n(from))" : "")
+            let verb = tt >= 1 ? "延长" : "缩短"
+            status.message = "\(verb) \(n(other))\(n(from))" + (doubled ? "（长度加倍）" : "")
 
         case .label(let id, let start, let startOffset, _):
             let off = startOffset + Vec2(p.x - start.x, p.y - start.y)
@@ -504,8 +544,8 @@ extension EditorModel {
         return solidHandles(of: id).map { (id, $0.handle, $0.at) }
     }
 
-    private func solidHandle(at p: CGPoint) -> (UUID, SolidHandle, Vec2)? {
-        visibleSolidHandles().filter { viewport.toScreen($0.at).distance(to: p) <= 8 }
+    func solidHandle(at p: CGPoint) -> (UUID, SolidHandle, Vec2)? {
+        visibleSolidHandles().filter { viewport.toScreen($0.at).distance(to: p) <= 8 * Self.reach }
             .min { viewport.toScreen($0.at).distance(to: p) < viewport.toScreen($1.at).distance(to: p) }.map { ($0.id, $0.handle, $0.at) }
     }
 
@@ -529,8 +569,8 @@ extension EditorModel {
         }
     }
 
-    private func axisHandle(at p: CGPoint) -> (UUID, AxesPlan.Handle)? {
-        axisHandles().filter { $0.handle.point.distance(to: p) <= 9 }
+    func axisHandle(at p: CGPoint) -> (UUID, AxesPlan.Handle)? {
+        axisHandles().filter { $0.handle.point.distance(to: p) <= 9 * Self.reach }
             .min { $0.handle.point.distance(to: p) < $1.handle.point.distance(to: p) }.map { ($0.id, $0.handle) }
     }
 
@@ -556,6 +596,7 @@ extension EditorModel {
     // MARK: - 松开与悬停
 
     func mouseUp(at p: CGPoint) {
+        if floatingAnglePrompt != nil { return }
         pendingExtend = nil
         defer {
             if !heldAnimations.isEmpty {
@@ -605,10 +646,9 @@ extension EditorModel {
         case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
         case .axisText(_, _, _, _, let base): registerUndo(from: base, action: "移动坐标轴文字")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
-        case .extend(_, _, _, let base, let made):
-            if let m = made, document.sketch.contains(m.point) {
+        case .extend(_, _, _, _, _, let base):
+            if document.sketch != base {
                 registerUndo(from: base, action: "延长线段")
-                selection = [m.point]
             } else {
                 status.message = nil
             }

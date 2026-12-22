@@ -169,6 +169,7 @@ final class LatexRenderer {
     }
 }
 
+#if os(macOS)
 /// SwiftUI 里的 LaTeX 预览（和画布使用同一套渲染，支持中文）
 struct LatexView: NSViewRepresentable {
     @ObservedObject private var settings = SettingsStore.shared
@@ -210,3 +211,4 @@ struct LatexView: NSViewRepresentable {
         v.needsDisplay = true
     }
 }
+#endif

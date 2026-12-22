@@ -60,11 +60,17 @@ namespace GeoSketch
         const string A = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
         /// 一张图的 GVML 包：和 Office 自己写的同样结构，图片原样放进去，大小按 PNG 的分辨率
-        public static byte[] Gvml(byte[] png)
+        public static byte[] Gvml(byte[] png, string svg = null)
         {
             int w = Big(png, 16), h = Big(png, 20), ppm = PixelsPerMeter(png);
             long emu(int px) => (long)Math.Round(px * 36_000_000.0 / ppm);
             var ext = "<a:ext cx=\"" + emu(w) + "\" cy=\"" + emu(h) + "\"/>";
+            // Office 支持 SVG 时用矢量图，旧版仍能读原 PNG。要求按图片自己的设置保存，避免按文档默认值降采样。
+            var vector = !string.IsNullOrEmpty(svg);
+            var blip = "<a:blip xmlns:r=\"" + Rel + "\" r:embed=\"rId1\" cstate=\"none\"><a:extLst>"
+                + "<a:ext uri=\"{28A0092B-C50C-407e-A947-70E740481C1C}\"><a14:useLocalDpi xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" val=\"1\"/></a:ext>"
+                + (vector ? "<a:ext uri=\"{96DAC541-7B7A-43D3-8B79-37D633B846F1}\"><asvg:svgBlip xmlns:asvg=\"http://schemas.microsoft.com/office/drawing/2016/SVG/main\" r:embed=\"rId3\"/></a:ext>" : "")
+                + "</a:extLst></a:blip>";
             using (var o = new MemoryStream())
             {
                 using (var z = new ZipArchive(o, ZipArchiveMode.Create, true))
@@ -76,6 +82,7 @@ namespace GeoSketch
                     void xml(string name, string text) => add(name, new UTF8Encoding(false).GetBytes(Head + text), CompressionLevel.Optimal);
                     xml("[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
                         + "<Default Extension=\"png\" ContentType=\"image/png\"/>"
+                        + (vector ? "<Default Extension=\"svg\" ContentType=\"image/svg+xml\"/>" : "")
                         + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
                         + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
                         + "<Override PartName=\"/clipboard/drawings/drawing1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>"
@@ -86,12 +93,15 @@ namespace GeoSketch
                         + "<a:nvGrpSpPr><a:cNvPr id=\"0\" name=\"\"/><a:cNvGrpSpPr/></a:nvGrpSpPr>"
                         + "<a:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>" + ext + "<a:chOff x=\"0\" y=\"0\"/>" + ext.Replace("a:ext", "a:chExt") + "</a:xfrm></a:grpSpPr>"
                         + "<a:pic><a:nvPicPr><a:cNvPr id=\"2\" name=\"GeoSketch\"/><a:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></a:cNvPicPr></a:nvPicPr>"
-                        + "<a:blipFill><a:blip xmlns:r=\"" + Rel + "\" r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"
+                        + "<a:blipFill>" + blip + "<a:stretch><a:fillRect/></a:stretch></a:blipFill>"
                         + "<a:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>" + ext + "</a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></a:spPr></a:pic>"
                         + "</lc:lockedCanvas></a:graphicData></a:graphic>");
                     add("clipboard/media/image1.png", png, CompressionLevel.NoCompression);
                     xml("clipboard/theme/theme1.xml", Theme());
-                    xml("clipboard/drawings/_rels/drawing1.xml.rels", Rels("image", "../media/image1.png", "theme", "../theme/theme1.xml"));
+                    if (vector) add("clipboard/media/image1.svg", Encoding.UTF8.GetBytes(svg), CompressionLevel.Optimal);
+                    xml("clipboard/drawings/_rels/drawing1.xml.rels", vector
+                        ? Rels("image", "../media/image1.png", "theme", "../theme/theme1.xml", "image", "../media/image1.svg")
+                        : Rels("image", "../media/image1.png", "theme", "../theme/theme1.xml"));
                 }
                 return o.ToArray();
             }

@@ -385,14 +385,12 @@ func spaceLabelSheet(_ req: LabelEditRequest, _ e: SpaceEditorModel) -> SheetMod
 
 @MainActor
 enum SpaceWebExporter {
-    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 3) -> Data? {
+    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6) -> Data? {
         guard let (r, rect) = SpaceExportCore.prepare(editor) else { return nil }
         let ctx = CGContext()
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: ctx)
-        let area = max(1, rect.width * rect.height)
-        let s = min(Double(scale), max(1, (30_000_000 / Double(area)).squareRoot()))
-        return Exporter.rasterize(ctx, rect.size, scale: s)
+        return Exporter.rasterize(ctx, rect.size, scale: Clipboard.pngScale(for: rect.size, requested: scale))
     }
 
     static func fileName(_ editor: SpaceEditorModel, ext: String) -> String {
@@ -401,7 +399,7 @@ enum SpaceWebExporter {
     }
 
     static func exportPNG(_ editor: SpaceEditorModel) {
-        guard let data = pngData(editor, scale: 3) else {
+        guard let data = pngData(editor) else {
             editor.status.message = "场景是空的，没有可导出的内容"
             return
         }

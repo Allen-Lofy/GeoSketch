@@ -79,6 +79,7 @@ final class SketchDocument: ReferenceFileDocument {
 }
 
 
+#if os(macOS)
 extension SketchDocument {
     /// 打开的 .ggb 变成未存盘的新画板：不然“存储”会把 GeoSketch 画板写进原来的 GeoGebra 文件
     @MainActor
@@ -94,3 +95,4 @@ extension SketchDocument {
         }
     }
 }
+#endif

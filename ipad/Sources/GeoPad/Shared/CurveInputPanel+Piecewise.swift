@@ -1,0 +1,1 @@
+../../../../Sources/GeoSketch/CurveInputPanel+Piecewise.swift

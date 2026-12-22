@@ -24,7 +24,7 @@ enum DivideTarget: Hashable {
 
 /// 新建时需要输入的数值
 enum ValuePrompt: Hashable {
-    case angle(side: UUID, vertex: UUID)
+    case angle(side: UUID, vertex: UUID, preset: String? = nil)
     case length(start: UUID)
     case radius(center: UUID)
     case sides(a: UUID, b: UUID)
@@ -229,6 +229,13 @@ final class EditorModel: ObservableObject {
     var activeInk: ActiveInk?
     /// 当前构造中已选的输入
     @Published var pending: [UUID] = []
+    /// 对话框开着时点过的点（凑够三个就是 directedAngle）
+    var sheetPickPoints: [UUID] = []
+    /// 开着的定角弹窗（浮动面板，开着时点画布是在挑角标记 / 点）
+    var floatingAnglePrompt: ValuePrompt? {
+        if case .valuePrompt(let v)? = activeSheet, case .angle = v { return v }
+        return nil
+    }
 
     /// 迭代工具创建过程中的草稿状态
     struct IterationDraft: Equatable {
@@ -309,9 +316,9 @@ final class EditorModel: ObservableObject {
         case axisText(id: UUID, part: AxisText, start: CGPoint, startOffset: Vec2, base: Sketch)
         /// 拖动由别的对象决定的点：反过来调整上游“曲线上的点”（offset：点相对鼠标的偏移）
         case inverse(id: UUID, offset: Vec2, base: Sketch, handles: [UUID])
-        /// 按住 ⌘（Windows 上 Ctrl）拖选中线段的端点：延长线段。from 是被拖的端点，other 是另一端；
-        /// made：已经作出的射线（隐藏）、延长线上的点、延长部分（虚线）
-        case extend(from: UUID, other: UUID, style: Style, base: Sketch, made: Extension?)
+        /// 按住 ⌘（Windows 上 Ctrl）拖线段的端点：沿线段方向延长。
+        /// [改动] 端点本身向外移（不新建点），线段就变长；origin / end 是拖动开始时另一点和被拖点的位置
+        case extend(from: UUID, other: UUID, segment: UUID, origin: Vec2, end: Vec2, base: Sketch)
         /// 手写批注：拖动书写一笔
         case inkDraw
         /// 手写批注：橡皮擦拖动删除（一次拖动算一步撤销）
@@ -319,7 +326,6 @@ final class EditorModel: ObservableObject {
         /// 按下操作按钮：轻点松手执行动作，拖动超过阈值挪位置
         case buttonPress(id: UUID, startScreen: CGPoint, startWorld: Vec2, base: Sketch, dragging: Bool)
     }
-    struct Extension: Equatable { var ray: UUID; var point: UUID; var segment: UUID }
 
     // MARK: - 鼠标与吸附状态
 
@@ -471,7 +477,7 @@ final class EditorModel: ObservableObject {
         cachedRevision = document.revision
     }
 
-    /// 正在拖动或播放动画：这时不调 Giac（每一帧函数都在变），松手后再算精确值
+    /// 正在拖动或播放动画：这时不推导精确值（每一帧函数都在变），松手后再算
     var changingContinuously: Bool {
         if case .none = drag { return !animating.isEmpty || !activeMoves.isEmpty }
         return true
@@ -585,6 +591,10 @@ final class EditorModel: ObservableObject {
         }
         if tool == .iterate {
             return iterationHint
+        }
+        // [改动 2026-12-20] 角度对话框开着时，底部提示别再回退成「单击角的顶点」；提示当前可以怎么填
+        if case .valuePrompt(.angle)? = activeSheet {
+            return "角度：可在框里直接输入角度/角名，或点画布上的角标记、依次点三个点（先一边、再顶点、再另一边）；填好按「确定」"
         }
         if tool == .select, !circleHandles().isEmpty { return "拖圆周上的方块改半径，拖圆本身是平移" }
         if tool == .select, let s = deformableSolid {

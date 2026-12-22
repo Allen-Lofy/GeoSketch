@@ -7,7 +7,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        GiacCAS.shared.preload()
         NSApp.activate(ignoringOtherApps: true)
         ShortcutMonitor.install()
         PreferencesSync.install()

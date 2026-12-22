@@ -552,8 +552,20 @@ final class CurveModel {
     }
     /// 换了一种图：画板上没有别的东西时，把图放到合适的大小
     private var framedKey = ""
-    func push() {
-        e.curvePreview = definition
+    private var previewRevision = 0
+    func push(typing: Bool = false) {
+        previewRevision += 1
+        let next = definition
+        // 刚敲完加号、分式等时表达式暂时不完整。立即提示、禁用确定，稍等一下再撤掉上一条曲线。
+        if typing && next == nil && e.curvePreview != nil {
+            let revision = previewRevision
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, self.previewRevision == revision, self.e.curveInput?.id == self.id else { return }
+                self.e.curvePreview = nil
+            }
+            return
+        }
+        e.curvePreview = next
         guard mode == .sequence, error == nil else { return }
         let key = "\(seqMode)|\(seqStyle)|\(seqShowSums)"
         if key != framedKey { framedKey = key; e.frameSequencePreview(currentSequenceSpec) }
@@ -657,7 +669,7 @@ final class CurveModel {
         p.section("")
         p.text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"), "")
         if editing == nil { p.picker("类型", ["y = f(x)", "参数方程", "极坐标", "隐函数", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
-        func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push() } }
+        func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push(typing: true) } }
         let range: [(String, () -> Void)]
         switch mode {
         case .graph:
@@ -697,7 +709,7 @@ final class CurveModel {
                 p.piece(
                     id: pid, expr: item.expr, lo: item.lo, hi: item.hi, loClosed: item.loClosed, hiClosed: item.hiClosed,
                     canDelete: pieces.count > 1,
-                    onExpr: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].expr = val; self.push() } },
+                    onExpr: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].expr = val; self.push(typing: true) } },
                     onLo: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].lo = val; self.push() } },
                     onHi: { val in if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].hi = val; self.push() } },
                     onToggleLo: { if let i = self.pieces.firstIndex(where: { $0.id == pid }) { self.pieces[i].loClosed.toggle(); self.push() } },

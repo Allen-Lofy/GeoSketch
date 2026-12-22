@@ -42,7 +42,7 @@ extension EditorModel {
         return [1.0, 3, 5, 7].map { k in (id, viewport.toScreen(c + Vec2(cos(k * .pi / 4), sin(k * .pi / 4)) * r)) }
     }
 
-    func circleHandle(at p: CGPoint) -> UUID? { circleHandles().first { $0.point.distance(to: p) <= 9 }?.id }
+    func circleHandle(at p: CGPoint) -> UUID? { circleHandles().first { $0.point.distance(to: p) <= 9 * Self.reach }?.id }
 
     func beginCircleResize(_ id: UUID, at p: CGPoint) {
         guard let (c, r) = geometry[id]?.asCircle else { return }

@@ -30,9 +30,30 @@ static class Tests
                 var m = System.Text.RegularExpressions.Regex.Match(t, "<a:ext cx=\"(\\d+)\" cy=\"(\\d+)\"");
                 Check(Math.Abs(long.Parse(m.Groups[1].Value) - 4584700) < 2000 && Math.Abs(long.Parse(m.Groups[2].Value) - 4572000) < 2000, "大小和 Word 写的一致 " + m.Value);
                 Check(t.Contains("<a:chExt "), "有 chExt");
+                Check(t.Contains("useLocalDpi") && t.Contains("cstate=\"none\""), "按原图设置保存");
+                Check(!t.Contains("svgBlip") && z.GetEntry("clipboard/media/image1.svg") == null, "纯位图没有悬空的 SVG 引用");
             }
         }
         File.WriteAllBytes(Path.Combine(args[1], "ours-gvml.zip"), gvml);
+        const string vector = "<svg xmlns='http://www.w3.org/2000/svg'><path d='M0 0L10 10'/></svg>";
+        using (var z = new ZipArchive(new MemoryStream(Formats.Gvml(png, vector))))
+        {
+            string read(string name) { using (var r = new StreamReader(z.GetEntry(name).Open())) return r.ReadToEnd(); }
+            var drawing = new XmlDocument();
+            drawing.LoadXml(read("clipboard/drawings/drawing1.xml"));
+            const string rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+            var embed = drawing.GetElementsByTagName("svgBlip", "http://schemas.microsoft.com/office/drawing/2016/SVG/main")[0].Attributes["embed", rel].Value;
+            var links = new XmlDocument();
+            links.LoadXml(read("clipboard/drawings/_rels/drawing1.xml.rels"));
+            var target = links.DocumentElement.ChildNodes.Cast<XmlElement>().Single(e => e.GetAttribute("Id") == embed);
+            Check(target.GetAttribute("Type") == rel + "/image" && target.GetAttribute("Target") == "../media/image1.svg", "矢量图的关系指向 SVG 文件");
+            Check(read("[Content_Types].xml").Contains("image/svg+xml") && read("clipboard/media/image1.svg") == vector, "矢量原图和类型");
+            using (var s = z.GetEntry("clipboard/media/image1.png").Open()) using (var m = new MemoryStream())
+            {
+                s.CopyTo(m);
+                Check(m.ToArray().SequenceEqual(png), "矢量图同时保留原 PNG 和图形数据");
+            }
+        }
 
         // 2 × 2：红（不透明）、透明、半透明黑、蓝
         var dib = Formats.Dib(new byte[] { 0, 0, 255, 255, 9, 9, 9, 0, 0, 0, 0, 128, 255, 0, 0, 255 }, 2, 2, 5669);

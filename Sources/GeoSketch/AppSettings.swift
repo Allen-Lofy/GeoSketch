@@ -24,7 +24,8 @@ enum SmartKey: String, Codable, CaseIterable, Identifiable {
 /// ⌘C 拷贝出去的格式
 enum CopyFormat: String, Codable, CaseIterable, Identifiable {
     /// emf 只在 Windows 版有
-    case png, pdf, svg, emf
+    /// [改动] sde：EduEditor 的图形剪贴板格式 SDE Graphics（只在 Windows 版有；粘到 EduEditor 绘图页直接是可编辑图形）
+    case png, pdf, svg, emf, sde
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -32,6 +33,7 @@ enum CopyFormat: String, Codable, CaseIterable, Identifiable {
         case .pdf: return "PDF（矢量）"
         case .svg: return "SVG（矢量）"
         case .emf: return "EMF（矢量，Word / WPS）"
+        case .sde: return "SDE Graphics（EduEditor 图形）"
         }
     }
 }
@@ -171,7 +173,7 @@ struct AppSettings: Codable, Equatable {
     /// 导出（PNG/PDF/SVG/TikZ/CeTZ）和 ⌘C 拷贝图片时是否包含操作按钮（默认关）
     var exportButtons = false
     /// ⌘C 拷贝出去的格式（总会附带 PNG，粘回 GeoSketch 仍能编辑）
-    var copyFormat = CopyFormat.png
+    var copyFormat = CopyFormat.emf   // [改动] 默认按 EMF 矢量拷贝
     // 手写批注
     var inkMode = InkMode.pen
     var inkColor = RGBA.red
@@ -236,7 +238,7 @@ struct AppSettings: Codable, Equatable {
         ("exportBackground", "导出时带上底色（true / false）"),
         ("exportButtons", "导出和拷贝图片时包含操作按钮（true / false，默认关）"),
         ("appearance", "外观：system（跟随系统）/ light（浅色）/ dark（深色）；画布始终是白色"),
-        ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）"),
+        ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）/ sde（SDE Graphics：EduEditor 图形，Windows 版有）"),
         ("inkMode", "手写批注模式：pen（钢笔）/ highlighter（荧光笔）/ eraser（橡皮擦）"),
         ("inkColor", "手写批注钢笔颜色（#RRGGBB）"),
         ("highlighterColor", "手写批注荧光笔颜色（#RRGGBB）"),

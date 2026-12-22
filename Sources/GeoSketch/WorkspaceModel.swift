@@ -133,7 +133,30 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         "solid", "section",
     ])
 
-    static let builtins: [ToolWorkspace] = [
+    /// iPad 的常用栏：一格一组，单击用、双击或长按换同组的，十一格放下全部工具
+    static let pad: ToolWorkspace = {
+        let groups: [(String, [[Tool]])] = [
+            ("选择", [[.select]]),
+            ("作图", [[.point, .divide, .harmonic], [.segment, .line, .ray, .vector, .fixedSegment, .vectorAt],
+                     [.circle, .circleRadius, .circle3, .arc, .compass], [.polygon, .regularPolygon, .solid, .section]]),
+            ("构造", [[.midpoint, .intersection, .triangleCenters], [.perpendicular, .parallel, .perpBisector, .angleBisector, .tangent]]),
+            ("曲线、变换", [[.function, .ellipse, .hyperbola, .parabola, .functionPoints, .region, .slider, .locus],
+                           [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .iterate]]),
+            ("标注", [[.text, .angleMark, .angleWithSize, .fill, .trim], [.ink]]),
+        ]
+        let sections = groups.enumerated().map { i, g in ToolSection(id: "pad\(i)", name: g.0, groups: g.1.map { $0.map(\.rawValue) }) }
+        return ToolWorkspace(id: "builtin.pad", name: "iPad 常用栏", tools: sections.flatMap(\.tools), sections: sections)
+    }()
+
+    static let builtins: [ToolWorkspace] = onPad ? [pad] + desktop : desktop
+    static let onPad: Bool = {
+        #if os(iOS)
+        return true
+        #else
+        return false
+        #endif
+    }()
+    private static let desktop: [ToolWorkspace] = [
         common,
         allTools,
         ToolWorkspace(id: "builtin.basic", name: "简洁", tools: [
@@ -203,7 +226,7 @@ struct WorkspaceState: Codable, Equatable {
         w.id = id
         w.name = uniqueName(w.name, excluding: id)
         if let b = ToolWorkspace.builtins.first(where: { $0.id == id }) {
-            let defaultOrder = w.sections == nil || w.sections == Tool.defaultLayout(tools: Set(w.tools))
+            let defaultOrder = w.sections == b.sections || w.sections == nil || (b.sections == nil && w.sections == Tool.defaultLayout(tools: Set(w.tools)))
             overrides[id] = (w.name == b.name && Set(w.tools) == Set(b.tools) && defaultOrder) ? nil : w
         } else if let i = custom.firstIndex(where: { $0.id == id }) {
             custom[i] = w
@@ -305,7 +328,7 @@ final class WorkspaceStore: ObservableObject {
             st.custom = list
         }
         st.sanitize()
-        let id = defaults.string(forKey: "toolWorkspace") ?? ToolWorkspace.common.id
+        let id = defaults.string(forKey: "toolWorkspace") ?? (ToolWorkspace.onPad ? ToolWorkspace.pad : .common).id
         return (st, st[id] != nil ? id : st.list[0].id)
     }
 

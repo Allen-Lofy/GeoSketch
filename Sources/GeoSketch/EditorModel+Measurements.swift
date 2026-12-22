@@ -16,7 +16,7 @@ extension EditorModel {
         let text: String
         /// 非数值的测量结果（例如截面形状）
         var display: String? = nil
-        /// Giac 算出的精确值（LaTeX），优先于从小数猜的
+        /// 推导出的精确值（LaTeX），优先于从小数猜的
         var symbolic: String? = nil
 
         /// 精确值（分数、e²、π/4、√2…）的 LaTeX；认不出来、或本来就是整数时为 nil。角度只认分数。
@@ -121,7 +121,7 @@ extension EditorModel {
             }
             let lim = "_{\(limit(sa, a))}^{\(limit(sb, b))}"
             var integral = fixed("定积分", r.signed, "\\int\(lim)\(integrand)\\,dx")
-            // Giac 能精确积出来就用它的结果（Si(π) 这类特殊函数也算）
+            // 求得出原函数就给精确值
             if !changingContinuously, case .function(let su, _, _)? = sketch[u]?.definition {
                 var sl: String?? = .some(nil)
                 if let l { if case .function(let e, _, _)? = sketch[l]?.definition { sl = .some(e) } else { sl = nil } }
@@ -190,11 +190,11 @@ extension EditorModel {
                     m("x", "x(\(obj.name))", text: "\(obj.name)\\left({{x(\(obj.name))}},{{y(\(obj.name))}}\\right)"),
                     m("y", "y(\(obj.name))", text: "\(obj.name)\\left({{x(\(obj.name))}},{{y(\(obj.name))}}\\right)"),
                 ].compactMap { $0 }
-                // 函数的零点、极值点：Giac 解出精确值
+                // 函数的零点、极值点：解方程得出精确值
                 if !changingContinuously, case .functionPoint(let c, let kind, _) = obj.definition, case .function(let src, _, _)? = sketch[c]?.definition,
                    let p = geometry[obj.id]?.asPoint,
                    let ex = CASExact.functionPoint(expr: src, variables: solved.variables, kind: kind, near: p.x) {
-                    out = out.map { var m = $0; m.symbolic = m.title == "x" ? ex.x : ex.y; return m }
+                    out = out.map { var m = $0; m.symbolic = m.title == "x" ? ex.x : ex.y ?? m.symbolic; return m }
                 }
                 return out
             }

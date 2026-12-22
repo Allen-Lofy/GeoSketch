@@ -19,6 +19,6 @@ C#，.NET Framework 4.8（Windows 10/11 自带），所以程序很小、不用�
 
 ## 剪贴板
 
-写：`GeoSketch Objects`（图形数据）→ `Art::GVML ClipFormat`（Office、WPS 的格式，里面是原图）→ `PNG`（原样，带数据和分辨率）→ `CF_DIB`（像素里也藏了数据）。
+写：`GeoSketch Objects`（图形数据）→ `Art::GVML ClipFormat`（Office、WPS 的格式，保留原 PNG 和分辨率，纯绘图另附 SVG 矢量图）→ `PNG`（原样，带数据和分辨率）→ `CF_DIB`（像素里也藏了数据）。
 设置里选了拷贝为 SVG 时：`GeoSketch Objects` → `image/svg+xml` → `CF_UNICODETEXT`（SVG 源码），不放图片，否则 Affinity 等软件会粘成图片。
 读：同样的顺序，中间多一个 RTF。GVML 里是原图，所以在 Word、WPS 里缩放过的图拷回来仍能还原。

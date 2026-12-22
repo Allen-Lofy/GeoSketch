@@ -114,10 +114,9 @@ final class Panel {
         rows.append(Row(t: "measure", k: key(s) { _ in f() }, s: s, v: v, u: tex ?? "", tip: button))
     }
     /// 可点的条目（右边的小字 v）
-    func item(_ s: String, _ v: String = "", on: Bool = false, hover: ((Bool) -> Void)? = nil, _ f: @escaping () -> Void) {
+    func item(_ s: String, _ v: String = "", on: Bool = false, hover: UUID? = nil, _ f: @escaping () -> Void) {
         let k = key(s) { _ in f() }
-        if let hover { actions[k + "!hover"] = { hover($0 == "true") } }
-        rows.append(Row(t: "item", k: k, s: s, v: v, u: hover == nil ? "" : "hover", on: on))
+        rows.append(Row(t: "item", k: k, s: s, v: v, u: hover?.uuidString ?? "", on: on))
     }
     /// 多行输入；插入模板的符号键
     func area(_ v: String, lines: Int = 3, placeholder: String = "", _ f: @escaping (String) -> Void) { rows.append(Row(t: "area", k: key("area", f), v: v, lo: Double(lines), u: placeholder)) }

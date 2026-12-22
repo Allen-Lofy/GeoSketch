@@ -1,5 +1,6 @@
 <!doctype html>
 <html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <!-- GeoSketch Mac 版的可视化公式输入框（WKWebView 里加载）。MathLive 0.111.4，MIT 许可证，见 LICENSE.txt -->
 <link rel="stylesheet" href="mathlive-fonts.css">
 <style>
@@ -92,9 +93,14 @@ window.geo = {
   complete() { mf.focus(); complete(); sync() },
   insert(t) { mf.focus(); complete(); mf.insert(t, { insertionMode: 'replaceSelection', selectionMode: /#[0?]/.test(t) ? 'placeholder' : 'after', format: 'latex' }); post({ t: 'input', v: mf.getValue('latex') }) },
   focus(all) { mf.focus(); if (all) mf.executeCommand('selectAll') },
+  // iPad 的原生公式键盘：退格、左右移、清空
+  cmd(name) { mf.focus(); complete(); mf.executeCommand(name); post({ t: 'input', v: mf.getValue('latex') }) },
+  blur() { mf.blur() },
   size(px) { document.documentElement.style.setProperty('--fs', px + 'px') },
   placeholder(s) { mf.placeholder = s },
 }
+// iPad：MathLive 在触屏上不让系统键盘出来（它想用自己的那个），放开
+mf.shadowRoot?.querySelector('[part=keyboard-sink]')?.setAttribute('inputmode', 'text')
 post({ t: 'ready' })
 </script>
 </body></html>

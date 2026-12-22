@@ -139,7 +139,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     for (title, list, cmd) in [("父对象", e.relatives(parents: true), EditorCommand.selectParents), ("子对象", e.relatives(parents: false), .selectChildren)] where !list.isEmpty {
         p.section("\(title)（\(list.count)）")
         for o in list.prefix(30) {
-            p.item(o.name, e.sketch.describe(o), hover: { on in if on { e.hover = o.id } else if e.hover == o.id { e.hover = nil } }) { e.selection = [o.id]; e.hover = nil }
+            p.item(o.name, e.sketch.describe(o), hover: o.id) { e.selection = [o.id]; e.hover = nil }
         }
         if list.count > 1 { p.button("全部选中") { e.run(cmd) } }
     }
@@ -337,9 +337,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         }
         for (idx, t) in valid.enumerated() {
             let prefix = numbered ? "\(idx + 1). " : ""
-            p.item("\(prefix)\(t.name)　\(e.sketch.describe(t))", "移除", hover: { on in
-                if on { e.hover = t.id } else if e.hover == t.id { e.hover = nil }
-            }) { e.removeButtonTarget(o.id, targetID: t.id) }
+            p.item("\(prefix)\(t.name)　\(e.sketch.describe(t))", "移除", hover: t.id) { e.removeButtonTarget(o.id, targetID: t.id) }
         }
     }
     switch spec.action {
@@ -350,9 +348,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     case .move(let pt, let tgt, _, _):
         for (label, tid) in [("移动的点", pt), ("目标点", tgt)] {
             if let tid, let t = e.sketch[tid] {
-                p.item("\(label)：\(t.name)", "移除", hover: { on in
-                    if on { e.hover = tid } else if e.hover == tid { e.hover = nil }
-                }) { e.removeButtonTarget(o.id, targetID: tid) }
+                p.item("\(label)：\(t.name)", "移除", hover: tid) { e.removeButtonTarget(o.id, targetID: tid) }
             } else {
                 p.text(label, "已删除")
             }

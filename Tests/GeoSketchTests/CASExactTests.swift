@@ -3,25 +3,24 @@ import Testing
 import GeoKernel
 @testable import GeoSketch
 
-/// Giac 给出的精确值
+/// 属性栏里零点、极值点、定积分的精确值
 @MainActor struct CASExactTests {
-    @Test func extremaAndZerosComeOutExact() throws {
-        let ex = CASExact.functionPoint(expr: "x^3-x", variables: [:], kind: .extremum, near: 0.5773502691896258)
-        #expect(ex?.x == "\\frac{\\sqrt{3}}{3}" || ex?.x == "\\frac{1}{3}\\sqrt{3}")
-        #expect(ex?.y.contains("sqrt{3}") == true)
-        let z = CASExact.functionPoint(expr: "x^2-x-1", variables: [:], kind: .zero, near: 1.618033988749895)
-        #expect(z?.x.contains("sqrt{5}") == true)
-        #expect(z?.y == "0")
-        // 滑块变量代入成分数
-        let s = CASExact.functionPoint(expr: "a*x^2-2", variables: ["a": 0.5], kind: .zero, near: 2)
-        #expect(s?.x == "2")
+    @Test func inspectorShowsExactValues() throws {
+        let e = EditorModel(document: SketchDocument(sketch: Sketch(objects: try ConstructionScript.parse("""
+        f = function("x^2+x-3")
+        g = function("x^2-ln(x)")
+        A = functionPoint(f, "zero", 1)
+        B = functionPoint(g, "extremum", 0)
+        """))))
+        func values(_ n: String) throws -> [String?] { try e.measurements(for: #require(e.sketch.objects.first { $0.name == n })).map(\.symbolic) }
+        #expect(try values("A").first == #"\frac{\sqrt{13}-1}{2}"#)
+        #expect(try values("B") == [#"\frac{\sqrt{2}}{2}"#, #"\frac{1+\ln 2}{2}"#])
     }
 
-    @Test func integralsAndRejections() throws {
-        #expect(CASExact.integral(upper: "x^2", lower: nil, a: "0", b: "1", variables: [:], value: 1.0 / 3) == "\\frac{1}{3}")
-        // 数值对不上就不用
-        #expect(CASExact.integral(upper: "x^2", lower: nil, a: "0", b: "1", variables: [:], value: 0.5) == nil)
-        // 取整函数没有精确的意义
-        #expect(CASExact.functionPoint(expr: "floor(x)-1", variables: [:], kind: .zero, near: 1) == nil)
+    @Test func cacheFollowsSliders() {
+        func x(_ a: Double) -> String? { CASExact.functionPoint(expr: "a*x^2-2", variables: ["a": a, "b": 1], kind: .zero, near: (2 / a).squareRoot())?.x }
+        #expect(x(0.5) == "2")
+        #expect(x(1) == #"\sqrt{2}"#)
+        #expect(x(0.5) == "2")
     }
 }

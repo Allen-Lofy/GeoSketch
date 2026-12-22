@@ -192,8 +192,8 @@ extension EditorModel {
             ctx.fillEllipse(in: dot)
             if !m.label.isEmpty {
                 ctx.strokeEllipse(in: dot)
-                NSAttributedString(string: m.label, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color.nsColor])
-                    .draw(at: CGPoint(x: q.x + 5, y: q.y - 14))
+                Self.draw(NSAttributedString(string: m.label, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color.nsColor]),
+                          at: CGPoint(x: q.x + 5, y: q.y - 14), in: ctx)
             }
         }
         let c = vp.toScreen(r.point)
@@ -209,6 +209,7 @@ extension EditorModel {
             ctx.strokeEllipse(in: CGRect(x: c.x - R, y: c.y - R, width: 2 * R, height: 2 * R))
         }
         ctx.restoreGState()
+        if Self.hidesSnapText { return }
         let text = NSAttributedString(string: r.hint, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white])
         let size = text.size()
         var box = CGRect(x: c.x + 12, y: c.y + 12, width: size.width + 10, height: size.height + 4)
@@ -217,6 +218,24 @@ extension EditorModel {
         ctx.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil))
         ctx.setFillColor(color.withAlpha(0.95))
         ctx.fillPath()
-        text.draw(at: CGPoint(x: box.minX + 5, y: box.minY + 2))
+        Self.draw(text, at: CGPoint(x: box.minX + 5, y: box.minY + 2), in: ctx)
+    }
+
+    /// 放大镜里只画记号，不重复写字
+    static var hidesSnapText = false
+
+    /// p 是左下角。UIKit 按 y 向下排字，翻过来再画
+    private static func draw(_ s: NSAttributedString, at p: CGPoint, in ctx: CGContext) {
+        #if os(iOS)
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y + s.size().height)
+        ctx.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(ctx)
+        s.draw(at: .zero)
+        UIGraphicsPopContext()
+        ctx.restoreGState()
+        #else
+        s.draw(at: p)
+        #endif
     }
 }

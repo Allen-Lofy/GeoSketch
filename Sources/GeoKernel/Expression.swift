@@ -27,7 +27,7 @@ public enum ExprParser {
     ]
     /// 多参数 / 几何度量函数（必须带括号）
     static let otherFunctions: Set<String> = [
-        "min", "max", "len", "dist", "angle", "area", "perimeter", "slope", "radius", "x", "y",
+        "min", "max", "len", "dist", "angle", "signedAngle", "directedAngle", "area", "perimeter", "slope", "radius", "x", "y",
         "len3d", "angle3d", "mod", "root",
     ]
     // 单独登记，避免改变二维表达式中 z(x+1)^2 等隐式乘法的优先级。
@@ -500,7 +500,16 @@ public struct EvalContext {
     }
 
     public static func of(_ sketch: Sketch, result: SolveResult) -> EvalContext {
-        of(sketch, geometry: result.geometry, space: result.space)
+        // [改动] 用求解结果里的变量（含角标记的名字，如 ang1）；原来回退到只有滑块的 Solver.variables(of:)
+        let byName = Dictionary(sketch.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
+        let defaultSeq = sketch.objects.first { $0.kind == .sequence && $0.name == "a" }?.id
+            ?? sketch.objects.first { $0.kind == .sequence }?.id
+        return EvalContext(variables: result.variables,
+                           object: { name in
+                               if name == defaultSequenceKey { return defaultSeq.flatMap { result.geometry[$0] } }
+                               return byName[name].flatMap { result.geometry[$0] }
+                           },
+                           space: { name in byName[name].flatMap { result.space[$0] } })
     }
 }
 
@@ -671,6 +680,22 @@ extension Expr {
             let u = a - b, v = c - b
             guard u.length > 0, v.length > 0 else { return .nan }
             return acos(max(-1, min(1, u.dot(v) / (u.length * v.length)))) * 180 / .pi
+
+        case "signedAngle":
+            // ∠ABC 的有向版本：从 BA 逆时针转到 BC，逆时针为正，单位度，范围 (-180, 180]
+            let a = try pt(0), b = try pt(1), c = try pt(2)
+            let u = a - b, v = c - b
+            guard u.length > 0, v.length > 0 else { return .nan }
+            return atan2(u.x * v.y - u.y * v.x, u.dot(v)) * 180 / .pi
+
+        case "directedAngle":
+            // ∠ABC 的有向版本：从 BA 逆时针转到 BC，单位度，范围 [0, 360)
+            let a = try pt(0), b = try pt(1), c = try pt(2)
+            let u = a - b, v = c - b
+            guard u.length > 0, v.length > 0 else { return .nan }
+            var deg = atan2(u.x * v.y - u.y * v.x, u.dot(v)) * 180 / .pi
+            if deg < 0 { deg += 360 }
+            return deg
 
         case "area":
             switch try geo(0) {

@@ -702,19 +702,29 @@ struct SketchRenderer {
             return
         }
         let clockwise = a.sweep < 0
+        // [改动] 弧可能超过 180°（角标记也按方向画）：拆成 ≤180° 的几段，SVG 导出和画布都能画
+        let parts = max(1, Int(ceil(abs(a.sweep) / (.pi * 0.98))))
         let end = a.start + a.sweep
         if let fill {
             ctx.setFillColor(fill)
             ctx.move(to: c)
-            ctx.addArc(center: c, radius: r, startAngle: a.start, endAngle: end, clockwise: clockwise)
+            for k in 0..<parts {
+                let s0 = a.start + a.sweep * Double(k) / Double(parts)
+                let s1 = a.start + a.sweep * Double(k + 1) / Double(parts)
+                ctx.addArc(center: c, radius: r, startAngle: s0, endAngle: s1, clockwise: clockwise)
+            }
             ctx.closePath()
             ctx.fillPath()
         }
         let path = CGMutablePath()
         for i in 0..<max(1, st.marks) {
             let ri = r + CGFloat(i) * 3.5
-            path.move(to: CGPoint(x: c.x + ri * cos(a.start), y: c.y + ri * sin(a.start)))
-            path.addArc(center: c, radius: ri, startAngle: a.start, endAngle: end, clockwise: clockwise)
+            for k in 0..<parts {
+                let s0 = a.start + a.sweep * Double(k) / Double(parts)
+                let s1 = a.start + a.sweep * Double(k + 1) / Double(parts)
+                path.move(to: CGPoint(x: c.x + ri * CGFloat(cos(s0)), y: c.y + ri * CGFloat(sin(s0))))
+                path.addArc(center: c, radius: ri, startAngle: s0, endAngle: s1, clockwise: clockwise)
+            }
         }
         stroke(path, style: Style(color: st.color, lineWidth: st.lineWidth), selected: selected, extra: extra, in: ctx)
     }
@@ -803,21 +813,18 @@ struct SketchRenderer {
         let dx = abs(b.x - a.x), dy = abs(b.y - a.y)
         guard min(dx, dy) > 96 else { draw(); return }
         let tile: CGFloat = 64, pad = width / 2 + 2
-        var cells = Set<Int64>()
-        let n = Int((hypot(dx, dy) / (tile / 4)).rounded(.up))
-        for k in 0...n {
-            let t = CGFloat(k) / CGFloat(n)
-            let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
-            for ox in [-pad, pad] { for oy in [-pad, pad] {
-                let i = Int64(((p.x + ox) / tile).rounded(.down)), j = Int64(((p.y + oy) / tile).rounded(.down))
-                cells.insert(i << 32 | (j & 0xffff_ffff))
-            } }
-        }
-        for c in cells {
-            ctx.saveGState()
-            ctx.clip(to: CGRect(x: CGFloat(c >> 32) * tile, y: CGFloat(Int32(truncatingIfNeeded: c)) * tile, width: tile, height: tile))
-            draw()
-            ctx.restoreGState()
+        // 一列一列地算直线在这一列里的上下范围，一个方块都不漏（只擦过一角的也要画，不然线上会缺一小截）
+        let (p, q) = a.x <= b.x ? (a, b) : (b, a), k = (q.y - p.y) / (q.x - p.x)
+        for i in Int(((p.x - pad) / tile).rounded(.down))...Int(((q.x + pad) / tile).rounded(.down)) {
+            let x0 = max(p.x, CGFloat(i) * tile - pad), x1 = min(q.x, CGFloat(i + 1) * tile + pad)
+            guard x0 <= x1 else { continue }
+            let y0 = p.y + k * (x0 - p.x), y1 = p.y + k * (x1 - p.x)
+            for j in Int(((min(y0, y1) - pad) / tile).rounded(.down))...Int(((max(y0, y1) + pad) / tile).rounded(.down)) {
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: CGFloat(i) * tile, y: CGFloat(j) * tile, width: tile, height: tile))
+                draw()
+                ctx.restoreGState()
+            }
         }
     }
 

@@ -12,8 +12,6 @@ files['WebView2Loader.dll'] = loader[0]
 scripts = sorted(n for n in os.listdir(os.path.join(here, '..', 'web', 'site')) if n.endswith('.js'))
 for n in (*scripts, 'index.html', 'style.css', 'icon.png', 'geo.wasm'):
     files['site/' + n] = os.path.join(site, n)
-for n in ('giac.wasm', 'giac-loader.js'):
-    files['site/giac/' + n] = os.path.join(here, '..', 'Resources', 'Giac', n)
 vendor = os.path.join(site, 'vendor')
 for d, _, names in os.walk(vendor):   # 含 vendor/mathlive（可视化公式输入）和它的字体
     for n in names:

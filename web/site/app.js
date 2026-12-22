@@ -55,9 +55,12 @@ window.geo = { call, X }
 const cv = $('canvas'), ctx = cv.getContext('2d')
 let W = 0, H = 0, dpr = 1, dirty = 3, state = {}
 function resize() {
-  const r = $('wrap').getBoundingClientRect(); dpr = window.devicePixelRatio || 1; W = r.width; H = r.height
+  const r = $('wrap').getBoundingClientRect(), scale = window.devicePixelRatio || 1
+  if (W === r.width && H === r.height && dpr === scale) return
+  dpr = scale; W = r.width; H = r.height
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'
-  X.resize(W, H); dirty |= 1
+  // ResizeObserver 在动画帧之后执行，改宽高会清空位图。等下一帧再画，中间就会白一帧。
+  X.resize(W, H); draw(); dirty &= ~1
 }
 new ResizeObserver(resize).observe($('wrap')); resize()
 hooks.redraw = () => { dirty |= 1; resetThumbs() }
@@ -227,21 +230,6 @@ $('b-help').onclick = toggleHelp; $('b-axes').onclick = () => { call('toggleAxes
 const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
 call('platform', { v: (native ? 'Windows 版 ' + String(native.version || '') : '网页版') + '|' + navigator.userAgent })
-// Giac（计算机代数系统）：Windows 版带着 site/giac（14 MB），用来给出零点、极值点、积分的精确值。
-// 编译在后台，加载好以后通知内核重新算一遍；浏览器里默认不加载（加 ?giac 可以试）
-async function loadGiac() {
-  try {
-    const r = await fetch('giac/giac.wasm'); if (!r.ok) return
-    const bytes = await r.arrayBuffer()
-    window.giacModule = window.Module = {
-      print() {}, printErr() {},
-      instantiateWasm(imports, done) { WebAssembly.instantiate(bytes, imports).then(m => done(m.instance, m.module)); return {} },
-      onRuntimeInitialized() { window.giacReady = true; call('giacReady'); ui.changed() },
-    }
-    const s = document.createElement('script'); s.src = 'giac/giac-loader.js'; document.head.append(s)
-  } catch (e) { console.log('Giac 没有加载', e) }
-}
-if (native || location.search.includes('giac')) setTimeout(loadGiac, 1500)
 if (native) { call('native'); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */

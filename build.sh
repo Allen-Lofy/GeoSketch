@@ -16,8 +16,6 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/GeoSketch" "$APP/Contents/MacOS/GeoSketch"
 # 模板库的 MCP 服务（给 Claude 等 MCP 客户端用，见 README）
 cp "$BIN/geosketch-mcp" "$APP/Contents/MacOS/geosketch-mcp"
-# Giac（计算机代数系统，求精确值）：WebAssembly 版，由 JavaScriptCore 运行
-cp -R Resources/Giac "$APP/Contents/Resources/"
 # 公式排版用的 MathJax 组件（见 MathJaxEngine）
 cp -R Resources/MathJax "$APP/Contents/Resources/MathJax"
 # 可视化公式输入（MathLive，MIT）：标注、曲线方程的输入框

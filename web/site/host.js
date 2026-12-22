@@ -1,3 +1,5 @@
+import { withResolution } from './pixels.js'
+
 // 载入内核：WASI 垫片、文字测量、公式排版、把画图指令回放到 Canvas
 const td = new TextDecoder(), te = new TextEncoder()
 export let X, mem
@@ -155,8 +157,7 @@ export function rasterize(ops, strings, w, h, scale, dpiScale = scale) {
   const b = Uint8Array.from(atob(cv.toDataURL('image/png').split(',')[1]), x => x.charCodeAt(0))
   const ppm = Math.round(72 * dpiScale / 0.0254), chunk = new Uint8Array(21), v = new DataView(chunk.buffer)
   v.setUint32(0, 9); chunk.set(te.encode('pHYs'), 4); v.setUint32(8, ppm); v.setUint32(12, ppm); chunk[16] = 1; v.setUint32(17, crc(chunk.subarray(4, 17)))
-  const out = new Uint8Array(b.length + 21); out.set(b.subarray(0, 33)); out.set(chunk, 33); out.set(b.subarray(33), 54)
-  return out
+  return withResolution(b, chunk)
 }
 
 // ---------- 载入 ----------
@@ -171,13 +172,6 @@ const geo = {
     f[0] = r.w; f[1] = r.above; f[2] = r.below; return r.id
   },
   take(p) { u8(p, lastText.length).set(lastText) },
-  // Giac（Windows 版另外加载，见 app.js 的 loadGiac）：返回结果的字节数，没加载时 -1
-  giac(p, n) {
-    const G = window.giacModule
-    if (!G || !window.giacReady) return -1
-    try { lastText = te.encode(G.ccall('caseval', 'string', ['string'], [str(p, n)])) } catch (e) { return -1 }
-    return lastText.length
-  },
   // 导出 SVG：公式拆好的路径（d、变换、颜色、裁剪），以 1/1000 em 为单位、y 向下
   mathParts(id) {
     const parts = (formulas[id] || []).map(p => p.text !== undefined ? { t: p.text, size: p.size, m: p.m, c: p.color } : { d: p.d, m: p.m, s: p.stroke, c: p.color, k: p.clip })

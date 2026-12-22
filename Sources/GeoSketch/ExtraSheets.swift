@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GeoKernel
 
 /// 选择要插入的立体图形
@@ -221,7 +222,6 @@ struct DivideSheet: View {
 struct ValuePromptSheet: View {
     @ObservedObject var editor: EditorModel
     let prompt: ValuePrompt
-    @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     /// 角度用弧度写（存的时候换成度）
     @State private var radians = false
@@ -238,7 +238,14 @@ struct ValuePromptSheet: View {
     }
 
     private var isSides: Bool { if case .sides = prompt { return true }; return false }
-    private var newAngle: (side: UUID, vertex: UUID)? { if case .angle(let a, let v) = prompt { return (a, v) }; return nil }
+    private var newAngle: (side: UUID, vertex: UUID)? { if case .angle(let a, let v, _) = prompt { return (a, v) }; return nil }
+    /// 定角：弹窗开着时点画布上的角标记 / 三个点，挑到的内容填进输入框
+    private var preset: String? { if case .angle(_, _, let p) = prompt { return p }; return nil }
+    /// 定角弹窗是画布上的浮动面板（不是 sheet），\.dismiss 关不掉，统一走这里
+    private func close() {
+        editor.sheetPickPoints = []
+        editor.activeSheet = nil
+    }
     private var expression: String { isAngle ? EditorModel.degreesExpression(text, radians: radians) : text }
     private var degreesValue: Double? {
         (try? ExprParser.parse(expression)).flatMap { try? $0.evaluate(EvalContext(variables: editor.solved.variables)) }
@@ -350,7 +357,7 @@ struct ValuePromptSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("取消", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
                 Button("确定") {
                     if let k = copy, let n = newAngle {
                         editor.commitCopiedAngle(side: n.side, vertex: n.vertex, from: k, clockwise: clockwise)
@@ -359,7 +366,7 @@ struct ValuePromptSheet: View {
                     } else {
                         editor.commitValuePrompt(prompt, value: expression.trimmingCharacters(in: .whitespaces))
                     }
-                    dismiss()
+                    close()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(error != nil)
@@ -368,8 +375,13 @@ struct ValuePromptSheet: View {
         .padding(18)
         .frame(width: 400)
         .onAppear {
-            let start = fixed?.value ?? (isSides ? "4" : (isAngle ? "60" : "3"))
+            let start = preset ?? fixed?.value ?? (isSides ? "4" : (isAngle ? "60" : "3"))
             (text, radians) = isAngle ? EditorModel.splitRadians(start) : (start, false)
+        }
+        .onChange(of: preset) { _, p in
+            guard let p else { return }
+            copy = nil
+            (text, radians) = EditorModel.splitRadians(p)
         }
         .onChange(of: radians) { _, r in
             // 切换单位时把常用值换过去

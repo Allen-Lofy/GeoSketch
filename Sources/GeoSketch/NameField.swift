@@ -20,7 +20,9 @@ struct NameField: View {
             }
             .onChange(of: focused) { _, f in if !f { commit() } }
             .onSubmit { commit(); editor.focusCanvas() }
+            #if os(macOS)
             .onExitCommand { text = object.name; editor.focusCanvas() }
+            #endif
             .onDisappear { FieldCommit.end(token) }
     }
 

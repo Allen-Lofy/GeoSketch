@@ -22,6 +22,8 @@ final class WebApp {
     let undo = UndoManager()
     let templates = WebTemplates()
     var canvasDirty = true, uiDirty = true
+    // 属性栏指向的对象只影响绘图。写入 editor.hover 会触发属性栏刷新，又让鼠标移入新建的行。
+    var inspectorHover: UUID?
     var sheet: SheetModel? { didSet { uiDirty = true } }
     /// 等网页拿去写剪贴板的图（三视图、平面展开图），和它的名字
     var figure: (sketch: Sketch, what: String)?
@@ -606,7 +608,7 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
         c.fill(CGRect(origin: .zero, size: e.viewSize))
         let d = e.display
         SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: e.viewport, selection: e.shownHighlight(preview: d.preview),
-                       hover: e.hover, showHidden: e.showHidden, showInk: e.showInk,
+                       hover: app.inspectorHover ?? e.hover, showHidden: e.showHidden, showInk: e.showInk,
                        pressedButton: e.pressedButton, activeButtons: e.activeButtons,
                        layout: d.preview == nil ? e.labelLayout : nil).draw(in: c)
         e.drawOverlay(in: c)
@@ -633,6 +635,10 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         let n = reply(app.state())
         app.uiDirty = false
         return n
+    case "inspectorHover":
+        let id = r.v.flatMap(UUID.init(uuidString:))
+        if id != app.inspectorHover { app.inspectorHover = id; app.canvasDirty = true }
+        return reply(true)
     case "act": app.act(r.k ?? "", r.v ?? ""); return done()
     case "sheetOK": app.sheetOK(); return done()
     case "hasFigure": return reply(app.figure != nil)

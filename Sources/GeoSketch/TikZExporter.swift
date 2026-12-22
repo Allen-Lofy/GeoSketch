@@ -359,7 +359,11 @@ struct TikZExporter {
 
         case .line(let l):
             if case .axisLine = obj.definition { return }
-            guard st.lineWidth > 0 else { return }
+            if st.lineWidth <= 0 {
+                // [改动 2026-12-22] 线宽 0 的线段（只画等长标记，不画线）：线不画，但等长标记要照画
+                if l.kind == .segment, st.marks > 0 { drawTicks(l, count: st.marks, style: st, out: out) }
+                return
+            }
             var path: String?
             if l.kind == .vector, let head = SketchRenderer.vectorHead(from: vp.toScreen(l.p), to: vp.toScreen(l.q),
                                                                        width: st.lineWidth, scale: st.arrowSize) {

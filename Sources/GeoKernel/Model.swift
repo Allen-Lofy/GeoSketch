@@ -725,7 +725,7 @@ public struct Style: Codable, Equatable, Sendable {
         case .pointOnCurve:
             return Style(color: .blue, pointSize: 4)
         case .angleMark:
-            return Style(color: .red, lineWidth: 1.2, fillOpacity: 0.12, marks: 1)
+            return Style(color: .red, lineWidth: 1.2, fillOpacity: 0, marks: 1)   // [改动] 角标记默认不填充
         case .solid:
             return Style(color: .ink, lineWidth: 1.5)
         case .solidVertex:

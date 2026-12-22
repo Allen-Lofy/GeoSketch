@@ -56,9 +56,10 @@ enum Exporter {
         return editor.settings.value.exportBackground && bg != .white ? bg : nil
     }
 
-    static func pngData(_ editor: EditorModel, scale: CGFloat = 3, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
+    static func pngData(_ editor: EditorModel, scale: CGFloat = 6, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
         guard let (r, rect) = prepare(editor, only: only) else { return nil }
-        let w = Int(rect.width * scale), h = Int(rect.height * scale)
+        let scale = Clipboard.pngScale(for: rect.size, requested: scale)
+        let w = Int((rect.width * scale).rounded()), h = Int((rect.height * scale).rounded())
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -106,7 +107,7 @@ enum Exporter {
     /// ⌘C 时按设置附带的矢量格式（PNG 由 Clipboard.copy 自己放）
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
         switch editor.settings.value.copyFormat {
-        case .png, .emf: break   // EMF 只在 Windows 版有
+        case .png, .emf, .sde: break   // EMF / SDE Graphics 只在 Windows 版有
         case .pdf: if let pdf = pdfData(editor, only: ids) { pb.setData(pdf, forType: .pdf) }
         case .svg:
             // Affinity、Figma 只认纯文本形式的 SVG 源码，Inkscape 等认 SVG 类型，两样都放

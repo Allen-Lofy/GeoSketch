@@ -31,6 +31,12 @@ enum Clipboard {
 
     // MARK: 拷贝
 
+    /// 每个画布点最多用 6 个像素（432 dpi），大图限制在约 3000 万像素内，避免剪贴板的多份位图占用过多内存。
+    static func pngScale(for size: CGSize, requested: CGFloat) -> CGFloat {
+        let area = max(1, size.width * size.height)
+        return min(requested, (30_000_000 / area).squareRoot(), 16_384 / max(1, size.width, size.height))
+    }
+
     /// 要拷贝的对象：所选的（多边形带上它的边）；没有选中就是整个画板
     static func sourceIDs(_ e: EditorModel) -> Set<UUID> {
         var ids = e.selection
@@ -60,6 +66,7 @@ enum Clipboard {
         case .pdf: e.status.message = "已拷贝\(what)（PDF），可粘贴到 Pages、Keynote、Illustrator 等软件"
         case .svg: e.status.message = "已拷贝\(what)（SVG），可粘贴到 Affinity、Illustrator、Figma、Inkscape；Word 请用 PNG 或 PDF"
         case .emf: e.status.message = "已拷贝\(what)（EMF 矢量），粘到 Word、WPS 里放大也清楚"
+        case .sde: e.status.message = "已拷贝\(what)（SDE Graphics），粘到 EduEditor 绘图页就是可编辑图形"
         }
         return true
     }

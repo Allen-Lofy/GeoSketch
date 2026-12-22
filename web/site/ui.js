@@ -55,9 +55,9 @@ function mathField(r) {
     m.dataset.ready = '1'
     if (m.dataset.focus) { delete m.dataset.focus; m.focus(); m.executeCommand('selectAll') }
   }
-  loadMathLive().then(() => { try { setup() } catch { m.addEventListener('mount', setup, { once: true }) } })
+  loadMathLive().then(() => { if (!m.isConnected) return; try { setup() } catch { m.addEventListener('mount', setup, { once: true }) } })
   // 补全中的命令尚未进入公式值，避免用不完整的公式覆盖预览。
-  const sync = () => { if (m.mode !== 'latex') act(r.k, m.getValue('latex')) }
+  const sync = () => { if (m.isConnected && m.mode !== 'latex') act(r.k, m.getValue('latex')) }
   m.addEventListener('input', sync)
   m.addEventListener('mode-change', () => queueMicrotask(sync))
   // 回车确定；在打 \ 命令（补全列表开着）时，回车、Esc 留给输入框自己
@@ -95,6 +95,15 @@ function textField(r, cls = '') {
   i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (i.closest('#curve')) document.getElementById('curve-ok')?.click(); else { i.blur(); ui.focusCanvas() } } }
   return i
 }
+
+// 悬停只改画布高亮，不提交输入框，也不经由 act 刷新属性栏。
+let hoveredItem = null
+function hoverItem(item) {
+  if (item === hoveredItem) return
+  hoveredItem = item
+  call('inspectorHover', { v: item?.dataset.hover })
+}
+addEventListener('blur', () => hoverItem(null))
 
 const makers = {
   section(r) {
@@ -194,7 +203,17 @@ const makers = {
     b.title = r.tip ? '放一个会随图形实时更新的文本' : '在画布上添加会实时更新的数值'
     b.onclick = () => act(r.k); d.append(b); return d
   },
-  item(r) { const d = el('button', r.on ? 'item on' : 'item'); d.append(el('b', '', r.s), el('span', '', r.v)); d.onclick = () => act(r.k); if (r.u) { d.onmouseenter = () => act(r.k + '!hover', true); d.onmouseleave = () => act(r.k + '!hover', false) } return d },
+  item(r) {
+    const d = el('button', r.on ? 'item on' : 'item')
+    d.append(el('b', '', r.s), el('span', '', r.v))
+    if (r.u) {
+      d.dataset.hover = r.u; d.dataset.k = r.k
+      d.onmouseenter = () => hoverItem(d)
+      d.onmouseleave = () => { if (hoveredItem === d) hoverItem(null) }
+    }
+    d.onclick = () => { hoverItem(null); act(r.k) }
+    return d
+  },
   area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.placeholder = r.u; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
   keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v, o.u); d.append(b) } return d },
   math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(el('span', 'lab', r.s), m); return d },
@@ -246,6 +265,12 @@ export const resetThumbs = () => thumbs.clear()
 const clone = c => { const n = el('canvas'); n.width = c.width; n.height = c.height; n.style.cssText = c.style.cssText; n.getContext('2d').drawImage(c, 0, 0); return n }
 
 const shown = new WeakMap()
+const rowData = new WeakMap()
+function makeRow(r) {
+  const node = makers[r.t](r)
+  rowData.set(node, r)
+  return node
+}
 /** 更新一块面板；正在编辑、拖动的控件保留原样 */
 // 鼠标在某个面板里按着时先不重建它：动画时属性栏每帧都在变，重建会让按下和松开落在新旧两个按钮上，
 // “暂停动画”这类按钮就点不中；滑块也会被拖断。松开后（点击处理完）再补上最新的内容
@@ -273,13 +298,19 @@ export function renderRows(box, rows) {
     if (!group) { group = el('div', 'group'); frag.append(group) }
     if (r.t === 'check') { let g = group.lastElementChild; if (!g?.classList.contains('checks')) { g = el('div', 'checks'); group.append(g) } g.append(makers.check(r)) }
     else if (r.t === 'card') { let g = group.lastElementChild; if (!g?.classList.contains('cards')) { g = el('div', 'cards'); group.append(g) } g.append(makers.card(r)) }
-    else if (r.t === 'piece') { let g = group.lastElementChild; if (!g?.classList.contains('piece-list')) { g = el('div', 'piece-list'); group.append(g) } g.append(makers.piece(r)) }
-    else group.append(makers[r.t](r))
+    else if (r.t === 'piece') { let g = group.lastElementChild; if (!g?.classList.contains('piece-list')) { g = el('div', 'piece-list'); group.append(g) } g.append(makeRow(r)) }
+    else group.append(makeRow(r))
   }
   for (const g of frag.querySelectorAll('.group:empty')) g.remove()
   const top = box.scrollTop
-  if (!keep || !morph(box, frag, keep)) box.replaceChildren(frag)
+  // 动画等仍可能刷新属性栏。指针下的父、子对象没换时，原地更新说明文字，避免重新触发移入。
+  const pointed = hoveredItem && box.contains(hoveredItem) ? hoveredItem : null
+  const next = pointed && frag.querySelector(`[data-hover="${pointed.dataset.hover}"][data-k="${CSS.escape(pointed.dataset.k)}"]`)
+  if (next) pointed.lastElementChild.textContent = next.lastElementChild.textContent
+  const fixed = keep || (next && pointed)
+  if (!fixed || !morph(box, frag, fixed)) box.replaceChildren(frag)
   box.scrollTop = top
+  if (hoveredItem && !hoveredItem.isConnected) hoverItem(null)
 }
 /** 把 to 的内容换进 from，但 keep 这个控件原地不动（拆下来会丢焦点、断拖动） */
 function morph(from, to, keep) {
@@ -287,6 +318,22 @@ function morph(from, to, keep) {
   const newK = [...to.childNodes].find(n => n.dataset?.k === keep.dataset.k || n.querySelector?.(`[data-k="${CSS.escape(keep.dataset.k)}"]`))
   if (!oldK || !newK) return false
   if (oldK !== keep && newK.childNodes.length && !morph(oldK, newK, keep)) return false
+  // 输入公式时，保留同一组里没变的行。参数方程、分段函数有多个 MathLive，反复挂载会先显示空框。
+  if (keep.tagName === 'MATH-FIELD' && (from.classList.contains('group') || from.classList.contains('piece-list'))) {
+    if (rowData.has(newK)) rowData.set(oldK, rowData.get(newK))
+    function patch(before, after, anchor) {
+      after.forEach((n, i) => {
+        const prev = before[i]
+        if (!prev) from.insertBefore(n, anchor)
+        else if (!rowData.has(n) || JSON.stringify(rowData.get(prev)) !== JSON.stringify(rowData.get(n))) prev.replaceWith(n)
+      })
+      for (const n of before.slice(after.length)) n.remove()
+    }
+    const a = [...from.children], b = [...to.children], i = a.indexOf(oldK), j = b.indexOf(newK)
+    patch(a.slice(0, i), b.slice(0, j), oldK)
+    patch(a.slice(i + 1), b.slice(j + 1), null)
+    return true
+  }
   while (from.firstChild !== oldK) from.firstChild.remove()
   while (oldK.nextSibling) oldK.nextSibling.remove()
   const kids = [...to.childNodes], i = kids.indexOf(newK)

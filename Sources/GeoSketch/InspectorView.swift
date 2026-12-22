@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import GeoKernel
 
 /// 盖在 属性 / 模板 上面的页，从顶栏的按钮打开
@@ -421,7 +422,9 @@ private struct SpaceFigureSection: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
     let scene: SpaceScene
+    #if os(macOS)
     @Environment(\.newDocument) private var newDocument
+    #endif
 
     var body: some View {
         Section {
@@ -440,10 +443,12 @@ private struct SpaceFigureSection: View {
             Toggle("显示坐标轴", isOn: Binding(get: { scene.axes.showAxes }, set: { v in
                 editor.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v }
             }))
+            #if os(macOS)
             Button("在三维画板中打开…") {
                 let s = SpaceFigure.restored(scene, size: CGSize(width: 800, height: 600))
                 newDocument { SketchDocument.space([s]) }
             }
+            #endif
         } header: {
             Text("三维场景")
         } footer: {
@@ -609,35 +614,42 @@ private struct MeasureSection: View {
         if !items.isEmpty {
             Section("测量") {
                 ForEach(items) { m in
-                    HStack {
-                        Text(m.title)
-                            .lineLimit(1)
-                            .fixedSize()
-                        Spacer(minLength: 4)
-                        if let ex = m.exact {
-                            // 精确值（1/3、e²−1、π/4…）+ 近似值
-                            LatexView(latex: ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ"), fontSize: 16, color: .labelColor)
-                                .frame(width: 72, height: 30)
-                            Text("≈" + AxesLayoutFormat.format(m.value, decimals: 3))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+                    if let ex = m.exact {
+                        // 精确值（1/3、e²−1、π/4…）+ 近似值；公式长的单独占一行
+                        let latex = ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ")
+                        let width = LatexRenderer.shared.item(latex, size: 16, color: .black).size.width + 10
+                        let formula = LatexView(latex: latex, fontSize: 16, color: .labelColor).frame(height: width > 90 ? 34 : 30)
+                        if width > 90 {
+                            VStack(spacing: 2) {
+                                HStack { title(m); Spacer(minLength: 4); formula.frame(maxWidth: width) }
+                                HStack { Spacer(); approximate(m); add(m) }
+                            }
                         } else {
+                            HStack { title(m); Spacer(minLength: 4); formula.frame(width: max(width, 24)); approximate(m); add(m) }
+                        }
+                    } else {
+                        HStack {
+                            title(m)
+                            Spacer(minLength: 4)
                             Text(m.display ?? (AxesLayoutFormat.format(m.value, decimals: 3) + m.unit))
                                 .monospacedDigit()
                                 .textSelection(.enabled)
+                            add(m)
                         }
-                        Button {
-                            editor.addMeasurementText(m, near: obj)
-                        } label: {
-                            Image(systemName: "plus.bubble")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("在画布上添加会随图形实时更新的数值标注")
                     }
                 }
             }
         }
+    }
+
+    private func title(_ m: EditorModel.Measurement) -> some View { Text(m.title).lineLimit(1).fixedSize() }
+    private func approximate(_ m: EditorModel.Measurement) -> some View {
+        Text("≈" + AxesLayoutFormat.format(m.value, decimals: 3)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+    }
+    private func add(_ m: EditorModel.Measurement) -> some View {
+        Button { editor.addMeasurementText(m, near: obj) } label: { Image(systemName: "plus.bubble") }
+            .buttonStyle(.borderless)
+            .help("在画布上添加会随图形实时更新的数值标注")
     }
 }
 
