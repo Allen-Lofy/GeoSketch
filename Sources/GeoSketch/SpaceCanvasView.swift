@@ -27,7 +27,12 @@ final class SpaceCanvasNSView: NSView, NSMenuItemValidation {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self) }
+        BoardTabs.adopt(window)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil else { return }
+            self.window?.makeFirstResponder(self)
+            SceneLinks.shared.register(self)
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # 打包 Windows 桌面版（在 Mac 上也能编译）：windows/build.sh → build/GeoSketch-Windows.zip
-# GEOSKETCH_VERSION=0.4.1 windows/build.sh 打出带版本号的包。先运行过 web/build.sh（界面和内核都来自网页版）。需要 .NET SDK 8，默认在 build/dotnet 里找
+# GEOSKETCH_VERSION=0.4.2 windows/build.sh 打出带版本号的包。先运行过 web/build.sh（界面和内核都来自网页版）。需要 .NET SDK 8，默认在 build/dotnet 里找
 set -euo pipefail
 cd "$(dirname "$0")"
 B="$(cd ../build && pwd)"

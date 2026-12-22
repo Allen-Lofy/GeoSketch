@@ -527,6 +527,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.toggle("保形（拖动只改大小）", e.solidBinding(id, \.keepShape, fallback: false, action: "保形"))
     let opt = e.reshapeOptions(id)
     if !opt.isEmpty { p.menu("快速变形", opt.map { o in (o.title, { e.reshapeSolid(id, o.shape, action: "变形") }) }) }
+    p.button("在三维画板中打开", tip: "变成能转动的三维图形；顶点、棱上的点、连线、截面都带过去，这里的图不变") { e.openSolidInSpace(id) }
     p.section("投影")
     s("纵深角度", \.angle, 0...90, step: 5, limits: 0...90, unit: "°")
     s("纵深比例", \.ratio, 0.1...1, step: 0.05, limits: 0.05...1)
@@ -546,6 +547,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     case .transformed(_, let t, _):
         switch t {
         case .rotate(_, let v): p.section(t.title); p.field("角度（°）", v, live: true) { e.editTransformValue(o.id, $0) }; p.caption(tip)
+        case .matrix(let m): p.section(t.title); matrixFields(p, { if case .transformed(_, .matrix(let now), _)? = e.sketch[o.id]?.definition { return now }; return m }) { e.editMatrix(o.id, $0) }; p.caption("同一次变换得到的像一起改。" + tip)
         case .dilate(_, let v): p.section(t.title); p.field("位似比", v, live: true) { e.editTransformValue(o.id, $0) }; p.caption(tip)
         default: break
         }

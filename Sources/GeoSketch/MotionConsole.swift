@@ -58,9 +58,9 @@ struct MotionConsole: View {
             Button { editor.stopAllAnimations() } label: { Image(systemName: "stop.fill") }
                 .help("停止").disabled(editor.animating.isEmpty && editor.pausedAnimations.isEmpty)
             Spacer(minLength: 8)
-            Button { editor.activeSheet = .recordVideo } label: { Label("录制 MP4", systemImage: "record.circle") }
+            Button { editor.activeSheet = .recordVideo } label: { Label("录制", systemImage: "record.circle") }
                 .disabled(objs.isEmpty)
-                .help("把动画录成 MP4 视频")
+                .help("把动画录成 MP4 视频或 GIF 动图")
             Button { editor.addToMotionConsole(editor.animatableSelection.map(\.id)) } label: { Label("添加所选", systemImage: "plus") }
                 .disabled(editor.animatableSelection.allSatisfy { $0.animation != nil })
                 .help("把选中的点（线上、圆上、曲线上）或滑块加进来")

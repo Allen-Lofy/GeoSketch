@@ -61,6 +61,7 @@ enum SpaceExportCore {
 
     /// tikzpicture 里面的各行。prefix 加在点的名字前面（放进二维画板的图里时避免重名）
     static func tikzBody(_ renderer: SpaceRenderer, prefix: String = "", xy: (CGPoint) -> String) -> [String] {
+        let renderer = renderer.coarse()
         let plan = renderer.plan, scene = renderer.scene, labels = renderer.labelCenters()
         func n(_ v: Double) -> String { number(v) }
         func color(_ c: RGBA) -> String {
@@ -79,7 +80,20 @@ enum SpaceExportCore {
         }
         // 面
         for f in plan.faces {
-            guard let o = objs[f.id], o.style.fillOpacity > 0.001 else { continue }
+            guard let o = objs[f.id] else { continue }
+            if let shade = f.shade {
+                if o.style.fillOpacity > 0.001 {
+                    let c = color(SpaceRenderer.surfaceColor(o.style.color, shade: shade)), a = o.style.fillOpacity
+                    // 描一条同色细线，盖住相邻两格之间的缝
+                    out.append("\\filldraw[color=\(c), line width=0.2pt, opacity=\(n(a))] " + f.points.map(xy).joined(separator: " -- ") + " -- cycle;")
+                }
+                for l in f.lines where o.style.lineWidth > 0 {
+                    let c = l.rim ? o.style.color : SpaceRenderer.meshColor(o.style.color)
+                    out.append("\\draw[color=\(color(c)), line width=\(n(SpaceRenderer.meshWidth(o.style, rim: l.rim) * 0.75))pt\(l.rim ? "" : ", opacity=0.6")] \(xy(f.points[l.start])) -- \(xy(f.points[(l.start + 1) % f.points.count]));")
+                }
+                continue
+            }
+            guard o.style.fillOpacity > 0.001 else { continue }
             let a = o.style.fillOpacity * (o.definition.kind == .solid ? 0.55 : 1)
             out.append("\\fill[color=\(color(o.style.color)), fill opacity=\(n(a))] " + f.points.map(xy).joined(separator: " -- ") + " -- cycle;")
         }

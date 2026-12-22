@@ -45,7 +45,7 @@ struct AIProvider: Identifiable, Hashable {
             return ["填上服务商给的接口地址（一般以 /v1 结尾）、密钥和模型名字", "点“检查并取模型列表”，看到“可以用”就好了"]
         case "ollama":
             return ["安装 Ollama，再下载一个支持工具调用的模型，例如在终端里运行 ollama pull qwen3",
-                    "在“模型”一栏填这个模型的名字", "点“检查并取模型列表”，看到“可以用”就好了"]
+                    "打开 Ollama，回到这里点“重新检测”，会自动填上能作图的模型"]
         default:
             return ["点下面的按钮打开 \(name) 的开放平台，注册账号" + (id == "deepseek" ? "，充值几元（可以用支付宝、微信）" : "，按提示开通或充值"),
                     "在 API Keys 页面新建一个密钥，复制下来（通常只显示这一次）",
@@ -76,6 +76,8 @@ struct AIEndpoint: Equatable {
     var effort: String?
     /// 在对话里显示思考过程：Responses 接口顺带要一份推理摘要
     var showReasoning = false
+    /// 本机的 Ollama：走它自己的接口
+    var ollama = false
 
     func url(_ path: String) -> URL? {
         var b = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -143,7 +145,7 @@ struct AIConfig: Codable, Equatable {
         AIEndpoint(baseURL: provider == "custom" ? entry.baseURL : current.baseURL,
                    key: entry.key.trimmingCharacters(in: .whitespacesAndNewlines),
                    model: entry.model.trimmingCharacters(in: .whitespacesAndNewlines), effort: entry.effort,
-                   showReasoning: showReasoning)
+                   showReasoning: showReasoning, ollama: provider == "ollama")
     }
 
     /// 还缺什么；nil 表示可以用了

@@ -12,8 +12,9 @@ enum Exporter {
         if let only {
             for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true }
         }
-        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
+        var r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
                                showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
+        r.traces = editor.shownTraces(only: only)
         guard let content = r.contentBounds() else { return nil }
         var rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds)
         rect = rect.integral

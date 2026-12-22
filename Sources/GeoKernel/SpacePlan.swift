@@ -29,6 +29,9 @@ public struct SpacePlan: Sendable {
         public let index: Int
         public let points: [CGPoint]
         public let depth: Double
+        /// 曲面的一格：有多亮（0…1）、哪些边画线。别的面没有
+        public var shade: Double? = nil
+        public var lines: [SpaceSurface.Edge] = []
     }
     public struct Point: Sendable {
         public let id: UUID
@@ -58,10 +61,13 @@ public struct SpacePlan: Sendable {
             }
             return out
         }
+        func isRound(_ g: SpaceGeometry?) -> Bool {
+            switch g { case .solid(let m)?: return m.surface != nil; case .curve?, .surface?: return true; default: return false }
+        }
         var result: [(line: Line, visible: [[CGPoint]], hidden: [[CGPoint]])] = [], round: [UUID: Int] = [:]
         var parts: [[Segment]] = []
         for line in lines {
-            if let id = line.id, case .solid(let m)? = geometry[id], m.surface != nil {
+            if let id = line.id, isRound(geometry[id]) {
                 if let i = round[id] { parts[i] += line.segments; continue }
                 round[id] = result.count
             }
@@ -109,6 +115,9 @@ public struct SpacePlan: Sendable {
         let clear = Set(scene.objects.lazy.filter { $0.definition.isAuxiliarySolid }.map(\.id))
         var strokes: [(UUID?, Source, Vec3, Vec3)] = []
         var dots: [(UUID, Vec3)] = []
+        // 有曲面时，面和曲面互相穿过，要分块排前后
+        var solids: [[Vec3]] = [], surfaces = Set<UUID>()
+        let light = (camera.right * -0.35 + camera.up * 0.55 + camera.depth * 0.75).unit
 
         var onAxes: [[(Double, Double)]] = [[], [], []]
         func stroke(_ id: UUID?, _ source: Source, _ p: Vec3, _ d: Vec3, _ kind: LineKind = .segment) {
@@ -126,6 +135,7 @@ public struct SpacePlan: Sendable {
             guard projected.count >= 3, abs(spaceAreaVector(projected).z) > 1e-8 else { return }
             let depth = projected.reduce(0.0) { $0 + $1.z } / Double(projected.count)
             plan.faces.append(Face(id: id, index: index, points: projected.map(\.screen), depth: depth))
+            solids.append(projected)
             if opaque, let mask = SpaceOccluder(id: id, indices: indices, points: projected) { masks.append(mask) }
         }
         func patch(_ o: SpaceObject, _ pts: [Vec3], opaque: Bool = false) {
@@ -287,6 +297,31 @@ public struct SpacePlan: Sendable {
                     }
                 }
                 anchor = net.faces[0].points[0]
+            case .surface(let s):
+                surfaces.insert(id)
+                let margin = s.sag * 3 + 1e-6
+                for (i, c) in s.cells.enumerated() {
+                    let projected = camera.projectedFace(c.points)
+                    guard projected.count >= 3, abs(spaceAreaVector(projected).z) > 1e-8 else { continue }
+                    let depth = projected.reduce(0.0) { $0 + $1.z } / Double(projected.count)
+                    var n = spaceAreaVector(c.points).unit
+                    if n.dot(camera.towardEye + (view.center - c.points[0]) * camera.inverseDistance) < 0 { n = n * -1 }
+                    plan.faces.append(Face(id: id, index: i, points: projected.map(\.screen), depth: depth, shade: max(0, n.dot(light)),
+                                           lines: projected.count == c.points.count ? c.lines : []))
+                    solids.append(projected)
+                    if o.style.fillOpacity > 0.001, let mask = SpaceOccluder(id: id, indices: [], points: projected, margin: margin, scale: view.scale) { masks.append(mask) }
+                }
+                // 轮廓正好在曲面折回去的地方，和旁边小格的深度差比余量大得多：往眼睛这边抬一点再判断
+                let lift = 1.5 * (s.sag * s.size).squareRoot()
+                for (a, b) in s.contour({ camera.towardEye + (view.center - $0) * camera.inverseDistance }) {
+                    let from = strokes.count
+                    stroke(id, .contour, a, b - a)
+                    for i in from..<strokes.count { strokes[i].2.z += lift; strokes[i].3.z += lift }
+                }
+                anchor = s.cells.max { a, b in camera.project(a.points[0]).y < camera.project(b.points[0]).y }?.points[0] ?? .zero
+            case .curve(let c):
+                for run in c.runs { for (a, b) in zip(run, run.dropFirst()) { stroke(id, .line, a, b - a) } }
+                anchor = c.runs[0][c.runs[0].count * 3 / 4]
             case .solid(let mesh):
                 for (i, f) in mesh.faces.enumerated() {
                     // 透明的球不挡任何东西，不用算遮挡
@@ -340,16 +375,39 @@ public struct SpacePlan: Sendable {
                 if end > from + geoEpsilon { stroke(nil, .axis(i), u * from, u * (end - from)) }
             }
         }
-        plan.faces.sort { $0.depth < $1.depth }
+        if surfaces.isEmpty { plan.faces.sort { $0.depth < $1.depth } }
+        else { plan.faces = arranged(zip(plan.faces, solids).map { Piece(face: $0, points: $1) }) }
+        // 曲面的小格很多：按屏幕上的位置分到格子里，每条线只和附近的比
+        let bin = 24.0
+        var bins: [Int: [Int]] = [:]
+        func slot(_ x: Double, _ y: Double) -> (Int, Int) { (Int((x / bin).rounded(.down)), Int((y / bin).rounded(.down))) }
+        let indexed = !surfaces.isEmpty
+        if indexed {
+            for (i, m) in masks.enumerated() {
+                let (x0, y0) = slot(max(-bin, m.left), max(-bin, m.bottom)), (x1, y1) = slot(min(size.width + bin, m.right), min(size.height + bin, m.top))
+                guard x0 <= x1, y0 <= y1, (x1 - x0) * (y1 - y0) < 100_000 else { continue }
+                for x in x0...x1 { for y in y0...y1 { bins[x * 65536 + y, default: []].append(i) } }
+            }
+        }
         for (id, p) in dots {
             plan.points.append(Point(id: id, position: p.screen, depth: p.z, visible: !masks.contains { !clear.contains($0.id) && $0.hides(p) }))
         }
         var intervals: [(Double, Double)] = []
         for (id, source, a, b) in strokes {
             intervals.removeAll(keepingCapacity: true)
-            for mask in masks {
+            var near: [Int]?
+            if indexed, a.x >= -bin, a.y >= -bin, b.x >= -bin, b.y >= -bin, a.x <= size.width + bin, b.x <= size.width + bin, a.y <= size.height + bin, b.y <= size.height + bin {
+                let (x0, y0) = slot(min(a.x, b.x) - 0.01, min(a.y, b.y) - 0.01), (x1, y1) = slot(max(a.x, b.x) + 0.01, max(a.y, b.y) + 0.01)
+                if (x1 - x0 + 1) * (y1 - y0 + 1) <= 4 {
+                    var list: [Int] = []
+                    for x in x0...x1 { for y in y0...y1 { list += bins[x * 65536 + y] ?? [] } }
+                    near = list
+                }
+            }
+            for i in near?.indices ?? masks.indices {
+                let mask = masks[near?[i] ?? i]
                 if mask.id != id, clear.contains(mask.id) || id.map(clear.contains) == true { continue }
-                if mask.id == id {
+                if mask.id == id, !surfaces.contains(mask.id) {
                     // 解析轮廓与自身相切；普通棱仍可能被同一立体的其他面遮住。
                     switch source {
                     case .contour, .boundary, .equator: continue
@@ -381,8 +439,49 @@ public struct SpacePlan: Sendable {
                 append(start, end, false)
             }
             append(end, 1, true)
+            // 曲面自己的轮廓被前面的部分挡住：不画虚线，免得乱
+            if source == .contour, let id, surfaces.contains(id) { parts.removeAll { !$0.visible } }
             plan.lines.append(Line(id: id, source: source, segments: parts))
         }
         return plan
+    }
+
+    // MARK: 曲面和平面互相穿过时的前后
+
+    private struct Piece { let face: Face; var points: [Vec3] }
+
+    /// 从远到近。平面多边形把空间分成前后两半，跨着的曲面小格沿平面切开，这样平面从曲面中间穿过也画得对
+    private static func arranged(_ pieces: [Piece]) -> [Face] {
+        func order(_ cells: [Piece], _ flats: ArraySlice<Piece>) -> [Face] {
+            guard let pivot = flats.first, let o = pivot.points.first else {
+                return (cells + flats).sorted { $0.face.depth < $1.face.depth }.map(\.face)
+            }
+            let n = spaceAreaVector(pivot.points)
+            // 大于零在平面前面
+            func side(_ p: Vec3) -> Double { let d = p.z - (o.z - (n.x * (p.x - o.x) + n.y * (p.y - o.y)) / n.z); return abs(d) < 1e-9 ? 0 : d }
+            var back: [Piece] = [], front: [Piece] = []
+            for c in cells {
+                let s = c.points.map(side)
+                if s.allSatisfy({ $0 >= 0 }) { front.append(c) } else if s.allSatisfy({ $0 <= 0 }) { back.append(c) }
+                else {
+                    var marks = [Bool?](repeating: nil, count: c.points.count)
+                    for l in c.face.lines { marks[l.start] = l.rim }
+                    for (near, sign) in [(true, 1.0), (false, -1.0)] {
+                        let (pts, on) = SpaceSurface.cut(c.points, marks) { sign * side($0) }
+                        guard pts.count >= 3 else { continue }
+                        let depth = pts.reduce(0) { $0 + $1.z } / Double(pts.count)
+                        let f = Face(id: c.face.id, index: c.face.index, points: pts.map(\.screen), depth: depth, shade: c.face.shade,
+                                     lines: on.enumerated().compactMap { i, m in m.map { SpaceSurface.Edge(start: i, rim: $0) } })
+                        if near { front.append(Piece(face: f, points: pts)) } else { back.append(Piece(face: f, points: pts)) }
+                    }
+                }
+            }
+            let rest = flats.dropFirst().map { ($0, $0.points.reduce(0) { $0 + side($1) }) }
+            return order(back, ArraySlice(rest.filter { $0.1 < 0 }.map(\.0))) + [pivot.face] + order(front, ArraySlice(rest.filter { $0.1 >= 0 }.map(\.0)))
+        }
+        // 圆柱、球的许多小面按远近排就够了
+        let flats = pieces.filter { $0.face.shade == nil }
+        if flats.count > 40 { return pieces.sorted { $0.face.depth < $1.face.depth }.map(\.face) }
+        return order(pieces.filter { $0.face.shade != nil }, flats[...])
     }
 }

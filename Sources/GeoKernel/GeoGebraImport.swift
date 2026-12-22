@@ -58,6 +58,14 @@ public enum GeoGebraImport {
         do { root = try MiniXML.parse(xml) } catch { throw Failure("文件内容损坏，读不出来（\(error)）") }
         guard root.name == "geogebra" else { throw Failure("这不是 GeoGebra 文件") }
         guard let cons = root.first("construction") else { throw Failure("文件里没有图形") }
+        // 有三维对象：转成三维画板的场景
+        if cons.all("element").contains(where: { GGBSpaceBuilder.isSpatial($0["type"] ?? "") }) {
+            let b = GGBSpaceBuilder()
+            b.run(root: root, construction: cons)
+            var s = Sketch()
+            s.space = SpaceBoard(scenes: [b.scene])
+            return (s, b.report)
+        }
         let b = GGBBuilder(files: files)
         b.run(root: root, construction: cons)
         return (b.s, b.report)
@@ -66,7 +74,7 @@ public enum GeoGebraImport {
 
 // MARK: - 转换
 
-private final class GGBBuilder {
+final class GGBBuilder {
     var s = Sketch()
     var report = GeoGebraImport.Report()
     let files: [String: Data]
@@ -93,6 +101,12 @@ private final class GGBBuilder {
     var helperIndex = 0
     var originID: UUID?
     var axesID: UUID?
+    /// 列表：标签 → 每一项的写法（对象的标签，或 GeoGebra 的式子）
+    var lists: [String: [String]] = [:]
+    /// 坐标写成式子的点：标签 → 两个坐标
+    var pointSources: [String: (String, String)] = [:]
+    /// 三维导入借用这里的表达式翻译：x(A)、Volume(c) 这些由它回答
+    var spatialCall: ((String, [String]) -> String?)?
     var view = (xZero: 400.0, yZero: 300.0, scale: 50.0, yscale: 50.0)
 
     init(files: [String: Data]) { self.files = files }
@@ -304,21 +318,77 @@ private final class GGBBuilder {
             if let p = pointValue(exp) {
                 put(l, .freePoint(x: p.x, y: p.y))
                 report.converted += 1
+            } else if let (x, y) = pointExpressions(exp) {
+                pointSources[l] = (x, y)
+                put(l, computed(x, y))
+                report.converted += 1
             } else {
                 approximate(l, why: exp)
             }
         case "text":
             text(l, exp, el)
+        case "list":
+            if !list(l, exp) { report.skipped.append("\(l)（列表 \(exp)）") }
         case "line", "conic":
             // 直接写方程的（y = 2x + 1、x² + y² = 4）本来就是固定的，按结果导入不丢东西
             if Self.isPlainEquation(exp) {
                 if approximate(l, why: exp, quiet: true) { report.converted += 1 }
+            } else if let d = lineEquation(l, exp) {
+                put(l, d)
+                report.converted += 1
             } else {
                 approximate(l, why: exp)
             }
         default:
             approximate(l, why: exp)
         }
+    }
+
+    /// (a, b + 1) 这样跟着滑块、单元格动的坐标
+    func pointExpressions(_ src: String) -> (String, String)? {
+        let t = src.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("("), t.hasSuffix(")") else { return nil }
+        let p = Self.splitTopLevel(String(t.dropFirst().dropLast()), by: ",")
+        guard p.count == 2, let x = construction(p[0]), let y = construction(p[1]) else { return nil }
+        return (x, y)
+    }
+
+    /// 坐标是式子的点：先沿 x 轴走 x，再往上走 y
+    func computed(_ x: String, _ y: String) -> Definition {
+        .polarPoint(origin: helper(.polarPoint(origin: nil, r: x, angle: "0")), r: y, angle: "90")
+    }
+
+    /// x = a、y = a x + b，里面有滑块或算出来的数
+    func lineEquation(_ l: String, _ exp: String) -> Definition? {
+        let side = (exp.split(separator: ":", maxSplits: 1).last.map(String.init) ?? exp).split(separator: "=", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard side.count == 2, side[0] == "x" || side[0] == "y" else { return nil }
+        var ends: [Definition]
+        if side[0] == "x" {
+            guard let e = construction(side[1]) else { return nil }
+            ends = [computed(e, "0"), computed(e, "1")]
+        } else {
+            func at(_ x: Int) -> String { Self.replaceWord(side[1], "x", with: "(\(x))") }
+            guard let a = value(at(0)), let b = value(at(1)), let c = value(at(3)), abs(a + 3 * (b - a) - c) < 1e-9 * max(1, abs(c)),
+                  let p = construction(at(0)), let q = construction(at(1)) else { return nil }
+            ends = [computed("0", p), computed("1", q)]
+        }
+        let d = Definition.lineThrough(a: helper(ends[0]), b: helper(ends[1]), kind: .line)
+        guard let (_, e) = best(l, [d]), e < 1e-6 else { return nil }
+        return d
+    }
+
+    /// 一列点的坐标：都写成式子（回归、相关系数用）
+    func coordinates(_ src: String, _ f: (String) -> (String, String)?) -> ([String], [String])? {
+        guard let l = items(src), l.count >= 2, l.count <= 40 else { return nil }
+        let c = l.compactMap(f)
+        return c.count == l.count ? (c.map(\.0), c.map(\.1)) : nil
+    }
+
+    /// n·Σxy − Σx·Σy；x、y 相同时就是 n·Σx² − (Σx)²
+    static func moment(_ x: [String], _ y: [String]) -> String {
+        func sum(_ v: [String]) -> String { "(" + v.map { "(\($0))" }.joined(separator: "+") + ")" }
+        let both = zip(x, y).map { a, b in "(\(a))*(\(b))" }
+        return "(\(x.count)*\(sum(both))-\(sum(x))*\(sum(y)))"
     }
 
     func text(_ l: String, _ exp: String, _ el: MiniXMLNode?) {
@@ -372,6 +442,7 @@ private final class GGBBuilder {
         let name = node["name"] ?? ""
         let inp = args(node.first("input")).map { $0.trimmingCharacters(in: .whitespaces) }
         let out = args(node.first("output"))
+        if out.count == 1, elements[out[0]]?["type"] == "list", list(out[0], "\(name)(\(inp.joined(separator: ",")))") { return }
         let ok = handle(name, inp, out)
         var done = 0
         for l in out where !l.isEmpty {
@@ -383,13 +454,16 @@ private final class GGBBuilder {
     // swiftlint:disable:next cyclomatic_complexity function_body_length
     func handle(_ name: String, _ inp: [String], _ out: [String]) -> Bool {
         guard let first = out.first, !first.isEmpty || out.count > 1 else { return false }
+        // Polygon(列表)、Polyline(列表)
+        var inp = inp
+        if ["Polygon", "Polyline", "PolyLine"].contains(name), inp.count == 1, let all = items(inp[0]) { inp = all }
         let pts = inp.map { point($0) }
         let allPoints = !pts.isEmpty && pts.allSatisfy { $0 != nil }
         func P(_ i: Int) -> UUID { pts[i]! }
 
         switch name {
         case "Point":
-            guard let path = inp.first.flatMap({ ids[$0] }), let d = pathPoint(first, path: path) else { return false }
+            guard let path = inp.first.flatMap({ ids[$0] ?? line($0) }), let d = pathPoint(first, path: path) else { return false }
             put(first, d)
         case "PointIn":
             guard let p = elements[first].flatMap(cachedPoint) else { return false }
@@ -565,9 +639,193 @@ private final class GGBBuilder {
                   let x = construction(inp[0], variable: inp[2], as: "t"), let y = construction(inp[1], variable: inp[2], as: "t") else { return false }
             put(first, .parametric(x: x, y: y, tMin: a, tMax: b))
 
+        case "BarChart":
+            guard inp.count == 2, let w = value(inp[1]), w > 0, let all = items(inp[0]), !all.isEmpty else { return false }
+            let v = all.compactMap { value($0) }
+            guard v.count == all.count else { return false }
+            for (x, n) in Dictionary(grouping: v, by: { $0 }).mapValues(\.count).sorted(by: { $0.key < $1.key }) {
+                let c = [Vec2(x - w / 2, 0), Vec2(x + w / 2, 0), Vec2(x + w / 2, Double(n)), Vec2(x - w / 2, Double(n))].map { helper(.freePoint(x: $0.x, y: $0.y)) }
+                let label = "\(first)_\(fmt(x))"
+                let id = put(label, .polygon(points: c), styleFrom: first)
+                s[id]?.label.visible = false
+                approximatedLabels.insert(label)
+            }
+            numbers[first] = "(\(fmt(Double(v.count) * w)))"
+            approximatedLabels.insert(first)
+            report.approximated.append("\(first)（条形图）")
+
+        case "FitLineY", "FitLine":
+            // 坐标都由数值、滑块算出来的点：回归直线跟着变
+            guard inp.count == 1, let (x, y) = coordinates(inp[0], { pointSources[$0] ?? pointValue($0).map { (fmt($0.x), fmt($0.y)) } }) else { return false }
+            let xx = Self.moment(x, x), xy = Self.moment(x, y), n = Double(x.count)
+            func mean(_ v: [String]) -> String { "((" + v.map { "(\($0))" }.joined(separator: "+") + ")/\(fmt(n)))" }
+            let m = "(\(xy)/\(xx))"
+            put(first, .lineThrough(a: helper(computed(mean(x), mean(y))), b: helper(computed("(\(mean(x))+1)", "(\(mean(y))+\(m))")), kind: .line))
+
+        case "PMCC", "CorrelationCoefficient":
+            guard inp.count == 1, let (x, y) = coordinates(inp[0], { l in
+                pointSources[l] ?? pointValue(l).map { (fmt($0.x), fmt($0.y)) } ?? (isPoint(l) ? ("x(\(l))", "y(\(l))") : nil)
+            }) else { return false }
+            numbers[first] = "(\(Self.moment(x, y))/sqrt(\(Self.moment(x, x))*\(Self.moment(y, y))))"
+            numbersWithObjects.insert(first)
+
+        case "Element", "First", "Last":
+            guard let t = listElement(name, inp) else { return false }
+            if let id = point(t) { put(first, .midpoint(a: id, b: id)) }
+            else if let e = expr(t) { numbers[first] = "(\(e))"; if usedObjects { numbersWithObjects.insert(first) } }
+            else { return false }
+
         default:
-            return false
+            usedObjects = false
+            guard let e = listNumber(name, inp) else { return false }
+            numbers[first] = e
+            if usedObjects { numbersWithObjects.insert(first) }
         }
+        return true
+    }
+
+    // MARK: 列表
+
+    /// f(…) 或旧写法 f[…] → 名字和参数
+    static func call(_ src: String) -> (name: String, args: [String])? {
+        let t = src.trimmingCharacters(in: .whitespaces)
+        guard let open = t.firstIndex(where: { $0 == "[" || $0 == "(" }), t.last == "]" || t.last == ")" else { return nil }
+        let name = String(t[..<open])
+        guard let f = name.first, f.isLetter, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
+        let inner = String(t[t.index(after: open)..<t.index(before: t.endIndex)])
+        // 括号要正好配到最后：Element(a, 1) + Element(b, 2) 不是一次调用
+        var depth = 1
+        for ch in inner { if ch == "(" || ch == "[" { depth += 1 } else if ch == ")" || ch == "]" { depth -= 1; if depth == 0 { return nil } } }
+        return (name, splitTopLevel(inner, by: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+    }
+
+    /// 一个列表的每一项；不是列表时为 nil
+    func items(_ src: String) -> [String]? {
+        let t = src.trimmingCharacters(in: .whitespaces)
+        if let l = lists[t] { return l }
+        if t.hasPrefix("{"), t.hasSuffix("}") {
+            let inner = String(t.dropFirst().dropLast())
+            return inner.trimmingCharacters(in: .whitespaces).isEmpty ? [] : Self.splitTopLevel(inner, by: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        guard let (name, a) = Self.call(t) else { return nil }
+        func count(_ i: Int) -> Int? { a.indices.contains(i) ? value(a[i]).map { Int($0.rounded()) } : nil }
+        switch name {
+        case "Sequence", "序列":
+            if a.count <= 3, let x = value(a[0]) {      // Sequence(5)、Sequence(2, 8)
+                let lo = a.count == 1 ? 1 : x, hi = a.count == 1 ? x : value(a[1]) ?? x, step = a.count == 3 ? value(a[2]) ?? 1 : 1
+                guard step != 0, (hi - lo) / step >= 0, (hi - lo) / step < 400 else { return nil }
+                return stride(from: lo, through: hi + step * 1e-9, by: step).map(fmt)
+            }
+            guard a.count == 4 || a.count == 5, let lo = value(a[2]), let hi = value(a[3]), let step = a.count == 5 ? value(a[4]) : 1,
+                  step != 0, (hi - lo) / step >= 0, (hi - lo) / step < 400 else { return nil }
+            // 换成具体的数。用 [ ] 括起来的旧写法里也要换到
+            return (0...Int((hi - lo) / step + 1e-9)).map { i in Self.replaceWord(a[0], a[1], with: "(\(fmt(lo + step * Double(i))))") }
+        case "CellRange":
+            guard a.count >= 2, let p = Self.cell(a[0]), let q = Self.cell(a[1]), q.0 >= p.0, q.1 >= p.1, (q.0 - p.0 + 1) * (q.1 - p.1 + 1) <= 400 else { return nil }
+            return (p.0...q.0).flatMap { c in (p.1...q.1).map { Self.cellName(c, $0) } }.filter { elements[$0] != nil }
+        case "Join":
+            let parts = (a.count == 1 ? items(a[0]) ?? a : a).map(items)
+            return parts.allSatisfy { $0 != nil } ? parts.flatMap { $0! } : nil
+        case "Append":
+            guard a.count == 2 else { return nil }
+            if let l = items(a[0]) { return l + [a[1]] }
+            return items(a[1]).map { [a[0]] + $0 }
+        case "Reverse": return a.count == 1 ? items(a[0])?.reversed() : nil
+        case "First", "Last":
+            guard a.count == 2, let l = items(a[0]), let n = count(1), n >= 0 else { return nil }
+            return name == "First" ? Array(l.prefix(n)) : Array(l.suffix(n))
+        case "Take":
+            guard let l = items(a[0]), let i = count(1), i >= 1, i <= l.count else { return nil }
+            return Array(l[(i - 1)..<min(l.count, max(i - 1, count(2) ?? l.count))])
+        default: return nil
+        }
+    }
+
+    /// 表格单元格的名字：B12 → (1, 12)
+    static func cell(_ s: String) -> (Int, Int)? {
+        let letters = s.prefix { $0.isASCII && $0.isUppercase }
+        guard !letters.isEmpty, let row = Int(s.dropFirst(letters.count)) else { return nil }
+        return (letters.unicodeScalars.reduce(0) { $0 * 26 + Int($1.value) - 64 } - 1, row)
+    }
+    static func cellName(_ c: Int, _ row: Int) -> String {
+        var n = c + 1, s = ""
+        while n > 0 { s = String(UnicodeScalar(UInt8(65 + (n - 1) % 26))) + s; n = (n - 1) / 26 }
+        return s + String(row)
+    }
+
+    /// Element(列表, 第几个)、First(列表)、Last(列表) 取到的那一项
+    func listElement(_ name: String, _ a: [String]) -> String? {
+        guard let l = a.first.flatMap(items), !l.isEmpty else { return nil }
+        switch (name, a.count) {
+        case ("Element", 2):
+            guard let i = value(a[1]).map({ Int($0.rounded()) }), l.indices.contains(i - 1) else { return nil }
+            return l[i - 1]
+        case ("First", 1): return l.first
+        case ("Last", 1): return l.last
+        default: return nil
+        }
+    }
+
+    /// 对一列数的统计 → 我们的表达式；里面的滑块、单元格照样联动
+    func listNumber(_ name: String, _ a: [String]) -> String? {
+        if let t = listElement(name, a) { return expr(t).map { "(\($0))" } }
+        guard a.count == 1, let l = items(a[0]) else { return nil }
+        if name == "Length" { return "(\(l.count))" }
+        guard !l.isEmpty, l.count <= 80 else { return nil }
+        if name == "Median" || name == "Mode" || name == "Q1" || name == "Q3" {
+            // 要排序，写不成式子：数据固定的才算
+            let v = l.compactMap { value($0, sliders: false) }.sorted(), n = v.count
+            guard n == l.count, name == "Median" else { return nil }
+            return "(\(fmt((v[(n - 1) / 2] + v[n / 2]) / 2)))"
+        }
+        let e = l.compactMap { expr($0) }
+        guard e.count == l.count else { return nil }
+        let sum = "(" + e.map { "(\($0))" }.joined(separator: "+") + ")", n = Double(e.count)
+        func fold(_ f: String) -> String { e.dropFirst().reduce("(\(e[0]))") { "\(f)(\($0),\($1))" } }
+        // 方差用平方的平均减去平均的平方，式子短
+        let variance = "((" + e.map { "(\($0))^2" }.joined(separator: "+") + ")/\(fmt(n))-(\(sum)/\(fmt(n)))^2)"
+        switch name {
+        case "Sum": return sum
+        case "Product": return "(" + e.map { "(\($0))" }.joined(separator: "*") + ")"
+        case "mean", "Mean": return "(\(sum)/\(fmt(n)))"
+        case "Max": return fold("max")
+        case "Min": return fold("min")
+        case "Variance", "variance": return variance
+        case "SD", "stdevp": return "sqrt(\(variance))"
+        case "stdev", "SampleSD": return n > 1 ? "sqrt(\(variance)*\(fmt(n))/\(fmt(n - 1)))" : nil
+        default: return nil
+        }
+    }
+
+    /// 列表拆成一个个对象画出来：点、线段、函数……；只有数的列表留着给别的式子用。认不出来时返回 false
+    func list(_ l: String, _ src: String) -> Bool {
+        guard let all = items(src) else { return false }
+        lists[l] = all
+        report.converted += 1
+        let el = elements[l], shown = el?.first("show")?["object"] != "false"
+        guard shown else { return true }
+        var failed = 0, fixed = false
+        for (i, t) in all.enumerated() {
+            if let id = ids[t] {        // 本来就有的对象：列表显示着，它也显示
+                if s[id]?.hidden == true { s[id]?.hidden = false }
+                continue
+            }
+            if numbers[t] != nil { continue }
+            let label = "\(l)_\(i + 1)"
+            elements[label] = el
+            if t.hasPrefix("(") {
+                if let p = pointValue(t) { put(label, .freePoint(x: p.x, y: p.y)) }
+                else if let p = pointValue(t, sliders: true) { put(label, .freePoint(x: p.x, y: p.y)); fixed = true }
+            } else if let (name, a) = Self.call(t), name.first?.isUppercase == true, functions[name] == nil, listNumber(name, a) == nil {
+                _ = handle(name, a, [label])
+            } else if construction(t, variable: "x", as: "x") != nil, value(t) == nil, let e = construction(t, variable: "x", as: "x") {
+                put(label, .function(expr: e, xMin: nil, xMax: nil))
+            }
+            elements[label] = nil
+            if let id = ids[label] { s[id]?.label.visible = false } else if value(t) == nil { failed += 1 }
+        }
+        if fixed { report.approximated.append("\(l)（列表里的点跟着滑块动，这里固定在现在的位置）") }
+        if failed > 0 { report.skipped.append("\(l) 里的 \(failed) 项") }
         return true
     }
 
@@ -823,6 +1081,7 @@ private final class GGBBuilder {
     /// 点：标签，或者 (1, 2) 这样的坐标（作成隐藏的辅助点）
     func point(_ l: String) -> UUID? {
         if let id = ids[l], s[id]?.kind == .point { return id }
+        if let (name, a) = Self.call(l), let t = listElement(name, a), t != l { return point(t) }
         if let p = pointValue(l) { return helper(.freePoint(x: p.x, y: p.y)) }
         if let id = inline(l), s[id]?.kind == .point { return id }
         return nil
@@ -831,6 +1090,7 @@ private final class GGBBuilder {
     func line(_ l: String) -> UUID? {
         if l == "xAxis" { return axisLine(0) }
         if l == "yAxis" { return axisLine(1) }
+        if let (name, a) = Self.call(l), let t = listElement(name, a), t != l { return line(t) }
         guard let id = ids[l] ?? inline(l), s[id]?.kind == .line else { return nil }
         return id
     }
@@ -1013,11 +1273,11 @@ private final class GGBBuilder {
     }
 
     /// (1, 2)、(2π, √3) 这样的坐标；只认常数
-    func pointValue(_ src: String) -> Vec2? {
+    func pointValue(_ src: String, sliders: Bool = false) -> Vec2? {
         let t = src.trimmingCharacters(in: .whitespaces)
         guard t.hasPrefix("("), t.hasSuffix(")") else { return nil }
         let p = Self.splitTopLevel(String(t.dropFirst().dropLast()), by: ",")
-        guard p.count == 2, let x = value(p[0], sliders: false), let y = value(p[1], sliders: false) else { return nil }
+        guard p.count == 2, let x = value(p[0], sliders: sliders), let y = value(p[1], sliders: sliders) else { return nil }
         return Vec2(x, y)
     }
 
@@ -1167,6 +1427,8 @@ private final class GGBBuilder {
         if let f = functions[name], parts.count == 1, let a = sub(0) {
             return "(\(Self.replaceWord(f, "x", with: "(\(a))")))"
         }
+        if let e = spatialCall?(name, parts) { usedObjects = true; return e }
+        if let e = listNumber(name, parts) { return e }
         let math: [String: String] = ["sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc",
                                       "asin": "asin", "acos": "acos", "atan": "atan", "arcsin": "asin", "arccos": "acos", "arctan": "atan",
                                       "sinh": "sinh", "cosh": "cosh", "tanh": "tanh", "sqrt": "sqrt", "cbrt": "cbrt", "abs": "abs",
@@ -1309,6 +1571,9 @@ private final class GGBBuilder {
         return RGBA(r / 255, g / 255, b / 255)
     }
 }
+
+func ggbNumber(_ s: String?) -> Double? { num(s) }
+func ggbFormat(_ v: Double) -> String { fmt(v) }
 
 private func num(_ s: String?) -> Double? {
     guard let s, let v = Double(s.trimmingCharacters(in: .whitespaces)), v.isFinite else { return nil }

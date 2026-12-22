@@ -56,6 +56,8 @@ final class Assistant: ObservableObject {
     private var trusted = false
     private var mcp: MCPClient?
     private var mcpTools: [MCPClient.Tool] = []
+    /// 用户发来的图片，存成临时文件：给 read_images、compare_images 用
+    private var sent: [URL] = []
 
     typealias Chat = (_ messages: [[String: Any]], _ tools: [[String: Any]], _ onProgress: @escaping @Sendable (String, String) async -> Void) async throws -> AIClient.Reply
     private let store: AIConfigStore
@@ -102,6 +104,8 @@ final class Assistant: ObservableObject {
             await running?.value      // 等正在进行的这次停下来，免得它再写进新对话
             items = []
             messages = []
+            sent.forEach { try? FileManager.default.removeItem(at: $0) }
+            sent = []
             canvas?.forget()
             trusted = false
         }
@@ -151,8 +155,9 @@ final class Assistant: ObservableObject {
         }
         lastEndpoint = endpoint
         await connect()
-        let tools = AssistantCanvas.tools(vision: config.entry.vision, templates: false) + mcpTools.map { AssistantCanvas.function($0.name, $0.description, $0.schema) }
-        messages.append(AssistantCanvas.user(board.begin(text), pictures))
+        let read = config.entry.vision ? await read(pictures) : nil
+        let tools = AssistantCanvas.tools(vision: config.entry.vision, templates: false) + (sent.isEmpty || !config.entry.vision ? [] : [Self.compareTool]) + mcpTools.map { AssistantCanvas.function($0.name, $0.description, $0.schema) }
+        messages.append(AssistantCanvas.user(board.begin(text) + (read.map { "\n\n" + $0.text } ?? ""), pictures + (read?.pngs ?? [])))
         do {
             for round in 0..<40 {
                 if round == 39 { throw AIError(message: "步骤太多，先停下了。可以说“继续”") }
@@ -232,6 +237,42 @@ final class Assistant: ObservableObject {
         messages.append(["role": "assistant", "content": "（用户停止了这次回答）"])
     }
 
+    /// 用户发来的图片：先认字、铺好坐标格，和原图一起给模型，省一个来回
+    private func read(_ pictures: [Data]) async -> MCPClient.Result? {
+        guard !pictures.isEmpty, let mcp, mcpTools.contains(where: { $0.name == "read_images" }) else { return nil }
+        activity = "正在读图…"
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GeoSketch 图片", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let first = sent.count
+        for d in pictures {
+            let u = dir.appendingPathComponent("图片\(sent.count + 1)-\(UUID().uuidString.prefix(6)).\(d.starts(with: [0xFF, 0xD8]) ? "jpg" : "png")")
+            guard (try? d.write(to: u)) != nil else { return nil }
+            sent.append(u)
+        }
+        defer { activity = "正在思考…" }
+        guard var r = try? await mcp.run("read_images", ["images": sent[first...].map { ["path": $0.path] }]), !r.failed else { return nil }
+        for (i, u) in sent.enumerated() { r.text = r.text.replacingOccurrences(of: u.lastPathComponent, with: "图片\(i + 1)") }
+        r.text = "[读图结果] " + (r.pngs.isEmpty ? "" : "原图后面附了铺好坐标格的一份。要照着画时：空画板上直接用格子的坐标，画完用 canvas_compare 和原图对照；只是问问题就不用管它。\n")
+            + r.text.replacingOccurrences(of: "compare_images", with: "canvas_compare")
+        return r
+    }
+
+    private static let compareTool = AssistantCanvas.function("canvas_compare", "把当前画板和用户发来的图片叠在一起比：返回 原图 | 画板 | 重叠（红的是原图有你没画的，蓝的是你多画的），并说出差在哪个坐标附近。照着图片画完后用它检查。", [
+        "type": "object", "properties": ["image": ["type": "number", "description": "第几张图片，默认最后一张"],
+                                         "box": ["type": "array", "items": ["type": "number"], "description": "图片里有几张图时，读图结果里给的 box"]] as [String: Any], "required": [String]()])
+
+    private func compare(_ args: [String: Any], _ board: AssistantCanvas) async throws -> MCPClient.Result {
+        let n = (args["image"] as? NSNumber)?.intValue ?? sent.count
+        guard let mcp, sent.indices.contains(n - 1) else { return .init(text: "没有第 \(n) 张图片", failed: true) }
+        activity = "正在对照…"
+        var pair: [String: Any] = ["image": sent[n - 1].path, "script": ConstructionScript.export(board.editor.sketch.objects)]
+        if let b = args["box"] { pair["box"] = b }
+        var r = try await mcp.run("compare_images", ["pairs": [pair]])
+        r.text = r.text.replacingOccurrences(of: sent[n - 1].lastPathComponent, with: "图片\(n)")
+        board.looked()
+        return r
+    }
+
     /// 连不上 MCP 时仍然可以操作画板
     private func connect() async {
         guard mcpTools.isEmpty, let mcpURL else { return }
@@ -258,7 +299,7 @@ final class Assistant: ObservableObject {
             }
             // 每个调用都要有结果，否则后面的对话服务商不认
             messages.append(["role": "tool", "tool_call_id": calls[i]["id"] as? String ?? "", "content": (out.failed ? "失败：" : "") + out.text])
-            if let p = out.png, store.value.entry.vision { pictures.append(p) }
+            if store.value.entry.vision { pictures += out.pngs }
         }
         // 图片放在用户消息里：工具消息带图只有部分服务商支持
         if !pictures.isEmpty { messages.append(AssistantCanvas.user("[工具返回的图]", pictures)) }
@@ -275,6 +316,7 @@ final class Assistant: ObservableObject {
             activity = "正在作图…"
             while NSEvent.pressedMouseButtons != 0 { try await Task.sleep(nanoseconds: 50_000_000) }   // 正在拖动时不插手
         } else if name == "canvas_look" { activity = "正在看图…" }
+        if name == "canvas_compare" { return try await compare(args, board) }
         if name == "canvas_record" { return try await record(args, board.editor) }
         if let r = board.execute(name, args) { return .init(text: r.text, png: r.png, failed: r.failed) }
         guard let mcp, let t = mcpTools.first(where: { $0.name == name }) else { throw AIError(message: "没有工具 \(name)") }
@@ -316,6 +358,6 @@ final class Assistant: ObservableObject {
     }
 
     static func instructions(custom: String? = nil) -> String {
-        AssistantCanvas.instructions(others: "其余工具用来看和改模板库、.geosketch 文件、设置、工作区，用户要求时才用；不要用它们去改当前画板对应的文件。", custom: custom)
+        AssistantCanvas.instructions(others: "其余工具用来看和改模板库、.geosketch 文件、设置、工作区，用户要求时才用；不要用它们去改当前画板对应的文件。用户要一次出很多张图、存成文件时，用一次 draw_figures 全部画完，不要一张张画在画板上；要把文件夹里的图片、PDF 重画出来时，用 read_images、compare_images，再用 draw_figures 导出。", custom: custom)
     }
 }

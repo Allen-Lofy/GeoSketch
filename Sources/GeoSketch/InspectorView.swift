@@ -422,10 +422,6 @@ private struct SpaceFigureSection: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
     let scene: SpaceScene
-    #if os(macOS)
-    @Environment(\.newDocument) private var newDocument
-    #endif
-
     var body: some View {
         Section {
             Picker("视角", selection: Binding(get: { scene.view.preset }, set: { p in
@@ -443,16 +439,20 @@ private struct SpaceFigureSection: View {
             Toggle("显示坐标轴", isOn: Binding(get: { scene.axes.showAxes }, set: { v in
                 editor.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v }
             }))
-            #if os(macOS)
-            Button("在三维画板中打开…") {
-                let s = SpaceFigure.restored(scene, size: CGSize(width: 800, height: 600))
-                newDocument { SketchDocument.space([s]) }
+            if case .image(let spec)? = editor.sketch[id]?.definition {
+                Picker("跟随三维画板", selection: Binding(get: { spec.follow }, set: { editor.setSpaceFollow(id, $0) })) {
+                    Text("图形").tag(ImageSpec.Follow?.some(.figure))
+                    Text("图形和视角").tag(ImageSpec.Follow?.some(.all))
+                    Text("不跟随").tag(ImageSpec.Follow?.none)
+                }
             }
+            #if os(macOS)
+            Button("在三维画板中打开") { editor.openSpaceFigure?(id) }
             #endif
         } header: {
             Text("三维场景")
         } footer: {
-            Text("这是放进来的一份拷贝。要改图形，在三维画板里打开，改好后点右上角“导出 → 放进二维画板”。")
+            Text("双击图形，在三维画板里改；两个画板都开着时，这里跟着变。选“不跟随”就固定成现在的样子。")
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -738,6 +738,12 @@ private struct SolidSection: View {
                     }
                 }
             }
+            #if os(macOS)
+            Section {
+                Button("在三维画板中打开") { editor.openSolidInSpace(id) }
+                    .help("变成能转动的三维图形；顶点、棱上的点、连线、截面都带过去，这里的图不变")
+            }
+            #endif
             Section("投影") {
                 slider("纵深角度", \.angle, 0...90, unit: "°")
                 slider("纵深比例", \.ratio, 0.1...1)
@@ -874,6 +880,7 @@ private struct ExtraDefinitionSection: View {
                     .id(obj.id)
                     Text("可以写滑块的名字或表达式，输入后立即生效。").font(.caption).foregroundStyle(.secondary)
                 }
+            case .matrix(let m): MatrixSection(editor: editor, id: obj.id, spec: m).id(obj.id)
             default:
                 EmptyView()
             }

@@ -40,6 +40,7 @@ extension Tool {
         case .fill: return "填充"
         case .trim: return "修剪"
         case .freeTransform: return "自由变换"
+        case .matrix: return "矩阵"
         case .slider: return "滑块"
         case .text: return "文字"
         case .ink: return "手写"

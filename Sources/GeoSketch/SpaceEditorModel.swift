@@ -9,6 +9,9 @@ enum SpaceActiveSheet: Identifiable {
     case extrude(polygon: UUID)
     case threeViews
     case measurement([EditorModel.Measurement], at: CGPoint)
+    case record
+    /// 曲面、空间曲线的式子；edit 是正在改的对象
+    case surface(edit: UUID?)
 
     var id: String {
         switch self {
@@ -17,6 +20,8 @@ enum SpaceActiveSheet: Identifiable {
         case .extrude: return "extrude"
         case .threeViews: return "threeViews"
         case .measurement: return "measurement"
+        case .record: return "record"
+        case .surface: return "surface"
         }
     }
 }
@@ -37,6 +42,7 @@ final class SpaceEditorModel: ObservableObject {
             status.message = nil
             // 常用图形：直接打开选择窗口，不用先点画布
             if tool == .preset { tool = .select; activeSheet = .presets }
+            if tool == .surface { tool = .select; activeSheet = .surface(edit: nil) }
             if tool == .threeViews { tool = .select; showThreeViews() }
         }
     }
@@ -69,12 +75,17 @@ final class SpaceEditorModel: ObservableObject {
     let labelMemory = SpaceRenderer.LabelMemory()
     /// 正在播放展开的过程
     var netTimer: Timer?
+    @Published var showMotion = false
+    /// 正在播放：从哪个样子、什么时候开始的，已经走了几秒
+    var playing: (scene: SpaceScene, time: Double, last: Date)?
+    var motionTimer: Timer?
+    var motionBase: (scene: UUID, objects: [SpaceObject], geometry: [UUID: SpaceGeometry])?
     var hint: String { tool.hint(step: pending.count) }
     var highlighted: Set<UUID> { selection.union(pending) }
     var selectedObjects: [SpaceObject] { scene.objects.filter { selection.contains($0.id) } }
 
     /// 斜二测，原点在画布中间偏下：只画正半轴时图形大多在上方
-    nonisolated static var defaultView: SpaceView { SpaceView(preset: .oblique, scale: baseScale, center: Vec3(0, 0, 1)) }
+    nonisolated static var defaultView: SpaceView { .standard }
     /// 100% 时一个单位在屏幕上的长度。默认的立体棱长为 2，大约占画布的四分之一
     nonisolated static let baseScale = 70.0
     nonisolated static func freshScene(_ name: String = "场景 1") -> SpaceScene {
@@ -142,6 +153,7 @@ final class SpaceEditorModel: ObservableObject {
 
     private func restore(_ target: SpaceBoard, action: String) {
         cancelSession()
+        stopMotion()
         let current = board
         var b = target
         // 每个场景独立保留撤销时的视角，删除后恢复的场景沿用快照。
@@ -157,6 +169,7 @@ final class SpaceEditorModel: ObservableObject {
     }
 
     private func changeBoard(_ action: String, _ body: (inout SpaceBoard) -> Void) {
+        stopMotion()
         let old = board
         var b = old
         body(&b)
@@ -224,8 +237,18 @@ final class SpaceEditorModel: ObservableObject {
         }
     }
 
+    func moveScene(_ from: Int, to: Int) {
+        guard from != to, board.scenes.indices.contains(from), board.scenes.indices.contains(to) else { return }
+        changeBoard("移动场景") { b in
+            let id = b.scenes[b.current].id
+            b.scenes.insert(b.scenes.remove(at: from), at: to)
+            b.current = b.scenes.firstIndex { $0.id == id } ?? 0
+        }
+    }
+
     func selectScene(_ index: Int) {
         guard board.scenes.indices.contains(index) else { return }
+        stopMotion()
         changeBoard("切换场景") { $0.current = index }
     }
 
@@ -239,7 +262,9 @@ final class SpaceEditorModel: ObservableObject {
 
     func setView(_ v: SpaceView) { updateScene { $0.view = v } }
     func setAxes(_ axes: SpaceAxes) { updateScene { $0.axes = axes } }
-    func setPreset(_ preset: SpaceView.Preset) { updateScene { $0.view.apply(preset) } }
+    func setPreset(_ preset: SpaceView.Preset) {
+        playing?.scene.view.apply(preset)
+        updateScene { $0.view.apply(preset) } }
     func setProjection(_ projection: SpaceView.Projection) { updateScene { $0.view.projection = projection } }
     func toggleAxes() { updateScene { $0.axes.showAxes.toggle() } }
     func toggleGrid() { updateScene { $0.axes.showGrid.toggle() } }
@@ -252,6 +277,14 @@ final class SpaceEditorModel: ObservableObject {
         // 标注、箭头的大小不随缩放变，透视时远近也有影响：来回算几次
         for _ in 0..<4 { v = fitted(v, plane: (v.center, v.screenNormal), enlarge: true) }
         setView(v)
+    }
+
+    /// 图形超出画布时缩放到看得全（打开 GeoGebra 文件时用）
+    func zoomToFitIfOffscreen() {
+        let big = CGSize(width: viewSize.width + 20000, height: viewSize.height + 20000)
+        guard viewSize.width > 10, let r = SpaceExportCore.contentRect(SpacePlan.build(scene, geometry, view, big), size: big),
+              !CGRect(x: 10000, y: 10000, width: viewSize.width, height: viewSize.height).contains(r) else { return }
+        zoomToFit()
     }
 
     private func fitted(_ start: SpaceView, plane: (Vec3, Vec3), enlarge: Bool) -> SpaceView {
@@ -270,6 +303,11 @@ final class SpaceEditorModel: ObservableObject {
     func rotate(dx: Double, dy: Double) {
         guard dx != 0 || dy != 0 else { return }
         var v = view
+        if playing != nil {
+            // 边转边改角度
+            playing!.scene.view.yaw += dx * 0.5
+            playing!.scene.view.pitch = min(89, max(-89, playing!.scene.view.pitch + dy * 0.5))
+        }
         if v.preset == .oblique { status.message = "已切换到自由视角" }
         // 内核为斜二测保存了沿同一视线开始旋转所需的角度，写入角度会清除预设。
         v.yaw += dx * 0.5

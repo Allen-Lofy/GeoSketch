@@ -80,16 +80,12 @@ final class TemplateStore: ObservableObject {
 
     // MARK: 分类与收藏
 
-    /// 所有分类：内置分类在前，自建分类按出现顺序排在后面
-    var categories: [String] {
-        var out = BuiltinTemplates.categories
-        for t in userTemplates where !out.contains(t.category) { out.append(t.category) }
-        return out
-    }
+    /// 所有分类。space：三维画板里的次序
+    func categories(space: Bool) -> [String] { BuiltinTemplates.categories(with: userTemplates, space: space) }
 
-    /// 某个分类下的模板：内置模板在前，自己的模板在后
-    func templates(in category: String) -> [SketchTemplate] {
-        builtins.filter { $0.category == category } + userTemplates.filter { $0.category == category }
+    /// 某个分类下的模板：内置模板在前，自己的模板在后。space：只要三维的
+    func templates(in category: String, space: Bool) -> [SketchTemplate] {
+        (builtins + userTemplates).filter { $0.category == category && (!space || $0.isSpace) }
     }
 
     var favoriteTemplates: [SketchTemplate] {
@@ -128,17 +124,16 @@ final class TemplateStore: ObservableObject {
     }
 
     /// 用新内容覆盖模板（保留 id、名字、分类、创建时间）
-    func replaceContent(of t: SketchTemplate, objects: [GeoObject], view: ViewState?) throws {
+    func replaceContent(of t: SketchTemplate, with fresh: SketchTemplate) throws {
         var n = t
-        n.objects = objects
-        n.view = view
+        (n.objects, n.view, n.space) = (fresh.objects, fresh.view, fresh.space)
         try save(n)
     }
 
     /// 复制一份为“我的模板”（内置模板不能直接修改）
     @discardableResult
     func duplicate(_ t: SketchTemplate) throws -> SketchTemplate {
-        let copy = SketchTemplate(name: t.name + "（副本）", category: t.category, objects: t.objects, view: t.view)
+        let copy = SketchTemplate(name: t.name + "（副本）", category: t.category, objects: t.objects, view: t.view, space: t.space)
         try save(copy)
         return copy
     }
@@ -147,7 +142,7 @@ final class TemplateStore: ObservableObject {
     func openForEditing(_ t: SketchTemplate) {
         var sketch = t.asSketch
         sketch.templateID = t.id
-        sketch.ensureAxisLines()
+        if !t.isSpace { sketch.ensureAxisLines() }
         let dir = directory.deletingLastPathComponent().appendingPathComponent("TemplateEditing", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let safe = t.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -185,11 +180,27 @@ final class TemplateStore: ObservableObject {
     // MARK: 缩略图
 
     func thumbnail(for t: SketchTemplate) -> NSImage {
-        let key = t.id.uuidString + "\(t.objects.count)" + t.name
+        let key = t.id.uuidString + "\(t.count)" + t.name
         if let img = thumbnails[key] { return img }
-        let img = Self.render(t.asSketch, size: CGSize(width: 330, height: 220))
+        let img = Self.render(t, size: CGSize(width: 330, height: 220))
         thumbnails[key] = img
         return img
+    }
+
+    /// shrink：三维图里字的大小，越小字越大；缩略图显示时还要缩到三分之一
+    static func render(_ t: SketchTemplate, size: CGSize, shrink: Double = 0.68) -> NSImage {
+        guard let scene = t.space else { return render(t.asSketch, size: size) }
+        #if os(macOS)
+        return SpacePreset.image(size) { SpacePreset.draw(scene, in: $0, size: $1, shrink: shrink) }   // 直接画成位图：遮挡要算，不能每次显示都重画
+        #else
+        return NSImage(size: size, flipped: false) { rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setFillColor(.white)
+            ctx.fill(rect)
+            SpacePreset.draw(scene, in: ctx, size: size, shrink: shrink)
+            return true
+        }
+        #endif
     }
 
     static func render(_ sketch: Sketch, size: CGSize) -> NSImage {

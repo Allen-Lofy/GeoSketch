@@ -163,7 +163,7 @@ math-field::part(virtual-keyboard-toggle):hover,math-field::part(menu-toggle):ho
 #xform #xf-link{border:0;background:none;padding:2px;color:var(--dim);opacity:.6}#xform #xf-link.on{color:var(--accent);opacity:1}#xf-link svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 #palette button{touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 @media (pointer:coarse){.menu:not(.colors) button{padding:9px 10px}}
-.figure{line-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}.figure canvas{width:100%!important;height:auto!important}
+.figure{line-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}.figure canvas{width:100%!important;height:auto!important}.figure.half{width:58%;margin:0 auto}
 /* 右侧栏里选项多的分段按钮（数列画法）单占一行 */
 #side .row:has(>.seg>button:nth-child(5)){flex-wrap:wrap;gap:4px 8px;padding:6px 0}#side .row:has(>.seg>button:nth-child(5))>.lab{flex:1 0 100%;max-width:none}#side .row>.seg:has(>button:nth-child(5)){flex:1 0 100%}#side .seg:has(>button:nth-child(5))>button{flex:auto}
 

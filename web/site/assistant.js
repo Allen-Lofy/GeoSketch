@@ -57,14 +57,14 @@ function failure(status, body) {
 }
 
 /** 流式请求：服务端每推一条 JSON 就交给 each */
-async function streamLive(c, path, body, each, signal) {
+async function streamLive(c, path, body, each, signal, lines = false) {
   let error = null
   const r = await http(c.baseURL + path, { body, headers: auth(c), stream: true, signal, onLine: l => {
-    if (error || !l.startsWith('data:')) return
-    const p = l.slice(5).trim()
+    if (error || !lines && !l.startsWith('data:')) return
+    const p = lines ? l : l.slice(5).trim()
     if (p === '[DONE]') return
     let d; try { d = JSON.parse(p) } catch { return }
-    if (d.error) { error = new Error(d.error.message || '服务商返回了错误'); return }
+    if (d.error) { error = new Error(typeof d.error === 'string' ? d.error : d.error.message || '服务商返回了错误'); return }
     try { each(d) } catch (e) { error = e }
   } })
   if (r.status !== 200) throw failure(r.status, r.body)
@@ -88,12 +88,51 @@ export function merge(delta, r) {
 
 const usesResponses = new Set(), noSummary = new Set()
 async function chat(c, messages, tools, onProgress, signal) {
+  if (c.ollama) return ollama(c, messages, tools, onProgress, signal)
   const key = c.baseURL + '|' + c.model
   if (!usesResponses.has(key)) {
     try { return await completions(c, messages, tools, onProgress, signal) }
     catch (e) { if (!e.wants) throw e; usesResponses.add(key) }
   }
   return responses(c, messages, tools, onProgress, signal)
+}
+
+/** 本机的 Ollama 走它自己的 /api/chat：兼容 OpenAI 的接口不能指定上下文长度，默认的装不下构造脚本的说明。和 Mac 版 OllamaAPI.swift 一致 */
+export function ollamaBody(c, messages, tools) {
+  const names = {}
+  const body = { model: c.model, stream: true, options: { num_ctx: c.ollama }, messages: messages.map(m => {
+    const out = { role: m.role }
+    if (Array.isArray(m.content)) {
+      out.content = m.content.map(p => p.text).filter(Boolean).join('\n')
+      const images = m.content.filter(p => p.image_url).map(p => p.image_url.url.split('base64,').pop())
+      if (images.length) out.images = images
+    } else out.content = m.content ?? ''
+    if (m.reasoning_content) out.thinking = m.reasoning_content
+    if (m.tool_calls) out.tool_calls = m.tool_calls.map(t => {
+      names[t.id] = t.function.name
+      let args = {}; try { args = JSON.parse(t.function.arguments) } catch {}
+      return { function: { name: t.function.name, arguments: args } }
+    })
+    if (m.tool_call_id) out.tool_name = names[m.tool_call_id] ?? ''
+    return out
+  }) }
+  if (tools.length) body.tools = tools
+  if (c.effort === 'low') body.think = false
+  if (c.effort === 'high') body.think = true
+  return body
+}
+async function ollama(c, messages, tools, onProgress, signal) {
+  const r = { text: '', reasoning: '', calls: [] }
+  let done = false
+  await streamLive({ ...c, baseURL: 'http://localhost:11434/api/' }, 'chat', ollamaBody(c, messages, tools), d => {
+    const m = d.message ?? {}
+    r.text += m.content ?? ''; r.reasoning += m.thinking ?? ''
+    for (const t of m.tool_calls ?? []) r.calls.push({ id: 'call_' + r.calls.length + '_' + Date.now(), type: 'function', function: { name: t.function?.name ?? '', arguments: JSON.stringify(t.function?.arguments ?? {}) } })
+    if (m.content || m.thinking) onProgress(r.text, r.reasoning)
+    done ||= !!d.done
+  }, signal, true)
+  if (!done) throw new Error('连接中断了，请再试一次')
+  return r
 }
 
 async function completions(c, messages, tools, onProgress, signal) {
@@ -195,6 +234,19 @@ export async function checkModels() {
     if (!ids.length) throw new Error('没有取到模型列表，请直接填写模型的名字')
     call('aiModels', { v: JSON.stringify(ids) })
   } catch (e) { call('aiModels', { v: e.message }) }
+  ui.changed()
+}
+
+/** 找本机的 Ollama：在不在运行、有哪些模型、各会什么（/api/show 的 capabilities） */
+export async function findOllama() {
+  const base = 'http://localhost:11434', get = async (path, body) => { const r = await http(base + path, body ? { body } : {}); if (r.status !== 200) throw 0; return JSON.parse(r.body) }
+  let found = ''
+  try {
+    const tags = await get('/api/tags'), show = {}
+    await Promise.all((tags.models ?? []).map(async m => { try { const { capabilities } = await get('/api/show', { model: m.name }); show[m.name] = { capabilities } } catch {} }))
+    found = JSON.stringify({ tags, show })
+  } catch {}
+  call('aiOllama', { v: found })
   ui.changed()
 }
 

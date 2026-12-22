@@ -24,6 +24,8 @@ struct SketchRenderer {
     var layout: [UUID: CGPoint]?
     /// 只画哪些对象的图形（nil：全部）。画布拖动时分两次画：不变的对象画进缓存，变化的每帧重画（见 CanvasNSView）
     var shapes: Set<UUID>?
+    /// 追踪留下的痕迹（导出时带上；画布上由叠加层画）
+    var traces: [(color: RGBA, points: [Vec2])] = []
     /// 画不画标注
     var labels = true
     /// 画到屏幕上的位图时为 true：长直线分块画、网格逐条画，CoreGraphics 只处理线条附近的像素，快很多。
@@ -38,6 +40,17 @@ struct SketchRenderer {
 
     private var visibleObjects: [GeoObject] {
         sketch.objects.filter { (!$0.hidden || showHidden) && ($0.kind != .ink || showInk) && ($0.kind != .button || showButtons) }
+    }
+
+    static func drawTrace(_ pts: [Vec2], _ color: RGBA, _ vp: Viewport, in ctx: some DrawingSurface) {
+        guard pts.count >= 2 else { return }
+        ctx.saveGState()
+        ctx.setStrokeColor(color.withAlpha(0.55))
+        ctx.setLineWidth(1.8)
+        ctx.setLineJoin(.round)
+        ctx.addLines(between: pts.map { vp.toScreen($0) })
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     func draw(in ctx: some DrawingSurface) {
@@ -58,6 +71,7 @@ struct SketchRenderer {
                 ctx.endGroup()
             }
         }
+        for t in traces { Self.drawTrace(t.points, t.color, viewport, in: ctx) }
         guard labels else { ctx.restoreGState(); return }
         let layout = layout ?? Self.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context, showHidden: showHidden)
         for obj in objs where alpha(obj) > 0.002 {
@@ -1253,6 +1267,10 @@ struct SketchRenderer {
         func add(_ r: CGRect) { rect = rect.map { $0.union(r) } ?? r }
         let context = evalContext
         let layout = Self.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context)
+        for t in traces where t.points.count >= 2 {
+            let p = t.points.map(viewport.toScreen), xs = p.map(\.x), ys = p.map(\.y)
+            add(CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!).insetBy(dx: -1, dy: -1))
+        }
         for obj in visibleObjects where !obj.hidden {
             // 作图用的轴线自己不画
             if case .axisLine = obj.definition { continue }

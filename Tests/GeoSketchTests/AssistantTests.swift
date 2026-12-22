@@ -26,8 +26,9 @@ import GeoKernel
     }
 
     private func wait(_ a: Assistant) async throws {
-        for _ in 0..<2000 where a.busy { try await Task.sleep(nanoseconds: 5_000_000) }
-        #expect(!a.busy)
+        // 界面测试排队用主线程，机器忙时要等得久一些
+        for _ in 0..<12000 where a.busy { try await Task.sleep(nanoseconds: 5_000_000) }
+        try #require(!a.busy)
     }
 
     /// 按顺序给出回答的假模型；记下收到的对话
@@ -178,7 +179,7 @@ import GeoKernel
             await said("", "一二三")
             return .init(text: "好")
         }
-        a.reasoningRefreshInterval = 10
+        a.reasoningRefreshInterval = 1000   // 测试期间一定到不了
         a.draft = "画"; a.send(e); try await wait(a)
         let reasoning = a.items.compactMap { item -> String? in
             if case .reasoning(let t) = item.kind { return t }
@@ -242,6 +243,34 @@ import GeoKernel
         #expect(results.count == 3)
         #expect(results[0].contains("正方体") || results[0].contains("坐标系"))
         #expect(results[2].contains("不同意"))
+    }
+
+    /// 发图片：先认字、铺坐标格一起给模型；画完和原图对照
+    @Test func readsPicturesAndComparesWithTheBoard() async throws {
+        let bin = Bundle(for: Fake.self).bundleURL.deletingLastPathComponent().appendingPathComponent("geosketch-mcp")
+        guard FileManager.default.isExecutableFile(atPath: bin.path) else { return }
+        let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("samples/scan-page.jpg")
+        let f = Fake([.init(calls: [Self.call("canvas_edit", #"{"set":"A = point(3.5,6.2)\nB = point(0.9,0.85)\nC = point(9.1,0.85)\nc = segment(A,B)\na = segment(B,C)\nb = segment(C,A)"}"#)]),
+                      .init(calls: [Self.call("canvas_compare", #"{"box":[33,10.2,66,26.6]}"#)]),
+                      .init(text: "画好了")])
+        let e = try editor(), st = store()
+        st.value.entry.vision = true
+        let a = Assistant(store: st, mcp: bin) { m, t, _ in await f.next(m, t) }
+        a.draft = "照着第一张图画"
+        a.images = [try Data(contentsOf: page)]
+        e.undoManager!.beginUndoGrouping()
+        a.send(e)
+        try await wait(a)
+        e.undoManager!.endUndoGrouping()
+        #expect(f.tools.contains("canvas_compare"))
+        // 第一条消息：原图、铺了格子的图、认出的文字；临时文件名不给模型看
+        let parts = try #require(f.seen[0].last?["content"] as? [[String: Any]])
+        #expect(parts.filter { $0["type"] as? String == "image_url" }.count == 2)
+        let text = try #require(parts.first?["text"] as? String)
+        #expect(text.contains("[读图结果]") && text.contains("box=[33, 10.2, 66, 26.6]") && text.contains("图片1 ") && !text.contains(".jpg") && !text.contains("compare_images"))
+        let result = try #require(f.seen.last?.last { $0["role"] as? String == "tool" }?["content"] as? String)
+        #expect(result.contains("没对上") && result.contains("原图有、你没画"))     // 还没画高和中线
+        #expect(a.items.contains { if case .error = $0.kind { return true }; return false } == false)
     }
 
     // MARK: 讲义样式

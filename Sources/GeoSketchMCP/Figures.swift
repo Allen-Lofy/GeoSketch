@@ -4,10 +4,14 @@ import GeoKernel
 // 看图、导出、读写 .geosketch 文件、增量修改、测量、设置与工作区。
 // 画图和设置要用到 App 的代码：由同一个文件夹里的 GeoSketch 以 --mcp-helper 方式运行一次完成。
 
-/// 工具的结果：文字，可以带一张图
+/// 工具的结果：文字，可以带图
 struct ToolResult {
     var text: String
-    var png: Data?
+    var images: [Data] = []
+    var failed = false
+
+    init(text: String, png: Data? = nil) { self.text = text; images = png.map { [$0] } ?? [] }
+    init(text: String, images: [Data], failed: Bool = false) { self.text = text; self.images = images; self.failed = failed }
 }
 
 // MARK: - 参数
@@ -19,19 +23,20 @@ let sourceProps: [String: [String: Any]] = [
 ]
 func withSource(_ more: [String: [String: Any]] = [:]) -> [String: [String: Any]] { sourceProps.merging(more) { a, _ in a } }
 let stringList: [String: Any] = ["type": "array", "items": ["type": "string"]]
+let sceneArg: [String: Any] = ["type": "string", "description": "三维画板有几个场景时，要哪一个（名字）；默认当前场景"]
 
 let figureTools: [[String: Any]] = [
     ["name": "preview", "title": "看图",
-     "description": "把构造脚本、模板或 .geosketch 文件画成图片给你看，并指出作不出来的对象、互相压住的标签。写完或改完图形后用它检查：比例、标签位置、有没有画错。",
+     "description": "把一个构造脚本、模板或 .geosketch 文件画成图片给你看，并指出作不出来的对象、互相压住的标签。改完模板、文件后用它检查；画新图用 draw_figures，一次就能检查、看图、存文件。",
      "inputSchema": schema(withSource([
         "width": ["type": "number", "description": "画面宽（点），默认 800"],
         "height": ["type": "number", "description": "画面高（点），默认 560"],
      ])), "annotations": ["readOnlyHint": true]],
     ["name": "export_figure", "title": "导出图形",
-     "description": "导出 PNG、PDF（矢量）或 TikZ 代码。PNG、PDF 必须给 output；TikZ 不给 output 时直接返回代码。PNG 里带着图形数据，拖回 GeoSketch 可以继续编辑；白色底色导出为透明。",
+     "description": "导出一张图：PNG、PDF、SVG（矢量）或 TikZ 代码（很多张用 draw_figures）。除 TikZ 外必须给 output；TikZ 不给 output 时直接返回代码。PNG、SVG 里带着图形数据（平面图），拖回 GeoSketch 可以继续编辑；白色底色导出为透明。",
      "inputSchema": schema(withSource([
-        "format": ["type": "string", "enum": ["png", "pdf", "tikz"]],
-        "output": ["type": "string", "description": "保存到的绝对路径，扩展名与格式一致（.png / .pdf / .tex）"],
+        "format": ["type": "string", "enum": ["png", "pdf", "svg", "tikz"]],
+        "output": ["type": "string", "description": "保存到的绝对路径，扩展名与格式一致（.png / .pdf / .svg / .tex）"],
         "overwrite": ["type": "boolean", "description": "文件已存在时覆盖，默认 false"],
         "scale": ["type": "number", "description": "PNG 的倍数，默认 3"],
         "width": ["type": "number", "description": "脚本和模板的画面宽（点），默认 800；.geosketch 文件按它自己的缩放"],
@@ -40,8 +45,9 @@ let figureTools: [[String: Any]] = [
         "document_font": ["type": "boolean", "description": "TikZ 的字号跟随文档正文"],
      ]), required: ["format"])],
     ["name": "set_animation", "title": "设置动画",
-     "description": "给 .geosketch 文件或模板里能动的对象（滑块，线上、圆上、曲线上、棱上的点）加上或修改动画设置，它们会出现在 App 的运动控制台里；remove=true 移出。没写的设置保持原样。也可以直接在构造脚本里写 animDir、animSpeed、animOnce、animFrom、animTo、autoplay、anim 属性（见 script_reference）。",
+     "description": "给 .geosketch 文件或模板里能动的对象（滑块，线上、圆上、曲线上、棱上的点）加上或修改动画设置，它们会出现在 App 的运动控制台里；remove=true 移出。没写的设置保持原样。也可以直接在构造脚本里写 animDir、animSpeed、animOnce、animFrom、animTo、autoplay、anim 属性（见 script_reference）。三维画板的文件：能动的还有展开图，名字写“视角”就是让视角转动；设置是 seconds（走一趟几秒）、direction（forward 循环、bounce 来回）、once、degrees（视角转多少度），这些只能在这里设，不能写在脚本里。",
      "inputSchema": schema([
+        "scene": sceneArg,
         "template": sourceProps["template"]!, "path": sourceProps["path"]!,
         "objects": ["type": "array", "description": "每个对象的设置", "items": ["type": "object", "properties": [
             "name": ["type": "string", "description": "对象名字"],
@@ -50,13 +56,16 @@ let figureTools: [[String: Any]] = [
             "once": ["type": "boolean", "description": "只播放一次（转一圈 / 走一个来回 / 走到头就停）"],
             "from": ["type": "number", "description": "滑块只在 from…to 之间动"], "to": ["type": "number"],
             "autoplay": ["type": "boolean", "description": "打开文件时自动播放"],
+            "seconds": ["type": "number", "description": "只用于三维：走一趟几秒"],
+            "degrees": ["type": "number", "description": "只用于三维的“视角”：转多少度，负数反着转，默认 360"],
             "remove": ["type": "boolean", "description": "移出运动控制台（去掉动画设置）"],
         ], "required": ["name"]]],
      ], required: ["objects"]), "annotations": ["destructiveHint": true]],
-    ["name": "export_animation", "title": "导出动画（MP4）",
-     "description": "把动画录成 MP4 视频（H.264），并返回开头、1/3、2/3、结尾四帧的预览图。默认让运动控制台里的对象动（没有就是所有能动的），时长为“播放一遍”（每个动画转一圈 / 走一个来回，以最慢的为准，最多 120 秒）。画面自动框住全部图形；.geosketch 文件可以用 keep_view 按文件里保存的视图。",
+    ["name": "export_animation", "title": "导出动画（MP4 / GIF）",
+     "description": "把动画录成 MP4 视频（H.264）或 GIF（看 output 的扩展名），并返回开头、1/3、2/3、结尾四帧的预览图。默认让运动控制台里的对象动（没有就是所有能动的），时长为“播放一遍”（每个动画转一圈 / 走一个来回，以最慢的为准，最多 120 秒）。画面自动框住全部图形；.geosketch 文件可以用 keep_view 按文件里保存的视图。三维画板的文件也可以录：没设动画时让视角转一圈。",
      "inputSchema": schema(withSource([
-        "output": ["type": "string", "description": "保存到的绝对路径（.mp4）"],
+        "scene": sceneArg,
+        "output": ["type": "string", "description": "保存到的绝对路径（.mp4 或 .gif）"],
         "overwrite": ["type": "boolean", "description": "文件已存在时覆盖，默认 false"],
         "seconds": ["type": "number", "description": "时长（秒）；不给为播放一遍"],
         "fps": ["type": "number", "description": "帧率，默认 30"],
@@ -83,6 +92,7 @@ let figureTools: [[String: Any]] = [
     ["name": "edit_objects", "title": "修改几个对象",
      "description": "只改模板或 .geosketch 文件里的几个对象，其余不动。依次：remove 删除 → rename 改名 → set 执行脚本行（已有的名字是重新定义，没写的样式和标签保持原样；新名字是新增）。有一步不成立就什么都不改。",
      "inputSchema": schema([
+        "scene": sceneArg,
         "template": sourceProps["template"]!, "path": sourceProps["path"]!,
         "set": ["type": "string", "description": "构造脚本行，例如 \"B = point(3, 1)\\ns = segment(A, B) [color=red]\""],
         "remove": stringList.merging(["description": "要删除的对象名字"]) { a, _ in a },
@@ -92,6 +102,7 @@ let figureTools: [[String: Any]] = [
     ["name": "measure", "title": "测量",
      "description": "计算长度、角度、面积、坐标等，能认出精确值（例如 9π−4、√2/2）。不给 expressions 时列出主要的量。用来核对题目数据。",
      "inputSchema": schema(withSource([
+        "scene": sceneArg,
         "expressions": stringList.merging(["description": "例如 [\"len(A,B)\", \"angle(A,B,C)\", \"area(p)\", \"x(P)\", \"len3d(A,C_1)\", \"len(A,B)/radius(c)\"]，角度以度为单位"]) { a, _ in a },
      ])), "annotations": ["readOnlyHint": true]],
     ["name": "get_settings", "title": "查看设置",
@@ -177,7 +188,8 @@ func source(_ args: [String: Any]) throws -> (sketch: Sketch, title: String, isF
     let given = ["script", "template", "path"].filter { !(str(args, $0) ?? "").isEmpty }
     guard given.count == 1 else { throw ToolError(message: "script、template、path 要给且只给一个") }
     switch given[0] {
-    case "script": return (Sketch(objects: try parseScript(str(args, "script")!)), "脚本", false)
+    case "script":
+        do { return (try parseAny(str(args, "script")!), "脚本", false) } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
     case "template":
         let t = try findTemplate(str(args, "template")!)
         return (t.asSketch, "模板“\(t.name)”", false)
@@ -231,24 +243,65 @@ func renderRequest(_ s: Sketch, _ args: [String: Any], format: String) throws ->
     return r
 }
 
+/// 要改、要量的是哪个场景
+func sceneIndex(_ b: SpaceBoard, _ args: [String: Any]) throws -> Int {
+    guard let n = str(args, "scene"), !n.isEmpty else { return min(max(0, b.current), b.scenes.count - 1) }
+    if let i = b.scenes.firstIndex(where: { $0.name == n }) { return i }
+    throw ToolError(message: "没有叫 \(n) 的场景。现有：" + b.scenes.map(\.name).joined(separator: "、"))
+}
+
+/// 三维场景的运动设置
+private func setMotion(_ s: inout SpaceScene, _ list: [[String: Any]]) throws -> String {
+    var lines: [String] = []
+    for item in list {
+        let name = item["name"] as? String ?? "", o = s.objects.first { $0.name == name }
+        guard o != nil || name == "视角" else { throw ToolError(message: "没有叫 \(name) 的对象（视角转动写“视角”）") }
+        if let o, !s.canMove(o) { throw ToolError(message: "\(name) 不能动：三维里能放动画的是滑块、线上和棱上的点、空间曲线上的点、展开图，以及“视角”") }
+        let i = s.motion.firstIndex { $0.target == o?.id }
+        if item["remove"] as? Bool == true { if let i { s.motion.remove(at: i) }; lines.append("\(name)：移出运动控制台"); continue }
+        var t = i.map { s.motion[$0] } ?? SpaceTrack(target: o?.id, seconds: o == nil ? 8 : 4, mode: o == nil ? .loop : .bounce)
+        if let v = (item["seconds"] as? NSNumber)?.doubleValue { guard v >= 0.1, v <= 120 else { throw ToolError(message: "seconds 应在 0.1 到 120 之间") }; t.seconds = v }
+        else if let v = (item["speed"] as? NSNumber)?.doubleValue { guard v > 0, v <= 50 else { throw ToolError(message: "speed 应在 0 到 50 之间") }; t.seconds = (o == nil ? 8 : 4) / v }
+        if let v = (item["degrees"] as? NSNumber)?.doubleValue { t.sweep = v }
+        switch item["direction"] as? String {
+        case "forward"?: t.mode = .loop; t.sweep = abs(t.sweep)
+        case "backward"?: t.mode = .loop; t.sweep = -abs(t.sweep)
+        case "bounce"?: t.mode = .bounce
+        case nil: break
+        default: throw ToolError(message: "direction 只能是 bounce、forward、backward")
+        }
+        if let v = item["once"] as? Bool { if v { t.mode = .once } else if t.mode == .once { t.mode = o == nil ? .loop : .bounce } }
+        if let i { s.motion[i] = t } else { s.motion.append(t) }
+        lines.append("\(name)：\(t.mode.title)，一趟 \(String(format: "%g", t.seconds)) 秒" + (o == nil ? "，转 \(String(format: "%g", t.sweep))°" : ""))
+    }
+    return lines.joined(separator: "\n")
+}
+
 // MARK: - 工具
 
 func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult? {
     switch name {
     case "preview":
+        // 导出好的 PNG：直接给它看
+        if let p = str(args, "path"), p.lowercased().hasSuffix(".png") {
+            let u = try fileURL(p, ext: "png")
+            guard let d = try? Data(contentsOf: u) else { throw ToolError(message: "读不了这个文件：\(u.path)") }
+            guard d.count < 4_000_000 else { throw ToolError(message: "这张图太大（\(d.count / 1_000_000) MB），用 script 或 .geosketch 文件看") }
+            return ToolResult(text: u.lastPathComponent, png: d)
+        }
         let (s, title, _) = try source(args)
         var req = try renderRequest(s, args, format: "png")
         req["opaque"] = true
         req["scale"] = 1.5
         let out = try helper(req)
         guard let png = (out["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw ToolError(message: "没有画出来") }
-        var text = "\(title)，\(s.objects.count) 个对象"
+        var text = "\(title)，\(s.objects.count + (s.space?.scenes.first?.objects.count ?? 0)) 个对象"
         if let c = out["clashes"] as? [String], !c.isEmpty { text += "\n互相压住的标签：\(c.joined(separator: "；"))" }
         return ToolResult(text: text + problemsText(s.objects), png: png)
 
     case "export_figure":
         let format = str(args, "format") ?? ""
-        guard ["png", "pdf", "tikz"].contains(format) else { throw ToolError(message: "format 只能是 png、pdf、tikz") }
+        guard ["png", "pdf", "svg", "tikz"].contains(format) else { throw ToolError(message: "format 只能是 png、pdf、svg、tikz") }
         let (s, title, isFile) = try source(args)
         let dst = (str(args, "output") ?? "").isEmpty ? nil : try fileURL(str(args, "output"), ext: format == "tikz" ? "tex" : format)
         if dst == nil, format != "tikz" { throw ToolError(message: "导出 \(format.uppercased()) 要给 output（保存到哪里）") }
@@ -310,29 +363,32 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         if byPath {
             let u = try fileURL(str(args, "path"), ext: "geosketch")
             var s = try readSketch(u)
-            let text = try apply(&s)
+            let text: String
+            if let b = s.space { text = try setMotion(&s.space!.scenes[try sceneIndex(b, args)], list) } else { text = try apply(&s) }
             let saved = try backup(u)
             try write(s, to: u)
             return ToolResult(text: "\(u.lastPathComponent) 已修改：\n\(text)\n原来的备份在 \(saved?.path ?? "")\(openNote)")
         }
         var t = try findTemplate(str(args, "template")!)
         var s = t.asSketch
-        let text = try apply(&s)
-        t.objects = s.objects
+        let text = try s.space == nil ? apply(&s) : setMotion(&s.space!.scenes[0], list)
+        t.setContent(s)
         try library.save(t)
         return ToolResult(text: "模板“\(t.name)”已修改：\n\(text)")
 
     case "export_animation":
-        let (s, title, isFile) = try source(args)
-        let dst = try fileURL(str(args, "output"), ext: "mp4")
+        var (s, title, isFile) = try source(args)
+        let gif = str(args, "output")?.lowercased().hasSuffix(".gif") == true
+        let dst = try fileURL(str(args, "output"), ext: gif ? "gif" : "mp4")
         if FileManager.default.fileExists(atPath: dst.path), args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(dst.path)。要覆盖就传 overwrite=true") }
         guard FileManager.default.fileExists(atPath: dst.deletingLastPathComponent().path) else { throw ToolError(message: "文件夹不存在：\(dst.deletingLastPathComponent().path)") }
         func ids(_ key: String) throws -> [String]? {
             guard let names = args[key] as? [String] else { return nil }
-            for n in names where !s.objects.contains(where: { $0.name == n }) { throw ToolError(message: "没有叫 \(n) 的对象") }
+            for n in names where !s.objects.contains(where: { $0.name == n }) && s.space == nil { throw ToolError(message: "没有叫 \(n) 的对象") }
             return names
         }
-        var req: [String: Any] = ["op": "video", "sketch": try sketchJSON(s), "output": dst.path, "keepView": isFile && args["keep_view"] as? Bool == true]
+        if let b = s.space { s.space!.current = try sceneIndex(b, args) }
+        var req: [String: Any] = ["op": "video", "gif": gif, "sketch": try sketchJSON(s), "output": dst.path, "keepView": isFile && args["keep_view"] as? Bool == true]
         for k in ["width", "height", "scale", "seconds", "fps"] { if let v = args[k] as? NSNumber { req[k] = v } }
         if let o = try ids("objects") { req["objects"] = o }
         if let t = try ids("trace") { req["trace"] = t }
@@ -346,23 +402,44 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
     case "read_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")
         let s = try readSketch(u)
+        if let b = s.space {
+            let scenes = b.scenes.map { c -> String in
+                let motion = c.motion.map { t in "\(t.target.map { x in c.objects.first { $0.id == x }?.name ?? "?" } ?? "视角")（\(t.mode.title)，\(String(format: "%g", t.seconds)) 秒）" }
+                return "- \(c.name)：\(c.objects.count) 个对象" + (motion.isEmpty ? "" : "，动画：\(motion.joined(separator: "、"))")
+            }
+            return ToolResult(text: "文件：\(u.path)\n三维画板，\(b.scenes.count) 个场景：\n\(scenes.joined(separator: "\n"))\n\n构造脚本：\n```\n\(ConstructionScript.export(b))\n```")
+        }
         return ToolResult(text: "文件：\(u.path)\n对象：\(s.objects.count) 个\n\n构造脚本：\n```\n\(ConstructionScript.export(s.objects))\n```\n\n对象说明：\n\(objectList(s.objects))")
 
     case "create_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")
-        let objects = try parseScript(str(args, "script") ?? "")
+        let made: Sketch
+        do { made = try parseAny(str(args, "script") ?? "") } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
+        let objects = made.objects
         let exists = FileManager.default.fileExists(atPath: u.path)
         if exists, args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(u.path)。要覆盖就传 overwrite=true；只改一部分用 edit_objects") }
-        var s = Sketch(objects: objects)
-        s.ensureAxisLines()
+        var s = made
+        if s.space == nil { s.ensureAxisLines() }
         let saved = try backup(u)
         try write(s, to: u)
-        return ToolResult(text: "已\(exists ? "覆盖" : "新建") \(u.path)，\(objects.count) 个对象\(saved.map { "。原来的备份在 \($0.path)" } ?? "")\(problemsText(objects))\(exists ? openNote : "")")
+        return ToolResult(text: "已\(exists ? "覆盖" : "新建") \(u.path)，\(objects.count + (s.space?.scenes.reduce(0) { $0 + $1.objects.count } ?? 0)) 个对象\(saved.map { "。原来的备份在 \($0.path)" } ?? "")\(problemsText(objects))\(exists ? openNote : "")")
 
     case "update_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")
         var s = try readSketch(u)
-        let objects = try parseScript(str(args, "script") ?? "")
+        let script = str(args, "script") ?? ""
+        if let b = s.space {
+            guard ConstructionScript.isSpace(script) else { throw ToolError(message: "\(u.lastPathComponent) 是三维画板，脚本要用三维的构造（point3、cube…，见 script_reference 的 3d）；平面图请另存成一个新文件") }
+            let bad = ConstructionScript.diagnose(script)
+            guard bad.isEmpty else { throw ToolError(message: "构造脚本有错误：\n" + bad.joined(separator: "\n")) }
+            s.space = try SpaceEdit.replacing(b, with: script)
+            guard !isEmpty(s) else { throw ToolError(message: "构造脚本是空的") }
+            let saved = try backup(u), miss = undefined(s)
+            try write(s, to: u)
+            return ToolResult(text: "已改写 \(u.path)，\(s.space!.scenes.count) 个场景、\(s.space!.scenes.reduce(0) { $0 + $1.objects.count }) 个对象。原来的备份在 \(saved?.path ?? "")\(miss.isEmpty ? "" : "\n作不出来：" + miss.joined(separator: "、"))\(openNote)")
+        }
+        if ConstructionScript.isSpace(script) { throw ToolError(message: "\(u.lastPathComponent) 是平面画板，不能放三维的构造；三维图请用 create_sketch 存成新文件") }
+        let objects = try parseScript(script)
         guard !objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
         s.objects = s.objects.filter { $0.kind == .image } + objects     // 脚本里写不了图片
         s.ensureAxisLines()
@@ -388,6 +465,17 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         if byPath {
             let u = try fileURL(str(args, "path"), ext: "geosketch")
             var s = try readSketch(u)
+            if let b = s.space {
+                let i = try sceneIndex(b, args)
+                do {
+                    let c = try SpaceEdit.apply(remove: args["remove"] as? [String] ?? [], cascade: args["cascade"] as? Bool ?? false,
+                                                rename: rename, script: str(args, "set") ?? "", to: &s.space!.scenes[i])
+                    guard !c.isEmpty else { throw ToolError(message: "没有要改的内容（set、remove、rename）") }
+                    let saved = try backup(u), miss = undefined(s)
+                    try write(s, to: u)
+                    return ToolResult(text: "\(u.lastPathComponent)\(b.scenes.count > 1 ? "（\(b.scenes[i].name)）" : "") 已修改。\(c.text)\n原来的备份在 \(saved?.path ?? "")\(miss.isEmpty ? "" : "\n作不出来：" + miss.joined(separator: "、"))\(openNote)")
+                } catch let e as EditError { throw ToolError(message: e.description) }
+            }
             let text = try edit(&s)
             let saved = try backup(u)
             try write(s, to: u)
@@ -395,15 +483,27 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         }
         var t = try findTemplate(str(args, "template")!)
         var s = t.asSketch
-        let text = try edit(&s)
-        guard !s.objects.isEmpty else { throw ToolError(message: "模板不能是空的；要删除模板用 delete_template") }
-        t.objects = s.objects
+        let text: String
+        if s.space != nil {
+            do {
+                let c = try SpaceEdit.apply(remove: args["remove"] as? [String] ?? [], cascade: args["cascade"] as? Bool ?? false,
+                                            rename: rename, script: str(args, "set") ?? "", to: &s.space!.scenes[0])
+                guard !c.isEmpty else { throw ToolError(message: "没有要改的内容（set、remove、rename）") }
+                text = c.text
+            } catch let e as EditError { throw ToolError(message: e.description) }
+        } else { text = try edit(&s) }
+        guard !isEmpty(s) else { throw ToolError(message: "模板不能是空的；要删除模板用 delete_template") }
+        t.setContent(s)
         try library.save(t)
-        return ToolResult(text: "模板“\(t.name)”已修改。\(text)\(library.isBuiltin(t.id) ? "\n这是内置模板，可以用 delete_template 恢复默认" : "")\(problemsText(s.objects))")
+        return ToolResult(text: "模板“\(t.name)”已修改。\(text)\(library.isBuiltin(t.id) ? "\n这是内置模板，可以用 delete_template 恢复默认" : "")\(undefinedText(s))")
 
     case "measure":
         let (s, title, _) = try source(args)
         let list = args["expressions"] as? [String] ?? []
+        if let b = s.space {
+            let c = b.scenes[try sceneIndex(b, args)]
+            return ToolResult(text: "\(title)（三维\(b.scenes.count > 1 ? "，" + c.name : "")）：\n" + (list.isEmpty ? SpaceEdit.report(c) : SpaceEdit.measure(c, expressions: list)))
+        }
         return ToolResult(text: "\(title)：\n" + (list.isEmpty ? SketchEdit.report(s) : SketchEdit.measure(s, expressions: list)) + problemsText(s.objects))
 
     case "get_settings":
@@ -456,6 +556,6 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         if name == "list_workspaces" { text += "\n\n## 全部工具\n" + (out["allTools"] as? [[String: String]] ?? []).map { "\($0["title"] ?? "")（\($0["id"] ?? "")）" }.joined(separator: "、") }
         return ToolResult(text: text)
 
-    default: return nil
+    default: return try callBatchTool(name, args)
     }
 }

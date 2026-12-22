@@ -203,32 +203,31 @@ extension Sketch {
         let reverses: Bool = { if case .reflectLine = t { return true }; return false }()
         var img: [UUID: UUID] = [:]
         var created: [UUID] = []
-        let candidates = objects.filter { set.contains($0.id) && Sketch.isTransformable($0) }
+        // 反演不把线变成线；矩阵不把圆变成圆。这些只能对几何作变换，不能只变几个点
+        let bends: Bool = { if case .invert = t { return true }; return false }(), skews = t.changesKind
+        let candidates = objects.filter { set.contains($0.id) && Sketch.isTransformable($0) && !(bends && ($0.kind == .angle || $0.kind == .solid)) }
         for o in candidates {
             func i(_ x: UUID) -> UUID? { img[x] }
             let def: Definition
             switch o.definition {
+            case _ where bends: def = .transformed(source: o.id, transform: t, kind: t.defaultKind(for: o))
+            case .circle, .circle3, .arc:
+                guard !skews else { def = .transformed(source: o.id, transform: t, kind: t.defaultKind(for: o)); break }
+                def = pointImage(o, img, reverses) ?? .transformed(source: o.id, transform: t, kind: o.kind)
             case .lineThrough(let a, let b, let k) where i(a) != nil && i(b) != nil:
                 def = .lineThrough(a: i(a)!, b: i(b)!, kind: k)
-            case .circle(let c, let p) where i(c) != nil && i(p) != nil:
-                def = .circle(center: i(c)!, through: i(p)!)
-            case .circle3(let a, let b, let c) where i(a) != nil && i(b) != nil && i(c) != nil:
-                def = .circle3(a: i(a)!, b: i(b)!, c: i(c)!)
             case .midpoint(let a, let b) where i(a) != nil && i(b) != nil:
                 def = .midpoint(a: i(a)!, b: i(b)!)
             case .polygon(let pts) where pts.allSatisfy({ i($0) != nil }):
                 def = .polygon(points: pts.map { i($0)! })
-            case .arc(let c, let s, let e, let sec) where i(c) != nil && i(s) != nil && i(e) != nil:
-                def = reverses ? .arc(center: i(c)!, start: i(e)!, end: i(s)!, sector: sec)
-                               : .arc(center: i(c)!, start: i(s)!, end: i(e)!, sector: sec)
             case .angleMark(let a, let v, let c, let r) where i(a) != nil && i(v) != nil && i(c) != nil:
                 def = .angleMark(a: i(a)!, vertex: i(v)!, c: i(c)!, radius: r)
             default:
-                def = .transformed(source: o.id, transform: t, kind: o.kind)
+                def = .transformed(source: o.id, transform: t, kind: t.defaultKind(for: o))
             }
             let want = o.name + "'"
             // 函数的像不叫 f'（那是导函数），也不沿用方程标注
-            let name = o.kind == .function || objects.contains { $0.name == want } ? nextName(for: o.kind) : want
+            let name = o.kind == .function || def.kind != o.kind || objects.contains { $0.name == want } ? nextName(for: o.kind) : want
             var label = o.label
             if o.kind == .function { label.text = nil; label.visible = false }
             if let text = label.text, !text.isEmpty { label.text = text + "'" }
@@ -236,7 +235,35 @@ extension Sketch {
             img[o.id] = id
             created.append(id)
         }
+        if skews { settleImageKinds(created) }
         return created
+    }
+
+    /// 圆、圆弧的像由像点组成（相似变换）
+    private func pointImage(_ o: GeoObject, _ img: [UUID: UUID], _ reverses: Bool) -> Definition? {
+        switch o.definition {
+        case .circle(let c, let p):
+            guard let c = img[c], let p = img[p] else { return nil }
+            return .circle(center: c, through: p)
+        case .circle3(let a, let b, let c):
+            guard let a = img[a], let b = img[b], let c = img[c] else { return nil }
+            return .circle3(a: a, b: b, c: c)
+        case .arc(let c, let s, let e, let sector):
+            guard let c = img[c], let s = img[s], let e = img[e] else { return nil }
+            return .arc(center: c, start: reverses ? e : s, end: reverses ? s : e, sector: sector)
+        default: return nil
+        }
+    }
+
+    /// 反演、矩阵变换的像是哪一类，要算出来才知道（例如过反演中心的圆变成直线）
+    mutating func settleImageKinds(_ ids: [UUID]) {
+        // 像的像：前一个定了类型，后一个才算得对，所以按顺序一次定完（几何和类型无关，算一遍就够）
+        let solved = Solver.solve(self)
+        for id in ids {
+            guard let o = self[id], case .transformed(let s, let t, let k) = o.definition, t.changesKind,
+                  let now = solved.geometry[id]?.imageKind, now != k else { continue }
+            self[id]?.definition = .transformed(source: s, transform: t, kind: now)
+        }
     }
 
     /// 删除对象及其所有后代（按钮不连带删除，仅从其目标列表移除被删对象），返回实际删除的 id

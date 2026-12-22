@@ -61,6 +61,14 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             }
             p.caption(rotate && !e.settings.value.rotateKeepsOriginal ? "直接转动原来的图形。角度按现在的数值算，之后不再跟着滑块变。" : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
         }, enabled: { error() == nil }, ok: { e.commitTransformParam(rotate: rotate, sources: src, center: c, value: t) })
+    case .matrix(let src):
+        var m = MatrixSpec("1", "0", "0", "1")
+        return SheetModel(s.id, "矩阵变换", close: close, build: { p in
+            matrixFields(p, { m }) { m = $0 }
+            if let x = e.matrixProblem(m) { p.warn(x) }
+            p.buttons(MatrixSpec.presets.map { q in (q.name, { m = q.spec }) })
+            p.caption("每一格可以写数、表达式或滑块的名字（例如 cos(t)、k），之后拖动滑块，像会跟着变。圆一般会变成椭圆。")
+        }, enabled: { e.matrixProblem(m) == nil }, ok: { e.commitMatrix(m, sources: src) })
     case .divide(let target):
         var n = 3, one = false, k = 1
         return SheetModel(s.id, "n 等分点", close: close, build: { p in
@@ -210,39 +218,19 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             e.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
         })
     case .recordVideo:
-        let d = UserDefaults.standard
-        var auto = d.string(forKey: "videoAuto") != "0", seconds = d.string(forKey: "videoSeconds").flatMap(Double.init) ?? 6
-        var fps = d.string(forKey: "videoFPS").flatMap(Int.init) ?? 30, scale = d.string(forKey: "videoScale").flatMap(Double.init) ?? 2
         var onlyPlaying = false, fromStart = true
         func source() -> Sketch { fromStart && e.timelineOrigin != nil ? e.sketchAtTimelineStart : e.sketch }
-        func options() -> AnimationPlayback.Options {
-            var o = AnimationPlayback.Options()
-            o.fps = fps; o.scale = scale; o.seconds = auto ? nil : seconds
+        func fill(_ o: inout AnimationPlayback.Options) {
             o.objects = onlyPlaying && !e.animating.isEmpty ? e.animating : nil
             o.traced = e.traced; o.rate = e.animationRate
-            return o
         }
-        var natural: (key: String, value: Double)?
-        func pixels(_ k: Double) -> String { let p = AnimationPlayback.pixelSize(e.viewSize, scale: k); return "\(p.w)×\(p.h)" }
-        let m = SheetModel(s.id, "导出动画（MP4）", close: close, build: { p in
-            var o = options(); o.seconds = nil
-            let key = "\(fps)-\(onlyPlaying)-\(fromStart)-\(e.document.revision)"
-            if natural?.key != key { natural = (key, AnimationPlayback.naturalDuration(source(), size: e.viewSize, options: o)) }
-            let n = natural!.value
-            p.picker("时长", ["播放一遍（约 \(AxesLayoutFormat.format(n, decimals: 1)) 秒）", "自己定"], auto ? 0 : 1, segmented: true) { auto = $0 == 0; d.set(auto ? "1" : "0", forKey: "videoAuto") }
-            if !auto { p.number("秒数", seconds, 1...30, step: 1, limits: 0.5...AnimationPlayback.maxSeconds, unit: " 秒", decimals: 1) { seconds = $0; d.set("\($0)", forKey: "videoSeconds") } }
-            p.picker("帧率", ["30 帧 / 秒", "60 帧 / 秒"], fps == 60 ? 1 : 0, segmented: true) { fps = $0 == 1 ? 60 : 30; d.set("\(fps)", forKey: "videoFPS") }
-            p.picker("清晰度", ["1 倍（\(pixels(1))）", "2 倍（\(pixels(2))）"], scale >= 2 ? 1 : 0, segmented: true) { scale = $0 == 1 ? 2 : 1; d.set("\(scale)", forKey: "videoScale") }
+        return recordSheet(s.id, app: app, size: e.viewSize, close: close, natural: { o in
+            var o = o; fill(&o)
+            return AnimationPlayback.naturalDuration(source(), size: e.viewSize, options: o)
+        }, key: { "\(onlyPlaying)-\(fromStart)-\(e.document.revision)" }, help: "先在运动控制台里设好快慢和方向。打开了“追踪”的点会留下痕迹。", extra: { p in
             if e.timelineOrigin != nil { p.toggle("从开头录（运动控制台里 ⏮ 的位置）", fromStart) { fromStart = $0 } }
             if !e.animating.isEmpty { p.toggle("只录现在正在播的", onlyPlaying) { onlyPlaying = $0 } }
-            p.caption("画面就是画布上现在看到的范围；先在运动控制台里设好快慢和方向。打开了“追踪”的点会留下痕迹。录好后保存成 MP4 文件。")
-        }, ok: {
-            app.videoOptions = options()
-            app.videoFromStart = fromStart
-            app.videoRequest += 1
-        })
-        m.okTitle = "录制"
-        return m
+        }, start: { o in fill(&o); app.videoFromStart = fromStart })
     case .feedback:
         var f = Feedback.Form()
         let parts = app.platform.split(separator: "|", maxSplits: 1).map(String.init)
@@ -841,4 +829,57 @@ final class CurveModel {
         }
         return p
     }
+}
+
+/// 二阶矩阵和平移向量的输入框，按行排
+@MainActor func matrixFields(_ p: Panel, _ get: @escaping () -> MatrixSpec, _ set: @escaping (MatrixSpec) -> Void) {
+    func cell(_ label: String, _ k: WritableKeyPath<MatrixSpec, String>) -> (String, String, (String) -> Void) {
+        (label, get()[keyPath: k], { var m = get(); m[keyPath: k] = $0; set(m) })
+    }
+    p.fields([cell("$x'=$", \.a), cell("$x\\,+$", \.b), cell("$y\\,+$", \.tx)])
+    p.fields([cell("$y'=$", \.c), cell("$x+$", \.d), cell("$y+$", \.ty)])
+}
+
+/// 导出动画的窗口：二维、三维共用
+@MainActor
+func recordSheet(_ id: String, app: WebApp, size: CGSize, close: @escaping () -> Void, natural: @escaping (AnimationPlayback.Options) -> Double,
+                 key: @escaping () -> String = { "" }, help: String, extra: @escaping (Panel) -> Void = { _ in },
+                 start: @escaping (inout AnimationPlayback.Options) -> Void = { _ in }) -> SheetModel {
+        let d = UserDefaults.standard
+        var auto = d.string(forKey: "videoAuto") != "0", seconds = d.string(forKey: "videoSeconds").flatMap(Double.init) ?? 6
+        var fps = d.string(forKey: "videoFPS").flatMap(Int.init) ?? 30, scale = d.string(forKey: "videoScale").flatMap(Double.init) ?? 2
+        var gif = d.string(forKey: "videoGIF") == "1", gifFPS = d.string(forKey: "gifFPS").flatMap(Int.init) ?? 20, gifScale = d.string(forKey: "gifScale").flatMap(Double.init) ?? 1
+        func options() -> AnimationPlayback.Options {
+            var o = AnimationPlayback.Options()
+            o.gif = gif; o.fps = gif ? gifFPS : fps; o.scale = gif ? gifScale : scale; o.seconds = auto ? nil : seconds
+            return o
+        }
+        var known: (key: String, value: Double)?
+        func pixels(_ k: Double) -> String { let p = AnimationPlayback.pixelSize(size, scale: k); return "\(p.w)×\(p.h)" }
+        let m = SheetModel(id, "导出动画", close: close, build: { p in
+            p.picker("格式", ["MP4 视频", "GIF 动图"], gif ? 1 : 0, segmented: true) { gif = $0 == 1; d.set(gif ? "1" : "0", forKey: "videoGIF") }
+            var o = options(); o.seconds = nil
+            let k = "\(o.fps)-" + key()
+            if known?.key != k { known = (k, natural(o)) }
+            let n = known!.value
+            p.picker("时长", ["播放一遍（约 \(AxesLayoutFormat.format(n, decimals: 1)) 秒）", "自己定"], auto ? 0 : 1, segmented: true) { auto = $0 == 0; d.set(auto ? "1" : "0", forKey: "videoAuto") }
+            if !auto { p.number("秒数", seconds, 1...30, step: 1, limits: 0.5...AnimationPlayback.maxSeconds, unit: " 秒", decimals: 1) { seconds = $0; d.set("\($0)", forKey: "videoSeconds") } }
+            if gif {
+                let rates = AnimationPlayback.gifRates, sizes = [0.5, 1, 2]
+                p.picker("帧率", rates.map { "\($0) 帧 / 秒" }, rates.firstIndex(of: gifFPS) ?? 1, segmented: true) { gifFPS = rates[$0]; d.set("\(gifFPS)", forKey: "gifFPS") }
+                p.picker("清晰度", ["一半（\(pixels(0.5))）", "1 倍（\(pixels(1))）", "2 倍（\(pixels(2))）"], sizes.firstIndex(of: gifScale) ?? 1) { gifScale = sizes[$0]; d.set("\(gifScale)", forKey: "gifScale") }
+            } else {
+            p.picker("帧率", ["30 帧 / 秒", "60 帧 / 秒"], fps == 60 ? 1 : 0, segmented: true) { fps = $0 == 1 ? 60 : 30; d.set("\(fps)", forKey: "videoFPS") }
+            p.picker("清晰度", ["1 倍（\(pixels(1))）", "2 倍（\(pixels(2))）"], scale >= 2 ? 1 : 0, segmented: true) { scale = $0 == 1 ? 2 : 1; d.set("\(scale)", forKey: "videoScale") }
+            }
+            extra(p)
+            p.caption("画面就是画布上现在看到的范围；" + help + (gif ? "GIF 能直接放进 PPT、公众号，自动循环；时间长、画面大时文件会很大，短动画更合适。" : ""))
+        }, ok: {
+            var o = options()
+            start(&o)
+            app.videoOptions = o
+            app.videoRequest += 1
+        })
+        m.okTitle = "录制"
+        return m
 }

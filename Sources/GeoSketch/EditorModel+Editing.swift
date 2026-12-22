@@ -123,7 +123,12 @@ extension EditorModel {
 
     // MARK: - 模板
 
+    var isSpaceBoard: Bool { false }
+    var hasTemplateSelection: Bool { !selection.isEmpty }
+    var hasTemplateContent: Bool { !sketch.objects.isEmpty }
+
     func insertTemplate(_ t: SketchTemplate) {
+        if t.isSpace { SpaceFigure.put(t, into: self); return }
         cancelSession()
         tool = .select
         // 只有坐标系的模板（坐标系、网格、极坐标系、数轴），画板上已经有坐标系：换掉原来坐标系的样子，不叠第二个
@@ -175,7 +180,7 @@ extension EditorModel {
         selection = Set(newIds.filter { sketch[$0]?.kind != .axes })
     }
 
-    func makeTemplate(name: String, wholeSketch: Bool, category: String = "其他") -> SketchTemplate {
+    func makeTemplate(name: String, wholeSketch: Bool, category: String) -> SketchTemplate {
         var objs = wholeSketch ? sketch.objects : sketch.extract(selection)
         objs.removeAll { if case .axisLine = $0.definition { return true }; return false }
         return SketchTemplate(name: name, category: category, objects: objs, view: sketch.view)
@@ -295,6 +300,48 @@ extension EditorModel {
         s.height *= v / s.width
         s.width = v
         edit([id], action: "图片大小", coalesce: true) { $0.definition = .image(s) }
+    }
+
+    /// 有没有跟着三维画板变的图
+    var hasFollowing: Bool { sketch.objects.contains { if case .image(let s) = $0.definition { return s.follow != nil && s.space != nil }; return false } }
+
+    /// 三维画板里的场景（SpaceFigure.portable 的结果）改了：换掉这里编号相同的。不记撤销。有变化时返回 true
+    func follow(_ scenes: [SpaceScene]) -> Bool {
+        guard hasFollowing else { return false }
+        var s = sketch, changed = false
+        for i in s.objects.indices {
+            guard case .image(var spec) = s.objects[i].definition, spec.follow != nil,
+                  let scene = scenes.first(where: { $0.id == spec.space?.id }), SpaceFigure.follow(&spec, scene) else { continue }
+            s.objects[i].definition = .image(spec)
+            changed = true
+        }
+        if changed { document.sketch = s }
+        return changed
+    }
+    func setSpaceFollow(_ id: UUID, _ mode: ImageSpec.Follow?) {
+        edit([id], action: "跟随三维画板") { o in
+            if case .image(var s) = o.definition { s.follow = mode; o.definition = .image(s) }
+        }
+        refreshFollowing?()
+    }
+
+    /// 放进来的三维场景交给三维画板改时用的场景。原来不跟随的，从现在起跟随（换个编号，不牵动同一场景的别的图）
+    func sceneToEdit(_ id: UUID) -> SpaceScene? {
+        guard case .image(let spec)? = sketch[id]?.definition, let scene = spec.space else { return nil }
+        var out = SpaceFigure.restored(scene, size: CGSize(width: 800, height: 600))
+        if spec.follow != nil { out.id = scene.id }
+        else {
+            edit([id], action: "跟随三维画板") { o in
+                if case .image(var s) = o.definition { s.follow = .figure; s.space?.id = out.id; o.definition = .image(s) }
+            }
+        }
+        return out
+    }
+
+    /// 二维的立体图形变成三维场景
+    func openSolidInSpace(_ id: UUID) {
+        guard let s = SpaceScene.from(id, in: sketch, view: SpaceEditorModel.defaultView) else { return }
+        openSpaceScene?(s)
     }
 
     /// 二维画板里的三维场景：改视角、坐标轴
@@ -500,3 +547,17 @@ extension EditorModel {
         )
     }
 }
+
+/// 能用模板库的画板：二维、三维各一种
+@MainActor
+protocol TemplateHost: ObservableObject {
+    var isSpaceBoard: Bool { get }
+    var hasTemplateSelection: Bool { get }
+    var hasTemplateContent: Bool { get }
+    var status: StatusModel { get }
+    var settings: SettingsStore { get }
+    func insertTemplate(_ t: SketchTemplate)
+    func makeTemplate(name: String, wholeSketch: Bool, category: String) -> SketchTemplate
+}
+
+extension EditorModel: TemplateHost {}

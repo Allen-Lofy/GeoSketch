@@ -76,15 +76,15 @@ extension SpaceObject {
     public func parents(in scene: SpaceScene, includeLabel: Bool = true) -> Set<UUID> {
         var ids = Set(definition.dependencies)
         let names = Dictionary(scene.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
-        func collect(_ source: String) {
+        func collect(_ source: String, except bound: Set<String> = []) {
             guard let e = try? ExprParser.parse(source) else { return }
             e.collectSpaceParents(names, into: &ids)
-            for o in scene.objects where o.definition.kind == .slider && e.variableNames.contains(o.name) {
+            for o in scene.objects where o.definition.kind == .slider && !bound.contains(o.name) && e.variableNames.contains(o.name) {
                 ids.insert(o.id)
             }
         }
-        if case .point(let x, let y, let z) = definition { collect(x); collect(y); collect(z) }
-        if case .net(_, _, let amount) = definition { collect(amount) }
+        let (sources, bound) = definition.expressions
+        for s in sources { collect(s, except: bound) }
         if includeLabel || definition.kind == .text, let text = label.text {
             var rest = Substring(text)
             while let start = rest.range(of: "{{"),
@@ -101,6 +101,16 @@ extension SpaceObject {
         if let text = label.text { label.text = Sketch.renamingDynamic(text, names, calls: []) }
         if case .net(let solid, let pattern, let amount) = definition {
             definition = .net(solid: solid, pattern: pattern, amount: Sketch.replacing(amount, names, calls: []))
+        }
+        let bound = definition.expressions.bound
+        func swap(_ s: inout String) { s = Sketch.replacing(s, names.filter { !bound.contains($0.key) }, calls: []) }
+        if case .surface(var s) = definition {
+            for k in [\SpaceSurfaceSpec.x, \.y, \.z, \.u0, \.u1, \.v0, \.v1] { swap(&s[keyPath: k]) }
+            definition = .surface(s)
+        }
+        if case .curve(var c) = definition {
+            for k in [\SpaceCurveSpec.x, \.y, \.z, \.t0, \.t1] { swap(&c[keyPath: k]) }
+            definition = .curve(c)
         }
         if case .point(let x, let y, let z) = definition {
             func replace(_ s: String) -> String { Sketch.replacing(s, names, calls: []) }

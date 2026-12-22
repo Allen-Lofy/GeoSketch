@@ -29,6 +29,15 @@ struct SpaceRenderer {
     static let axisColor = RGBA(0.16, 0.18, 0.24)
     static let gridColor = RGBA(0.45, 0.47, 0.52)
 
+    /// 有曲面时换成格子大一倍的，TikZ 代码短得多
+    func coarse() -> SpaceRenderer {
+        guard geometry.values.contains(where: { if case .surface = $0 { return true }; return false }) else { return self }
+        var r = self
+        r.geometry = geometry.mapValues { if case .surface(let s) = $0 { return .surface(s.coarse()) }; return $0 }
+        r.plan = SpacePlan.build(scene, r.geometry, scene.view, size, axes: plan.axes)
+        return r
+    }
+
     private var objects: [UUID: SpaceObject] {
         Dictionary(scene.objects.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
@@ -240,6 +249,10 @@ struct SpaceRenderer {
             guard let o = objs[f.id], f.points.count >= 3 else { continue }
             let selected = !forExport && selection.contains(o.id)
             let hovered = !forExport && hover == o.id
+            if let shade = f.shade {
+                drawSurfaceCell(f, o, shade: shade, tint: selected ? 0.35 : hovered ? 0.15 : 0, in: ctx)
+                continue
+            }
             // 立体的每个面都画一遍会让前后叠起来的地方变深，所以立体的面淡一些
             var alpha = o.style.fillOpacity * (o.definition.kind == .solid ? 0.55 : 1)
             if selected { alpha += 0.08 } else if hovered { alpha += 0.04 }
@@ -249,6 +262,48 @@ struct SpaceRenderer {
             ctx.closePath()
             ctx.setFillColor(o.style.color.withAlpha(min(alpha, 0.9)))
             ctx.fillPath(using: .winding)
+        }
+    }
+
+    /// 曲面的颜色：对象颜色冲淡，朝着光的地方更浅
+    static func surfaceColor(_ c: RGBA, shade: Double) -> RGBA {
+        let k = 0.62 - 0.42 * shade
+        func mix(_ v: Double) -> Double { 1 - (1 - v) * k }
+        return RGBA(mix(c.r), mix(c.g), mix(c.b))
+    }
+    /// 网格线用对象颜色加深一点
+    static func meshColor(_ c: RGBA) -> RGBA { RGBA(c.r * 0.7, c.g * 0.7, c.b * 0.7, 0.6) }
+    static func meshWidth(_ st: Style, rim: Bool) -> Double { rim ? st.lineWidth : max(0.35, st.lineWidth * 0.4) }
+
+    private func drawSurfaceCell(_ f: SpacePlan.Face, _ o: SpaceObject, shade: Double, tint: Double, in ctx: some DrawingSurface) {
+        let a = o.style.fillOpacity
+        if a > 0.001 {
+            var c = Self.surfaceColor(o.style.color, shade: shade)
+            c = RGBA(c.r + (Self.accent.r - c.r) * tint, c.g + (Self.accent.g - c.g) * tint, c.b + (Self.accent.b - c.b) * tint)
+            ctx.beginPath()
+            ctx.addLines(between: f.points)
+            ctx.closePath()
+            ctx.setFillColor(c.withAlpha(a))
+            ctx.fillPath(using: .winding)
+            if a > 0.6 {
+                // 相邻两格之间的抗锯齿会露出一条白缝，用同色细线盖住
+                ctx.beginPath()
+                ctx.addLines(between: f.points)
+                ctx.closePath()
+                ctx.setStrokeColor(c.withAlpha(a * a))
+                ctx.setLineWidth(0.6)
+                ctx.setLineDash(phase: 0, lengths: [])
+                ctx.strokePath()
+            }
+        }
+        guard o.style.lineWidth > 0 else { return }
+        ctx.setLineCap(.round)
+        for l in f.lines {
+            ctx.move(to: f.points[l.start])
+            ctx.addLine(to: f.points[(l.start + 1) % f.points.count])
+            ctx.setStrokeColor(l.rim ? o.style.color.cgColor : Self.meshColor(o.style.color).cgColor)
+            ctx.setLineWidth(Self.meshWidth(o.style, rim: l.rim))
+            ctx.strokePath()
         }
     }
 
@@ -328,7 +383,8 @@ struct SpaceRenderer {
 
     private func drawAxisDecorations(_ labels: [UUID: CGPoint], in ctx: some DrawingSurface) {
         for t in axisTips() {
-            guard let d = t.dir else { continue }
+            // 轴伸出画布时线裁在边上，箭头也不画
+            guard let d = t.dir, CGRect(origin: .zero, size: size).insetBy(dx: -2, dy: -2).contains(t.tip) else { continue }
             let tip = t.tip, n = CGPoint(x: -d.y, y: d.x)
             let L: CGFloat = 9, W: CGFloat = 3.6
             ctx.beginPath()

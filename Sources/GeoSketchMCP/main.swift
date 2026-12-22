@@ -6,6 +6,8 @@ import GeoKernel
 // stdout 只输出协议消息，日志写到 stderr。
 
 let library = TemplateLibrary()
+/// 和 App 的版本号一致，发布时一起改
+let version = "0.4.2"
 
 // MARK: - 协议
 
@@ -21,20 +23,21 @@ func log(_ s: String) {
 
 struct ToolError: Error { let message: String }
 
+// Claude Code 只读前 2000 个字符左右，最要紧的写在前面
 let serverInstructions = """
-GeoSketch 是一个 macOS 几何画板。这些工具可以画图、看图、导出，读写模板库和 .geosketch 文件，测量，调整 App 的设置和工作区。
-图形用“构造脚本”表示：每行一个对象，按名字引用，例如
+GeoSketch 是一个 macOS 几何画板，能画平面几何、函数、立体几何、三维曲面的教材配图。图形用“构造脚本”表示，一行一个对象，例如：
   A = point(0, 0)
   B = point(4, 0)
   c = circle(A, B)
-写脚本前先调用 script_reference 查看全部构造和属性；保存前可以用 validate_script 检查。
-画图的一般步骤：写脚本 → validate_script → preview 看一眼（比例、标签、虚实线）→ 修改 → 保存（create_template / create_sketch）或导出（export_figure）。
-图形里的数据用 measure 核对，不要凭图估计。
-只改几个对象时用 edit_objects，不用整份重写。
-动画：滑块和线上、圆上、曲线上的点可以动。用 set_animation 设速度、方向、只播一次、自动播放（或在脚本里写 animSpeed 等属性），用 export_animation 录成 MP4。
-修改已有模板时，先 get_template 取得当前脚本，在它的基础上改，再用 update_template 写回（未写出的对象会被删除）。
-删除自己的模板会移到废纸篓，可用 restore_template 恢复；删除内置模板等于恢复默认。
-设置、快捷键、工作区只在用户要求时修改。不要覆盖用户的文件，除非用户要求。
+常用写法在 draw_figures 的说明里；用到别的构造再查 script_reference（给 topic 只读一部分）。
+
+画图（一张或很多张）：把全部脚本放进一次 draw_figures，它会检查脚本、核对 check 里的等式、返回总览图并存成文件；看图，只重画有问题的。不用先 validate_script、preview。图很多时把脚本写进一个文件（每张前面一行 “=== 图名”）给 file。
+照着图片重画（识图）：read_images 一次读完全部图片，得到坐标格和文字位置 → 写脚本（自由点读坐标，其余用构造）→ compare_images 一次对照全部，只改没对上的 → draw_figures 导出。
+提示词 draw、redraw、explain 里有画图的规矩。
+
+改现成的：只改几个对象用 edit_objects，不要整份重写；改模板先 get_template 再 update_template（没写出来的对象会被删除）。图形里的数据用 measure 或 check 核对，不要凭图估计。
+动画：滑块和线上、圆上、曲线上的点可以动，用 set_animation 设置，用 export_animation 录成 MP4。
+设置、快捷键、工作区只在用户要求时改；不要覆盖用户的文件，除非用户要求。删除的模板可以用 restore_template 恢复。
 """
 
 func schema(_ props: [String: [String: Any]], required: [String] = []) -> [String: Any] {
@@ -56,15 +59,15 @@ let tools: [[String: Any]] = [
      "inputSchema": schema(["template": templateArg], required: ["template"]),
      "annotations": ["readOnlyHint": true]],
     ["name": "create_template", "title": "新建模板",
-     "description": "用构造脚本新建一个模板。分类可以是已有分类（坐标系、函数与三角、平面几何、立体几何…）或新分类。",
+     "description": "用构造脚本新建一个模板，平面图或三维图（point3、cube… 只能一个场景）都行。分类可以是已有分类（坐标系、函数与三角、平面几何、立体几何、线面关系、棱锥与外接球…）或新分类。",
      "inputSchema": schema([
         "name": ["type": "string", "description": "模板名字"],
-        "category": ["type": "string", "description": "分类，默认“其他”"],
+        "category": ["type": "string", "description": "分类，默认“其他”，三维的默认“立体几何”"],
         "script": ["type": "string", "description": "构造脚本（语法见 script_reference）"],
         "favorite": ["type": "boolean", "description": "同时加入收藏"],
      ], required: ["name", "script"])],
     ["name": "update_template", "title": "修改模板",
-     "description": "修改模板：替换构造脚本（整份替换）、改名、移动分类。内置模板也可以修改（保存为修改版，可恢复默认），但分类固定。",
+     "description": "修改模板：替换构造脚本（整份替换，平面、三维不能互换）、改名、移动分类。内置模板也可以修改（保存为修改版，可恢复默认），但分类固定。",
      "inputSchema": schema([
         "template": templateArg,
         "script": ["type": "string", "description": "新的完整构造脚本；省略则不改内容"],
@@ -87,10 +90,10 @@ let tools: [[String: Any]] = [
      "inputSchema": schema(["script": ["type": "string"]], required: ["script"]),
      "annotations": ["readOnlyHint": true]],
     ["name": "script_reference", "title": "构造脚本说明",
-     "description": "构造脚本的完整语法：所有构造（点、线、圆、圆锥曲线、函数、变换、滑块、立体几何…）和属性，附例子。",
-     "inputSchema": schema([:]),
+     "description": "构造脚本的完整语法。只需要某一类时给 topic，省时间：\(ConstructionScript.topics.map { "\($0.key) \($0.title)" }.joined(separator: "；"))。不给就是全部（很长）。",
+     "inputSchema": schema(["topic": ["type": "array", "items": ["type": "string", "enum": ConstructionScript.topics.map(\.key)], "description": "要哪几类，可以给几个"]]),
      "annotations": ["readOnlyHint": true]],
-] + figureTools
+] + figureTools + batchTools
 
 // MARK: - 模板查找与描述
 
@@ -115,14 +118,30 @@ func findTemplate(_ key: String) throws -> SketchTemplate {
 }
 
 func kindText(_ t: SketchTemplate) -> String {
-    library.isBuiltin(t.id) ? (library.isModified(t.id) ? "内置·已修改" : "内置") : "自己的"
+    (t.isSpace ? "三维，" : "") + (library.isBuiltin(t.id) ? (library.isModified(t.id) ? "内置·已修改" : "内置") : "自己的")
 }
 
 func favoriteSet() -> Set<UUID> { Set(library.favorites() ?? []) }
 
+/// 模板的内容：平面图，或只有一个场景的三维图
+func templateContent(_ script: String) throws -> Sketch {
+    let s: Sketch
+    do { s = try parseAny(script) } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
+    guard !isEmpty(s) else { throw ToolError(message: "构造脚本是空的") }
+    if let n = s.space?.scenes.count, n > 1 { throw ToolError(message: "一个模板只能存一个场景，这里有 \(n) 个：分成几个模板存") }
+    return s
+}
+
+func undefinedText(_ s: Sketch) -> String {
+    if s.space == nil { return problemsText(s.objects) }
+    let bad = undefined(s)
+    return bad.isEmpty ? "" : "\n作不出来：" + bad.joined(separator: "、")
+}
+
 func parseScript(_ script: String) throws -> [GeoObject] {
     do { return try ConstructionScript.parse(script) } catch let e as ScriptError {
-        throw ToolError(message: "构造脚本有错误：\(e.description)\n（语法见 script_reference）")
+        let all = ConstructionScript.diagnose(script)
+        throw ToolError(message: "构造脚本有错误：\n" + (all.isEmpty ? e.description : all.joined(separator: "\n")))
     }
 }
 
@@ -158,7 +177,7 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
             if ts.isEmpty { continue }
             out.append("## \(c)")
             for t in ts {
-                out.append("- \(favs.contains(t.id) ? "★ " : "")\(t.name)  [\(kindText(t))]  \(t.objects.count) 个对象  id: \(t.id.uuidString)")
+                out.append("- \(favs.contains(t.id) ? "★ " : "")\(t.name)  [\(kindText(t))]  \(t.count) 个对象  id: \(t.id.uuidString)")
             }
         }
         if out.isEmpty { return cat.map { "分类“\($0)”里没有模板。现有分类：\(library.categories().joined(separator: "、"))" } ?? "没有模板" }
@@ -166,31 +185,29 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
 
     case "get_template":
         let t = try findTemplate(str(args, "template") ?? "")
-        let script = ConstructionScript.export(t.objects)
+        let board = t.asSketch.space
+        let script = board.map { ConstructionScript.export($0) } ?? ConstructionScript.export(t.objects)
         return """
         模板：\(t.name)
         id：\(t.id.uuidString)
         分类：\(t.category)（\(kindText(t))\(favoriteSet().contains(t.id) ? "，已收藏" : "")）
-        对象：\(t.objects.count) 个
+        对象：\(t.count) 个
 
         构造脚本：
         ```
         \(script)
         ```
-
-        对象说明：
-        \(objectList(t.objects))
-        """
+        """ + (board == nil ? "\n\n对象说明：\n\(objectList(t.objects))" : "")
 
     case "create_template":
         guard let name = str(args, "name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             throw ToolError(message: "缺少模板名字")
         }
-        let objects = try parseScript(str(args, "script") ?? "")
-        guard !objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
-        var category = str(args, "category")?.trimmingCharacters(in: .whitespaces) ?? "其他"
-        if category.isEmpty { category = "其他" }
-        let t = SketchTemplate(name: name, category: category, objects: objects)
+        let made = try templateContent(str(args, "script") ?? "")
+        var category = str(args, "category")?.trimmingCharacters(in: .whitespaces) ?? ""
+        if category.isEmpty { category = made.space == nil ? "其他" : "立体几何" }
+        var t = SketchTemplate(name: name, category: category)
+        t.setContent(made)
         try library.save(t)
         var note = ""
         if args["favorite"] as? Bool == true {
@@ -198,7 +215,7 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
             note = "，已收藏"
         }
         let dup = allTemplates().filter { $0.name == name && $0.id != t.id }.isEmpty ? "" : "\n（已有同名模板，之后请用 id 指定）"
-        return "已新建模板“\(name)”（分类：\(category)\(note)），\(objects.count) 个对象，id：\(t.id.uuidString)\(dup)\(problemsText(objects))"
+        return "已新建\(t.isSpace ? "三维" : "")模板“\(name)”（分类：\(category)\(note)），\(t.count) 个对象，id：\(t.id.uuidString)\(dup)\(undefinedText(made))"
 
     case "update_template":
         var t = try findTemplate(str(args, "template") ?? "")
@@ -206,11 +223,13 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         var changes: [String] = []
         var problems = ""
         if let script = str(args, "script") {
-            let objects = try parseScript(script)
-            guard !objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
-            t.objects = t.objects.filter { $0.kind == .image } + objects   // 脚本里写不了图片，原样保留
-            changes.append("内容（\(objects.count) 个对象）")
-            problems = problemsText(objects)
+            var made = try templateContent(script)
+            guard (made.space != nil) == t.isSpace else { throw ToolError(message: "“\(t.name)”是\(t.isSpace ? "三维" : "平面")模板，不能换成\(t.isSpace ? "平面图" : "三维图")；用 create_template 另存一个") }
+            if let old = t.asSketch.space { made.space = try SpaceEdit.replacing(old, with: script) }   // 还在的对象留着编号和动画
+            else { made.objects = t.objects.filter { $0.kind == .image } + made.objects }   // 脚本里写不了图片，原样保留
+            t.setContent(made)
+            changes.append("内容（\(t.count) 个对象）")
+            problems = undefinedText(made)
         }
         if let name = str(args, "name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty, name != t.name {
             t.name = name
@@ -259,12 +278,18 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         return fav ? "已收藏“\(t.name)”" : "已取消收藏“\(t.name)”"
 
     case "validate_script":
+        if ConstructionScript.isSpace(str(args, "script") ?? "") {
+            let s = try parseAny(str(args, "script")!), bad = undefined(s)
+            return "三维脚本正确，共 \(s.space!.scenes.reduce(0) { $0 + $1.objects.count }) 个对象。" + (bad.isEmpty ? "所有对象都能作出。" : "作不出来：" + bad.joined(separator: "、"))
+        }
         let objects = try parseScript(str(args, "script") ?? "")
         let p = problemsText(objects)
         return "脚本正确，共 \(objects.count) 个对象（包括自动生成的立体顶点、坐标轴直线）。\(p.isEmpty ? "所有对象都能作出。" : p)\n\n对象：\n\(objectList(objects))"
 
     case "script_reference":
-        return ConstructionScript.reference
+        let keys = args["topic"] as? [String] ?? (args["topic"] as? String).map { [$0] } ?? []
+        guard let t = ConstructionScript.reference(topics: keys) else { throw ToolError(message: "topic 只能是 " + ConstructionScript.topics.map(\.key).joined(separator: "、")) }
+        return t
 
     default:
         throw ToolError(message: "没有工具 \(name)")
@@ -290,12 +315,17 @@ func handle(_ msg: [String: Any]) {
         let requested = params["protocolVersion"] as? String ?? "2025-06-18"
         reply([
             "protocolVersion": requested,
-            "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": "0.4.1"],
+            "capabilities": ["tools": ["listChanged": false], "prompts": ["listChanged": false]],
+            "serverInfo": ["name": "geosketch", "title": "GeoSketch", "version": version],
             "instructions": serverInstructions,
         ])
     case "ping":
         reply([:])
+    case "prompts/list":
+        reply(["prompts": promptList])
+    case "prompts/get":
+        guard let r = promptResult(params["name"] as? String ?? "", params["arguments"] as? [String: Any] ?? [:]) else { error(-32602, "Unknown prompt"); return }
+        reply(r)
     case "tools/list":
         reply(["tools": tools])
     case "tools/call":
@@ -308,8 +338,8 @@ func handle(_ msg: [String: Any]) {
         do {
             let r = try callFigureTool(name, args) ?? ToolResult(text: callTool(name, args))
             var content: [[String: Any]] = [["type": "text", "text": r.text]]
-            if let png = r.png { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }
-            reply(["content": content, "isError": false])
+            for png in r.images { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }
+            reply(["content": content, "isError": r.failed])
         } catch let e as ToolError {
             reply(["content": [["type": "text", "text": e.message]], "isError": true])
         } catch {
@@ -322,7 +352,7 @@ func handle(_ msg: [String: Any]) {
 }
 
 if CommandLine.arguments.contains("--version") {
-    print("geosketch-mcp 0.3.3")
+    print("geosketch-mcp \(version)")
     exit(0)
 }
 log("started, library at \(library.base.path)")

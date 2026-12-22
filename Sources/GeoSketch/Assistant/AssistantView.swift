@@ -401,6 +401,36 @@ struct AssistantPane: View {
     @State private var models: [String] = []
     @State private var message: (text: String, bad: Bool)?
     @State private var loading = false
+    /// 本机的 Ollama；打开这一页就看一次
+    @State private var ollama = Ollama.State.checking
+    private var isOllama: Bool { store.value.provider == "ollama" }
+
+    private func detectOllama() async {
+        ollama = .checking
+        let found = await Ollama.detect()
+        ollama = found
+        store.value.adopt(found.models)
+    }
+
+    /// 选了别家时，提醒本机就有能用的
+    @ViewBuilder private var ollamaHint: some View {
+        if !isOllama, ollama.models.contains(where: { $0.tools != false }) {
+            HStack {
+                Text("本机的 Ollama 在运行，有 \(ollama.models.count) 个模型，不用密钥").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("改用 Ollama") { store.value.provider = "ollama"; store.value.adopt(ollama.models) }
+            }
+        }
+    }
+
+    private var ollamaRow: some View {
+        HStack {
+            if ollama == .checking { ProgressView().controlSize(.small) }
+            Text(ollama.text).font(.callout).foregroundStyle(ollama.bad ? .orange : .secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("重新检测") { Task { await detectOllama() } }.disabled(ollama == .checking)
+        }
+    }
 
     /// 还没配好时，设置页顶上的引导
     private var firstTime: some View {
@@ -435,17 +465,30 @@ struct AssistantPane: View {
                         Text(p.name + (store.value.entries[p.id]?.key.isEmpty == false ? "（已填）" : "")).tag(p.id)
                     }
                 }
+                ollamaHint
+                if isOllama { ollamaRow }
                 if store.value.provider == "custom" {
                     TextField("接口地址", text: $store.value.entry.baseURL, prompt: Text("https://…/v1"))
                 }
-                SecureField("密钥", text: $store.value.entry.key, prompt: Text(store.value.current.needsKey ? "API key" : "不需要就空着"))
-                if store.value.missing == nil, let page = store.value.current.keyPage.flatMap(URL.init(string:)) {
+                if !isOllama { SecureField("密钥", text: $store.value.entry.key, prompt: Text(store.value.current.needsKey ? "API key" : "不需要就空着")) }
+                if store.value.missing == nil, !(isOllama && ollama.models.count > 0), let page = store.value.current.keyPage.flatMap(URL.init(string:)) {
                     Link(store.value.current.keyPageTitle, destination: page).font(.callout)
                 }
                 LabeledContent("模型") {
                     HStack {
                         TextField("", text: $store.value.entry.model, prompt: Text("模型的名字")).labelsHidden()
-                        if !models.isEmpty {
+                        if isOllama, !ollama.models.isEmpty {
+                            Menu("选择") {
+                                ForEach(ollama.models, id: \.name) { m in
+                                    Button(m.name + (m.note.isEmpty ? "" : "（\(m.note)）")) {
+                                        store.value.entry.model = m.name
+                                        if let v = m.vision { store.value.entry.vision = v }
+                                    }
+                                    .disabled(m.tools == false)
+                                }
+                            }
+                            .fixedSize()
+                        } else if !models.isEmpty {
                             Menu("选择") {
                                 ForEach(models, id: \.self) { m in Button(m) { store.value.entry.model = m } }
                             }
@@ -459,11 +502,11 @@ struct AssistantPane: View {
                     Text("多（难题更准）").tag("high")
                 }
                 Toggle("在对话里显示思考过程", isOn: $store.value.showReasoning)
-                HStack {
+                if !isOllama { HStack {
                     Button("检查并取模型列表") { check() }.disabled(loading)
                     if loading { ProgressView().controlSize(.small) }
                     if let m = message { Text(m.text).font(.callout).foregroundStyle(m.bad ? .red : .secondary).textSelection(.enabled) }
-                }
+                } }
                 Toggle("这个模型能看图", isOn: $store.value.entry.vision)
             } footer: {
                 Text("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
@@ -503,7 +546,8 @@ struct AssistantPane: View {
             }
         }
         .formStyle(.grouped)
-        .onChange(of: store.value.provider) { _, _ in models = []; message = nil }
+        .task { await detectOllama() }
+        .onChange(of: store.value.provider) { _, _ in models = []; message = nil; store.value.adopt(ollama.models) }
     }
 
     private func check() {

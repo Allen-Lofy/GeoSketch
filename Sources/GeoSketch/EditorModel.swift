@@ -38,6 +38,8 @@ enum ActiveSheet: Identifiable {
     case solid(at: Vec2)
     case slider(at: Vec2)
     case transformParam(rotate: Bool, sources: [UUID], center: UUID)
+    /// 矩阵变换
+    case matrix(sources: [UUID])
     case tikz
     /// 定长线段的长度 / 圆的半径 / 正多边形的边数
     case valuePrompt(ValuePrompt)
@@ -55,6 +57,7 @@ enum ActiveSheet: Identifiable {
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
         case .slider(let p): return "slider-\(p.x)-\(p.y)"
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
+        case .matrix(let s): return "matrix-\(s.count)-\(s.first?.uuidString ?? "")"
         case .tikz: return "tikz"
         case .valuePrompt(let v): return "prompt-\(v)"
         case .divide(let t): return "divide-\(t)"
@@ -119,6 +122,7 @@ final class EditorModel: ObservableObject {
             // 先选中对象再选变换工具：直接把所选对象作为变换的对象
             if tool.isTransform {
                 transformSources = Set(selectedObjects.filter(Sketch.isTransformable).map(\.id))
+                if tool == .matrix { askMatrix() }
             }
             // 切到手写批注工具时取消对象选择，让右侧属性栏直接显示笔的设置
             if tool == .ink && !selection.isEmpty {
@@ -637,7 +641,15 @@ final class EditorModel: ObservableObject {
         undoManager?.setActionName(action)
     }
 
+    /// 和开着的三维画板对一遍（Mac 由 SceneLinks 设，网页由 main.swift 设）
+    var refreshFollowing: (() -> Void)?
+    /// 双击放进来的三维场景：到三维画板里改
+    var openSpaceFigure: ((UUID) -> Void)?
+    /// 把一个场景打开成新的三维画板
+    var openSpaceScene: ((SpaceScene) -> Void)?
+
     func restore(_ target: Sketch, action: String) {
+        defer { refreshFollowing?() }
         // 播放中撤销：先停下（不再记“动画”这一步）
         if !animating.isEmpty || animationStart != nil || !activeMoves.isEmpty || !activeSeries.isEmpty {
             animationStart = nil

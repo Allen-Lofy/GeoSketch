@@ -76,26 +76,27 @@ struct SpaceSolidSheet: View {
     }
 }
 
-/// 常用线面图形：缩略图，单击放入
+/// 常用线面图形：内置的三维模板（改过的用改过的样子），单击放入
 struct SpacePresetSheet: View {
     @ObservedObject var editor: SpaceEditorModel
+    @ObservedObject private var store = TemplateStore.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var hovered: String?
+    @State private var hovered: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("常用线面图形").font(.headline)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(176), spacing: 12), count: 3), spacing: 12) {
-                ForEach(SpacePreset.all) { p in
-                    Button { editor.insertPreset(p); dismiss() } label: {
+                ForEach(store.builtins.filter(\.isSpace)) { p in
+                    Button { editor.insertTemplate(p); dismiss() } label: {
                         VStack(spacing: 6) {
-                            Image(nsImage: p.thumbnail)
+                            Image(nsImage: store.thumbnail(for: p))
                                 .resizable()
                                 .frame(width: 176, height: 124)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8)
                                     .strokeBorder(hovered == p.id ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: hovered == p.id ? 2 : 1))
-                            Text(p.title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
+                            Text(p.name).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
                         }
                         .contentShape(Rectangle())
                     }
@@ -104,32 +105,12 @@ struct SpacePresetSheet: View {
                 }
             }
             HStack {
-                Text("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。").font(.caption).foregroundStyle(.secondary)
+                Text("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。自己存的在右侧“模板”页。").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("取消", role: .cancel) { editor.activeSheet = nil; dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(18)
-    }
-}
-
-extension SpacePreset {
-    @MainActor private static var images: [String: NSImage] = [:]
-    /// 画成图片：嵌一个 NSView 会把按钮的点击挡住
-    @MainActor var thumbnail: NSImage {
-        if let i = Self.images[id] { return i }
-        let size = CGSize(width: 176, height: 124), scale = 3.0
-        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return NSImage(size: size) }
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.setFillColor(NSColor.white.cgColor)
-        ctx.fill(CGRect(origin: .zero, size: size))
-        drawThumbnail(in: ctx, size: size)
-        guard let cg = ctx.makeImage() else { return NSImage(size: size) }
-        let image = NSImage(cgImage: cg, size: size)
-        Self.images[id] = image
-        return image
     }
 }
 
@@ -324,5 +305,20 @@ struct SpaceLabelSheet: View {
         done = true
         editor.commitLabelEdit(request, text: text, fontSize: fontSize)
         dismiss()
+    }
+}
+
+extension SpacePreset {
+    /// 白底的小图
+    @MainActor static func image(_ size: CGSize, _ draw: (CGContext, CGSize) -> Void) -> NSImage {
+        let scale = 3.0
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return NSImage(size: size) }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        draw(ctx, size)
+        return ctx.makeImage().map { NSImage(cgImage: $0, size: size) } ?? NSImage(size: size)
     }
 }

@@ -237,8 +237,14 @@ public enum ConstructionScript {
         case .conicEquation(let k, let a, let b, let h, let kk, let v):
             return ("conic", [k.rawValue, quote(a), quote(b), quote(h), quote(kk)] + (v ? ["vertical=true"] : []))
         case .arc(let c, let s, let e, let sector): return ("arc", [r(c), r(s), r(e)] + (sector ? ["sector=true"] : []))
-        case .transformed(let src, let t, _):
+        case .transformed(let src, let t, let kind):
+            // 像不一定和原来同类，写出来读回时才一样
+            let shape = ["kind=\(kind.rawValue)"]
             switch t {
+            case .invert(let c): return ("invert", [r(src), r(c)] + shape)
+            case .matrix(let m):
+                let moved = m.tx != "0" || m.ty != "0"
+                return ("matrix", [r(src)] + (moved ? m.entries : Array(m.entries.prefix(4))).map(quote) + shape)
             case .translate(let a, let b): return ("translate", [r(src), r(a), r(b)])
             case .rotate(let c, let ang): return ("rotate", [r(src), r(c), quote(ang)])
             case .reflectLine(let l): return ("reflect", [r(src), r(l)])
@@ -717,7 +723,11 @@ public enum ConstructionScript {
                 return .tangent(curve: try a.ref(0, kinds: [.circle, .conic, .arc, .function]), point: try a.ref(1, kinds: [.point]),
                                 branch: try a.int(2, default: 0))
             case "tangentPoint": return .tangentPoint(tangent: try a.ref(0, kinds: [.line]))
-            case "circle": return .circle(center: try a.ref(0, kinds: [.point]), through: try a.ref(1, kinds: [.point]))
+            case "circle":
+                // circle(A, B, C) 过三点；circle(O, 2)、circle(O, "r") 是圆心和半径
+                if a.positionalCount == 3 { return .circle3(a: try a.ref(0, kinds: [.point]), b: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point])) }
+                if let t = a.pos(1), t.hasPrefix("\"") || Double(t) != nil { return .circleRadius(center: try a.ref(0, kinds: [.point]), radius: try a.expression(1)) }
+                return .circle(center: try a.ref(0, kinds: [.point]), through: try a.ref(1, kinds: [.point]))
             case "triangleCenter":
                 let kindName = try a.word(3)
                 guard let k = TriangleCenterKind(rawValue: kindName) else {
@@ -851,7 +861,9 @@ public enum ConstructionScript {
                 }
                 return .ink(InkSpec(points: pts, highlighter: try a.bool("highlighter", default: false)))
             case "function":
-                return .function(expr: try a.expression(0), xMin: try a.optionalNumber("xMin"), xMax: try a.optionalNumber("xMax"))
+                // 范围也可以按顺序写：function("x^2", -1, 3)
+                let lo = try a.optionalNumber("xMin") ?? (a.positionalCount > 1 ? a.number(1) : nil)
+                return .function(expr: try a.expression(0), xMin: lo, xMax: try a.optionalNumber("xMax") ?? (a.positionalCount > 2 ? a.number(2) : nil))
             case "piecewise":
                 guard a.positionalCount >= 4, a.positionalCount % 4 == 0 else {
                     throw fail("piecewise 每段需要 4 个参数：表达式、左端点、右端点、开闭标记（\"[]\" / \"[)\" / \"(]\" / \"()\"）")
@@ -925,7 +937,7 @@ public enum ConstructionScript {
                 return .parametric(x: try a.expression(0), y: try a.expression(1), tMin: try a.number(2), tMax: try a.number(3))
             case "angleMark":
                 return .angleMark(a: try a.ref(0, kinds: [.point]), vertex: try a.ref(1, kinds: [.point]), c: try a.ref(2, kinds: [.point]),
-                                  radius: try a.number("radius", default: 20))
+                                  radius: try a.number("radius", default: a.positionalCount > 3 ? a.number(3) : 20))
             case "solid":
                 let kindName = try a.word(0)
                 guard let kind = SolidKind(rawValue: kindName) else {
@@ -991,7 +1003,7 @@ public enum ConstructionScript {
             case "arc":
                 return .arc(center: try a.ref(0, kinds: [.point]), start: try a.ref(1, kinds: [.point]), end: try a.ref(2, kinds: [.point]),
                             sector: try a.bool("sector", default: false))
-            case "translate", "rotate", "reflect", "reflectPoint", "dilate", "rotateByAngle":
+            case "translate", "rotate", "reflect", "reflectPoint", "dilate", "rotateByAngle", "invert", "matrix":
                 let src = try a.ref(0)
                 guard let srcObj = sketch[src], Sketch.isTransformable(srcObj) else {
                     throw fail("\(a.raw.first?.text ?? "") 不能作变换（坐标轴、文本、函数、滑块不行）")
@@ -1005,9 +1017,18 @@ public enum ConstructionScript {
                 case "rotateByAngle":
                     t = .rotateByAngle(center: try a.ref(1, kinds: [.point]), a: try a.ref(2, kinds: [.point]), vertex: try a.ref(3, kinds: [.point]),
                                        c: try a.ref(4, kinds: [.point]), clockwise: try a.bool("clockwise", default: false))
+                case "invert": t = .invert(circle: try a.ref(1, kinds: [.circle]))
+                case "matrix":
+                    t = .matrix(MatrixSpec(try a.expression(1), try a.expression(2), try a.expression(3), try a.expression(4),
+                                           tx: try a.expression(5, default: "0"), ty: try a.expression(6, default: "0")))
                 default: t = .dilate(center: try a.ref(1, kinds: [.point]), factor: try a.expression(2))
                 }
-                return .transformed(source: src, transform: t, kind: srcObj.kind)
+                var kind = t.defaultKind(for: srcObj)
+                if t.changesKind, let k = a.kw("kind") {
+                    guard let x = ObjectKind(rawValue: k) else { throw fail("kind 不认识：\(k)") }
+                    kind = x
+                }
+                return .transformed(source: src, transform: t, kind: kind)
             case "slider":
                 let v = try a.number(0), lo = try a.number(1), hi = try a.number(2)
                 return .slider(value: v, min: lo, max: hi, step: try a.number(3, default: 0.1),

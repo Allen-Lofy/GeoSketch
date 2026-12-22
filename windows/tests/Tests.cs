@@ -77,6 +77,7 @@ static class Tests
     /// 线型写进 EduEditor 图形再读回来：实线、虚线、点线各是各的
     static void WsdDashTests()
     {
+        Check(TikzWsdData.FileHeader.Length == 59984 && System.Text.Encoding.ASCII.GetString(TikzWsdData.FileHeader, 1, 7) == "WSTUDIO", "EduEditor 文件头");
         foreach (var (option, dash) in new[] { ("", "solid"), ("dash pattern=on 6bp off 4bp, ", "dashed"), ("dash pattern=on 0.01bp off 3.5bp, ", "dotted"), ("dashed, ", "dashed"), ("dotted, ", "dotted") })
         {
             var tex = "\\begin{tikzpicture}[x=1cm,y=1cm]\n\\draw[" + option + "line width=0.8bp] (0,0) -- (3,2);\n\\end{tikzpicture}";

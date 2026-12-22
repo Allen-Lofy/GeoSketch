@@ -113,12 +113,12 @@ GeoSketch 是一个几何画板，专门为写数学讲义、出题、备课设�
 
 ## 模板库与 AI 助手
 
-- **模板库**：常用图形存成模板一键插入，内置坐标系、单位圆、三角形和各种立体图形，可以收藏、分类、重命名。
+- **模板库**：常用图形存成模板一键插入，内置坐标系、单位圆、三角形和各种立体图形，可以收藏、分类、重命名。三维画板也有模板库：内置线面角、三垂线、二面角、外接球等 11 个，自己画的场景也能存；放进二维画板时是一张可以转视角的三维图。
 - **输入栏**：在设置里打开后，在状态栏写一行脚本就能作图，比如 `A = (1, 2)`、`incircle(A, B, C)`。
 - **工作区与快捷键**：只显示你常用的工具，自带的工作区也能改；所有工具和命令都能自定义快捷键。
 - **标签**：新建时自动标注，自动避让图形和其他标签。
 - **AI 助手**：点右上角的 ✦，用一句话作图、改图、测量，也可以粘贴题目截图让它照着画。用你自己的密钥，支持 DeepSeek、通义千问、Kimi、智谱、豆包、OpenAI、Claude、Gemini 等，以及兼容 OpenAI 格式的接口和本机的 Ollama。题目配图画成黑白讲义样式，讲定理时画带标题和图例的彩色讲解图。
-- **MCP**：App 内置 MCP 服务，接入 Claude 等 AI 后，可以让它画图、看图检查、导出、改 .geosketch 文件、测量、整理模板，也能按你的要求调整设置和工作区。
+- **MCP**：App 内置 MCP 服务，接入 Claude 等 AI 后，可以让它一次画一批图、照着试卷照片重画、看图检查、导出、改 .geosketch 文件、测量、整理模板，也能按你的要求调整设置和工作区。
 
 ![右侧模板库：内置的立体图形，以及自己保存的“极点与极线”](docs/images/templates.jpg)
 
@@ -241,17 +241,21 @@ MCP 是通用的协议，其他支持 MCP 的客户端（Cursor、Cherry Studio 
 
 | 用途 | 工具 |
 |---|---|
-| 看图、导出 | `preview`、`export_figure`（PNG / PDF / TikZ） |
+| 批量出图 | `draw_figures`：一次最多 100 张，检查脚本、核对数据、返回总览图，存成 PNG / PDF / SVG / TikZ / 画板；平面和三维都行 |
+| 识图重画 | `read_images`（裁图、铺坐标格、认字；整页的试卷自动把图分开）、`compare_images`（和原图叠在一起比，指出差在哪） |
+| 看图、导出一张 | `preview`、`export_figure`（PNG / PDF / SVG / TikZ） |
 | 画板文件 | `read_sketch`、`create_sketch`、`update_sketch`（改之前自动备份到 `Backups`） |
-| 改几个对象 | `edit_objects`（模板或文件） |
-| 动画 | `set_animation`（速度、方向、只播一次、自动播放）、`export_animation`（录成 MP4） |
+| 改几个对象 | `edit_objects`（模板或文件，三维画板也行） |
+| 动画 | `set_animation`（速度、方向、只播一次、自动播放）、`export_animation`（录成 MP4 或 GIF；三维画板可以让视角转一圈） |
 | 测量 | `measure`（认得出精确值） |
 | 设置与工作区 | `get_settings`、`update_settings`、`set_shortcut`、`list_workspaces`、`change_workspace` |
 | 查看模板 | `list_templates`、`get_template` |
-| 新建与修改 | `create_template`、`update_template` |
+| 新建与修改 | `create_template`、`update_template`（平面图、三维图都行；三维模板存一个场景） |
 | 删除与恢复 | `delete_template`（移到废纸篓）、`restore_template` |
 | 收藏 | `set_favorite` |
-| 脚本 | `validate_script`、`script_reference` |
+| 脚本 | `validate_script`、`script_reference`（可以只读一类） |
+
+还带三个提示词（在 Claude Code 里是 `/mcp__geosketch__draw` 这样的命令）：`draw` 按题目出图、`redraw` 照图片重画、`explain` 画彩色讲解图。
 
 图形用“构造脚本”表示（语法见 `Sources/GeoKernel/ScriptReference.swift`）：
 

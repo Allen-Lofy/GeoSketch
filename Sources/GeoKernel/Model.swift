@@ -366,6 +366,12 @@ public struct ImageSpec: Codable, Equatable, Sendable {
     public var data: Data
     /// 三维场景：不是图片，而是从三维画板放进来的图（data 为空），按这个场景和它的视角画
     public var space: SpaceScene?
+    /// 三维画板里改了同一个场景（编号相同）时要不要跟着变
+    public enum Follow: String, Codable, CaseIterable, Sendable {
+        /// 图形跟着变，视角用自己的；图形和视角都跟着变
+        case figure, all
+    }
+    public var follow: Follow?
     public init(center: Vec2, width: Double, height: Double, opacity: Double = 1, data: Data, space: SpaceScene? = nil) {
         self.center = center; self.width = width; self.height = height; self.opacity = opacity; self.data = data; self.space = space
     }

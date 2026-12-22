@@ -242,6 +242,18 @@ extension Tool {
             var t2 = Path(); t2.addLines([P(0.25, 0.95), P(0.95, 0.95), P(0.6, 0.25)]); t2.closeSubpath()
             ctx.stroke(t2, with: shading, lineWidth: 1.4)
             dot(P(0.05, 0.4), 2); line(P(0.05, 0.4), P(0.6, 0.25), dash: true)
+        case .invert:
+            // 圆里圆外的一对反演点
+            ctx.stroke(Path(ellipseIn: CGRect(x: 0.02 * w, y: 0.3 * h, width: 0.66 * w, height: 0.66 * h)), with: shading, lineWidth: 1.4)
+            line(P(0.35, 0.63), P(0.95, 0.1), dash: true)
+            dot(P(0.35, 0.63), 1.6); dot(P(0.52, 0.48), 2.3); dot(P(0.92, 0.13), 2.3)
+        case .matrix:
+            // 方括号里的二阶矩阵
+            var b = Path()
+            b.addLines([P(0.24, 0.06), P(0.06, 0.06), P(0.06, 0.94), P(0.24, 0.94)])
+            b.addLines([P(0.76, 0.06), P(0.94, 0.06), P(0.94, 0.94), P(0.76, 0.94)])
+            ctx.stroke(b, with: shading, lineWidth: 1.5)
+            for x in [0.34, 0.66] { for y in [0.31, 0.69] { dot(P(x, y), 2) } }
         case .iterate:
             // 逐层内接正方形：直观表现迭代
             var s1 = Path(); s1.addLines([P(0.10, 0.10), P(0.90, 0.10), P(0.90, 0.90), P(0.10, 0.90)]); s1.closeSubpath()

@@ -230,6 +230,42 @@ namespace GeoSketch
         [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr h);
         [DllImport("kernel32.dll")] public static extern UIntPtr GlobalSize(IntPtr h);
         [DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, uint flags, IntPtr a, IntPtr b);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
+        /// 从最小化恢复成原来的大小（可能是最大化）
+        public static void Restore(IntPtr window) => ShowWindow(window, 9);
+        delegate bool EachWindow(IntPtr window, IntPtr data);
+        [DllImport("user32.dll")] static extern bool EnumWindows(EachWindow each, IntPtr data);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int length);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+        /// 有没有正开着的对话框（保存询问、选文件）
+        public static bool HasDialog(int process)
+        {
+            var found = false;
+            EnumWindows((window, _) =>
+            {
+                GetWindowThreadProcessId(window, out var owner);
+                var name = new System.Text.StringBuilder(64);
+                if (owner == process && IsWindowVisible(window) && GetClassName(window, name, 64) > 0 && name.ToString() == "#32770") found = true;
+                return !found;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        /// 和点窗口的 ✕ 一样（SC_CLOSE）：没存的画板会先问。直接发 WM_CLOSE 会被当成关机，不问就关。
+        /// 正弹着对话框的窗口（不能点的）不打扰
+        public static void CloseWindows(int process)
+        {
+            EnumWindows((window, _) =>
+            {
+                GetWindowThreadProcessId(window, out var owner);
+                if (owner == process && IsWindowVisible(window) && IsWindowEnabled(window)) PostMessage(window, 0x0112, (IntPtr)0xF060, IntPtr.Zero);
+                return true;
+            }, IntPtr.Zero);
+        }
     }
 
     /// 双击 .geosketch 文件用 GeoSketch 打开：只写当前用户的注册表，不需要管理员
@@ -245,6 +281,26 @@ namespace GeoSketch
             set(@"GeoSketch.Sketch\shell\open\command", "\"" + exe + "\" \"%1\"");
             set(".geosketch", "GeoSketch.Sketch");
             Native.SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        /// 设过双击打开、但指着别处的旧版（或已经删掉的）：改成这个版本，不然双击文件打开的还是旧版
+        public static void Refresh()
+        {
+            try
+            {
+                var command = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Classes\GeoSketch.Sketch\shell\open\command", "", null) as string;
+                if (string.IsNullOrEmpty(command) || !command.StartsWith("\"")) return;
+                var exe = command.Substring(1, Math.Max(0, command.IndexOf('"', 1) - 1));
+                var mine = System.Windows.Forms.Application.ExecutablePath;
+                if (string.Equals(exe, mine, StringComparison.OrdinalIgnoreCase)) return;
+                if (System.IO.File.Exists(exe))
+                {
+                    Version parse(string file) { var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(file); return new Version(v.FileMajorPart, v.FileMinorPart, v.FileBuildPart); }
+                    if (parse(exe) >= parse(mine)) return;
+                }
+                Register();
+            }
+            catch { }
         }
     }
 }

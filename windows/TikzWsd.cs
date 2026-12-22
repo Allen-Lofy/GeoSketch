@@ -93,7 +93,7 @@ namespace GeoSketch
             b[off + 2] = (byte)((v >> 16) & 0xff); b[off + 3] = (byte)((v >> 24) & 0xff);
         }
 
-        static byte[] Hex(string h)
+        internal static byte[] Hex(string h)
         {
             h = h.Replace(" ", "").Replace("\n", "").Replace("\r", "");
             var r = new byte[h.Length / 2];
@@ -783,7 +783,7 @@ namespace GeoSketch
                 PutU32(tail, 0x08, (uint)Width);
                 PutU32(tail, 0x0C, (uint)Height);
                 var res = new List<byte>();
-                res.AddRange(System.Convert.FromBase64String(TikzWsdData.FileHeaderB64));
+                res.AddRange(TikzWsdData.FileHeader);
                 // 块头 <IIHHH: 0x10000000, 0, 0, recordCount, 0（14 字节）
                 res.AddRange(new byte[] { 0x00, 0x00, 0x00, 0x10, 0, 0, 0, 0, 0, 0 });
                 res.Add((byte)(records.Count & 0xff)); res.Add((byte)((records.Count >> 8) & 0xff));
@@ -904,7 +904,7 @@ namespace GeoSketch
         public static byte[] SdeGraphics(byte[] wsd)
         {
             if (wsd == null) return null;
-            int hdrLen = System.Convert.FromBase64String(TikzWsdData.FileHeaderB64).Length;
+            int hdrLen = TikzWsdData.FileHeader.Length;
             int recStart = hdrLen + 14;
             int recEnd = wsd.Length - 128;
             if (wsd.Length < hdrLen + 14 + 120 + 8 || recEnd <= recStart) return null;

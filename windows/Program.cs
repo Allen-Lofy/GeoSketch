@@ -9,7 +9,8 @@ using System.Windows.Forms;
 
 namespace GeoSketch
 {
-    /// 只有一个进程，可以有多个窗口；再次启动时把要打开的文件交给已经在运行的那个
+    /// 只有一个进程；新建、打开的画板开成窗口里的标签页，也可以移到单独的窗口。
+    /// 再次启动时把要打开的文件交给已经在运行的那个
     sealed class Program : ApplicationContext
     {
         static readonly string Name = "GeoSketch-" + Environment.UserName + "-" + System.Diagnostics.Process.GetCurrentProcess().SessionId;
@@ -29,12 +30,13 @@ namespace GeoSketch
                 MessageBox.Show("缺少文件。请先把整个压缩包解压出来，再运行里面的 GeoSketch.exe。", "GeoSketch", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             using (var mutex = new Mutex(true, "Local\\" + Name, out var first))
             {
-                if (!first && Send(args)) return;
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
+                if (!first && !ReplaceOther() && Send(args)) return;
                 Directory.CreateDirectory(Data);
+                FileType.Refresh();
                 Current = new Program();
                 Current.OpenAll(args);
                 Application.Run(Current);
@@ -49,35 +51,106 @@ namespace GeoSketch
             new Thread(Listen) { IsBackground = true }.Start();
         }
 
-        /// 每个参数一个文件；没有就开一个空窗口
+        /// 每个参数一个文件；没有就开一张空画板
         void OpenAll(string[] args)
         {
             var docs = args.Select(Document.TryRead).Where(d => d != null).ToList();
-            if (docs.Count == 0) NewWindow(null, null);
-            foreach (var d in docs) NewWindow(d, null);
+            if (docs.Count == 0) NewBoard(null, null);
+            foreach (var d in docs) NewBoard(d, null);
         }
 
-        /// slot：自动备份的编号，恢复上次没正常关闭的窗口时指定
-        public void NewWindow(Document doc, int? slot)
+        /// 开一张画板：放进最近用过的窗口，没有窗口才新开。
+        /// slot：自动备份的编号，恢复上次没正常关闭的画板时指定
+        public void NewBoard(Document doc, int? slot)
         {
-            if (slot is int s && windows.Any(w => w.Slot == s)) return;
-            var n = slot ?? Enumerable.Range(0, 100).First(i => windows.All(w => w.Slot != i));
-            var form = new MainWindow(n, !started, doc);
+            var used = windows.SelectMany(w => w.Boards).Select(b => b.Slot).ToList();
+            if (slot is int s && used.Contains(s)) return;
+            // 这个文件已经开着：切过去，不开第二份
+            if (doc != null && !string.IsNullOrEmpty(doc.Path))
+                foreach (var w in windows)
+                    if (w.Boards.FirstOrDefault(b => string.Equals(b.FilePath, doc.Path, StringComparison.OrdinalIgnoreCase)) is Board open) { w.Show(open); return; }
+            var n = slot ?? Enumerable.Range(0, 100000).First(i => !used.Contains(i));
+            var board = new Board(n, !started, doc);
             started = true;
-            if (windows.Count > 0)
+            var window = windows.LastOrDefault() ?? NewWindow(null);
+            window.Add(board);
+            window.Show(board);
+        }
+
+        /// windows 按最近用过的排，最后一个最近
+        MainWindow NewWindow(MainWindow beside)
+        {
+            var form = new MainWindow();
+            if (beside != null && beside.WindowState == FormWindowState.Normal)
             {
-                var last = windows[windows.Count - 1];
                 form.StartPosition = FormStartPosition.Manual;
-                if (last.WindowState == FormWindowState.Normal) form.Location = last.Location + new System.Drawing.Size(28, 28);
+                form.Location = beside.Location + new System.Drawing.Size(28, 28);
             }
             windows.Add(form);
+            form.Activated += (o, e) => { windows.Remove(form); windows.Add(form); };
             form.FormClosed += (o, e) => { windows.Remove(form); if (windows.Count == 0) ExitThread(); };
             form.Show();
-            form.Activate();
+            return form;
         }
 
-        /// 第一个窗口负责恢复上次没正常关闭的其他窗口，只做一次
+        /// 标签右键“移到新窗口”：两张画板并排看
+        /// 切到这个标签页，它的窗口放到最前
+        public void ShowBoard(Board board) => windows.FirstOrDefault(w => w.Boards.Contains(board))?.Show(board);
+
+        public void MoveToNewWindow(MainWindow from, Board board)
+        {
+            var to = NewWindow(from);
+            from.Remove(board);
+            to.Add(board);
+            to.Activate();
+        }
+
+        /// 第一张画板负责恢复上次没正常关闭的其他画板，只做一次
         bool started;
+
+        /// 正在运行的是另一个版本：不能悄悄交给它（不然下载了新版，打开的还是旧版）。
+        /// 问过以后关掉它，返回 true 表示它已经退出、由这个版本接着启动
+        static bool ReplaceOther()
+        {
+            var old = Other(out var version);
+            if (old == null) return false;
+            using (old)
+            {
+                var mine = Application.ProductVersion;
+                if (MessageBox.Show("GeoSketch " + version + " 正开着，这次要打开的是 " + mine + "。两个版本不能同时开。\n\n"
+                                    + "要关掉 " + version + "，换成 " + mine + " 吗？没存的画板，它关之前会先问你。",
+                                    "GeoSketch", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+                while (true)
+                {
+                    Native.CloseWindows(old.Id);
+                    // 它正在问要不要保存、选存在哪里时一直等；没有在问、过了 8 秒还没退出，才提示
+                    for (var idle = 0; idle < 16; idle = Native.HasDialog(old.Id) ? 0 : idle + 1)
+                        if (old.WaitForExit(500)) return true;
+                    if (MessageBox.Show("GeoSketch " + version + " 还没有关掉。\n\n请在它的窗口里存好画板并关掉所有窗口，再点“重试”。",
+                                        "GeoSketch", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return false;
+                }
+            }
+        }
+
+        static System.Diagnostics.Process Other(out string version)
+        {
+            version = null;
+            using (var me = System.Diagnostics.Process.GetCurrentProcess())
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
+                {
+                    try
+                    {
+                        if (p.Id != me.Id && p.SessionId == me.SessionId)
+                        {
+                            version = System.Diagnostics.FileVersionInfo.GetVersionInfo(p.MainModule.FileName).ProductVersion;
+                            if (!string.IsNullOrEmpty(version) && version != Application.ProductVersion) return p;
+                        }
+                    }
+                    catch { }   // 刚好退出，或者没有权限看
+                    p.Dispose();
+                }
+            return null;
+        }
 
         static bool Send(string[] args)
         {

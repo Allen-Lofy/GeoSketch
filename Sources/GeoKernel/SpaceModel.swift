@@ -25,6 +25,8 @@ public struct SpaceScene: Codable, Equatable, Sendable, Identifiable {
     public var objects: [SpaceObject]
     public var view: SpaceView
     public var axes: SpaceAxes
+    /// 运动控制台里的东西
+    public var motion: [SpaceTrack] = []
 
     public init(id: UUID = UUID(),
                 name: String = "场景 1",
@@ -38,7 +40,7 @@ public struct SpaceScene: Codable, Equatable, Sendable, Identifiable {
         self.axes = axes
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, objects, view, axes }
+    enum CodingKeys: String, CodingKey { case id, name, objects, view, axes, motion }
     public init(from decoder: Decoder) throws {
         self.init()
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -47,6 +49,7 @@ public struct SpaceScene: Codable, Equatable, Sendable, Identifiable {
         objects = try c.decodeIfPresent([SpaceObject].self, forKey: .objects) ?? objects
         view = try c.decodeIfPresent(SpaceView.self, forKey: .view) ?? view
         axes = try c.decodeIfPresent(SpaceAxes.self, forKey: .axes) ?? axes
+        motion = try c.decodeIfPresent([SpaceTrack].self, forKey: .motion) ?? motion
     }
 
     /// 点和线依次用 A…Z、a…z，下一轮加 _1；面（含截面）用 p1 起，立体用 c1 起。
@@ -62,6 +65,8 @@ public struct SpaceScene: Codable, Equatable, Sendable, Identifiable {
         default:
             let prefix: String
             if case .net = definition { prefix = "n" }
+            else if definition.kind == .function { prefix = "S" }
+            else if definition.kind == .locus { prefix = "C" }
             else { prefix = definition.kind == .solid ? "c" : definition.kind == .text ? "text" : definition.kind == .angle ? "ang" : definition.kind == .axes ? "F" : "p" }
             var i = 1
             while used.contains(prefix + String(i)) { i += 1 }
@@ -184,6 +189,8 @@ extension SpaceScene {
             case .frame(let f):
                 add(f.origin)
                 for i in 0..<3 { add(f.origin + f.axisVector(i) * f.axisLength(i)) }
+            case .surface(let s): for c in s.cells { c.points.forEach(add) }
+            case .curve(let c): c.runs.joined().forEach(add)
             case .angle, .undefined: break
             }
         }
@@ -364,11 +371,22 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     case slider(value: Double, min: Double, max: Double, step: Double, x: Double, y: Double)
     /// 屏幕坐标，内容保存在 label.text。
     case text(x: Double, y: Double)
+    case surface(SpaceSurfaceSpec)
+    case curve(SpaceCurveSpec)
+    /// 曲面和平面的交线
+    case sectionCurve(surface: UUID, plane: UUID)
+    /// 直线和曲面、空间曲线和平面的第 index 个交点
+    case hitPoint(a: UUID, b: UUID, index: Int)
+    case pointOnSurface(surface: UUID, u: Double, v: Double)
+    case pointOnCurve(curve: UUID, t: Double)
 
     public var kind: ObjectKind {
         switch self {
         case .point, .pointOnLine, .pointOnPlane, .pointOnSolid, .midpoint, .division,
-             .intersectLines, .intersectLinePlane, .foot, .solidVertex, .sphereCenter: return .point
+             .intersectLines, .intersectLinePlane, .foot, .solidVertex, .sphereCenter,
+             .hitPoint, .pointOnSurface, .pointOnCurve: return .point
+        case .surface: return .function
+        case .curve, .sectionCurve: return .locus
         case .segment, .line, .ray, .vector, .normalVector, .perpendicularLine, .perpendicularToPlane,
              .parallelLine, .intersectPlanes: return .line
         case .polygon, .plane3, .planePointLine, .planePerpendicular, .parallelPlane, .section, .planePatch: return .polygon
@@ -385,6 +403,8 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
         case .net: return Style(color: .blue, fillOpacity: 0.12)
         case .circumsphere, .insphere: return Style(color: .blue, lineWidth: 1.2, fillOpacity: 0)
         case .completion: return Style(color: .blue, lineWidth: 1, fillOpacity: 0)
+        case .surface: return Style(color: .blue, lineWidth: 1.4, fillOpacity: 1)
+        case .curve, .sectionCurve: return Style(color: .red, lineWidth: 1.8)
         default: break
         }
         switch kind {
@@ -401,7 +421,9 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
 
     public var dependencies: [UUID] {
         switch self {
-        case .point, .text, .slider, .planePatch: return []
+        case .point, .text, .slider, .planePatch, .surface, .curve: return []
+        case .pointOnSurface(let a, _, _), .pointOnCurve(let a, _): return [a]
+        case .sectionCurve(let a, let b), .hitPoint(let a, let b, _): return [a, b]
         case .net(let a, _, _), .pointOnLine(let a, _), .pointOnPlane(let a, _, _), .pointOnSolid(let a, _),
              .solidVertex(let a, _), .sphereCenter(let a), .prismFrom(let a, .height): return [a]
         case .normalVector(let plane, let at): return at.map { [plane, $0] } ?? [plane]
@@ -416,6 +438,19 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
         case .plane3(let a, let b, let c), .angleAt(let a, let b, let c): return [a, b, c]
         case .frame(let o, let x, let y, let z): return z.map { [o, x, y, $0] } ?? [o, x, y]
         case .solid(let spec): return spec.center.map { [$0] } ?? []
+        }
+    }
+}
+
+extension SpaceDefinition {
+    /// 写成式子的参数，以及其中代表自变量、不是对象名的字母
+    public var expressions: (sources: [String], bound: Set<String>) {
+        switch self {
+        case .point(let x, let y, let z): return ([x, y, z], [])
+        case .net(_, _, let amount): return ([amount], [])
+        case .surface(let s): return (s.sources, Set(s.form.names))
+        case .curve(let c): return (c.sources, ["t"])
+        default: return ([], [])
         }
     }
 }

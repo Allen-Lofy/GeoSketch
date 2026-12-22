@@ -2,8 +2,8 @@ import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.j
 import { hide, find } from './pixels.js'
 import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst, mathText } from './ui.js'
 import { syncKeypad } from './keypad.js'
-import { setupAssistant, checkModels } from './assistant.js'
-import { recordVideo } from './video.js'
+import { setupAssistant, checkModels, findOllama } from './assistant.js'
+import { record } from './video.js'
 
 const BUILD = document.documentElement.dataset.build || 'dev'   // BUILD-TAG
 const $ = id => document.getElementById(id)
@@ -36,9 +36,9 @@ async function startVideo() {
   const esc = e => { if (e.key === 'Escape') cancelVideo = true }
   addEventListener('keydown', esc)
   try {
-    const bytes = await recordVideo(p => { note('正在录制 MP4… ' + Math.round(p * 100) + '%（Esc 取消）'); return !cancelVideo })
-    hooks.download(docName() + '.mp4', 'video/mp4', bytes)
-    note('MP4 已录好（' + Math.round(bytes.length / 1024) + ' KB）')
+    const { bytes, gif } = await record(p => { note('正在录制… ' + Math.round(p * 100) + '%（Esc 取消）'); return !cancelVideo })
+    hooks.download(docName() + (gif ? '.gif' : '.mp4'), gif ? 'image/gif' : 'video/mp4', bytes)
+    note((gif ? 'GIF' : 'MP4') + ' 已录好（' + Math.round(bytes.length / 1024) + ' KB）')
   } catch (e) { note('没有录成：' + e.message) }
   finally { videoBusy = false; removeEventListener('keydown', esc); ui.changed() }
 }
@@ -72,10 +72,43 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, -dpr, 0, cv.height)
   paint(ctx, readOps(X.opsCount()), strings, dpr)
 }
+// 三维画板和二维画板的联动：同一个浏览器（Windows 版的同一个程序）里开着的画板互相通气
+let scenes = null, scenesAt = 0, shown = null
+try { scenes = new BroadcastChannel('geosketch-scenes') } catch { }
+function sendScenes(all = false) {
+  if (!state.is3D) return
+  const v = call('sceneSend', { f: all })
+  if (v) scenes.postMessage({ v })
+}
+if (scenes) scenes.onmessage = ({ data: m }) => {
+  if (m.v) { if (call('sceneReceive', { v: m.v })) ui.changed() }
+  else if (m.ask) sendScenes(true)
+  else if (m.show && call('sceneShow', { v: m.show })) { scenes.postMessage({ shown: m.show }); native?.activate?.(); ui.changed() }
+  else if (m.shown) shown = m.shown
+}
+const askScenes = () => { if (scenes && call('sceneFollowing')) scenes.postMessage({ ask: 1 }) }
+/** 在三维画板里打开场景：已经开着就切过去 */
+async function openScene() {
+  const [id, text] = call('openScene')
+  if (!text) return
+  shown = null; scenes?.postMessage({ show: id })
+  await new Promise(r => setTimeout(r, 150))
+  if (shown === id) return void (native || note('这个场景在另一个标签页里开着，切过去改就行'))
+  openBeside(text) || alert('浏览器拦住了新标签页。请允许这个网站弹出窗口，再试一次。')
+}
+/** 另开一张画板：Windows 版多一个标签页，浏览器里开一个新标签页 */
+function openBeside(text, name = '未命名') {
+  if (native) { native.newWindow({ path: '', name, text }); return true }
+  const n = Date.now() % 1e9
+  try { localStorage.setItem('geosketch-autosave.' + n, text); localStorage.setItem('geosketch-name.' + n, name) } catch { return false }
+  return !!window.open(location.href.split('#')[0] + '#' + n)
+}
+let openSceneSeen = 0, followSeen = 0
 let lastUI = 0
 function loop(now) {
   dirty |= X.tick()
-  if (!$('motion').hidden) timelineTick()
+  if (!$('motion').hidden && !state.is3D) timelineTick()
+  if (scenes && now - scenesAt > 80) { scenesAt = now; sendScenes() }
   if (dirty & 1) { dirty &= ~1; draw() }
   if (dirty & 2 && now - lastUI > 45) { dirty &= ~2; lastUI = now; refresh() }
   requestAnimationFrame(loop)
@@ -103,7 +136,7 @@ function applyTheme() {
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyTheme() })
 
 let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
-let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0
+let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
  *  Windows 自带的这两个是“反色”光标，经 WebView2 转交后会变成纯白，在白画布上看不见 */
 const drawnCursors = (() => {
@@ -136,14 +169,14 @@ function setCursor(c) {
   cv.style.cursor = d.sharp   // 不认 image-set 的浏览器保留上一行
 }
 function refresh() {
-  state = call('state', { p: [tab === 't' && !was3D ? 1 : 0, $('prefs').hidden ? 0 : 1] })
+  state = call('state', { p: [tab === 't' ? 1 : 0, $('prefs').hidden ? 0 : 1] })
   const is3D = !!state.is3D
   $('app').classList.toggle('space-mode', is3D)
   if (is3D !== was3D) {
     was3D = is3D; renamingScene = -1; sceneSig = ''
     for (const b of $('menus').children) b.hidden = is3D && (b.dataset.m === '操作' || b.dataset.m === '工作区')
-    if (is3D && (tab === 't' || tab === 'a')) showTab('i')
-    else $('tabs').hidden = is3D || tab === 'h' || tab === 'a'
+    if (is3D && tab === 'a') showTab('i')
+    else $('tabs').hidden = tab === 'h' || tab === 'a'
     if (tab === 'h' && !$('side').hidden) drawHelp()
   }
   const shownMap = is3D ? foldShown3D : foldShown
@@ -179,10 +212,10 @@ function refresh() {
   }
   $('b-undo').disabled = !state.undo; $('b-redo').disabled = !state.redo; if (lastVideo === null) lastVideo = state.videoRequest
   else if (state.videoRequest > lastVideo) { lastVideo = state.videoRequest; startVideo() }
-  $('anim').hidden = is3D || !!state.motion || (!state.animating && !state.paused); $('motion').hidden = is3D || !state.motion; if (!is3D && state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = is3D || !state.traced; $('b-iter-next').hidden = is3D || !state.iterNext
+  $('anim').hidden = is3D || !!state.motion || (!state.animating && !state.paused); $('motion').hidden = !state.motion; $('timeline').hidden = is3D; if (state.motion) renderRows($('motion-rows'), state.motion); $('b-anim-pause').textContent = state.animating ? '⏸' : '▶'; $('b-anim-pause').title = state.animating ? '全部暂停（停在这里，可以撤销）' : '继续播放'; $('b-anim-step').hidden = state.animating; $('b-anim-rate').value = String(state.rate); $('b-clear').hidden = is3D || !state.traced; $('b-iter-next').hidden = is3D || !state.iterNext
   setCursor(panning ? 'grabbing' : space ? 'grab' : state.cursor)
   if (tab === 'i') renderRows($('p-i'), state.inspector)
-  if (!is3D && tab === 't' && state.templates) renderRows($('p-t'), state.templates)
+  if (tab === 't' && state.templates) renderRows($('p-t'), state.templates)
   if (state.settings) {
     renderRows($('prefs-rows'), state.settings)
     for (const [i, b] of [...$('prefs-nav').children].entries()) b.classList.toggle('on', i === state.settingsPage)
@@ -194,10 +227,13 @@ function refresh() {
   $('cmd').hidden = is3D || !state.commandInput
   if (tab === 'h' && state.tool !== helpNow) { helpNow = state.tool; drawHelpNow(); $('p-h').scrollTop = 0 }
   if (state.help !== helpSeen) { helpSeen = state.help; toggleHelp() }
+  if ((state.openScene ?? openSceneSeen) !== openSceneSeen) { openSceneSeen = state.openScene; openScene() }
+  if ((state.followAsk ?? followSeen) !== followSeen) { followSeen = state.followAsk; askScenes() }
   if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai && !is3D) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
-  const bar = state.toolbar; $('b-ai').hidden = is3D || !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = is3D || !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); drawTransformBar(state.transform); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
+  if (state.aiFind !== aiFindSeen) { aiFindSeen = state.aiFind; if (ai) findOllama() }
+  const bar = state.toolbar; $('b-ai').hidden = is3D || !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); drawTransformBar(state.transform); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
@@ -215,9 +251,9 @@ function refresh() {
 }
 let lastTab = 'i'   // 关掉说明后回到原来的页
 function showTab(t) {
-  if (state.is3D && (t === 't' || t === 'a')) t = 'i'
+  if (state.is3D && t === 'a') t = 'i'
   if (t !== 'h' && t !== 'a') lastTab = t
-  tab = t; $('side').hidden = false; $('tabs').hidden = !!state.is3D || t === 'h' || t === 'a'; $('help-head').hidden = t !== 'h'; $('ai-head').hidden = t !== 'a'
+  tab = t; $('side').hidden = false; $('tabs').hidden = t === 'h' || t === 'a'; $('help-head').hidden = t !== 'h'; $('ai-head').hidden = t !== 'a'
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t)
   for (const k of 'itha') $('p-' + k).hidden = k !== t
   if (t === 'h') drawHelp(); if (t === 'a') ai.focus()
@@ -283,7 +319,7 @@ $('sheet-cancel').onclick = () => { call('sheetCancel'); ui.changed() }
 $('curve-ok').onclick = () => { call('curveOK'); ui.changed(); ui.focusCanvas() }
 $('curve-cancel').onclick = () => { call('curveCancel'); ui.changed(); ui.focusCanvas() }
 $('b-settings').onclick = () => openPrefs(-1)
-function openPrefs(page) { if (page >= 0) call('settingsPage', { x: page }); call('openSettings'); $('prefs').hidden = false; ui.changed() }
+function openPrefs(page) { if (page >= 0) call('settingsPage', { x: page }); call('openSettings'); $('prefs').hidden = false; ui.changed(); if (ai) findOllama() }
 for (const [i, n] of ['常规', '标签', '坐标系', '作图与变换', '画布与导出', '吸附', '快捷键', '工作区', ...(native ? ['AI 助手'] : [])].entries()) { const b = el('button', '', n); b.onclick = () => { stopRecording(); call('settingsPage', { x: i }); $('prefs-rows').scrollTop = 0; ui.changed() }; $('prefs-nav').append(b) }
 // 左下角的版本号，形如 0.3.3 或 0.3.3-dev+47d4ed4.1206（见 windows/build.sh）
 if (native?.version) {
@@ -412,7 +448,7 @@ function drawSceneTabs(sp) {
       return
     }
     const b = el('button', cur ? 'scene-tab on' : 'scene-tab', s.name)
-    b.title = '双击改名，右键复制或删除'
+    b.title = '双击改名，右键复制、移动或删除'
     b.onclick = () => { call('spaceScene', { v: 'select', x: i }); ui.changed(); ui.focusCanvas() }
     b.ondblclick = e => { e.preventDefault(); startSceneRename(i) }
     b.oncontextmenu = e => {
@@ -420,6 +456,8 @@ function drawSceneTabs(sp) {
       popupMenu(e.clientX, e.clientY, [
         { t: '重命名…', run: () => startSceneRename(i) },
         { t: '复制场景', run: () => { call('spaceScene', { v: 'duplicate', x: i }); ui.changed() } },
+        { t: '往左移', off: i === 0, run: () => { call('spaceScene', { v: 'left', x: i }); ui.changed() } },
+        { t: '往右移', off: i === sp.scenes.length - 1, run: () => { call('spaceScene', { v: 'right', x: i }); ui.changed() } },
         { sep: 1 },
         { t: '删除场景', off: sp.scenes.length <= 1, run: () => { call('spaceScene', { v: 'delete', x: i }); ui.changed() } },
       ])
@@ -529,14 +567,15 @@ async function wsdFromCurrent() {
 const exportItems = () => state.is3D
   ? [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
      { t: '导出 SVG', run: () => { call('spaceExport', { v: 'svg' }); ui.changed() } },
+     { t: '导出动画（MP4 / GIF）…', run: () => { call('spaceRecord'); ui.changed() } },
      { sep: 1 },
      { t: '放进新的二维画板', run: putOnBoard },
      { sep: 1 },
      { t: '拷贝整个场景', run: () => copy(false, false, null, true) },
      { t: '拷贝 TikZ 代码', run: copySpaceTikZ }]
   : (native && native.exportAny)
-    ? [{ t: '导出…（PNG / SVG / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
-    : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+    ? [{ t: '导出…（PNG / SVG / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+    : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
 
 const menus = {
@@ -550,6 +589,7 @@ const menus = {
        ...commandMenu('standardView'), { sep: 1 },
        { t: '显示坐标轴', on: !!state.space?.showAxes, run: () => { call('spaceToggleAxes'); ui.changed() } },
        { t: '显示网格', on: !!state.space?.showGrid, run: () => { call('spaceToggleGrid'); ui.changed() } }, { sep: 1 },
+       { t: '运动控制台', on: !!state.motion, run: () => { call('motionConsole'); ui.changed() } },
        { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }]
     : commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
   工作区: () => workspaceMenu(),
@@ -941,11 +981,11 @@ function newSpaceDoc() {
   if (changed() && !confirm('现在的画板还没有存成文件，新建会清空它。继续吗？')) return
   if (state.banner) call('bannerEnd'); call('newSpace'); handle = null; savedJSON = ''; $('doc-name').value = '未命名'; ui.changed()
 }
-/** 三维场景放进一张新的二维画板：桌面端开新窗口；浏览器里只有一张画板，换掉现在这张 */
+/** 三维场景放进一张新的二维画板。浏览器不让开新标签页时，换掉现在这张 */
 function putOnBoard() {
   const text = call('flatJSON'); ui.changed()
   if (!text) return
-  if (native) return void native.newWindow({ path: '', name: '未命名', text })
+  if (openBeside(text)) return
   if (changed() && !confirm('浏览器里一次只能开一张画板，三维画板还没有存成文件，继续会清空它。\n想留着的话，先点“取消”再存储。')) return
   if (openText(text, '未命名')) savedJSON = ''
 }
@@ -997,7 +1037,7 @@ async function importFile(f, x, y) {
 }
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(geosketch|json|ggb)$/i.test(f.name) && changed() && !confirm('打开这个文件会清空现在的画板。继续吗？')) return; const [x, y] = pos(e); importFile(f, x, y) })
 // 自动备份。桌面端每个窗口一份，正常关闭就删掉，没正常关闭的下次打开时恢复
-const slot = native ? '.' + native.slot : ''
+const slot = native ? '.' + native.slot : /^#\d+$/.test(location.hash) ? '.' + location.hash.slice(1) : ''
 const keep = (k, v) => { v === null ? localStorage.removeItem(k + slot) : localStorage.setItem(k + slot, v) }
 const backup = () => { const empty = native && !hasContent(); keep('geosketch-autosave', empty ? null : call('save')); keep('geosketch-name', empty ? null : $('doc-name').value) }
 let saveTimer = 0, closing = false
@@ -1026,6 +1066,7 @@ if (native) {
   // 上次没正常关闭的其他窗口
   if (native.first) for (const k of Object.keys(localStorage)) { const m = /^geosketch-autosave\.(\d+)$/.exec(k); if (m && +m[1] !== native.slot) native.newWindow({ slot: +m[1] }) }
 }
+setTimeout(askScenes, 300)
 document.fonts?.ready.then(() => { call('refont'); ui.changed() })
 state = call('state', { p: [0, 0] }); if (!state.showInspector) $('side').hidden = true
 // 第一次打开：右侧显示入门，只这一次

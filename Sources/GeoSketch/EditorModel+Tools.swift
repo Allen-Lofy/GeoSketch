@@ -355,7 +355,7 @@ extension EditorModel {
                 create(.parabola(focus: f, directrix: l), action: "抛物线")
             }
 
-        case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
+        case .translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix:
             if transformSources.isEmpty {
                 guard let id = hitTest(p, kinds: tool.hoverKinds), let o = sketch[id], Sketch.isTransformable(o) else {
                     status.message = "请单击要\(tool.title)的对象（点、线、圆、多边形、曲线…）"
@@ -363,9 +363,17 @@ extension EditorModel {
                 }
                 transformSources = [id]
                 if let poly = sketch[id], poly.kind == .polygon { selection = [poly.id] }
+                if tool == .matrix { askMatrix() }
                 return
             }
             switch tool {
+            case .matrix: askMatrix()
+            case .invert:
+                guard let c = hitTest(p, kinds: [.circle]) else {
+                    status.message = "请选择一个圆作为反演圆"
+                    return
+                }
+                applyTransform(.invert(circle: c))
             case .reflect:
                 guard let l = hitTest(p, kinds: [.line]) else {
                     status.message = "请选择一条直线、线段或坐标轴作为对称轴"

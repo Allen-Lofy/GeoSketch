@@ -77,6 +77,13 @@ public struct SpaceView: Codable, Equatable, Sendable {
         return (CGPoint(x: q.x, y: q.y), q.z)
     }
 
+    /// 穿过屏幕上一点的视线，d 指向眼睛
+    public func ray(_ screen: CGPoint, in size: CGSize) -> (p: Vec3, d: Vec3) {
+        let c = SpaceCamera(self, size)
+        let offset = c.dx * ((screen.x - size.width / 2) / scale) + c.dy * ((screen.y - size.height / 2) / scale)
+        return (center + offset, c.towardEye - offset * c.inverseDistance)
+    }
+
     public func unproject(_ screen: CGPoint, in size: CGSize, onPlane point: Vec3 = .zero,
                           normal: Vec3 = .unitZ) -> Vec3? {
         let c = SpaceCamera(self, size)

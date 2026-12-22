@@ -17,7 +17,7 @@ extension Tool {
         [[.midpoint, .divide], [.intersection], [.perpendicular, .parallel], [.perpBisector, .angleBisector], [.triangleCenters],
          [.angleWithSize, .compass], [.harmonic]],
         [[.ellipse, .hyperbola, .parabola], [.function], [.tangent], [.functionPoints], [.region]],
-        [[.freeTransform], [.translate, .rotate], [.reflect, .centralSymmetry], [.dilate], [.iterate]],
+        [[.freeTransform], [.translate, .rotate], [.reflect, .centralSymmetry], [.dilate, .invert, .matrix], [.iterate]],
         [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text, .ink]],
         [[.solid], [.section]],
     ]
@@ -141,7 +141,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
                      [.circle, .circleRadius, .circle3, .arc, .compass], [.polygon, .regularPolygon, .solid, .section]]),
             ("构造", [[.midpoint, .intersection, .triangleCenters], [.perpendicular, .parallel, .perpBisector, .angleBisector, .tangent]]),
             ("曲线、变换", [[.function, .ellipse, .hyperbola, .parabola, .functionPoints, .region, .slider, .locus],
-                           [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .iterate]]),
+                           [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix, .iterate]]),
             ("标注", [[.text, .angleMark, .angleWithSize, .fill, .trim], [.ink]]),
         ]
         let sections = groups.enumerated().map { i, g in ToolSection(id: "pad\(i)", name: g.0, groups: g.1.map { $0.map(\.rawValue) }) }
@@ -166,7 +166,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
             "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
             "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector", "harmonic",
-            "tangent", "freeTransform", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "iterate", "angleMark", "fill", "trim", "text", "ink",
+            "tangent", "freeTransform", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "invert", "matrix", "iterate", "angleMark", "fill", "trim", "text", "ink",
         ]),
         ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
             "point", "segment", "line", "vector", "vectorAt", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",

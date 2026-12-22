@@ -57,6 +57,9 @@ enum HelperTool {
         switch req["op"] as? String ?? "" {
         case "render": return try render(req, p())
         case "video": return try video(req, p())
+        case "figures": return FigureBatch.draw(req, p())
+        case "images.read": return FigureBatch.read(req)
+        case "images.compare": return FigureBatch.compare(req, p())
         case "settings": return settingsDump(p())
         case "settings.set": return try setSettings(req, p())
         case "shortcut.set": return try setShortcut(req, p())
@@ -74,6 +77,15 @@ enum HelperTool {
         let format = req["format"] as? String ?? "png"
         let w = min(4000, max(100, (req["width"] as? NSNumber)?.doubleValue ?? 800)), h = min(4000, max(100, (req["height"] as? NSNumber)?.doubleValue ?? 560))
         let keepScale = req["keepScale"] as? Bool ?? false
+        if s.space != nil {
+            let f = FigureBatch.Figure(s, size: CGSize(width: w, height: h), style: "none", settings: p.settings)
+            if format == "png" {
+                guard let png = f.png(min(6, max(0.5, (req["scale"] as? NSNumber)?.doubleValue ?? 2)), opaque: true) else { throw Failure(message: "图是空的，没有可画的内容") }
+                return ["data": png.base64EncodedString()]
+            }
+            let d = try f.file(format, scale: 3, factor: (req["factor"] as? NSNumber)?.doubleValue ?? 0.6)
+            return format == "tikz" ? ["text": String(decoding: d, as: UTF8.self), "preamble": ["\\usepackage{tikz}"]] : ["data": d.base64EncodedString()]
+        }
         s.ensureAxisLines()
         let infinite = s.objects.contains { o in
             if case .axes(let a) = o.definition { return !o.hidden && (a.showXAxis && !a.xFinite || a.showYAxis && !a.yFinite) }
@@ -106,6 +118,9 @@ enum HelperTool {
             }
             out["data"] = data.base64EncodedString()
             if let rep = NSBitmapImageRep(data: data) { out["size"] = [rep.pixelsWide, rep.pixelsHigh] }
+        case "svg":
+            guard let data = Exporter.svgData(e) else { throw Failure(message: "图是空的，没有可画的内容") }
+            out["data"] = data.base64EncodedString()
         case "pdf":
             guard let data = Exporter.pdfData(e) else { throw Failure(message: "图是空的，没有可画的内容") }
             out["data"] = data.base64EncodedString()
@@ -117,7 +132,7 @@ enum HelperTool {
             let t = TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
             out["text"] = t.code
             out["preamble"] = t.preamble
-        default: throw Failure(message: "格式只能是 png、pdf、tikz")
+        default: throw Failure(message: "格式只能是 png、pdf、svg、tikz")
         }
         return out
     }
@@ -129,7 +144,34 @@ enum HelperTool {
               var s = try? JSONDecoder().decode(Sketch.self, from: JSONSerialization.data(withJSONObject: raw)) else { throw Failure(message: "图形数据读不出来") }
         guard let path = req["output"] as? String else { throw Failure(message: "缺少输出路径") }
         let w = min(3840, max(100, (req["width"] as? NSNumber)?.doubleValue ?? 800)), h = min(3840, max(100, (req["height"] as? NSNumber)?.doubleValue ?? 560))
-        let size = CGSize(width: w, height: h)
+        let size = CGSize(width: w, height: h), url = URL(fileURLWithPath: path)
+        var o = AnimationRecorder.Options()
+        o.gif = req["gif"] as? Bool ?? false
+        o.fps = Int((req["fps"] as? NSNumber)?.doubleValue ?? (o.gif ? 20 : 30))
+        o.scale = (req["scale"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? (o.gif ? 1 : 2)
+        o.seconds = (req["seconds"] as? NSNumber)?.doubleValue
+        /// 录完之前一直转着主循环
+        func wait(_ body: @escaping @MainActor () async throws -> (frames: Int, seconds: Double, pixels: CGSize)) throws -> (frames: Int, seconds: Double, pixels: CGSize) {
+            var result: Result<(frames: Int, seconds: Double, pixels: CGSize), Error>?
+            Task { @MainActor in do { result = .success(try await body()) } catch { result = .failure(error) } }
+            while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+            do { return try result!.get() } catch { throw Failure(message: "\(error)") }
+        }
+        if s.space != nil {
+            let e = SpaceEditorModel(document: SketchDocument(sketch: s))
+            e.viewSize = size
+            if e.tracks.isEmpty { e.addTrack(nil) }
+            if req["keepView"] as? Bool != true {
+                e.zoomToFit()
+                // 转起来占的地方比静止时大
+                if e.tracks.contains(where: { $0.target == nil }) { var v = e.scene.view; v.scale *= 0.8; e.setView(v) }
+            }
+            let clip = SpaceClip(e), opts = o
+            let r = try wait { try await AnimationRecorder.record(clip, to: url, options: opts) }
+            var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)], "objects": e.tracks.map { e.trackName($0) }]
+            if let d = AnimationRecorder.frameSheet(clip, seconds: r.seconds) { out["sheet"] = d.base64EncodedString() }
+            return out
+        }
         s.ensureAxisLines()
         if req["keepView"] as? Bool != true {
             let g = Solver.evaluate(s)
@@ -139,27 +181,15 @@ enum HelperTool {
             guard let names = req[key] as? [String] else { return nil }
             return Set(names.compactMap { n in s.objects.first { $0.name == n }?.id })
         }
-        var o = AnimationRecorder.Options()
-        o.fps = Int((req["fps"] as? NSNumber)?.doubleValue ?? 30)
-        o.scale = (req["scale"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 2
-        o.seconds = (req["seconds"] as? NSNumber)?.doubleValue
         o.objects = ids("objects")
         o.traced = ids("trace") ?? []
         let objects = o.objects ?? AnimationRecorder.defaultObjects(s)
-        var result: Result<(frames: Int, seconds: Double, pixels: CGSize), Error>?
-        let sketch = s, url = URL(fileURLWithPath: path), opts = o
-        Task { @MainActor in
-            do { result = .success(try await AnimationRecorder.record(sketch, size: size, to: url, options: opts)) } catch { result = .failure(error) }
-        }
-        while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-        switch result! {
-        case .success(let r):
-            var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
-                                      "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
-            if let sheet = AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) { out["sheet"] = sheet.base64EncodedString() }
-            return out
-        case .failure(let e): throw Failure(message: "\(e)")
-        }
+        let sketch = s, opts = o
+        let r = try wait { try await AnimationRecorder.record(sketch, size: size, to: url, options: opts) }
+        var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
+                                  "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
+        if let sheet = AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) { out["sheet"] = sheet.base64EncodedString() }
+        return out
     }
 
     // MARK: - 设置

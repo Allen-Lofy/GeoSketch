@@ -6,7 +6,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case midpoint, divide, intersection, perpendicular, parallel, perpBisector, angleBisector
     case triangleCenters, angleWithSize, compass, harmonic
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
-    case freeTransform, translate, rotate, reflect, centralSymmetry, dilate, iterate
+    case freeTransform, translate, rotate, reflect, centralSymmetry, dilate, invert, matrix, iterate
     case angleMark, fill, trim, slider, locus
     case solid, section, text, ink
 
@@ -17,7 +17,7 @@ enum Tool: String, CaseIterable, Identifiable {
         [.midpoint, .divide, .intersection, .perpendicular, .parallel, .perpBisector, .angleBisector,
          .triangleCenters, .angleWithSize, .compass, .harmonic],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
-        [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .iterate],
+        [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix, .iterate],
         [.angleMark, .fill, .trim, .slider, .locus, .text, .ink],
         [.solid, .section],
     ]
@@ -64,6 +64,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .reflect: return "轴对称"
         case .centralSymmetry: return "中心对称"
         case .dilate: return "位似"
+        case .invert: return "反演"
+        case .matrix: return "矩阵变换"
         case .iterate: return "迭代"
         case .angleMark: return "角标记"
         case .slider: return "参数滑块"
@@ -96,7 +98,7 @@ enum Tool: String, CaseIterable, Identifiable {
         }
     }
 
-    var isTransform: Bool { [.translate, .rotate, .reflect, .centralSymmetry, .dilate].contains(self) }
+    var isTransform: Bool { [.translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix].contains(self) }
 
     /// 根据已选输入数量给出提示
     func hint(step: Int, hasSources: Bool = false) -> String {
@@ -143,6 +145,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .reflect: return "选择对称轴（直线、线段、坐标轴）"
         case .centralSymmetry: return "选择对称中心"
         case .dilate: return "选择位似中心，然后输入位似比"
+        case .invert: return "选择反演圆"
+        case .matrix: return "填写二阶矩阵"
         case .iterate: return "依次选择原象点，选完按回车或点“下一步”"
         case .angleMark: return ["选择角一边上的点", "选择角的顶点", "选择另一边上的点"][min(step, 2)] + "（90° 自动画成直角符号）"
         case .trim: return "单击线段、直线、射线、圆、圆弧、椭圆、双曲线、抛物线、函数图像、参数曲线在两个交点之间的那一段，把它删掉（红色虚线是要删的部分）"
@@ -174,7 +178,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .tangent: return [.point, .circle, .function, .conic, .arc]
         case .functionPoints: return [.function]
         case .region: return [.function, .line]
-        case .translate, .rotate, .reflect, .centralSymmetry, .dilate:
+        case .invert: return [.point, .line, .circle, .polygon, .conic, .arc, .locus, .function]
+        case .translate, .rotate, .reflect, .centralSymmetry, .dilate, .matrix:
             return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function]
         case .iterate: return [.point]
         case .locus: return [.point, .slider]

@@ -45,7 +45,7 @@ enum EditorCommand: String, CaseIterable {
         case .copyPDF: return "拷贝为 PDF"
         case .copySVG: return "拷贝为 SVG"
         case .exportTikZ: return "导出 TikZ…"
-        case .exportVideo: return "导出动画（MP4）…"
+        case .exportVideo: return "导出动画（MP4 / GIF）…"
         case .hideSelection: return "隐藏 / 显示所选对象"
         case .hideAllPoints: return "隐藏全部点"
         case .showAllHidden: return "取消全部隐藏"

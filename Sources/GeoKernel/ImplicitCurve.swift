@@ -7,11 +7,13 @@ public struct ImplicitGeom: Equatable, Sendable {
         didSet { program = Program(expr, polar, variables) }
     }
     public var map: Similarity?
+    /// 反演的像：最后再作这个反演
+    public var inversion: Inversion?
     private let expr: Expr
     private var program: Program
 
     public static func == (a: Self, b: Self) -> Bool {
-        a.polar == b.polar && a.equation == b.equation && a.variables == b.variables && a.map == b.map
+        a.polar == b.polar && a.equation == b.equation && a.variables == b.variables && a.map == b.map && a.inversion == b.inversion
     }
 
     public init(equation: String, polar: Bool, variables: [String: Double] = [:], map: Similarity? = nil) {
@@ -78,7 +80,8 @@ public struct ImplicitGeom: Equatable, Sendable {
         return result.subtracting(polar ? ["r", "theta", "e", "pi"] : ["x", "y", "e", "pi"])
     }
 
-    public func value(at p: Vec2) -> Double {
+    public func value(at w: Vec2) -> Double {
+        guard let p = inversion.map({ $0.apply(w) }) ?? w else { return .nan }
         let q = map?.inverse.apply(p) ?? p
         let v = polar ? program.original(q.length, Self.angle(q)) : program.original(q.x, q.y)
         return v.isFinite ? v : .nan
@@ -91,6 +94,7 @@ public struct ImplicitGeom: Equatable, Sendable {
 
     /// 同一点的所有极坐标表示。每个分支单独找根，不在相邻两圈之间插值。
     var intersectionBranches: [(Vec2) -> Double] {
+        if inversion != nil { return [value] }
         let inv = map?.inverse ?? .identity
         let f = program.field
         if !polar { return [{ p in let q = inv.apply(p); return f(q.x, q.y) }] }
@@ -247,14 +251,17 @@ extension ImplicitGeom {
     /// 有半周对称性时只取半周，左右边界按反向的半径接起来。
     private func trace(_ lo: Vec2, _ hi: Vec2, _ pixel: Double) -> [[Vec2]] {
         let inv = map?.inverse ?? .identity
+        if inversion != nil { return trace(lo, hi, pixel, inv, program.field) }
         let fields = program.factors.isEmpty ? [program.field] : program.factors
         return fields.flatMap { trace(lo, hi, pixel, inv, $0) }
     }
 
     private func trace(_ lo: Vec2, _ hi: Vec2, _ pixel: Double, _ inv: Similarity, _ f: @escaping Program.Field) -> [[Vec2]] {
         var start = lo, size = hi - lo, resolution = size / pixel
-        let evaluate: Program.Field
-        if polar {
+        let evaluate: Program.Field, polar = polar && inversion == nil
+        if inversion != nil {
+            evaluate = { value(at: Vec2($0, $1)) }
+        } else if polar {
             let radius = [lo, hi, Vec2(lo.x, hi.y), Vec2(hi.x, lo.y)].map { inv.apply($0).length }.max()!
             let angle = program.symmetric ? Double.pi : (program.periodic ? 2 : 8) * Double.pi
             guard radius > 0, radius.isFinite, inv.scale > 0 else { return [] }

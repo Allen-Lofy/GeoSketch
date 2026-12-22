@@ -151,6 +151,16 @@ extension SpaceEditorModel {
         return ConstructionScript.export(SpaceBoard(scenes: [s]))
     }
 
+    func makeTemplate(name: String, wholeSketch: Bool, category: String) -> SketchTemplate {
+        var s = board.scenes[board.current]
+        if !wholeSketch {
+            let ids = relatedObjects(descendants: false)
+            s.objects.removeAll { !ids.contains($0.id) }
+            s.motion.removeAll { $0.target.map { !ids.contains($0) } ?? false }
+        }
+        return SketchTemplate(name: name, category: category, space: s.textRelative(to: viewSize))
+    }
+
     /// 脚本解析时已重新分配编号。粘贴到当前场景，只需对重名对象同步改写表达式。
     @discardableResult
     func paste(_ text: String) -> Bool {
@@ -179,7 +189,7 @@ extension SpaceEditorModel {
     }
 
     /// 加进当前场景，重名的改名并同步改写表达式
-    func insert(_ list: [SpaceObject], action: String) {
+    func insert(_ list: [SpaceObject], motion: [SpaceTrack] = [], action: String) {
         var objects = list
         cancelSession()
         let s = scene
@@ -196,7 +206,7 @@ extension SpaceEditorModel {
             used.insert(objects[i].name)
         }
         for i in objects.indices { objects[i].renameReferences(map) }
-        perform(action) { $0.objects += objects }
+        perform(action) { $0.objects += objects; $0.motion += motion }
         selection = Set(objects.map(\.id))
     }
 }

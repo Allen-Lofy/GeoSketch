@@ -140,6 +140,22 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
             p.number("宽", s.depth, 1...10, step: 0.5, limits: 0.2...1000) { v in e.editPatch(o.id) { $0.depth = max(0.2, v) } }
             p.number("高度 z", s.center.z, -5...5, step: 0.5, limits: -1000...1000) { v in e.editPatch(o.id) { $0.center.z = v } }
         }
+    case .surface:
+        if case .surface(let s) = o.definition {
+            p.section("曲面")
+            p.latex(s.latex)
+            p.button("修改式子和范围…") { e.activeSheet = .surface(edit: o.id) }
+            p.number("网格线", Double(s.grid), 0...24, step: 2, limits: 0...48, decimals: 0) { v in
+                e.edit([o.id], action: "网格线") { if case .surface(var s) = $0.definition { s.grid = Int(v); $0.definition = .surface(s) } }
+            }
+        }
+    case .curve(let c):
+        p.section("曲线")
+        if case .curve(let s) = o.definition {
+            p.latex(s.latex)
+            p.button("修改式子和范围…") { e.activeSheet = .surface(edit: o.id) }
+        }
+        p.text("长度", fmt3D(c.length))
     case .solid(let mesh):
         if case .solid(let spec) = o.definition {
             spaceSolidDimsInspector(p, e, id: o.id, spec: spec)
@@ -238,7 +254,7 @@ private func spaceStyleInspector(_ p: Panel, _ e: SpaceEditorModel, kind: Object
         p.picker("线型", [("实线", DashStyle.solid), ("虚线", .dashed), ("点线", .dotted)],
                  e.styleBinding(\.dash, fallback: .solid, action: "线型"), segmented: true)
     }
-    if kind == .polygon || kind == .solid || kind == .angle {
+    if kind == .polygon || kind == .solid || kind == .angle || kind == .function {
         p.number("填充", e.styleBinding(\.fillOpacity, fallback: 0.12, action: "填充"), 0...1, step: 0.05)
     }
 }
@@ -252,6 +268,8 @@ func spaceSheetCacheID(_ s: SpaceActiveSheet) -> String {
     case .presets: return "s:presets"
     case .threeViews: return "s:views"
     case .extrude(let id): return "s:extrude:\(id.uuidString)"
+    case .record: return "s:record"
+    case .surface(let id): return "s:surface:\(id?.uuidString ?? "")"
     case .measurement(let ms, let p): return "s:measure:\(p.x),\(p.y):\(ms.map(\.id.uuidString).joined())"
     }
 }
@@ -304,8 +322,8 @@ func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel, _ app: WebApp
 
     case .presets:
         let m = SheetModel(sid, "常用线面图形", wide: true, close: close, build: { p in
-            for t in SpacePreset.all { p.card(t.title, id: "space:" + t.id) { e.insertPreset(t) } }
-            p.caption("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。")
+            for t in app.templates.builtins where t.isSpace { p.card(t.name, id: t.id.uuidString, version: app.templates.version) { e.insertTemplate(t) } }
+            p.caption("放进来以后是普通的点、线、面：拖动点，垂足和角会跟着变。自己存的在右侧“模板”页。")
         })
         return m
 
@@ -327,6 +345,33 @@ func spaceSheetModel(_ s: SpaceActiveSheet, _ e: SpaceEditorModel, _ app: WebApp
         })
         m.okTitle = "拷贝"
         return m
+
+    case .surface(let id):
+        var draft = SurfaceDraft(id.flatMap(e.object)?.definition), version = 0
+        let m = SheetModel(sid, id == nil ? "曲面和空间曲线" : "修改式子", wide: true, close: close, build: { p in
+            p.picker("", SpaceSurfaceExample.Form.allCases.map(\.title), draft.form.rawValue, segmented: true) { draft = SurfaceDraft(SpaceSurfaceExample.Form(rawValue: $0)!.examples[0].definition) }
+            for r in draft.rows { p.formula("$\(r.name)=$", draft[keyPath: r.key], expression: true) { draft[keyPath: r.key] = $0 } }
+            for r in draft.ranges {
+                p.fields([(r.name.count == 1 ? "$\(r.name)$ 从" : r.name + " 从", draft[keyPath: r.from], { draft[keyPath: r.from] = $0 }), ("到", draft[keyPath: r.to], { draft[keyPath: r.to] = $0 })])
+            }
+            app.surfacePreview = (e, draft.definition)
+            version += 1
+            p.figure("surface", version: version)
+            if let why = e.surfaceProblem(draft.definition) { p.caption(why) } else { p.caption(draft.form.help + "可以用滑块的名字。") }
+            if id == nil {
+                p.section("常用")
+                for x in draft.form.examples { p.card(x.title, id: "surface:" + x.id) { draft = SurfaceDraft(x.definition) } }
+            }
+        }, enabled: { e.surfaceProblem(draft.definition) == nil }, ok: {
+            e.commitSurface(draft.definition, replacing: id)
+            e.activeSheet = nil
+        })
+        m.okTitle = id == nil ? "插入" : "确定"
+        return m
+
+    case .record:
+        let clip = SpaceClip(e)
+        return recordSheet(sid, app: app, size: clip.size, close: close, natural: { _ in clip.length }, help: "先在运动控制台里设好快慢、方向和视角转多少度。")
 
     case .extrude(let polygon):
         var height = 2.0
@@ -448,5 +493,36 @@ func spaceFigure(_ p: Panel, _ e: EditorModel, _ app: WebApp, _ id: UUID, _ scen
         e.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = min(89, max(-89, v)) }
     }
     p.toggle("显示坐标轴", scene.axes.showAxes) { v in e.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v } }
-    p.caption("这是放进来的一份拷贝。要改图形：选中它按 ⌘C，粘贴到三维画板里改；改好后在那边点“拷贝整个场景”，再粘贴回来。")
+    if case .image(let spec)? = e.sketch[id]?.definition {
+        let modes: [ImageSpec.Follow?] = [.figure, .all, nil]
+        p.picker("跟随三维画板", ["图形", "图形和视角", "不跟随"], modes.firstIndex(of: spec.follow) ?? 2) { e.setSpaceFollow(id, modes[$0]) }
+    }
+    p.button("在三维画板中打开") { e.openSpaceFigure?(id) }
+    p.caption("双击图形，在三维画板里改；两个画板都开着时，这里跟着变。选“不跟随”就固定成现在的样子。")
+}
+
+/// 三维的运动控制台（对应 Mac 版 SpaceMotionConsole）
+@MainActor
+func buildSpaceMotion(_ e: SpaceEditorModel) -> Panel {
+    let p = Panel("m"), tracks = e.tracks
+    var head: [(String, () -> Void)] = []
+    if e.isPlaying { head += [("⏸ 暂停", { e.stopMotion() }), ("⏮ 回到开头", { e.rewindMotion() })] }
+    else { head.append(("▶ 播放", { e.playMotion() })) }
+    if !tracks.contains(where: { $0.target == nil }) { head.append(("＋ 视角转动", { e.addTrack(nil) })) }
+    for o in e.movable.prefix(4) { head.append(("＋ " + o.name, { e.addTrack(o.id) })) }
+    head.append(("录制", { e.exportAnimation() }))
+    head.append(("收起", { e.showMotion = false }))
+    p.buttons(head, label: "运动控制台")
+    if tracks.isEmpty { p.caption("直接播放就是视角绕图形转一圈；滑块、线段和棱上的点、展开图也可以动。") }
+    for t in tracks {
+        let times = [2.0, 4, 6, 8, 12, 20], sweeps = [360.0, 180, 90, 60, -360]
+        func next(_ list: [Double], _ v: Double) -> Double { list.firstIndex(of: v).map { list[($0 + 1) % list.count] } ?? list[0] }
+        let modes = SpaceTrack.Mode.allCases
+        var row: [(String, () -> Void)] = [("一趟 \(AxesLayoutFormat.format(t.seconds, decimals: 1)) 秒", { e.editTrack(t) { $0.seconds = next(times, t.seconds) } })]
+        if t.target == nil { row.append(("转 \(AxesLayoutFormat.format(t.sweep, decimals: 0))°", { e.editTrack(t) { $0.sweep = next(sweeps, t.sweep) } })) }
+        row.append((t.mode.title, { e.editTrack(t) { $0.mode = modes[(modes.firstIndex(of: t.mode)! + 1) % modes.count] } }))
+        row.append(("移出", { e.removeTrack(t) }))
+        p.buttons(row, label: e.trackName(t))
+    }
+    return p
 }

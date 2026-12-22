@@ -15,6 +15,41 @@ extension EditorModel {
         status.message = created.isEmpty ? "没有可以变换的对象" : "已生成\(tool.title)后的图形（\(created.count) 个对象）"
     }
 
+    func askMatrix() {
+        guard !transformSources.isEmpty else { return }
+        steps = []
+        activeSheet = .matrix(sources: Array(transformSources))
+    }
+
+    func commitMatrix(_ m: MatrixSpec, sources: [UUID]) {
+        var created: [UUID] = []
+        perform("矩阵变换") { created = $0.applyTransform(Set(sources), .matrix(m)) }
+        selection = Set(created)
+        transformSources = []
+        if tool == .matrix { tool = .select }
+        if created.isEmpty { status.message = "没有可以变换的对象" }
+    }
+
+    /// 矩阵写得对不对；nil 为没有问题
+    func matrixProblem(_ m: MatrixSpec) -> String? {
+        var v: [Double] = []
+        for t in m.entries {
+            guard let e = try? ExprParser.parse(t) else { return t.trimmingCharacters(in: .whitespaces).isEmpty ? "每一格都要填" : "“\(t)”不是正确的表达式" }
+            guard let x = try? e.evaluate(EvalContext(variables: solved.variables)), x.isFinite else { return "“\(t)”算不出来（滑块名字写对了吗？）" }
+            v.append(x)
+        }
+        return abs(v[0] * v[3] - v[1] * v[2]) < 1e-12 ? "行列式为 0，图形会压成一条线" : nil
+    }
+
+    /// 改已有的像：同一次变换得到的几个像用的是同一个矩阵，一起改
+    func editMatrix(_ id: UUID, _ m: MatrixSpec) {
+        guard matrixProblem(m) == nil, case .transformed(_, .matrix(let old), _)? = sketch[id]?.definition else { return }
+        let ids = sketch.objects.filter { if case .transformed(_, .matrix(old), _) = $0.definition { return true }; return false }.map(\.id)
+        edit(Set(ids), action: "修改变换矩阵", coalesce: true) { o in
+            if case .transformed(let s, .matrix, let k) = o.definition { o.definition = .transformed(source: s, transform: .matrix(m), kind: k) }
+        }
+    }
+
     /// 旋转 / 位似：输入角度或位似比后生成像。旋转可以不保留原图形、自动标出旋转角
     func commitTransformParam(rotate: Bool, sources: [UUID], center: UUID, value: String) {
         if rotate, !prefs.rotateKeepsOriginal {

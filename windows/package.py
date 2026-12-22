@@ -4,7 +4,7 @@ B = sys.argv[1]
 here = os.path.dirname(os.path.abspath(__file__))
 bin_, site = os.path.join(B, 'windows-bin'), os.path.join(B, 'web-dist')
 files = {}
-for n in ('GeoSketch.exe', 'GeoSketch.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'):
+for n in ('GeoSketch.exe', 'GeoSketch.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'wsd-header.bin'):
     files[n] = os.path.join(bin_, n)
 loader = [os.path.join(d, 'WebView2Loader.dll') for d, _, f in os.walk(bin_) if 'WebView2Loader.dll' in f and 'x64' in d]
 files['WebView2Loader.dll'] = loader[0]

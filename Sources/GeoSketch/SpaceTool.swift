@@ -9,7 +9,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
     // 构造
     case midpoint, intersection, perpSegment, perpendicular, parallel, parallelPlane, foot
     // 立体
-    case solid, preset, extrude, section
+    case solid, preset, surface, extrude, section
     // 标注
     case text, measure, angle
     // 坐标和向量
@@ -42,6 +42,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .solid: return "立体图形"
         case .preset: return "常用线面图形"
         case .extrude: return "由多边形拉伸成柱体"
+        case .surface: return "曲面和空间曲线"
         case .section: return "截面"
         case .text: return "LaTeX 文本"
         case .measure: return "测量（距离、角）"
@@ -69,6 +70,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .midpoint: return "m"
         case .intersection: return "i"
         case .solid: return "k"
+        case .surface: return "f"
         case .text: return "t"
         case .angle: return "a"
         case .frame: return "x"
@@ -90,8 +92,9 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         case .planePatch: return "单击放一块平面 α，或在地面上拖出它的大小；直线穿过它时，被挡住的部分画虚线"
         case .plane: return "依次选择三个点（\(step)/3）"
         case .midpoint: return "选择两个点，或一条线段"
-        case .intersection: return "选择两条线，或一条线和一个平面"
+        case .intersection: return step == 0 ? "选择线、平面、曲面或空间曲线" : "再选一个：线和线、线和面作交点，曲面和平面作交线，空间曲线和平面作交点"
         case .perpSegment: return step == 0 ? "选择一个点" : "选择一条线或一个平面：作垂线段、垂足和直角标记"
+        case .surface: return "写式子画曲面、旋转曲面或空间曲线"
         case .preset: return "选择一个图形，放进来以后可以拖动、修改"
         case .perpendicular: return step == 0 ? "选择一个点" : "选择一条线或一个平面，过点作它的垂线"
         case .parallel: return step == 0 ? "选择一个点" : "选择一条线，过点作它的平行线"
@@ -118,7 +121,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
         ("点线面", [[.select], [.point], [.segment, .line, .ray], [.vector], [.planePatch, .plane], [.polygon]]),
         ("垂直平行", [[.perpSegment, .perpendicular, .foot], [.parallel, .parallelPlane], [.midpoint], [.intersection]]),
         ("角和坐标", [[.angle], [.measure], [.frame], [.normalVector]]),
-        ("图形", [[.solid], [.preset], [.extrude], [.section]]),
+        ("图形", [[.solid], [.preset], [.surface], [.extrude], [.section]]),
         ("球和视图", [[.circumsphere, .insphere], [.completion], [.threeViews], [.net]]),
         ("标注", [[.text]]),
     ]
@@ -210,6 +213,19 @@ enum SpaceTool: String, CaseIterable, Identifiable {
             poly([P(0.05, 0.46), P(0.62, 0.46), P(0.95, 0.22), P(0.38, 0.22)], fill: 0.15)
         case .solid:
             cube()
+        case .surface:
+            // 马鞍面：上下两条边反着弯，中间几条网格线
+            func arc(_ a: CGPoint, _ c: CGPoint, _ b: CGPoint, _ width: CGFloat = 1.5) {
+                var p = Path(); p.move(to: a); p.addQuadCurve(to: b, control: c)
+                ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: width, lineCap: .round))
+            }
+            var face = Path()
+            face.move(to: P(0.03, 0.62)); face.addQuadCurve(to: P(0.45, 0.95), control: P(0.3, 0.55))
+            face.addQuadCurve(to: P(0.97, 0.5), control: P(0.72, 0.5)); face.addQuadCurve(to: P(0.52, 0.1), control: P(0.8, 0.42))
+            face.addQuadCurve(to: P(0.03, 0.62), control: P(0.3, 0.12)); face.closeSubpath()
+            ctx.fill(face, with: .color(.primary.opacity(0.12)))
+            ctx.stroke(face, with: shading, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            arc(P(0.26, 0.31), P(0.56, 0.5), P(0.7, 0.66), 1); arc(P(0.25, 0.72), P(0.5, 0.36), P(0.77, 0.32), 1)
         case .extrude:
             poly([P(0.08, 0.92), P(0.6, 0.92), P(0.92, 0.7), P(0.4, 0.7)], fill: 0.15)
             line(P(0.5, 0.62), P(0.5, 0.12))
@@ -323,6 +339,12 @@ extension SpaceDefinition {
         case .prismFrom: return "柱体"
         case .pyramidFrom: return "锥体"
         case .slider: return "滑块"
+        case .surface(let s): return s.form == .graph ? "曲面" : s.form.title
+        case .curve: return "空间曲线"
+        case .sectionCurve: return "交线"
+        case .hitPoint: return "交点"
+        case .pointOnSurface: return "曲面上的点"
+        case .pointOnCurve: return "曲线上的点"
         case .text: return "文本"
         }
     }

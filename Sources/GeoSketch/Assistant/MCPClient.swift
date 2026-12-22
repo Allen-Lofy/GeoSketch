@@ -9,11 +9,13 @@ final class MCPClient: @unchecked Sendable {
     }
     struct Result: Sendable {
         var text: String
-        var png: Data?
+        var pngs: [Data] = []
         var failed = false
+        init(text: String, png: Data? = nil, failed: Bool = false) { self.text = text; pngs = png.map { [$0] } ?? []; self.failed = failed }
     }
 
     private let executable: URL
+    private let environment: [String: String]
     private let queue = DispatchQueue(label: "geosketch.mcp")
     // 以下只在 queue 上用
     private var process: Process?
@@ -27,7 +29,8 @@ final class MCPClient: @unchecked Sendable {
         return u.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
     }
 
-    init(executable: URL) { self.executable = executable }
+    /// environment：另加的环境变量（测试时把模板库、备份放到别处）
+    init(executable: URL, environment: [String: String] = [:]) { self.executable = executable; self.environment = environment }
 
     deinit { process?.terminate() }
 
@@ -46,7 +49,7 @@ final class MCPClient: @unchecked Sendable {
         var out = Result(text: "", failed: r["isError"] as? Bool ?? false)
         for c in r["content"] as? [[String: Any]] ?? [] {
             if let t = c["text"] as? String { out.text += t }
-            if c["type"] as? String == "image", let d = c["data"] as? String { out.png = Data(base64Encoded: d) }
+            if c["type"] as? String == "image", let d = (c["data"] as? String).flatMap({ Data(base64Encoded: $0) }) { out.pngs.append(d) }
         }
         return out
     }
@@ -73,6 +76,7 @@ final class MCPClient: @unchecked Sendable {
         stop()
         let p = Process(), i = Pipe(), o = Pipe()
         p.executableURL = executable
+        if !environment.isEmpty { p.environment = ProcessInfo.processInfo.environment.merging(environment) { _, b in b } }
         p.standardInput = i
         p.standardOutput = o
         p.standardError = FileHandle.nullDevice

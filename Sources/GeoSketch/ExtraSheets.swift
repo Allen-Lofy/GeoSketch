@@ -167,6 +167,105 @@ struct TransformParamSheet: View {
     }
 }
 
+/// 二阶矩阵的六个输入框：矩阵、向量按书上的样子排
+struct MatrixFields: View {
+    @Binding var spec: MatrixSpec
+    var width: CGFloat = 62
+    /// 属性栏里窄，竖着放
+    var stacked = false
+
+    private func cell(_ t: Binding<String>) -> some View {
+        TextField("", text: t).font(.system(.body, design: .monospaced)).multilineTextAlignment(.center).textFieldStyle(.roundedBorder).frame(width: width)
+    }
+
+    private func bracketed(_ v: some View) -> some View {
+        v.padding(.horizontal, 9).padding(.vertical, 5)
+            .overlay {
+                GeometryReader { g in
+                    Path { p in
+                        let w = g.size.width, h = g.size.height, k: CGFloat = 5
+                        p.addLines([CGPoint(x: k, y: 0), .zero, CGPoint(x: 0, y: h), CGPoint(x: k, y: h)])
+                        p.addLines([CGPoint(x: w - k, y: 0), CGPoint(x: w, y: 0), CGPoint(x: w, y: h), CGPoint(x: w - k, y: h)])
+                    }
+                    .stroke(.primary, lineWidth: 1.2)
+                }
+            }
+    }
+
+    var body: some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            HStack(spacing: 6) {
+                if stacked { Text("矩阵").foregroundStyle(.secondary) }
+                bracketed(Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                    GridRow { cell($spec.a); cell($spec.b) }
+                    GridRow { cell($spec.c); cell($spec.d) }
+                })
+            }
+            if !stacked { MathText("$(x,\\ y)^{T}\\ +$") }
+            HStack(spacing: 6) {
+                if stacked { Text("平移").foregroundStyle(.secondary) }
+                bracketed(Grid(verticalSpacing: 6) {
+                    GridRow { cell($spec.tx) }
+                    GridRow { cell($spec.ty) }
+                })
+            }
+        }
+        .fixedSize()
+    }
+}
+
+struct MatrixSheet: View {
+    @ObservedObject var editor: EditorModel
+    let sources: [UUID]
+    @Environment(\.dismiss) private var dismiss
+    @State private var spec = MatrixSpec("1", "0", "0", "1")
+
+    var body: some View {
+        let error = editor.matrixProblem(spec)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("矩阵变换").font(.headline)
+            MatrixFields(spec: $spec).frame(maxWidth: .infinity)
+            Text(error ?? " ").font(.caption).foregroundStyle(.red)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
+                ForEach(MatrixSpec.presets, id: \.name) { p in Button(p.name) { spec = p.spec }.controlSize(.small) }
+            }
+            Text("每一格可以写数、表达式或滑块的名字（例如 cos(t)、k），之后拖动滑块，像会跟着变。圆一般会变成椭圆。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("确定") { editor.commitMatrix(spec, sources: sources); dismiss() }
+                    .keyboardShortcut(.defaultAction).disabled(error != nil)
+            }
+        }
+        .padding(18)
+        .frame(width: 400)
+    }
+}
+
+/// 属性栏里改已有的像：写对了才生效
+struct MatrixSection: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID, spec: MatrixSpec
+    @State private var draft: MatrixSpec
+
+    init(editor: EditorModel, id: UUID, spec: MatrixSpec) {
+        self.editor = editor; self.id = id; self.spec = spec
+        _draft = State(initialValue: spec)
+    }
+
+    var body: some View {
+        Section("矩阵变换") {
+            MatrixFields(spec: $draft, stacked: true)
+                .onChange(of: draft) { _, m in if m != spec { editor.editMatrix(id, m) } }
+                .onChange(of: spec) { _, m in if m != draft, editor.matrixProblem(draft) == nil { draft = m } }
+            if let e = editor.matrixProblem(draft) { Text(e).font(.caption).foregroundStyle(.orange) }
+            Text("可以写滑块的名字或表达式。同一次变换得到的像一起改。").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// n 等分点：份数，全部或只作第几个
 struct DivideSheet: View {
     @ObservedObject var editor: EditorModel

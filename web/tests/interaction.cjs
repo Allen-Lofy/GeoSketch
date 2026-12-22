@@ -61,6 +61,44 @@ async function checkWheel(page) {
   await page.evaluate(() => geo.call('run', { v: 'cmd:standardView' }))
 }
 
+// 三维模板：放进场景 → 存成自己的 → 编辑写回 → 放进二维画板；二维画板里带“三维”标记，平面模板不在三维画板里列出
+async function checkSpaceTemplates(page) {
+  const r = await page.evaluate(() => {
+    const st = () => geo.call('state', { p: [1, 0] })
+    const cards = () => st().templates.filter(r => r.t === 'card')
+    const card = n => cards().find(r => r.s === n)
+    const press = k => geo.call('act', { k, v: '' })
+    const out = {}
+    geo.call('newSpace')
+    out.names = cards().map(r => r.s)
+    press(card('线面角').k)
+    out.first = st().objects
+    press(card('二面角').k)
+    out.second = st().objects
+    geo.call('undo')
+    out.undone = st().objects
+    press(card('线面角').o.find(x => x.s.startsWith('编辑模板')).k)
+    out.editing = [st().is3D, st().objects, !!st().banner]
+    press(card('线面垂直').k)
+    geo.call('bannerOK')
+    out.badge = card('线面角').u
+    press(card('线面角').o.find(x => x.s.includes('恢复')).k)
+    geo.call('sheetOK')
+    out.restored = card('线面角').u
+    geo.call('new')
+    out.flat = [st().is3D, card('线面角').u, cards().some(r => r.s === '坐标系')]
+    press(card('线面角').k)
+    out.inserted = st().hint
+    geo.call('new')
+    return out
+  })
+  assert.equal(r.names.length, 11); assert.ok(!r.names.includes('坐标系'))
+  assert.ok(r.first > 3 && r.second > r.first); assert.equal(r.undone, r.first)
+  assert.deepEqual(r.editing, [true, r.first, true])
+  assert.equal(r.badge, '已修改'); assert.equal(r.restored, '')
+  assert.deepEqual(r.flat, [false, '三维', true]); assert.match(r.inserted, /已放进三维图/)
+}
+
 async function check(browser, native) {
   const page = await browser.newPage({ viewport: { width: 1420, height: 900 }, deviceScaleFactor: 1.25 })
   const errors = []
@@ -193,6 +231,7 @@ async function check(browser, native) {
     await frames()
     assert.deepEqual(await page.evaluate(() => stopSampling()), { blank: 0, moved: 0, lost: 0 }, mode)
   }
+  await checkSpaceTemplates(page)
   assert.deepEqual(errors, [])
   console.log(native ? 'Windows 接口' : '单文件版', sizes, '通过')
   await page.close()

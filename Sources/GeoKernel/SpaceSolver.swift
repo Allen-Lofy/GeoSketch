@@ -10,6 +10,8 @@ public enum SpaceGeometry: Equatable, Sendable {
     case net(SpaceNet)
     case angle(SpaceAngle)
     case frame(SpaceFrame)
+    case surface(SpaceSurface)
+    case curve(SpaceCurve)
     case undefined
 
     public var asPoint: Vec3? {
@@ -53,17 +55,12 @@ public enum SpaceSolver {
         var result: [UUID: SpaceGeometry] = [:]
         for o in scene.objects where pending[o.id] == nil {
             var parents = Set(o.definition.dependencies)
-            let sources: [String]
-            switch o.definition {
-            case .point(let x, let y, let z): sources = [x, y, z]
-            case .net(_, _, let amount): sources = [amount]
-            default: sources = []
-            }
+            let (sources, bound) = o.definition.expressions
             if !sources.isEmpty, let exprs = try? sources.map(ExprParser.parse) {
                 expressions[o.id] = exprs
                 for expr in exprs {
                     expr.collectSpaceParents(names, into: &parents)
-                    for name in expr.variableNames where sliders[name] != nil {
+                    for name in expr.variableNames where sliders[name] != nil && !bound.contains(name) {
                         if let id = names[name] { parents.insert(id) }
                     }
                 }
@@ -72,10 +69,31 @@ public enum SpaceSolver {
             if parents.isEmpty { ready.append(o) }
             for id in parents { children[id, default: []].append(o) }
         }
+        func release(_ o: SpaceObject) {
+            for child in children[o.id] ?? [] {
+                pending[child.id, default: 0] -= 1
+                if pending[child.id] == 0 { ready.append(child) }
+            }
+        }
         while let o = ready.popLast() {
             let g: SpaceGeometry
             if let exprs = expressions[o.id] {
                 var ctx = EvalContext(variables: vars)
+                if case .surface(let s) = o.definition {
+                    // 算好的曲面留着式子以后求点，只带上它用到的对象
+                    let near = nearby(exprs, names, result)
+                    ctx.spaceObject = { near[$0] }
+                    result[o.id] = SpaceSurface.make(s, exprs, ctx).map(SpaceGeometry.surface) ?? .undefined
+                    release(o)
+                    continue
+                }
+                if case .curve = o.definition {
+                    let near = nearby(exprs, names, result)
+                    ctx.spaceObject = { near[$0] }
+                    result[o.id] = SpaceCurve.make(exprs, ctx).map(SpaceGeometry.curve) ?? .undefined
+                    release(o)
+                    continue
+                }
                 ctx.spaceObject = { name in names[name].flatMap { result[$0] } }
                 if let a = try? exprs.map({ try $0.evaluate(ctx) }), a.allSatisfy(\.isFinite) {
                     if case .net(let id, let pattern, _) = o.definition {
@@ -88,13 +106,16 @@ public enum SpaceSolver {
                 g = construct(o.definition) { result[$0] ?? .undefined }
             }
             result[o.id] = g
-            for child in children[o.id] ?? [] {
-                pending[child.id, default: 0] -= 1
-                if pending[child.id] == 0 { ready.append(child) }
-            }
+            release(o)
         }
         for id in pending.keys where result[id] == nil { result[id] = .undefined }
         return result
+    }
+
+    private static func nearby(_ exprs: [Expr], _ names: [String: UUID], _ result: [UUID: SpaceGeometry]) -> [String: SpaceGeometry] {
+        var ids = Set<UUID>()
+        for e in exprs { e.collectSpaceParents(names, into: &ids) }
+        return names.filter { ids.contains($0.value) }.compactMapValues { result[$0] }
     }
 
     /// 已有父对象几何时单独求一个构造，供交互预览使用。表达式点由 solve 统一求值。
@@ -114,6 +135,25 @@ public enum SpaceSolver {
         }
         switch def {
         case .point, .net, .slider, .text: return .undefined
+        case .surface(let s):
+            guard let e = try? s.sources.map(ExprParser.parse) else { return .undefined }
+            return SpaceSurface.make(s, e, EvalContext()).map(SpaceGeometry.surface) ?? .undefined
+        case .curve(let c):
+            guard let e = try? c.sources.map(ExprParser.parse) else { return .undefined }
+            return SpaceCurve.make(e, EvalContext()).map(SpaceGeometry.curve) ?? .undefined
+        case .sectionCurve(let a, let b):
+            guard case .surface(let s) = get(a), case .plane(let p, let n, _, _) = get(b).supportingPlane else { return .undefined }
+            let runs = s.section(at: p, normal: n)
+            return runs.isEmpty ? .undefined : .curve(SpaceCurve(runs: runs))
+        case .hitPoint(let a, let b, let i):
+            let hits = crossings(get(a), get(b))
+            return hits.indices.contains(i) ? point(hits[i]) : .undefined
+        case .pointOnSurface(let id, let u, let v):
+            guard case .surface(let s) = get(id), s.u.contains(u), s.v.contains(v), let p = s.point(u, v) else { return .undefined }
+            return point(p)
+        case .pointOnCurve(let id, let t):
+            guard case .curve(let c) = get(id), let p = c.point(t) else { return .undefined }
+            return point(p)
         case .circumsphere(let ids): return solid(body(ids).flatMap(SpaceBall.circumscribed)?.mesh)
         case .insphere(let ids): return solid(body(ids).flatMap(SpaceBall.inscribed)?.mesh)
         case .completion(let ids): return solid(body(ids).flatMap(SpaceCompletion.of)?.mesh)
@@ -252,5 +292,14 @@ public enum SpaceSolver {
                   let pts = mesh.section(at: p, normal: n) else { return .undefined }
             return .polygon(pts)
         }
+    }
+
+    /// 直线和曲面、空间曲线和平面的交点，两个对象的先后不限
+    public static func crossings(_ a: SpaceGeometry, _ b: SpaceGeometry) -> [Vec3] {
+        for (x, y) in [(a, b), (b, a)] {
+            if case .line(let p, let d, let k) = x, case .surface(let s) = y { return s.hits(p, d, k).map { p + d * $0.t } }
+            if case .curve(let c) = x, case .plane(let p, let n, _, _) = y.supportingPlane { return c.hits(p, n) }
+        }
+        return []
     }
 }

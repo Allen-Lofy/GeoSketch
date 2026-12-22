@@ -8,6 +8,7 @@ struct SpaceContentView: View {
     @StateObject private var editor: SpaceEditorModel
     @Environment(\.undoManager) private var undoManager
     @State private var showHelp = false
+    @State private var importNotice: GeoGebraImport.Report?
     @State private var showInspector = SettingsStore.shared.value.showInspector
 
     init(document: SketchDocument) {
@@ -20,7 +21,11 @@ struct SpaceContentView: View {
             SpaceToolPalette(editor: editor)
             Divider()
             VStack(spacing: 0) {
+                if let tid = editor.sketch.templateID { TemplateEditBanner(editor: editor, document: document, templateID: tid) }
                 SpaceCanvasRepresentable(editor: editor)
+                    .overlay(alignment: .bottom) {
+                        if editor.showMotion { SpaceMotionConsole(editor: editor).padding(10) }
+                    }
                 SpaceBottomBar(editor: editor, status: editor.status)
             }
         }
@@ -30,12 +35,14 @@ struct SpaceContentView: View {
             case .presets: SpacePresetSheet(editor: editor)
             case .extrude(let id): SpaceExtrudeSheet(editor: editor, polygon: id)
             case .threeViews: SpaceThreeViewsSheet(editor: editor)
+            case .surface(let id): SpaceSurfaceSheet(editor: editor, id: id)
+            case .record: RecordVideoSheet(space: editor)
             case .measurement(let ms, let p): SpaceMeasurementSheet(editor: editor, measurements: ms, at: p)
             }
         }
         .sheet(item: $editor.editRequest) { req in SpaceLabelSheet(editor: editor, request: req) }
         .inspector(isPresented: $showInspector) {
-            SpaceInspectorView(editor: editor)
+            SpaceSidePanel(editor: editor)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
         }
         .toolbar {
@@ -49,10 +56,13 @@ struct SpaceContentView: View {
                     Label("网格", icon: editor.scene.axes.showGrid ? .floor : .floorOff)
                 }
                 .help(editor.scene.axes.showGrid ? "隐藏 xOy 平面上的网格" : "显示 xOy 平面上的网格")
+                Button { editor.showMotion.toggle() } label: { Label("运动", systemImage: "play.circle") }
+                    .help("运动控制台：让视角、滑块、动点、展开图动起来，录成视频或 GIF")
                 Menu {
                     Button("导出 PDF…") { SpaceExporter.exportPDF(editor) }
                     Button("导出 PNG…") { SpaceExporter.exportPNG(editor) }
                     Button("导出 SVG…") { SpaceExporter.exportSVG(editor) }
+                    Button("导出动画（MP4 / GIF）…") { editor.exportAnimation() }
                     Divider()
                     PutOnBoardMenu(editor: editor)
                     Divider()
@@ -72,7 +82,21 @@ struct SpaceContentView: View {
             }
         }
         .focusedSceneObject(editor)
-        .onAppear { editor.undoManager = undoManager }
+        .onAppear {
+            editor.undoManager = undoManager
+            if let id = editor.sketch.templateID { DispatchQueue.main.async { editor.settleTemplate(TemplateStore.shared.template(id: id)) } }
+            if let r = document.importReport {
+                document.importReport = nil
+                editor.status.message = r.summary
+                // 等画布量好大小
+                DispatchQueue.main.async {
+                    SketchDocument.detachGeoGebraDocuments()
+                    editor.zoomToFitIfOffscreen()
+                    if r.details != nil { importNotice = r }
+                }
+            }
+        }
+        .importNotice($importNotice)
         .onChange(of: undoManager) { _, new in editor.undoManager = new }
     }
 }
@@ -192,11 +216,13 @@ struct SpaceBottomBar: View {
                 .contextMenu {
                     Button("重命名…") { newName = s.name; renaming = i; nameFocused = true }
                     Button("复制场景") { editor.duplicateScene(i) }
+                    Button("往左移") { editor.moveScene(i, to: i - 1) }.disabled(i == 0)
+                    Button("往右移") { editor.moveScene(i, to: i + 1) }.disabled(i == editor.board.scenes.count - 1)
                     Divider()
                     Button("删除场景", role: .destructive) { editor.deleteScene(i) }
                         .disabled(editor.board.scenes.count <= 1)
                 }
-                .help("双击改名，右键复制或删除")
+                .help("双击改名，右键复制、移动或删除")
             }
             Button { editor.addScene() } label: { Image(systemName: "plus").font(.system(size: 10, weight: .semibold)) }
                 .buttonStyle(.borderless)

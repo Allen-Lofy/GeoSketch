@@ -7,7 +7,7 @@ h = read('index.html')
 js = ''
 # 合成一段脚本：中间几个模块各自包在函数里（内部的名字互不冲突，比如 assistant.js 和 app.js 都有 draw），只把导出的名字拿出来；
 # host.js 导出的 X、mem 会在加载后改值，留在最外层；app.js 是入口，也留在最外层
-for n in ('host.js', 'pixels.js', 'keypad.js', 'ui.js', 'assistant.js', 'video.js', 'app.js'):
+for n in ('host.js', 'pixels.js', 'keypad.js', 'ui.js', 'assistant.js', 'gif.js', 'video.js', 'app.js'):
     s = re.sub(r'^import .*$', '', read(n), flags=re.M)
     names = re.findall(r'^export (?:const|function|async function|class) +([A-Za-z_$][\w$]*)', s, flags=re.M)
     s = re.sub(r'^export ', '', s, flags=re.M)

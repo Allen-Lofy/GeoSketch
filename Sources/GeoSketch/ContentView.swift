@@ -6,6 +6,7 @@ struct ContentView: View {
     let document: SketchDocument
     @StateObject private var editor: EditorModel
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.newDocument) private var newDocument
     @State private var showInspector = SettingsStore.shared.value.showInspector
     @State private var inspectorTab = 0
     @State private var page: SidePage?
@@ -64,7 +65,7 @@ struct ContentView: View {
             Divider()
             VStack(spacing: 0) {
                 if let tid = document.sketch.templateID {
-                    TemplateEditBanner(editor: editor, templateID: tid)
+                    TemplateEditBanner(editor: editor, document: document, templateID: tid)
                 }
                 ZStack(alignment: .bottom) {
                     CanvasRepresentable(editor: editor)
@@ -98,6 +99,7 @@ struct ContentView: View {
                 case .slider(let p): SliderSheet(editor: editor, at: p)
                 case .transformParam(let r, let src, let c):
                     TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
+                case .matrix(let src): MatrixSheet(editor: editor, sources: src)
                 case .tikz: TikZSheet(editor: editor)
                 case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
                 case .divide(let t): DivideSheet(editor: editor, target: t)
@@ -137,7 +139,7 @@ struct ContentView: View {
                         Button("拷贝为 SVG") { Exporter.copySVG(editor) }
                         Divider()
                         Button("导出 TikZ…") { editor.activeSheet = .tikz }
-                        Button("导出动画（MP4）…") { editor.activeSheet = .recordVideo }
+                        Button("导出动画（MP4 / GIF）…") { editor.activeSheet = .recordVideo }
                     } label: {
                         Label("导出", systemImage: "square.and.arrow.up")
                     }
@@ -170,6 +172,15 @@ struct ContentView: View {
         .onAppear {
             editor.undoManager = undoManager
             EditorModel.current = editor
+            editor.refreshFollowing = { [weak editor] in if let editor { SceneLinks.shared.refresh(editor) } }
+            editor.openSpaceScene = { s in newDocument { SketchDocument.space([s]) } }
+            editor.openSpaceFigure = { [weak editor] id in
+                guard let editor, case .image(let spec)? = editor.sketch[id]?.definition, let scene = spec.space else { return }
+                if spec.follow != nil, SceneLinks.shared.reveal(scene.id) { return }
+                if let s = editor.sceneToEdit(id) { editor.openSpaceScene?(s) }
+            }
+            // 画布进了窗口再对
+            DispatchQueue.main.async { editor.refreshFollowing?() }
             showImportReport()
             // 设了“打开文件时自动播放”的动画（等画布量好大小再开始：直线上的点按画面范围动）
             DispatchQueue.main.async { editor.startAutoplay() }
@@ -181,10 +192,17 @@ struct ContentView: View {
             }
         }
         .onChange(of: undoManager) { _, new in editor.undoManager = new }
-        .alert(importNotice?.summary ?? "", isPresented: Binding(get: { importNotice != nil }, set: { if !$0 { importNotice = nil } })) {
+        .importNotice($importNotice)
+    }
+}
+
+extension View {
+    /// 打开 GeoGebra 文件后，没导入好的对象列出来（二维、三维画板共用）
+    func importNotice(_ r: Binding<GeoGebraImport.Report?>) -> some View {
+        alert(r.wrappedValue?.summary ?? "", isPresented: Binding(get: { r.wrappedValue != nil }, set: { if !$0 { r.wrappedValue = nil } })) {
             Button("好") {}
         } message: {
-            Text((importNotice?.details ?? "") + "\n\n存盘时会存成 GeoSketch 画板（.geosketch），不会改动原来的 GeoGebra 文件。")
+            Text((r.wrappedValue?.details ?? "") + "\n\n存盘时会存成 GeoSketch 画板（.geosketch），不会改动原来的 GeoGebra 文件。")
         }
     }
 }
@@ -450,8 +468,9 @@ struct EditorCommands: Commands {
 }
 
 /// 用“编辑模板”打开的窗口顶部显示的横幅
-struct TemplateEditBanner: View {
-    @ObservedObject var editor: EditorModel
+struct TemplateEditBanner<Host: TemplateHost>: View {
+    @ObservedObject var editor: Host
+    let document: SketchDocument
     @ObservedObject private var store = TemplateStore.shared
     let templateID: UUID
     @State private var saved = false
@@ -468,9 +487,7 @@ struct TemplateEditBanner: View {
                 if saved { Text("已保存").foregroundStyle(.secondary) }
                 Button("保存到模板") {
                     do {
-                        var objs = editor.sketch.objects
-                        objs.removeAll { if case .axisLine = $0.definition { return true }; return false }
-                        try store.replaceContent(of: t, objects: objs, view: editor.sketch.view)
+                        try store.replaceContent(of: t, with: editor.makeTemplate(name: t.name, wholeSketch: true, category: t.category))
                         saved = true
                         editor.status.message = "已保存到模板“\(t.name)”"
                     } catch {
@@ -483,12 +500,12 @@ struct TemplateEditBanner: View {
                 Text("这个画板关联的模板已被删除")
                 Spacer()
                 Button("另存为新模板") {
-                    try? store.save(editor.makeTemplate(name: "未命名模板", wholeSketch: true))
+                    try? store.save(editor.makeTemplate(name: "未命名模板", wholeSketch: true, category: "其他"))
                 }
                 .controlSize(.small)
             }
             Button {
-                editor.document.sketch.templateID = nil
+                document.sketch.templateID = nil
             } label: {
                 Image(systemName: "xmark")
             }
@@ -500,7 +517,8 @@ struct TemplateEditBanner: View {
         .padding(.vertical, 7)
         .background(Color.accentColor.opacity(0.15))
         .overlay(alignment: .bottom) { Divider() }
-        .onChange(of: editor.sketch.objects) { _, _ in saved = false }
+        .onChange(of: document.sketch.objects) { _, _ in saved = false }
+        .onChange(of: document.sketch.space) { _, _ in saved = false }
     }
 }
 

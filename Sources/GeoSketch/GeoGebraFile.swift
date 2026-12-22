@@ -9,8 +9,8 @@ enum GeoGebraFile {
             throw GeoGebraImport.Failure(files.keys.contains { $0.hasPrefix("geogebra") } ? "这个 GeoGebra 文件里没有平面图形" : "这不是 GeoGebra 文件")
         }
         var (s, r) = try GeoGebraImport.convert(xml: String(decoding: xml, as: UTF8.self), files: files)
-        if s.objects.isEmpty, r.skipped.isEmpty { r.notes.append("文件里没有可以导入的图形") }
-        _ = s.ensureAxisLines()
+        if s.objects.isEmpty, s.space?.scenes.first?.objects.isEmpty ?? true, r.skipped.isEmpty { r.notes.append("文件里没有可以导入的图形") }
+        if s.space == nil { _ = s.ensureAxisLines() }
         return (s, r)
     }
 }

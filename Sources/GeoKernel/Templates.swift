@@ -1,32 +1,50 @@
 import Foundation
 
-/// 模板：一段可插入的对象片段 + 可选的推荐视图
+/// 模板：一段可插入的对象片段 + 可选的推荐视图；或者一个三维场景
 public struct SketchTemplate: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var name: String
     public var category: String
     public var objects: [GeoObject]
     public var view: ViewState?
+    /// 三维模板的场景（这时 objects 是空的）。文本是相对坐标，见 textRelative
+    public var space: SpaceScene?
     public var createdAt: Date
 
     public init(id: UUID = UUID(), name: String, category: String = "其他",
-                objects: [GeoObject], view: ViewState? = nil, createdAt: Date = Date()) {
+                objects: [GeoObject] = [], view: ViewState? = nil, space: SpaceScene? = nil, createdAt: Date = Date()) {
         self.id = id; self.name = name; self.category = category
-        self.objects = objects; self.view = view; self.createdAt = createdAt
+        self.objects = objects; self.view = view; self.space = space; self.createdAt = createdAt
     }
 
-    /// 作为一个独立画板（用于缩略图预览）
-    public var asSketch: Sketch { Sketch(objects: objects, view: view ?? ViewState()) }
+    public var isSpace: Bool { space != nil }
+    public var count: Int { space?.objects.count ?? objects.count }
+
+    /// 没有窗口时当成这么大的画布（和 MCP 出图的默认大小一样）
+    public static let canvas = CGSize(width: 640, height: 460)
+
+    /// 作为一个独立画板（用于预览、编辑、导出）
+    public var asSketch: Sketch {
+        var s = Sketch(objects: objects, view: view ?? ViewState())
+        s.space = space.map { SpaceBoard(scenes: [$0.textPlaced(in: Self.canvas)]) }
+        return s
+    }
+
+    /// 换成这个画板的内容；三维画板取当前场景
+    public mutating func setContent(_ s: Sketch) {
+        objects = s.objects
+        space = s.space.flatMap { b in b.scenes.indices.contains(b.current) ? b.scenes[b.current] : b.scenes.first }?.textRelative(to: Self.canvas)
+    }
 }
 
 public enum BuiltinTemplates {
-    /// 内置分类（固定顺序）
+    /// 平面图的内置分类（固定顺序）；三维的见 spaceCategories
     public static let categories = ["坐标系", "函数与三角", "平面几何", "立体几何"]
 
     public static let all: [SketchTemplate] = [
         axes(grid: true), axes(grid: false), gridOnly(), polarAxes(), numberLine(),
         unitCircle(), triangle(), circumcircle(), centroid(), parallelogram(),
-    ] + solids()
+    ] + solids() + space
 
     static func solids() -> [SketchTemplate] {
         func make(_ n: Int, _ name: String, _ kind: SolidKind, _ tweak: (inout SolidSpec) -> Void = { _ in }) -> SketchTemplate {
@@ -50,7 +68,7 @@ public enum BuiltinTemplates {
     }
 
     // 固定 id，便于界面识别
-    private static func tid(_ n: Int) -> UUID {
+    static func tid(_ n: Int) -> UUID {
         UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))!
     }
 

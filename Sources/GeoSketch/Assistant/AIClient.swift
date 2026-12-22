@@ -40,6 +40,7 @@ enum AIClient {
 
     static func chat(_ endpoint: AIEndpoint, messages: [[String: Any]], tools: [[String: Any]],
                      session: URLSession = .shared, onProgress: @escaping Progress) async throws -> Reply {
+        if endpoint.ollama { return try await Ollama.chat(endpoint, messages: messages, tools: tools, session: session, onProgress: onProgress) }
         let id = endpoint.baseURL + "|" + endpoint.model
         if !usesResponses.withLock({ $0.contains(id) }) {
             do {
@@ -68,13 +69,13 @@ enum AIClient {
         return reply
     }
 
-    /// 发请求，逐条交出服务端推送的 JSON
-    static func stream(_ endpoint: AIEndpoint, _ path: String, _ body: [String: Any], _ session: URLSession,
+    /// 发请求，逐条交出服务端推送的 JSON。lines：每行就是一条 JSON（Ollama），没有 data: 开头
+    static func stream(_ endpoint: AIEndpoint, _ path: String, _ body: [String: Any], _ session: URLSession, lines: Bool = false,
                        _ each: ([String: Any]) async throws -> Void) async throws {
         var req = try request(endpoint, path)
         req.httpMethod = "POST"
         req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.withoutEscapingSlashes])
-        req.timeoutInterval = 180
+        req.timeoutInterval = lines ? 900 : 180   // 本机的模型第一次要先读进内存
         let (bytes, response) = try await connect { try await session.bytes(for: req) }
         if (response as? HTTPURLResponse)?.statusCode != 200 {
             var data = Data()
@@ -83,8 +84,8 @@ enum AIClient {
         }
         for try await line in bytes.lines {
             try Task.checkCancellation()
-            guard line.hasPrefix("data:") else { continue }
-            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            guard lines || line.hasPrefix("data:") else { continue }
+            let payload = (lines ? line[...] : line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
             if payload == "[DONE]" { break }
             guard let d = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
             if let e = d["error"] as? [String: Any] { throw AIError(message: e["message"] as? String ?? "服务商返回了错误") }

@@ -18,10 +18,14 @@ extension WebApp {
         if let a = aiCanvas { return a }
         let a = AssistantCanvas(editor)
         a.templates = .init(list: { [unowned self] in
-            self.templates.categories.map { c in c + "：" + self.templates.list(c).map(\.name).joined(separator: "、") }.joined(separator: "\n")
+            // 这里只在平面画板上作图，三维的不列
+            BuiltinTemplates.categories(with: self.templates.flat).compactMap { c in
+                let names = self.templates.flat.filter { $0.category == c }.map(\.name)
+                return names.isEmpty ? nil : c + "：" + names.joined(separator: "、")
+            }.joined(separator: "\n")
         }, get: { [unowned self] name in
             let n = name.trimmingCharacters(in: .whitespaces)
-            guard let t = self.templates.categories.flatMap(self.templates.list).first(where: { $0.name == n }) else { return nil }
+            guard let t = self.templates.flat.first(where: { $0.name == n }) else { return nil }
             return "模板“\(t.name)”（\(t.category)）的构造脚本：\n```\n\(ConstructionScript.export(t.objects))\n```"
         })
         a.onStep = { [unowned self] in self.aiSteps.append($0) }
@@ -33,6 +37,8 @@ extension WebApp {
         var baseURL, key, model, effort, provider, missing: String, vision: Bool
         /// 还没配好时 AI 面板里的引导
         var steps: [String], keyPage, note: String, needsKey: Bool, showReasoning: Bool
+        /// 本机的 Ollama：上下文长度；别家为 0
+        var ollama: Int
     }
     struct AIResult: Codable { var text: String, png: String?, failed: Bool, steps: [String] }
 
@@ -44,7 +50,7 @@ extension WebApp {
             return AIEndpointState(baseURL: e.url("x").map { String($0.absoluteString.dropLast(1)) } ?? "", key: e.key, model: e.model, effort: e.effort ?? "",
                                    provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
                                    steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey,
-                                   showReasoning: c.showReasoning)
+                                   showReasoning: c.showReasoning, ollama: c.provider == "ollama" ? Ollama.context : 0)
         case "aiTools": return AssistantCanvas.tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
         case "aiInstructions": return AssistantCanvas.instructions(others: "list_templates、get_template 可以看模板库。", custom: aiConfig.customPrompt)
         case "aiBegin":
@@ -76,6 +82,21 @@ extension WebApp {
             } else { aiNote = (r.v ?? "出错了", true) }
             uiDirty = true
             return true
+        case "aiOllama":   // 网页问到的结果：v 是 {"tags": …, "show": {模型名: …}}，空串表示没有在运行
+            var found = Ollama.State.off
+            if let d = r.v, let o = try? JSONSerialization.jsonObject(with: Data(d.utf8)) as? [String: Any],
+               let tags = o["tags"].flatMap({ try? JSONSerialization.data(withJSONObject: $0) }), let models = Ollama.parseTags(tags) {
+                let show = o["show"] as? [String: Any] ?? [:]
+                found = .on(Ollama.sorted(models.map { m in
+                    var m = m
+                    if let s = show[m.name], let d = try? JSONSerialization.data(withJSONObject: s) { Ollama.apply(d, to: &m) }
+                    return m
+                }))
+            }
+            ollama = found
+            aiDraft.value.adopt(found.models)
+            uiDirty = true
+            return true
         case "native": native = true; uiDirty = true; return true
         case "platform": platform = r.v ?? platform; return true
         default: return nil
@@ -96,14 +117,31 @@ extension WebApp {
                  AIProvider.all.firstIndex { $0.id == c.provider } ?? 0) { i in
             var n = self.aiDraft.value
             n.provider = AIProvider.all[i].id
+            n.adopt(self.ollama.models)
             self.aiDraft.value = n
             self.aiModels = []; self.aiNote = nil
         }
+        let local = c.provider == "ollama"
+        if local {
+            if ollama.bad { p.warn(ollama.text) } else { p.caption(ollama.text) }
+            p.button("重新检测", disabled: ollama == .checking) { self.ollama = .checking; self.aiFind += 1; self.uiDirty = true }
+        } else if ollama.models.contains(where: { $0.tools != false }) {
+            p.caption("本机的 Ollama 在运行，有 \(ollama.models.count) 个模型，不用密钥。")
+            p.button("改用 Ollama") { var n = self.aiDraft.value; n.provider = "ollama"; n.adopt(self.ollama.models); self.aiDraft.value = n }
+        }
         if c.provider == "custom" { p.field("接口地址", c.entry.baseURL, placeholder: "https://…/v1") { v in var n = self.aiDraft.value; n.entry.baseURL = v; self.aiDraft.value = n } }
-        p.secret("密钥", c.entry.key, placeholder: c.current.needsKey ? "API key" : "不需要就空着") { v in var n = self.aiDraft.value; n.entry.key = v; self.aiDraft.value = n }
-        if c.missing == nil, let page = c.current.keyPage { p.link(c.current.keyPageTitle, url: page) }
+        if !local { p.secret("密钥", c.entry.key, placeholder: c.current.needsKey ? "API key" : "不需要就空着") { v in var n = self.aiDraft.value; n.entry.key = v; self.aiDraft.value = n } }
+        if c.missing == nil, !(local && !ollama.models.isEmpty), let page = c.current.keyPage { p.link(c.current.keyPageTitle, url: page) }
         p.field("模型", c.entry.model, placeholder: "模型的名字") { v in var n = self.aiDraft.value; n.entry.model = v; self.aiDraft.value = n }
-        if !aiModels.isEmpty {
+        let usable = ollama.models.filter { $0.tools != false }
+        if local, !usable.isEmpty {
+            p.picker("选择模型", ["—"] + usable.map { $0.name + ($0.note.isEmpty ? "" : "（\($0.note)）") }, (usable.firstIndex { $0.name == c.entry.model } ?? -1) + 1) { i in
+                guard i > 0 else { return }
+                var n = self.aiDraft.value; n.entry.model = usable[i - 1].name
+                if let v = usable[i - 1].vision { n.entry.vision = v }
+                self.aiDraft.value = n
+            }
+        } else if !aiModels.isEmpty {
             p.picker("选择模型", ["—"] + aiModels, (aiModels.firstIndex(of: c.entry.model) ?? -1) + 1) { i in
                 guard i > 0 else { return }
                 var n = self.aiDraft.value; n.entry.model = self.aiModels[i - 1]; self.aiDraft.value = n
@@ -112,8 +150,8 @@ extension WebApp {
         let efforts = [("服务商默认", ""), ("少（快）", "low"), ("多（难题更准）", "high")]
         p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiDraft.value; n.entry.effort = efforts[i].1; self.aiDraft.value = n }
         p.toggle("在对话里显示思考过程", c.showReasoning) { v in var n = self.aiDraft.value; n.showReasoning = v; self.aiDraft.value = n }
-        p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) }
-        if let n = aiNote { if n.1 { p.warn(n.0) } else { p.caption(n.0) } }
+        if !local { p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) } }
+        if !local, let n = aiNote { if n.1 { p.warn(n.0) } else { p.caption(n.0) } }
         p.toggle("这个模型能看图", c.entry.vision) { v in var n = self.aiDraft.value; n.entry.vision = v; self.aiDraft.value = n }
         p.caption("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
         p.section("")

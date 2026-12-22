@@ -88,7 +88,7 @@ extension SpaceEditorModel {
             let o = SpaceObject(name: scene.nextName(for: def), definition: def)
             return Input(id: o.id, added: [o], snap: Snap(point: v.point, distance: 0))
         }
-        let h = hit(p, kinds: tool == .section ? [.solid] : [.line, .polygon, .solid], solid: sectionSolid)
+        let h = hit(p, kinds: tool == .section ? [.solid] : [.line, .polygon, .solid, .function, .locus], solid: sectionSolid)
         let def: SpaceDefinition
         var snap: Snap?
         if tool != .section, let c = snapCrossing(p) {
@@ -184,7 +184,14 @@ extension SpaceEditorModel {
 
     private func input(at p: CGPoint) -> Input? {
         switch tool {
-        case .intersection: return target(p, kinds: [.line, .polygon])
+        case .intersection:
+            // 选过曲面以后不再选曲面：指着曲面前面也能选到穿过它的平面、直线
+            switch pending.first.flatMap(object)?.definition.kind {
+            case .function: return target(p, kinds: [.line, .polygon])
+            case .locus: return target(p, kinds: [.polygon])
+            case .line: return target(p, kinds: [.line, .polygon, .function])
+            default: return target(p, kinds: [.line, .polygon, .function, .locus])
+            }
         case .angle:
             // 点的是点（或立体的顶点）：按三个点定角；否则是线、面
             let points = pending.allSatisfy { object($0)?.definition.kind == .point }
@@ -232,6 +239,12 @@ extension SpaceEditorModel {
         case .perpendicular:
             return lastKind == .line ? .perpendicularLine(point: a, line: b) : .perpendicularToPlane(point: a, plane: b)
         case .intersection:
+            let first = object(a)?.definition.kind ?? .line
+            if first == .function || lastKind == .function {
+                let (s, other) = first == .function ? (a, lastKind) : (b, first), o = s == a ? b : a
+                return other == .polygon ? .sectionCurve(surface: s, plane: o) : other == .line ? .hitPoint(a: o, b: s, index: 0) : nil
+            }
+            if first == .locus || lastKind == .locus { return first == .polygon || lastKind == .polygon ? .hitPoint(a: a, b: b, index: 0) : nil }
             let firstLine = object(a)?.definition.kind == .line
             if firstLine && lastKind == .line { return .intersectLines(a: a, b: b) }
             if !firstLine && lastKind == .polygon { return .intersectPlanes(p: a, q: b) }
@@ -242,7 +255,7 @@ extension SpaceEditorModel {
 
     func toolClick(at p: CGPoint, using given: Input? = nil) {
         switch tool {
-        case .select, .preset, .planePatch, .threeViews: return
+        case .select, .preset, .surface, .planePatch, .threeViews: return
         case .net:
             if let id = hitTest(p, kinds: [.solid]), let o = object(id), !o.definition.isAuxiliarySolid, !o.definition.isNet { makeNet(id) }
             else { status.message = "请单击一个立体" }
@@ -306,6 +319,9 @@ extension SpaceEditorModel {
                 // 作不出来就退回最后一个点
                 if !makeSphere(ids) { draft.removeLast(draft.count - count) }
                 return
+            } else if case .hitPoint(let x, let y, _) = def {
+                if !createHits(x, y, with: next.added) { draft.removeLast(draft.count - count) }
+                return
             } else if tool == .perpSegment {
                 perpendicularSegment(from: ids[0], to: ids[1], foot: def)
                 return
@@ -339,6 +355,9 @@ extension SpaceEditorModel {
                 markFoot(of: id, def, next: next)
             }
             if let id = selection.first, geometry[id] == .undefined { status.message = "当前条件下构造未定义" }
+        } else if tool == .intersection, ids.count == 2 {
+            draft.removeLast(draft.count - count)
+            status.message = "这两个对象作不出交点；曲面可以和直线、平面相交，空间曲线可以和平面相交"
         } else {
             draftSteps.append(count)
             pending.append(next.id)
@@ -423,7 +442,7 @@ extension SpaceEditorModel {
         if case .place = drag { placing = true }
         guard placing, let p = mouseScreen, activeSheet == nil else { if drag == nil { show(nil) }; return }
         switch tool {
-        case .select, .text, .measure, .extrude, .preset, .net, .threeViews: show(nil)
+        case .select, .text, .measure, .extrude, .preset, .surface, .net, .threeViews: show(nil)
         case .solid, .planePatch: show(solidPlacement(p))
         default: show(currentInput(p)?.snap)
         }
@@ -476,6 +495,8 @@ extension SpaceEditorModel {
                 let plane = UUID()
                 g[plane] = value
                 result.append(solve(.section(solid: solid, plane: plane)))
+            } else if case .hitPoint(let x, let y, _) = d {
+                result += SpaceSolver.crossings(g[x] ?? .undefined, g[y] ?? .undefined).map(SpaceGeometry.point)
             } else { result.append(value) }
         }
         if let q = g[next.id]?.asPoint { result.append(.point(q)) }

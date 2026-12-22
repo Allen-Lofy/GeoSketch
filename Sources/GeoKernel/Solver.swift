@@ -89,6 +89,11 @@ public enum Solver {
             ctx.geometry[obj.id] = locus(tracer: tracer, driver: driver, samples: draft ? max(10, n / 2) : n, sketch: sketch, base: ctx, draft: draft)
             if draft { r.draftLoci.insert(obj.id) }
         }
+        // 用到轨迹的对象（轨迹的变换像、像上的点……）先前算的时候轨迹还没有，补算一遍
+        let ids = Set(sketch.objects.filter(\.isLocus).map(\.id))
+        guard !ids.isEmpty else { return }
+        let after = sketch.descendants(of: ids)
+        for obj in sketch.objects where after.contains(obj.id) && !obj.isLocus && !obj.isIteration { ctx.evaluate(obj, obj.definition) }
     }
 
     /// 轨迹经过这一点（这一点没有定义时不判断）
@@ -943,6 +948,11 @@ struct SolverContext {
             guard u.length > geoEpsilon, w.length > geoEpsilon else { return nil }
             let ang = atan2(abs(u.cross(w)), u.dot(w))
             return .rotation(about: po, radians: cw ? -ang : ang)
+        case .matrix(let m):
+            let v = m.entries.compactMap(number)
+            guard v.count == 6 else { return nil }
+            return Similarity(m00: v[0], m01: v[1], m10: v[2], m11: v[3], t: Vec2(v[4], v[5]))
+        case .invert: return nil
         }
     }
 
@@ -1275,7 +1285,11 @@ struct SolverContext {
             if sweep <= 1e-12 { sweep += 2 * .pi }
             return .arc(ArcGeom(center: pc, radius: r, start: st, sweep: sweep, sector: sector))
 
+        case .transformed(let src, .invert(let c), _):
+            guard let k = g(c).asCircle else { return .undefined }
+            return g(src).inverted(by: Inversion(center: k.center, power: k.radius * k.radius))
         case .transformed(let src, let t, _):
+            if case .matrix = t { return similarity(t).map { g(src).affineImage(by: $0) } ?? .undefined }
             guard let s = similarity(t) else { return .undefined }
             return g(src).transformed(by: s)
 

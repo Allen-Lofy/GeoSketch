@@ -32,6 +32,8 @@ extension SpaceEditorModel {
             case .line: return .line
             case .solid: return .solid
             case .angle: return .angle
+            case .surface: return .function
+            case .curve: return .locus
             case .frame: return .axes
             default: return .polygon
             }
@@ -61,6 +63,15 @@ extension SpaceEditorModel {
         if let angle = near[.angle], angle.distance < near[.line]?.distance ?? .infinity { return angle.hit }
         if let line = near[.line] { return line.hit }
         if let axes = near[.axes] { return axes.hit }
+        if let curve = near[.locus] { return curve.hit }
+        // 曲面和平面混在一起时按前后，指着谁就是谁
+        if accepts(.function), near[.polygon] == nil, solid == nil {
+            if let f = frame.faces.last(where: { f in
+                let k = kind(f.id)
+                return (k == .function || (k == .polygon && accepts(k))) && !excluding.contains(f.id) && GeoMath.polygonContains(f.points.map(\.vec), p.vec)
+            }), kind(f.id) == .function { return Hit(id: f.id, face: f.index) }
+            if let h = near[.function]?.hit { return h }
+        }
         for k in [ObjectKind.polygon, .solid] where accepts(k) {
             if let h = near[k]?.hit, k == .polygon || h.edge != nil { return h }
             if k == .solid, let outline { return Hit(id: outline.id) }
@@ -96,6 +107,12 @@ extension SpaceEditorModel {
             guard let q = surfacePoint(id, at: p),
                   case .plane(let a, _, let u, let v) = g.supportingPlane else { return nil }
             return .pointOnPlane(plane: id, u: (q - a).dot(u), v: (q - a).dot(v))
+        case .surface(let s):
+            guard let q = surfaceParameters(s, at: p) else { return nil }
+            return .pointOnSurface(surface: id, u: q.u, v: q.v)
+        case .curve(let c):
+            guard let t = c.nearest({ Double(self.view.project($0, in: self.viewSize).point.distance(to: p)) }) else { return nil }
+            return .pointOnCurve(curve: id, t: t)
         case .solid(let mesh):
             if let edge = h.edge, let i = mesh.edges.firstIndex(of: edge) {
                 if snapVertex, mesh.surface == nil {
@@ -134,13 +151,17 @@ extension SpaceEditorModel {
         drag = nil
         dragShift = shift
         if panning || right { drag = .pan(p, right: right); return }
+        if tool != .select { stopMotion() }
         if tool == .planePatch { drag = .patch(p); return }
         if canRaise { drag = .place(p); refreshSnap(); return }
         guard tool == .select else { toolClick(at: p); return }
         guard let id = hitTest(p) else { drag = .rotate(p); return }
         if clickCount >= 2 {
             selection = [id]
-            editRequest = LabelEditRequest(target: .object(id))
+            switch object(id)?.definition {
+            case .surface, .curve: activeSheet = .surface(edit: id)
+            default: editRequest = LabelEditRequest(target: .object(id))
+            }
             return
         }
         let multi = shift || command
@@ -152,6 +173,7 @@ extension SpaceEditorModel {
             drag = .corner(id, i, base: board)
             return
         }
+        stopMotion()
         drag = .move(start: p, base: board, positions: movablePositions(), toggle: toggle ? id : nil)
     }
 
@@ -164,7 +186,7 @@ extension SpaceEditorModel {
             switch o.definition {
             case .point:
                 if let d = driver(of: id) { add(d) } else { result[id] = g[id]?.asPoint }
-            case .pointOnLine, .pointOnPlane, .pointOnSolid:
+            case .pointOnLine, .pointOnPlane, .pointOnSolid, .pointOnSurface, .pointOnCurve:
                 result[id] = g[id]?.asPoint
             case .solid(let s):
                 if let c = s.center { add(c) } else { result[id] = s.origin }
@@ -186,7 +208,7 @@ extension SpaceEditorModel {
         let keys = Set(result.keys)
         return result.filter { id, _ in
             switch object(id)?.definition {
-            case .pointOnLine, .pointOnPlane, .pointOnSolid: return ancestors(of: id).isDisjoint(with: keys)
+            case .pointOnLine, .pointOnPlane, .pointOnSolid, .pointOnSurface, .pointOnCurve: return ancestors(of: id).isDisjoint(with: keys)
             default: return true
             }
         }
@@ -343,7 +365,7 @@ extension SpaceEditorModel {
             return s.definition
         }
         switch def {
-        case .pointOnLine(let id, _), .pointOnPlane(let id, _, _):
+        case .pointOnLine(let id, _), .pointOnPlane(let id, _, _), .pointOnSurface(let id, _, _), .pointOnCurve(let id, _):
             // 按住暂停键拖：从线、面上拿下来，变回自由点
             if snapPaused, let free = view.unproject(p, in: viewSize, onPlane: q) {
                 show(Snap(point: free, hint: "已脱离，变成自由点"))

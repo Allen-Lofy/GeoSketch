@@ -278,7 +278,7 @@ const makers = {
   },
   periodHint(r) { return el('p', r.on ? 'cap period-warning' : 'cap', r.s) },
   code(r) { return el('pre', 'code', r.v) },
-  figure(r) { const d = el('div', 'figure'), c = el('canvas'); d.append(c); callPaint('thumb', { v: r.v, x: 480, y: 320 }, c, 480, 320); return d },
+  figure(r) { const d = el('div', r.v === 'surface' ? 'figure half' : 'figure'), c = el('canvas'); d.append(c); callPaint('thumb', { v: r.v, x: 480, y: 320 }, c, 480, 320); return d },
   card(r) {
     const d = el('div', 'card'), b = el('button', 'thumb'), c = el('canvas'); b.append(c); b.title = `插入“${r.s}”`; b.onclick = () => act(r.k); d.append(b)
     const key = r.v + ':' + r.lo; if (thumbs.has(key)) { c.replaceWith(clone(thumbs.get(key))) } else { callPaint('thumb', { v: r.v, x: 330, y: 220 }, c, 330, 220); thumbs.set(key, c) }

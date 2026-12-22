@@ -6,6 +6,10 @@ import GeoKernel
 enum AnimationPlayback {
     struct Options {
         var fps = 30
+        /// 存成动图（GIF）：帧率只能是 100 的约数
+        var gif = false
+        /// 从时间轴的开头录
+        var fromStart = true
         /// nil：播放一遍（每个动画都按“只播放一次”走，最慢的那个停下为止，最多 60 秒）
         var seconds: Double?
         /// 像素 = 画面大小 × scale
@@ -64,6 +68,10 @@ enum AnimationPlayback {
         e.stopAllAnimations()
         return min(maxSeconds, max(t, dt))
     }
+
+    /// 动图的帧率：每帧的时长是 1/100 秒的整数倍
+    static let gifRates = [10, 20, 25]
+    static func gifDelay(_ fps: Int) -> Int { max(2, Int((100 / Double(max(1, fps))).rounded())) }
 
     /// 视频的像素大小：宽高取偶数（H.264 的要求），最长边不超过 3840
     static func pixelSize(_ size: CGSize, scale: CGFloat) -> (w: Int, h: Int) {

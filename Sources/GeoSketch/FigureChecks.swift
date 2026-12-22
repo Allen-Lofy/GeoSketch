@@ -131,6 +131,60 @@ enum FigureChecks {
         return out
     }
 
+    /// 多半是画漏、画错了的地方：角的一边没画、曲线刚过交点就断、立体里两条线在画面上重合
+    static func slips(_ e: EditorModel) -> [String] {
+        let s = e.sketch, g = e.geometry, shown = s.objects.filter { !$0.hidden }
+        var out: [String] = []
+        // 画出来的线（角的边可以是线段、多边形的边、坐标轴、立体的棱、圆弧的半径）
+        var lines: [(a: Vec2, b: Vec2, long: Bool)] = []
+        for o in shown {
+            switch g[o.id] {
+            case .line(let l)?: lines.append((l.p, l.q, !l.kind.isFinite))
+            case .polygon(let p)?: for i in p.indices { lines.append((p[i], p[(i + 1) % p.count], false)) }
+            case .solid(let d)?: for x in d.segments { lines.append((x.a, x.b, false)) }
+            case .axes?: lines += [(Vec2(-1, 0), Vec2(1, 0), true), (Vec2(0, -1), Vec2(0, 1), true)]
+            case .arc(let a)? where a.sector: for t in [a.start, a.start + a.sweep] { lines.append((a.center, a.point(at: t), false)) }
+            default: break
+            }
+        }
+        /// 从 v 出发朝 p 的方向上有没有画出来的线
+        func drawn(_ v: Vec2, _ p: Vec2) -> Bool {
+            let d = (p - v).normalized, size = max(1e-9, (p - v).length)
+            return lines.contains { l in
+                let u = l.b - l.a, n = u.length
+                guard n > 1e-9, abs(u.cross(d)) < 1e-4 * n, abs((v - l.a).cross(u)) < 1e-4 * n * max(1, n) else { return false }
+                let x = (l.a - v).dot(d), y = (l.b - v).dot(d)
+                return l.long || max(x, y) > 0.05 * size && min(x, y) < 0.05 * size
+            }
+        }
+        for o in shown {
+            guard case .angleMark(let a, let v, let c, _) = o.definition, let p = g[a]?.asPoint, let q = g[v]?.asPoint, let r = g[c]?.asPoint else { continue }
+            let miss = [(a, p), (c, r)].filter { !drawn(q, $0.1) }.compactMap { s[$0.0]?.name }
+            if !miss.isEmpty { out.append("角 \(o.name) 的边 \(miss.map { "\(s[v]?.name ?? "")\($0)" }.joined(separator: "、")) 没有画出来") }
+        }
+        // 交点几乎就在曲线的端点上（正好在端点上的是题目给的范围，不算）
+        for o in shown {
+            guard case .intersection(let a, let b, _) = o.definition, let p = g[o.id]?.asPoint else { continue }
+            for id in [a, b] {
+                guard let f = s[id], !f.hidden, case .function(let k)? = g[id], k.isBaseGraph, let lo = k.tMin, let hi = k.tMax, hi > lo else { continue }
+                for end in [lo, hi] where abs(p.x - end) < 0.05 * (hi - lo) && abs(p.x - end) > 1e-6 { out.append("曲线 \(f.name) 刚过交点 \(o.name) 就断了，范围往外多画一段") }
+            }
+        }
+        // 立体里不共线的线和点，在画面上叠在一起
+        let r = Solver.solve(s), dots = shown.compactMap { o in r.space[o.id].map { (o, $0) } }
+        for o in shown {
+            guard case .lineThrough(let a, let b, .segment) = o.definition, let p = r.space[a], let q = r.space[b], p.solid == q.solid,
+                  let x = g[a]?.asPoint, let y = g[b]?.asPoint, x.distance(to: y) > 1e-6 else { continue }
+            let hit = dots.filter { d, k in
+                guard d.id != a, d.id != b, k.solid == p.solid, let z = g[d.id]?.asPoint else { return false }
+                let t = (z - x).dot(y - x) / (y - x).lengthSquared
+                return t > 0.03 && t < 0.97 && abs((z - x).cross(y - x)) / (y - x).length * e.sketch.view.scale < 3 && (k.p - p.p).cross(q.p - p.p).length > 1e-3 * (q.p - p.p).length
+            }.map(\.0.name)
+            if !hit.isEmpty { out.append("线段 \(o.name) 在画面上正好和 \(hit.joined(separator: "、")) 重合，看不清：给 solid 换个角度，例如 angle=30") }
+        }
+        return out
+    }
+
     /// 压在图形上的文本
     static func textOverlaps(_ e: EditorModel) -> [String] {
         var marks: [CGPoint] = []

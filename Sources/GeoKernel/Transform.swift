@@ -15,12 +15,19 @@ public enum TransformSpec: Codable, Equatable, Sendable {
     /// 绕 center 旋转 ∠a·vertex·c 那么大（0～180°，逆时针；clockwise 为顺时针）：作一个角等于已知角，原来的角变它跟着变
     case rotateByAngle(center: UUID, a: UUID, vertex: UUID, c: UUID, clockwise: Bool)
 
+    /// 关于圆的反演
+    case invert(circle: UUID)
+    /// 二阶矩阵加平移：x′ = a·x + b·y + tx，y′ = c·x + d·y + ty（都是表达式）
+    case matrix(MatrixSpec)
+
     public var dependencies: [UUID] {
         switch self {
         case .translate(let a, let b): return [a, b]
         case .rotate(let c, _), .reflectPoint(let c), .dilate(let c, _): return [c]
         case .reflectLine(let l): return [l]
         case .rotateByAngle(let o, let a, let v, let c, _): return [o, a, v, c]
+        case .invert(let c): return [c]
+        case .matrix: return []
         }
     }
 
@@ -33,6 +40,8 @@ public enum TransformSpec: Codable, Equatable, Sendable {
         case .reflectPoint(let c): return .reflectPoint(center: r(c))
         case .dilate(let c, let s): return .dilate(center: r(c), factor: s)
         case .rotateByAngle(let o, let a, let v, let c, let cw): return .rotateByAngle(center: r(o), a: r(a), vertex: r(v), c: r(c), clockwise: cw)
+        case .invert(let c): return .invert(circle: r(c))
+        case .matrix: return self
         }
     }
 
@@ -43,8 +52,31 @@ public enum TransformSpec: Codable, Equatable, Sendable {
         case .reflectLine: return "轴对称"
         case .reflectPoint: return "中心对称"
         case .dilate: return "位似"
+        case .invert: return "反演"
+        case .matrix: return "矩阵变换"
         }
     }
+}
+
+/// 二阶矩阵 (a b; c d) 和平移 (tx, ty)，每一项都是表达式，可以用滑块
+public struct MatrixSpec: Codable, Equatable, Sendable {
+    public var a, b, c, d, tx, ty: String
+    public init(_ a: String, _ b: String, _ c: String, _ d: String, tx: String = "0", ty: String = "0") {
+        self.a = a; self.b = b; self.c = c; self.d = d; self.tx = tx; self.ty = ty
+    }
+    public var entries: [String] { [a, b, c, d, tx, ty] }
+    public func map(_ f: (String) -> String) -> MatrixSpec { MatrixSpec(f(a), f(b), f(c), f(d), tx: f(tx), ty: f(ty)) }
+}
+
+/// 常用的矩阵
+extension MatrixSpec {
+    public static let presets: [(name: String, spec: MatrixSpec)] = [
+        ("旋转 60°", MatrixSpec("cos(pi/3)", "-sin(pi/3)", "sin(pi/3)", "cos(pi/3)")),
+        ("横向拉伸", MatrixSpec("2", "0", "0", "1")),
+        ("纵向压缩", MatrixSpec("1", "0", "0", "1/2")),
+        ("横向切变", MatrixSpec("1", "1", "0", "1")),
+        ("关于 y = x 对称", MatrixSpec("0", "1", "1", "0")),
+    ]
 }
 
 /// 相似变换 x' = M·x + t
@@ -128,6 +160,8 @@ extension Geometry {
             return .solid(n)
         case .implicit(var f):
             f.map = f.map?.then(s) ?? s
+            // 先反演再作相似变换 = 先作相似变换，再关于变过去的圆反演
+            if let i = f.inversion { f.inversion = Inversion(center: s.apply(i.center), power: i.power * s.scale * s.scale) }
             return .implicit(f)
         case .function(let f):
             var n = f

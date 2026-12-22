@@ -16,10 +16,15 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType>none</DebugType>
+    <Company>Allen-Lofy</Company>
+    <Description>GeoSketch 几何画板</Description>
+    <!-- 写真实的编译时间：默认写的是哈希，看起来像 2069 年，杀毒软件会起疑 -->
+    <Deterministic>false</Deterministic>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
+    <None Include="wsd-header.bin" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="bridge.js" LogicalName="bridge.js" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />

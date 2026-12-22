@@ -22,7 +22,7 @@ namespace GeoSketch
             if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != "https" && !(u.Scheme == "http" && u.IsLoopback))
                 throw new InvalidOperationException("接口地址要用 https（本机的服务除外）");
             var id = a.TryGetValue("rid", out var r) ? r as string ?? "" : "";
-            using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(a.ContainsKey("stream") ? 300 : 30)))
+            using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(!a.ContainsKey("stream") ? 30 : u.IsLoopback ? 1800 : 300)))
             {
                 Running[id] = cancel;
                 try

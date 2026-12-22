@@ -169,7 +169,7 @@ private func roundTrip(_ objects: [GeoObject]) throws -> [GeoObject] {
     let t = SketchTemplate(name: "测试", category: "新分类", objects: objs)
     try lib.save(t)
     #expect(lib.userTemplates().map(\.name) == ["测试"])
-    #expect(lib.categories().last == "新分类")
+    #expect(lib.categories().contains("新分类"))
     try lib.saveFavorites([t.id])
     #expect(lib.favorites() == [t.id])
     // 删除 → 废纸篓，并取消收藏

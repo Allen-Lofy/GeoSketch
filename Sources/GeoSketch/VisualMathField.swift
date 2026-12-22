@@ -226,11 +226,13 @@ struct VisualMathField: NSViewRepresentable {
 struct FormulaField: View {
     @Binding var text: String
     var placeholder = ""
+    /// 曲线方程这类要计算的式子
+    var expression = false
     @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
         if settings.value.visualFormula && VisualMathField.available {
-            VisualMathField(text: $text, fontSize: 15, placeholder: placeholder)
+            VisualMathField(text: $text, expression: expression, fontSize: 15, placeholder: placeholder)
                 .frame(height: 38)
                 .background(Color(nsColor: .textBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 5))

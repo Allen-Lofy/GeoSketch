@@ -216,7 +216,7 @@ public enum SolidBuilder {
 
     /// 多面体上（或里面）两点的连线看不看得见：在某个看得见的面上才看得见。旋转体返回 nil
     public static func isVisible(_ spec: SolidSpec, from p: Vec3, to q: Vec3) -> Bool? {
-        guard let (faces, vis) = polyhedronFaces(spec) else { return nil }
+        guard let (faces, vis) = polyhedronFaces(spec) else { return roundVisible(spec, p, q) }
         let v = vertices3D(spec)
         let scale = max(1, v.map(\.length).max() ?? 1)
         return zip(faces, vis).contains { f, seen in
@@ -224,6 +224,24 @@ public enum SolidBuilder {
             let n = (v[f[1]] - v[f[0]]).cross(v[f[2]] - v[f[0]])
             return n.length > 1e-12 && [p, q].allSatisfy { abs(n.dot($0 - v[f[0]])) < 1e-9 * scale * n.length }
         }
+    }
+
+    /// 圆柱、圆锥、圆台、球上两点的连线：只有母线和上底面里的线在表面上，别的都穿过里面，看不见
+    private static func roundVisible(_ spec: SolidSpec, _ p: Vec3, _ q: Vec3) -> Bool? {
+        guard isRevolution(spec) else { return spec.kind == .sphere ? false : nil }
+        let (r1, r2) = radii(spec), h = spec.height, eps = 1e-6 * max(1, r1, r2, abs(h))
+        guard h > 0 else { return nil }
+        if r2 > eps, abs(p.z - h) < eps, abs(q.z - h) < eps { return true }
+        /// 侧面上的方位角；不在侧面上时为 nil。顶点（半径 0）算任意方位
+        func side(_ v: Vec3) -> (angle: Double, any: Bool)? {
+            let t = v.z / h, x = v.x - spec.shift.x * t, y = v.y - spec.shift.y * t, r = r1 + (r2 - r1) * t
+            guard abs(hypot(x, y) - r) < eps else { return nil }
+            return (atan2(y, x), r < eps)
+        }
+        guard let a = side(p), let b = side(q) else { return false }
+        let angle = a.any ? b.angle : a.angle
+        guard a.any || b.any || abs(sin((a.angle - b.angle) / 2)) < 1e-6 else { return false }
+        return sin(angle) < 1e-6      // 前面的半边（左右两条轮廓线也看得见）
     }
 
     /// 平面截立体：平面过三点（立体内部坐标）。返回截面边界的三维点（按顺序）及每条边是否可见。

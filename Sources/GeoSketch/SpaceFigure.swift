@@ -7,17 +7,61 @@ import GeoKernel
 enum SpaceFigure {
     /// 场景 → 图片对象。scale 1 表示二维画板 100% 时和三维画板里一样大
     static func spec(_ editor: SpaceEditorModel, at center: Vec2 = .zero) -> ImageSpec? {
-        var s = editor.scene
-        let size = editor.viewSize, k = s.view.scale
-        s.axes.showGrid = false
-        for i in s.objects.indices {
-            if case .text(let x, let y) = s.objects[i].definition {
-                s.objects[i].definition = .text(x: (x - size.width / 2) / k, y: (y - size.height / 2) / k)
-            }
-        }
+        var out = spec(portable(editor.scene, size: editor.viewSize), at: center)
+        out?.follow = .figure
+        return out
+    }
+    private static func spec(_ s: SpaceScene, at center: Vec2) -> ImageSpec? {
         guard let b = box(s) else { return nil }
-        let unit = k / 50
+        let unit = s.view.scale / 50
         return ImageSpec(center: center, width: b.width * unit, height: b.height * unit, data: Data(), space: s)
+    }
+
+    /// 放进二维画板时存的样子：不要网格和运动，文本换成相对坐标
+    static func portable(_ scene: SpaceScene, size: CGSize) -> SpaceScene {
+        var s = scene.textRelative(to: size)
+        s.axes.showGrid = false
+        s.motion = []
+        return s
+    }
+
+    /// 三维画板里的场景改了：换上新的图形，比例不变，原点在画板上的位置不动。source 是 portable 的结果。没有变化时返回 false
+    static func follow(_ spec: inout ImageSpec, _ source: SpaceScene) -> Bool {
+        guard let mode = spec.follow, let old = spec.space, old.id == source.id, let a = box(old), a.width > 0 else { return false }
+        var s = source
+        s.view.scale = old.view.scale
+        s.axes.showAxes = mode == .all ? source.axes.showAxes : old.axes.showAxes
+        if mode == .figure {
+            // 用自己的视角；文本跟着三维画板里的中心
+            var v = old.view
+            v.center = source.view.center
+            s.view = v
+        }
+        guard !same(old, s, view: mode == .all), let b = box(s) else { return false }
+        let unit = spec.width / a.width
+        func origin(_ v: SpaceView) -> Vec2 {
+            var v = v
+            v.scale = 1
+            return v.project(.zero, in: .zero).point.vec
+        }
+        let from = origin(old.view) - Vec2(a.midX, a.midY), to = origin(s.view) - Vec2(b.midX, b.midY)
+        spec.center = spec.center + (from - to) * unit
+        spec.space = s
+        spec.width = b.width * unit
+        spec.height = b.height * unit
+        return true
+    }
+
+    /// 画出来是不是一样：三维画板里平移、缩放不算改动（文本钉在屏幕上，它的相对位置会变）
+    private static func same(_ a: SpaceScene, _ b: SpaceScene, view: Bool) -> Bool {
+        func plain(_ s: SpaceScene) -> SpaceScene {
+            var s = s
+            s.view.center = .zero; s.view.scale = 1
+            if !view { s.view = SpaceView() }
+            for i in s.objects.indices { if case .text = s.objects[i].definition { s.objects[i].definition = .text(x: 0, y: 0) } }
+            return s
+        }
+        return plain(a) == plain(b)
     }
 
     /// 有东西可以拷：看得见的图形，或者只有坐标轴
@@ -41,15 +85,37 @@ enum SpaceFigure {
     /// 放进开着的二维画板：画面中央，选中，能一步撤销
     @discardableResult
     static func put(_ editor: SpaceEditorModel, into flat: EditorModel) -> Bool {
+        guard let o = figure(editor, room: room(flat), at: flat.sketch.view.center) else { return false }
+        put(o, into: flat, action: "放进三维场景")
+        flat.status.message = "已放进三维场景：拖动、缩放四角，右侧可以换视角"
+        return true
+    }
+    private static func room(_ flat: EditorModel) -> CGSize {
         let vp = flat.viewport
-        guard let o = figure(editor, room: CGSize(width: vp.size.width / vp.scale, height: vp.size.height / vp.scale), at: flat.sketch.view.center) else { return false }
+        return CGSize(width: vp.size.width / vp.scale, height: vp.size.height / vp.scale)
+    }
+    private static func put(_ o: GeoObject, into flat: EditorModel, action: String) {
         flat.cancelSession()
         flat.tool = .select
         var ids: [UUID] = []
-        flat.perform("放进三维场景") { ids = $0.insert([o]) }
+        flat.perform(action) { ids = $0.insert([o]) }
         flat.selection = Set(ids)
-        flat.status.message = "已放进三维场景：拖动、缩放四角，右侧可以换视角"
-        return true
+    }
+
+    /// 三维模板放进二维画板：画面中央的一张三维图，要改里面的图形再到三维画板里打开
+    static func put(_ t: SketchTemplate, into flat: EditorModel) {
+        guard var s = t.space?.renewed() else { return }
+        s.name = t.name
+        s = portable(s.textPlaced(in: SketchTemplate.canvas), size: SketchTemplate.canvas)
+        guard let spec = spec(s, at: flat.sketch.view.center) else { flat.status.message = "“\(t.name)”里没有能画出来的图形"; return }
+        put(GeoObject(name: t.name, definition: .image(shrunk(spec, room(flat)))), into: flat, action: "插入模板")
+        flat.status.message = "已放进三维图“\(t.name)”：拖动、缩放四角，右侧可以换视角、在三维画板里打开"
+    }
+    private static func shrunk(_ spec: ImageSpec, _ room: CGSize) -> ImageSpec {
+        var spec = spec
+        let k = min(1, 0.85 * room.width / spec.width, 0.85 * room.height / spec.height)
+        if k > 0 { spec.width *= k; spec.height *= k }
+        return spec
     }
 
     /// 只有这个场景的一张新二维画板
@@ -62,13 +128,11 @@ enum SpaceFigure {
 
     /// 在三维画板里放得很大时缩到画面（room，二维画板的单位）放得下
     private static func figure(_ editor: SpaceEditorModel, room: CGSize, at center: Vec2) -> GeoObject? {
-        guard hasContent(editor.scene), var spec = spec(editor, at: center) else {
+        guard hasContent(editor.scene), let spec = spec(editor, at: center) else {
             editor.status.message = "场景是空的，没有可以放进去的内容"
             return nil
         }
-        let k = min(1, 0.85 * room.width / spec.width, 0.85 * room.height / spec.height)
-        if k > 0 { spec.width *= k; spec.height *= k }
-        return GeoObject(name: editor.scene.name, definition: .image(spec))
+        return GeoObject(name: editor.scene.name, definition: .image(shrunk(spec, room)))
     }
 
     /// 剪贴板里的三维场景（从三维画板、二维画板拷来的都行），换回三维画板的坐标
@@ -79,7 +143,7 @@ enum SpaceFigure {
         }
     }
     static func restored(_ scene: SpaceScene, size: CGSize) -> SpaceScene {
-        var s = placed(scene, size)
+        var s = scene.textPlaced(in: size)
         s.id = UUID()
         return s
     }
@@ -132,7 +196,7 @@ enum SpaceFigure {
         let size = CGSize(width: 2 * reach.width + 120, height: 2 * reach.height + 120)
         var s = key.scene
         s.view.scale = scale
-        s = placed(s, size)
+        s = s.textPlaced(in: size)
         let geo = SpaceSolver.solve(s)
         let corner = CGPoint(x: size.width / 2 + b.minX * scale, y: size.height / 2 + b.minY * scale)
         var plan = SpacePlan.build(s, geo, s.view, size)
@@ -145,23 +209,12 @@ enum SpaceFigure {
         return Entry(key: key, renderer: r, corner: corner)
     }
 
-    /// 文本从相对坐标换成这块画布上的坐标
-    private static func placed(_ scene: SpaceScene, _ size: CGSize) -> SpaceScene {
-        var s = scene
-        for i in s.objects.indices {
-            if case .text(let x, let y) = s.objects[i].definition {
-                s.objects[i].definition = .text(x: size.width / 2 + x * s.view.scale, y: size.height / 2 + y * s.view.scale)
-            }
-        }
-        return s
-    }
-
     /// 图形在屏幕上的范围，以世界单位计、相对视角中心（无限长的线不算，标注允许伸出去一点）
     static func box(_ scene: SpaceScene) -> CGRect? {
         var s = scene
         s.view.scale = 100
         let half = 100_000.0, size = CGSize(width: 2 * half, height: 2 * half)
-        s = placed(s, size)
+        s = s.textPlaced(in: size)
         let geo = SpaceSolver.solve(s)
         let plan = SpacePlan.build(s, geo, s.view, size)
         var lo = Vec2(.infinity, .infinity), hi = Vec2(-.infinity, -.infinity)

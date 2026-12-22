@@ -132,6 +132,12 @@ extension EditorModel {
         // 两次点在不同的地方不算双击
         let near = lastClick.map { $0.distance(to: p) < 6 } ?? true
         lastClick = p
+        if clickCount == 2, near, !multi, pointHit == nil, let id = objHit, case .image(let s)? = sketch[id]?.definition, s.space != nil, let openSpaceFigure {
+            selection = [id]
+            drag = .none
+            openSpaceFigure(id)
+            return
+        }
         if clickCount == 2, near, !multi, let id = pointHit ?? labelHit ?? objHit, ![.axes, .image, .ink, .button].contains(sketch[id]?.kind) {
             selection = [id]
             // 双击分段函数或数列本身（而非其标注）直接打开曲线编辑面板

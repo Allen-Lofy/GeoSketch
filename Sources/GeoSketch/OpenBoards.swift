@@ -33,6 +33,13 @@ final class OpenBoards: ObservableObject {
         }
     }
 
+    /// 开着的二维画板和它们的文稿
+    var editors: [(editor: EditorModel, document: NSDocument)] {
+        NSDocumentController.shared.documents.flatMap { d in
+            d.windowControllers.compactMap(\.window).compactMap { w in views.allObjects.first { $0.window === w }.map { ($0.editor, d) } }
+        }
+    }
+
     func refresh() {
         let now = open.map { Board(id: ObjectIdentifier($0.view), title: $0.title) }
         if now != list { list = now }

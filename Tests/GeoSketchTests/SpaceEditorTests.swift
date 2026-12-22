@@ -599,19 +599,19 @@ import Testing
     }
 
     @Test func presetsParseAndStayConsistent() throws {
-        for p in SpacePreset.all {
-            let s = try #require(p.scene, "\(p.id)")
+        for p in BuiltinTemplates.space {
+            let s = try #require(p.space)
             let g = SpaceSolver.solve(s)
-            #expect(s.objects.allSatisfy { g[$0.id] != .undefined }, "\(p.id)")
-            for o in s.objects where !o.label.visible { if case .angle(let k)? = g[o.id] { #expect(k.value == 90, "\(p.id) \(o.name)") } }
+            #expect(s.objects.allSatisfy { g[$0.id] != .undefined }, "\(p.name)")
+            for o in s.objects where !o.label.visible { if case .angle(let k)? = g[o.id] { #expect(k.value == 90, "\(p.name) \(o.name)") } }
         }
         let e = editor()
         e.tool = .preset
         #expect(e.activeSheet?.id == "presets" && e.tool == .select)
-        e.insertPreset(SpacePreset.all[0])
+        e.insertTemplate(BuiltinTemplates.space[0])
         #expect(!e.scene.axes.showAxes && e.activeSheet == nil)
         let first = e.scene.objects.count
-        e.insertPreset(SpacePreset.all[0])
+        e.insertTemplate(BuiltinTemplates.space[0])
         #expect(e.scene.objects.count == 2 * first && Set(e.scene.objects.map(\.name)).count == 2 * first)
         #expect(e.scene.objects.allSatisfy { e.geometry[$0.id] != .undefined })
     }
@@ -619,7 +619,7 @@ import Testing
     @Test func presetAnglesCanBeChanged() throws {
         for (id, values) in [("line-plane", [30.0, 60, 45]), ("dihedral", [60, 120, 90, 45]), ("skew", [40, 70])] {
             let e = editor()
-            e.insertPreset(try #require(SpacePreset.find(id)))
+            e.insertTemplate(try #require(BuiltinTemplates.space(id)))
             let k = try #require(e.scene.objects.first { if case .angle? = e.geometry[$0.id] { return $0.label.visible } else { return false } }).id
             #expect(e.canEditAngle(k), "\(id)")
             let before = e.scene
@@ -633,7 +633,7 @@ import Testing
         }
         // 二面角的角点可以拖，另一个角点跟着走，面仍是平的
         let e = editor()
-        e.insertPreset(try #require(SpacePreset.find("dihedral")))
+        e.insertTemplate(try #require(BuiltinTemplates.space("dihedral")))
         func p(_ n: String) throws -> Vec3 { try #require(e.scene.objects.first { $0.name == n }.flatMap { e.geometry[$0.id]?.asPoint }) }
         let was = try p("E")
         drag(e, was, was + Vec3(0, 1, 0))
@@ -647,7 +647,7 @@ import Testing
         let e = editor()
         e.settings = SettingsStore(defaults: scratchDefaults(), live: false)
         e.settings.value.snapGrid = false
-        e.insertPreset(try #require(SpacePreset.find(id)))
+        e.insertTemplate(try #require(BuiltinTemplates.space(id)))
         return e
     }
 

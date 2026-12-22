@@ -1,11 +1,43 @@
 // 把动画录成 MP4：内核一帧一帧地给出绘制指令，画到离屏画布上，用浏览器的 WebCodecs 编成 H.264，
 // 再自己封装成 MP4（只有一条视频轨，没有 B 帧，够用）。Windows 版（WebView2）和 Chrome、Edge 都能用
 import { call, paint, readOps, X } from './host.js'
+import { GIFEncoder } from './gif.js'
 
 /// 浏览器能不能编码 H.264
 export function canRecord() { return typeof VideoEncoder === 'function' && typeof VideoFrame === 'function' }
 
-/// 录制。onProgress(0…1) 返回 false 时取消。返回 MP4 的字节
+/// 录制。onProgress(0…1) 返回 false 时取消。返回 { bytes, gif }：MP4 或 GIF（按对话框里选的）
+export async function record(onProgress) {
+  const info = call('videoBegin')
+  if (!info) throw new Error('没有会动的对象：先把线上、圆上、曲线上的点或滑块加进运动控制台')
+  if (!info.gif) { call('videoEnd'); return { bytes: await recordVideo(onProgress), gif: false } }
+  const { frames, w, h } = info
+  try {
+    const gif = new GIFEncoder(w, h, info.gif), c = new OffscreenCanvas(w, h).getContext('2d', { alpha: false, willReadFrequently: true })
+    for (let i = 0; i < frames; i++) {
+      drawFrame(c, info, i)
+      gif.add(c.getImageData(0, 0, w, h).data)
+      if (i % 3 === 0) {
+        if (onProgress && onProgress(i / frames) === false) throw new Error('已取消')
+        await new Promise(r => setTimeout(r, 0))
+      }
+    }
+    onProgress?.(1)
+    return { bytes: gif.finish(), gif: true }
+  } finally { call('videoEnd') }
+}
+
+/// 把第 i 帧画到离屏画布上。内核按“画面大小（点）”画，这里按像素大小缩放，y 轴朝上
+function drawFrame(c, { w, h, pw, ph }, i) {
+  const strings = call('videoFrame', { x: i }), sx = w / pw, sy = h / ph
+  if (!Array.isArray(strings)) throw new Error('第 ' + (i + 1) + ' 帧没有画出来')
+  c.setTransform(1, 0, 0, 1, 0, 0)
+  c.fillStyle = '#fff'; c.fillRect(0, 0, w, h)
+  c.setTransform(sx, 0, 0, -sy, 0, h)
+  paint(c, readOps(X.opsCount()), strings, Math.max(sx, sy))
+}
+
+/// 录 MP4，返回字节
 export async function recordVideo(onProgress) {
   if (!canRecord()) throw new Error('这个浏览器不支持视频编码（WebCodecs），请用新版的 Chrome、Edge，或 Windows 版 GeoSketch')
   const info = call('videoBegin')
@@ -25,16 +57,9 @@ export async function recordVideo(onProgress) {
     })
     enc.configure(config)
     const cv = new OffscreenCanvas(w, h), c = cv.getContext('2d', { alpha: false })
-    // 内核按“画面大小（点）”画，这里按像素大小缩放，y 轴朝上
-    const sx = w / info.pw, sy = h / info.ph
     for (let i = 0; i < frames; i++) {
       if (failure) throw failure
-      const strings = call('videoFrame', { x: i })
-      if (!Array.isArray(strings)) throw new Error('第 ' + (i + 1) + ' 帧没有画出来')
-      c.setTransform(1, 0, 0, 1, 0, 0)
-      c.fillStyle = '#fff'; c.fillRect(0, 0, w, h)
-      c.setTransform(sx, 0, 0, -sy, 0, h)
-      paint(c, readOps(X.opsCount()), strings, Math.max(sx, sy))
+      drawFrame(c, info, i)
       const frame = new VideoFrame(cv, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) })
       enc.encode(frame, { keyFrame: i % (fps * 2) === 0 })
       frame.close()

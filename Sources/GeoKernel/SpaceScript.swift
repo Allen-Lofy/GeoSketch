@@ -90,6 +90,18 @@ extension ConstructionScript {
             return ("planePatch", [num(s.depth), num(s.width)] + (s.center == .zero ? [] : components(s.center, "o"))
                     + (s.normal == .unitZ ? [] : components(s.normal, "a")))
         case .slider(let value, let min, let max, let step, let x, let y): return ("slider", [num(value), num(min), num(max), num(step), num(x), num(y)])
+        case .surface(let s):
+            let u = [expression(s.u0), expression(s.u1)], v = [expression(s.v0), expression(s.v1)], grid = s.grid == 12 ? [] : ["grid=\(s.grid)"]
+            switch s.form {
+            case .graph: return ("surface3", [quote(s.z)] + u + v + grid)
+            case .parametric: return ("paramSurface3", [quote(s.x), quote(s.y), quote(s.z)] + u + v + grid)
+            case .revolution: return ("revolve3", [quote(s.x), quote(s.z)] + u + v + grid)
+            }
+        case .curve(let c): return ("curve3", [quote(c.x), quote(c.y), quote(c.z), expression(c.t0), expression(c.t1)])
+        case .sectionCurve(let s, let p): return ("sectionCurve3", [r(s), r(p)])
+        case .hitPoint(let a, let b, let i): return ("hit3", [r(a), r(b), String(i)])
+        case .pointOnSurface(let s, let u, let v): return ("onSurface3", [r(s), num(u), num(v)])
+        case .pointOnCurve(let c, let t): return ("onCurve3", [r(c), num(t)])
         case .text(let x, let y): return ("text3", [num(x), num(y)])
         case .pointOnSolid(let s, .edge(let i, let t)): return ("onEdge3", [r(s), "\(i)", num(t)])
         case .pointOnSolid(let s, .face(let i, let u, let v)): return ("onFace3", [r(s), "\(i)", num(u), num(v)])
@@ -131,9 +143,12 @@ extension ConstructionScript {
         }
     }
 
-    public static func parseSpace(_ text: String) throws -> SpaceBoard {
+    /// ids：这些名字沿用给定的编号
+    public static func parseSpace(_ text: String, ids: [String: UUID] = [:]) throws -> SpaceBoard { try parseSpace(statements(text), ids: ids) }
+
+    static func parseSpace(_ all: [Statement], ids: [String: UUID] = [:]) throws -> SpaceBoard {
         var groups: [[Statement]] = []
-        for st in try statements(text) {
+        for st in all {
             if groups.isEmpty || st.ctor == "scene" { groups.append([]) }
             groups[groups.count - 1].append(st)
         }
@@ -145,7 +160,7 @@ extension ConstructionScript {
             for st in group {
                 if let name = st.name {
                     guard names[name] == nil else { throw ScriptError(line: st.line, message: "名字 \(name) 重复") }
-                    names[name] = UUID()
+                    names[name] = ids[name] ?? UUID()
                 }
             }
             var builder = Builder(statements: [])
@@ -256,6 +271,18 @@ private extension ConstructionScript.Args {
             return ctor == "circumsphere3" ? .circumsphere(ids) : ctor == "insphere3" ? .insphere(ids) : .completion(ids)
         case "center3": return try .sphereCenter(ref(0))
         case "slider": return try .slider(value: number(0), min: number(1), max: number(2), step: number(3), x: number(4, default: 0), y: number(5, default: 0))
+        case "surface3":
+            return try .surface(SpaceSurfaceSpec(z: expression(0), u: (expression(1), expression(2)), v: (expression(3), expression(4)), grid: int("grid", default: 12)))
+        case "paramSurface3":
+            return try .surface(SpaceSurfaceSpec(form: .parametric, x: expression(0), y: expression(1), z: expression(2), u: (expression(3), expression(4)), v: (expression(5), expression(6)), grid: int("grid", default: 12)))
+        case "revolve3":
+            let turn = try positionalCount > 4 ? (expression(4), expression(5)) : ("0", "360")
+            return try .surface(SpaceSurfaceSpec(form: .revolution, x: expression(0), z: expression(1), u: (expression(2), expression(3)), v: turn, grid: int("grid", default: 12)))
+        case "curve3": return try .curve(SpaceCurveSpec(x: expression(0), y: expression(1), z: expression(2), t: (expression(3), expression(4))))
+        case "sectionCurve3": return try .sectionCurve(surface: ref(0), plane: ref(1))
+        case "hit3": return try .hitPoint(a: ref(0), b: ref(1), index: positionalCount > 2 ? int(2) : 0)
+        case "onSurface3": return try .pointOnSurface(surface: ref(0), u: number(1), v: number(2))
+        case "onCurve3": return try .pointOnCurve(curve: ref(0), t: number(1))
         case "text3": return try .text(x: number(0), y: number(1))
         case "onEdge3": return try .pointOnSolid(solid: ref(0), on: .edge(index: int(1), t: number(2)))
         case "onFace3": return try .pointOnSolid(solid: ref(0), on: .face(index: int(1), u: number(2), v: number(3)))

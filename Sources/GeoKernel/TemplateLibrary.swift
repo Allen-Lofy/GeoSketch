@@ -81,11 +81,9 @@ public struct TemplateLibrary: Sendable {
     /// 全部模板：内置在前
     public func all() -> [SketchTemplate] { builtins() + userTemplates() }
 
-    /// 分类：内置分类在前，自建分类按出现顺序
+    /// 分类：平面的内置分类、自建分类（按出现顺序）、三维的内置分类
     public func categories() -> [String] {
-        var out = BuiltinTemplates.categories
-        for t in userTemplates() where !out.contains(t.category) { out.append(t.category) }
-        return out
+        BuiltinTemplates.categories(with: userTemplates())
     }
 
     public func url(for t: SketchTemplate) -> URL {

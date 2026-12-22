@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 import GeoKernel
 
-struct TemplateLibraryView: View {
-    @ObservedObject var editor: EditorModel
+struct TemplateLibraryView<Host: TemplateHost>: View {
+    @ObservedObject var editor: Host
     @ObservedObject private var store = TemplateStore.shared
     @State private var naming: NamingTask?
     @State private var nameText = ""
@@ -37,8 +37,9 @@ struct TemplateLibraryView: View {
         var id: Bool { wholeSketch }
     }
 
-    private let columns = [GridItem(.adaptive(minimum: 110), spacing: 10)]
+    private let columns = [GridItem(.adaptive(minimum: 104), spacing: 10)]
 
+    private var space: Bool { editor.isSpaceBoard }
     private var collapsed: Set<String> { Set(collapsedRaw.split(separator: "|").map(String.init)) }
     private func toggle(_ cat: String) {
         var c = collapsed
@@ -52,22 +53,22 @@ struct TemplateLibraryView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Button("存所选为模板") { saving = SaveTask(wholeSketch: false) }
-                            .disabled(editor.selection.isEmpty)
-                        Button("存整个画板") { saving = SaveTask(wholeSketch: true) }
-                            .disabled(editor.sketch.objects.isEmpty)
+                            .disabled(!editor.hasTemplateSelection)
+                        Button(space ? "存整个场景" : "存整个画板") { saving = SaveTask(wholeSketch: true) }
+                            .disabled(!editor.hasTemplateContent)
                     }
                     .controlSize(.small)
-                    Text("单击缩略图插入；右上角 ⋯ 可收藏、编辑、移动分类、重命名、删除。")
+                    Text("单击缩略图\(space ? "放进场景" : "插入")；右上角 ⋯ 可收藏、编辑、移动分类、重命名、删除。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                let favs = store.favoriteTemplates
+                let favs = store.favoriteTemplates.filter { !space || $0.isSpace }
                 if !favs.isEmpty {
                     section("★ 收藏", favs)
                 }
-                ForEach(store.categories, id: \.self) { cat in
-                    let items = store.templates(in: cat)
+                ForEach(store.categories(space: space), id: \.self) { cat in
+                    let items = store.templates(in: cat, space: space)
                     if !items.isEmpty { section(cat, items) }
                 }
             }
@@ -95,7 +96,7 @@ struct TemplateLibraryView: View {
         } message: { task in
             switch task {
             case .delete: Text("模板文件会被删除，无法撤销。已经插入到画板里的内容不受影响。")
-            case .replace: Text("模板的内容会被替换为当前画板中所选的对象（自动包含它们依赖的点和线），无法撤销。")
+            case .replace: Text("模板的内容会被替换为\(space ? "当前场景" : "当前画板")中所选的对象（自动包含它们依赖的\(space ? "对象" : "点和线")），无法撤销。")
             case .reset: Text("你对这个内置模板做的修改（内容和名字）会被丢弃。")
             }
         }
@@ -139,9 +140,8 @@ struct TemplateLibraryView: View {
     }
 
     private func replace(_ t: SketchTemplate) {
-        let fresh = editor.makeTemplate(name: t.name, wholeSketch: false)
         do {
-            try store.replaceContent(of: t, objects: fresh.objects, view: fresh.view)
+            try store.replaceContent(of: t, with: editor.makeTemplate(name: t.name, wholeSketch: false, category: t.category))
             editor.status.message = "已用所选内容更新模板“\(t.name)”"
         } catch {
             NSAlert(error: error).runModal()
@@ -153,16 +153,16 @@ struct TemplateLibraryView: View {
     @ViewBuilder
     private func menuItems(_ t: SketchTemplate) -> some View {
         let builtin = store.isBuiltin(t)
-        Button("插入到画板") { editor.insertTemplate(t) }
+        Button(space ? "放进场景" : "插入到画板") { editor.insertTemplate(t) }
         Button(store.isFavorite(t) ? "取消收藏" : "收藏") { store.toggleFavorite(t) }
         Divider()
         Button("编辑模板…") { store.openForEditing(t) }
         Button("用所选内容替换…") { confirm = .replace(t) }
-            .disabled(editor.selection.isEmpty)
+            .disabled(!editor.hasTemplateSelection || t.isSpace != space)
         Button("重命名…") { nameText = t.name; naming = .rename(t) }
         if !builtin {
             Menu("移动到分类") {
-                ForEach(store.categories.filter { $0 != t.category }, id: \.self) { cat in
+                ForEach(store.categories(space: t.isSpace).filter { $0 != t.category }, id: \.self) { cat in
                     Button(cat) { store.move(t, to: cat) }
                 }
                 Divider()
@@ -210,6 +210,7 @@ struct TemplateLibraryView: View {
                     TemplateCell(template: t, image: store.thumbnail(for: t),
                                  modified: store.isBuiltin(t) && store.isModified(t),
                                  custom: !store.isBuiltin(t),
+                                 space: t.isSpace && !space,
                                  favorite: store.isFavorite(t),
                                  insert: { editor.insertTemplate(t) },
                                  toggleFavorite: { store.toggleFavorite(t) }) {
@@ -237,6 +238,8 @@ private struct TemplateCell<MenuContent: View>: View {
     let image: NSImage
     var modified = false
     var custom = false
+    /// 二维画板里标出三维的模板
+    var space = false
     var favorite = false
     let insert: () -> Void
     let toggleFavorite: () -> Void
@@ -256,7 +259,15 @@ private struct TemplateCell<MenuContent: View>: View {
                     )
             }
             .buttonStyle(.plain)
-            .help("单击插入“\(template.name)”")
+            .help(space ? "单击把“\(template.name)”作为一张三维图放进来" : "单击插入“\(template.name)”")
+            .overlay(alignment: .bottomTrailing) {
+                if space {
+                    Text("三维").font(.system(size: 9)).foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 3))
+                        .padding(5)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 Button(action: toggleFavorite) {
                     Image(systemName: favorite ? "star.fill" : "star")

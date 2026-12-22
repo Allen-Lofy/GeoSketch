@@ -118,6 +118,7 @@ struct PadEditor: View {
             case .solid(let p): SolidPickerSheet(editor: editor, at: p)
             case .slider(let p): SliderSheet(editor: editor, at: p)
             case .transformParam(let r, let src, let c): TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
+            case .matrix(let src): MatrixSheet(editor: editor, sources: src)
             case .tikz: TikZSheet(editor: editor)
             case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
             case .divide(let t): DivideSheet(editor: editor, target: t)

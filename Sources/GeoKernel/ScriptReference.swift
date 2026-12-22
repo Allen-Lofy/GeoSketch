@@ -99,6 +99,9 @@ extension ConstructionScript {
     s′ = reflect(src, l)                 关于直线 l 对称
     s′ = reflectPoint(src, O)            关于点 O 中心对称
     s′ = dilate(src, O, "2")             位似（比例，表达式）
+    s′ = invert(src, c)                  关于圆 c 反演（直线、圆互变；线段、射线变成圆弧；函数、圆锥曲线变成曲线）
+    s′ = matrix(src, "a", "b", "c", "d") 按矩阵 (a b; c d) 变换：x′ = ax + by，y′ = cx + dy（表达式）；后面可再写平移 "tx", "ty"。圆变成椭圆
+                                         （这两种的像会带一个 kind=…，是程序记的类型，自己写时不用写）
     （可变换：点、线、圆、多边形、圆锥曲线、圆弧、角标记、立体、轨迹）
     it = iterate([A, B, C, D] -> [E, F, G, H], depth=4)
                                          迭代：把依赖于原象点（A,B,C,D）的一段构造自动重复 depth 层（depth 可写数字、滑块名或表达式，0 不迭代，最多 12 层 / 8000 份）
@@ -107,7 +110,7 @@ extension ConstructionScript {
                                          onlyLast=true 时只显示最后一层（原图照常显示）；showPoints=true 时副本里也画点（默认不画）；各组原象点必须相同
 
     ## 标注、参数
-    ang = angleMark(A, V, C)             ∠AVC 的角标记（90° 自动画直角符号）；radius=20 为大小（像素）
+    ang = angleMark(A, V, C)             ∠AVC 的角标记（从 VA 逆时针转到 VC；90° 自动画直角符号）；radius=20 为大小（像素）
     T = text(x, y) [label="\text{文字} \frac{a}{b}"]   文本，内容写在 label 里（LaTeX，中文直接写）
                                          动态数值：label="|AB|={{len(A,B):2}}"，还有 angle(A,B,C)、area(poly)、
                                          perimeter(…)、radius(c)、slope(l)、x(A)、y(A)、len3d、angle3d，
@@ -139,7 +142,7 @@ extension ConstructionScript {
 
     ## 独立三维画板（与二维脚本分开）
     scene("原题")                         开始一个场景，名字在各场景独立；current=true 指定当前场景
-    view(preset=oblique)                  斜二测；其他预设 front、side、top、isometric
+    view(preset=oblique)                  斜二测（球会画成椭圆，有球时用 isometric）；其他预设 front、side、top、isometric
     view(yaw=45, pitch=30, scale=50, cx=0, cy=0, cz=0, distance=15)  自由视角（度），省略透视距离时默认平行
     axes3(show=true, grid=false, ticks=false, step=1, negative=false, extent=1, dashHidden=true)
         默认只画正半轴，长度随图形自动；maxx=4, maxy=4, maxz=4 改为固定长度；negative=true 加画负半轴；extent 为显示平面片的半边长
@@ -160,6 +163,13 @@ extension ConstructionScript {
     O = center3(S)                        球心
     b = complete3(c)                      补形：三条棱两两垂直、对棱相等等情况的棱锥补成长方体，只有一条侧棱垂直于底面的补成直棱柱
     V = vertex3(c, i)   U = onEdge3(c, i, t)   W = onFace3(c, i, u, v)   下标从 0 起，面内参数沿首顶点的两条邻边
+    f = surface3("x^2-y^2", -2, 2, -2, 2) 曲面 z = f(x, y)：式子、x 的范围、y 的范围；grid=12 每个方向的网格线数（0 不画），下同
+    f = paramSurface3("2cos(u)", "2sin(u)", "v", 0, "2pi", 0, 3)   参数曲面 (x, y, z)(u, v)：u 的范围、v 的范围
+    f = revolve3("sqrt(t)", "t", 0, 4)    旋转曲面：到 z 轴的距离、高度都写成 t 的式子，t 的范围；后面可以再写转过的角度，默认 0, 360
+    C = curve3("2cos(t)", "2sin(t)", "t/3", 0, "4pi")   空间曲线，参数 t
+    C = sectionCurve3(f, p)               曲面和平面的交线
+    P = hit3(l, f, 0)                     直线和曲面（或空间曲线和平面）的第几个交点，从 0 起
+    P = onSurface3(f, u, v)   P = onCurve3(C, t)   曲面、曲线上的点，参数值（z = f(x, y) 的 u、v 就是 x、y）
     p = planePatch(3, 4)                  一块平面 α：纵深 3、左右 4，中心用 ox、oy、oz，法向用 ax、ay、az（默认水平）
     k = angleMark3(A, V, C)               ∠AVC
     k = angleMark3(l, m)                  作出空间的角并标记：两条线（异面时自动平移）、一线一面、两个面（二面角）

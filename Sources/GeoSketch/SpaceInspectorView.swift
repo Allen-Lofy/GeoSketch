@@ -1,7 +1,27 @@
 import SwiftUI
 import GeoKernel
 
-/// 三维画板右侧的属性栏：选中对象时显示它的属性和样式；没选中时显示场景、视角、坐标轴
+/// 三维画板右侧：属性、模板两页，和二维画板一样
+struct SpaceSidePanel: View {
+    let editor: SpaceEditorModel
+    @State private var tab = 0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                Text("属性").tag(0)
+                Text("模板").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(10)
+            Divider()
+            if tab == 1 { TemplateLibraryView(editor: editor) } else { SpaceInspectorView(editor: editor) }
+        }
+    }
+}
+
+/// 三维画板的属性栏：选中对象时显示它的属性和样式；没选中时显示场景、视角、坐标轴
 struct SpaceInspectorView: View {
     @ObservedObject var editor: SpaceEditorModel
 
@@ -171,6 +191,24 @@ private struct SpaceObjectSection: View {
             }
         case .plane:
             if case .planePatch(let s) = object.definition { patchSection(s) }
+        case .surface:
+            if case .surface(let s) = object.definition {
+                Section("曲面") {
+                    SpaceRows(rows: [.init(title: "", latex: s.latex, text: "")])
+                    Button("修改式子和范围…") { editor.activeSheet = .surface(edit: object.id) }
+                    NumberField(title: "网格线", value: Binding(get: { Double(s.grid) }, set: { v in
+                        editor.edit([object.id], action: "网格线") { if case .surface(var s) = $0.definition { s.grid = Int(v); $0.definition = .surface(s) } }
+                    }), range: 0...24, step: 2, limits: 0...48, decimals: 0)
+                }
+            }
+        case .curve(let c):
+            Section("曲线") {
+                if case .curve(let s) = object.definition {
+                    SpaceRows(rows: [.init(title: "", latex: s.latex, text: "")])
+                    Button("修改式子和范围…") { editor.activeSheet = .surface(edit: object.id) }
+                }
+                LabeledContent("长度", value: fmt(c.length))
+            }
         case .solid(let mesh):
             if case .solid(let spec) = object.definition { SpaceSolidDims(editor: editor, id: object.id, spec: spec) }
             // 球的表面积、体积在下面的“怎么算”里
@@ -371,7 +409,7 @@ private struct SpaceStyleSection: View {
                 }
                 .pickerStyle(.segmented)
             }
-            if kind == .polygon || kind == .solid || kind == .angle {
+            if kind == .polygon || kind == .solid || kind == .angle || kind == .function {
                 NumberField(title: "填充", value: editor.styleBinding(\.fillOpacity, fallback: 0.12, action: "填充"),
                             range: 0...1, step: 0.05)
             }

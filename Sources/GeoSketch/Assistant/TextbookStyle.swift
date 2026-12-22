@@ -14,12 +14,19 @@ enum TextbookStyle {
             }
             let o = s.objects[i]
             if o.kind == .point {
+                // 没有自己定标签的位置：自动避开线和别的字母；F1、A12 写成下标
+                if o.label.visible, o.label.offset == LabelSpec().offset { s.objects[i].label.auto = true }
+                if o.label.text == nil, let t = subscripted(o.name) { s.objects[i].label.text = t }
+                // A′、A\prime：撇号要在右上角
+                if let t = s.objects[i].label.text, !t.contains("^"), t.contains("′") || t.contains("\\prime") {
+                    s.objects[i].label.text = t.replacingOccurrences(of: "\\prime", with: "'").replacingOccurrences(of: "′", with: "'").replacingOccurrences(of: " '", with: "'")
+                }
                 if o.style.color == base.color { s.objects[i].style.color = .ink }
                 if o.style.pointSize == base.pointSize { s.objects[i].style.pointSize = rich ? 3.2 : 2.8 }
                 continue
             }
             switch o.definition {
-            case .function, .parametric, .polarCurve, .ellipse, .hyperbola, .parabola, .conicEquation, .locus:
+            case .function, .piecewise, .parametric, .polarCurve, .ellipse, .hyperbola, .parabola, .conicEquation, .locus:
                 if o.style.color == base.color { s.objects[i].style.color = .ink }
                 if o.style.lineWidth == base.lineWidth { s.objects[i].style.lineWidth = 1.6 }
             case .angleMark:
@@ -27,15 +34,34 @@ enum TextbookStyle {
             case .polygon:
                 if o.style.color == base.color { s.objects[i].style.color = .blue; s.objects[i].style.lineWidth = 0 }
             case .axes(var a):
-                // 具体函数/数列要看得出数值，圆锥曲线的示意图不要刻度
-                if a.showNumbers, !s.objects.contains(where: {
+                // 具体函数/数列要看得出数值，圆锥曲线的示意图不要刻度；写了间距的、数轴，留着
+                if a.showNumbers, a.tickStep == 0, a.showXAxis, a.showYAxis, !s.objects.contains(where: {
                     if case .function = $0.definition { return true }
+                    if case .piecewise = $0.definition { return true }
                     if case .sequence = $0.definition { return true }
                     return false
                 }) { a.showNumbers = false; a.showTicks = false }
                 s.objects[i].definition = .axes(a)
             default: break
             }
+        }
+    }
+
+    /// F1 → F_1，A12′ → A_{12}′
+    static func subscripted(_ name: String) -> String? {
+        guard let f = name.first, f.isASCII, f.isLetter else { return nil }
+        let digits = name.dropFirst().prefix { $0.isASCII && $0.isNumber }, rest = name.dropFirst(1 + digits.count)
+        guard !digits.isEmpty, rest.allSatisfy({ $0 == "'" || $0 == "′" }) else { return nil }
+        return "\(f)_" + (digits.count == 1 ? "\(digits)" : "{\(digits)}") + rest
+    }
+
+    /// 角标记从第一条边逆时针转到第二条：两条边的顺序写反了会画成大于 180° 的，换过来
+    private static func turnAngles(_ s: inout Sketch, created: Set<UUID>) {
+        guard s.objects.contains(where: { $0.kind == .angle && created.contains($0.id) }) else { return }
+        let g = Solver.solve(s).geometry
+        for i in s.objects.indices where created.contains(s.objects[i].id) {
+            guard case .angleMark(let a, let v, let c, let r) = s.objects[i].definition, let p = g[a]?.asPoint, let q = g[v]?.asPoint, let t = g[c]?.asPoint else { continue }
+            if (p - q).cross(t - q) < -1e-9 { s.objects[i].definition = .angleMark(a: c, vertex: v, c: a, radius: r) }
         }
     }
 
@@ -52,6 +78,7 @@ enum TextbookStyle {
     /// axes：这次提问里新建的、没写范围的坐标轴
     static func finish(_ s: inout Sketch, created: Set<UUID>, axes: Set<UUID>, grid: Bool = false) {
         dashHidden(&s, created: created)
+        turnAngles(&s, created: created)
         for i in s.objects.indices where created.contains(s.objects[i].id) {
             guard case .axes(var a) = s.objects[i].definition else { continue }
             a.showGrid = grid

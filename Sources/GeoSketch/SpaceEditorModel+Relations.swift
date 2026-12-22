@@ -33,7 +33,7 @@ extension SpaceEditorModel {
         guard !o.locked else { return false }
         switch o.definition {
         case .point: return !Self.numericAxes(o.definition).isEmpty || driver(of: o.id) != nil
-        case .pointOnLine, .pointOnPlane, .pointOnSolid: return true
+        case .pointOnLine, .pointOnPlane, .pointOnSolid, .pointOnSurface, .pointOnCurve: return true
         case .foot, .intersectLinePlane: return !freeSources(o.definition).isEmpty
         default: return false
         }
@@ -72,7 +72,7 @@ extension SpaceEditorModel {
             guard let o = object(id) else { continue }
             switch o.definition {
             case .point where Self.numericAxes(o.definition).count < 3 || o.locked: return []
-            case .pointOnLine, .pointOnPlane, .pointOnSolid, .solidVertex, .solid: return []
+            case .pointOnLine, .pointOnPlane, .pointOnSolid, .pointOnSurface, .pointOnCurve, .hitPoint, .solidVertex, .solid: return []
             default: break
             }
         }

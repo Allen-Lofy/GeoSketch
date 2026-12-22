@@ -7,19 +7,16 @@ import GeoKernel
 extension EditorModel {
     // MARK: - 构造预览 / 框选框
 
+    /// 画布上看得见的痕迹。only：只要这些点的（拷贝所选）
+    func shownTraces(only: Set<UUID>? = nil) -> [(color: RGBA, points: [Vec2])] {
+        traces.filter { $0.value.count >= 2 && only?.contains($0.key) ?? true }.sorted { $0.key.uuidString < $1.key.uuidString }
+            .map { (sketch[$0.key]?.style.color ?? .blue, $0.value) }
+    }
+
     func drawOverlay(in ctx: CGContext) {
         let vp = viewport
         // 追踪痕迹
-        for (id, pts) in traces where pts.count >= 2 {
-            let color = sketch[id]?.style.color ?? .blue
-            ctx.saveGState()
-            ctx.setStrokeColor(color.withAlpha(0.55))
-            ctx.setLineWidth(1.8)
-            ctx.setLineJoin(.round)
-            ctx.addLines(between: pts.map { vp.toScreen($0) })
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
+        for t in shownTraces() { SketchRenderer.drawTrace(t.points, t.color, vp, in: ctx) }
         // 修剪：鼠标下面要删掉的那段（红色虚线）
         if tool == .trim, let pts = trimPreview, pts.count >= 2 {
             ctx.saveGState()

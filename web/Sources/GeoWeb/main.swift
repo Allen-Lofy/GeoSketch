@@ -27,8 +27,16 @@ final class WebApp {
     var sheet: SheetModel? { didSet { uiDirty = true } }
     /// 等网页拿去写剪贴板的图（三视图、平面展开图），和它的名字
     var figure: (sketch: Sketch, what: String)?
+    /// 上次送给二维画板的场景
+    var scenesSent: [SpaceScene] = []
+    /// 要在三维画板里打开的场景：网页看到 openSceneRequest 变了就来取
+    var openScene: SpaceScene? { didSet { if openScene != nil { openSceneRequest += 1 } } }
+    var openSceneRequest = 0
+    /// 撤销以后要和开着的三维画板再对一遍
+    var followAsk = 0
     /// 三视图窗口里的预览
     var figurePreview: Sketch?
+    var surfacePreview: (SpaceEditorModel, SpaceDefinition)?
 
     // MARK: 录 MP4（WebCodecs 编码，见 site/video.js）
     struct VideoJob { var player: EditorModel; var frames: Int; var fps: Int; var w: Int; var h: Int; var size: CGSize; var background: RGBA; var name: String }
@@ -38,26 +46,41 @@ final class WebApp {
     /// 从时间轴的开头录
     var videoFromStart = true
     private var video: VideoJob?
+    private var clip: (clip: SpaceClip, fps: Int)?
     /// 上一次录的：秒数、像素、动的对象（AI 助手回给模型）
     struct VideoInfo: Codable { var seconds: Double; var w: Int; var h: Int; var names: String }
     var lastVideoInfo = VideoInfo(seconds: 0, w: 0, h: 0, names: "")
 
     /// 开始录：按现在的画面（范围、大小）建一个只在内存里走动画的编辑器
     func videoBegin() -> [String: Double]? {
+        if let space {
+            let clip = SpaceClip(space), o = videoOptions, delay = AnimationPlayback.gifDelay(o.fps)
+            guard !clip.scene.tracks.isEmpty else { return nil }
+            let fps = o.gif ? 100 / delay : min(60, max(1, o.fps)), (w, h) = AnimationPlayback.pixelSize(clip.size, scale: o.scale)
+            let seconds = min(AnimationPlayback.maxSeconds, max(0.1, o.seconds ?? clip.length))
+            self.clip = (clip, fps)
+            return ["frames": max(1, (seconds * Double(fps)).rounded()), "fps": Double(fps), "w": Double(w), "h": Double(h),
+                    "pw": clip.size.width, "ph": clip.size.height, "gif": o.gif ? Double(delay) : 0]
+        }
         let s = videoFromStart && editor.timelineOrigin != nil ? editor.sketchAtTimelineStart : editor.sketch, size = editor.viewSize, o = videoOptions
         let ids = o.objects ?? AnimationPlayback.defaultObjects(s)
         guard !ids.isEmpty else { return nil }
-        let fps = min(60, max(1, o.fps))
+        let gifDelay = AnimationPlayback.gifDelay(o.fps), fps = o.gif ? 100 / gifDelay : min(60, max(1, o.fps))
         let seconds = min(AnimationPlayback.maxSeconds, max(0.1, o.seconds ?? AnimationPlayback.naturalDuration(s, size: size, options: o)))
         let (w, h) = AnimationPlayback.pixelSize(size, scale: o.scale)
         video = VideoJob(player: AnimationPlayback.player(s, size: size, ids: ids, options: o), frames: max(1, Int((seconds * Double(fps)).rounded())),
                          fps: fps, w: w, h: h, size: size, background: s.background, name: "")
         lastVideoInfo = VideoInfo(seconds: Double(video!.frames) / Double(fps), w: w, h: h, names: s.objects.filter { ids.contains($0.id) }.map(\.name).joined(separator: "、"))
-        return ["frames": Double(video!.frames), "fps": Double(fps), "w": Double(w), "h": Double(h), "pw": size.width, "ph": size.height]
+        return ["frames": Double(video!.frames), "fps": Double(fps), "w": Double(w), "h": Double(h), "pw": size.width, "ph": size.height, "gif": o.gif ? Double(gifDelay) : 0]
     }
 
     /// 第 i 帧的绘制指令（i > 0 时先走一帧）。画布坐标：画面大小（点），网页按像素大小缩放
     func videoFrame(_ i: Int) -> CGContext? {
+        if let clip {
+            let c = CGContext()
+            clip.clip.draw(at: Double(i) / Double(clip.fps), in: c)
+            return c
+        }
         guard let v = video else { return nil }
         if i > 0 { v.player.recordingStep(dt: 1 / Double(v.fps)) }
         let c = CGContext()
@@ -65,7 +88,7 @@ final class WebApp {
         return c
     }
 
-    func videoEnd() { video?.player.stopAllAnimations(); video = nil }
+    func videoEnd() { clip = nil; video?.player.stopAllAnimations(); video = nil }
 
     private var sheetCache: SheetModel?
     private(set) var curve: CurveModel?
@@ -78,7 +101,7 @@ final class WebApp {
     // AI 助手（AI.swift）
     /// 反馈问题里附带的版本、系统（网页告诉我们：版本|浏览器信息）
     var platform = "网页版|"
-    var native = false, aiCanvas: AssistantCanvas?, aiAfter: [GeoObject]?, aiModels: [String] = [], aiCheck = 0, aiNote: (String, Bool)?, aiSteps: [String] = []
+    var native = false, aiCanvas: AssistantCanvas?, aiAfter: [GeoObject]?, aiModels: [String] = [], aiCheck = 0, aiFind = 0, ollama = Ollama.State.checking, aiNote: (String, Bool)?, aiSteps: [String] = []
     private var subs = Set<AnyCancellable>()
     private var panels: [String: Panel] = [:]
     private var menu: [MenuEntry] = []
@@ -96,6 +119,12 @@ final class WebApp {
         ShortcutStore.shared.objectWillChange.sink(touch).store(in: &subs)
         WorkspaceStore.shared.objectWillChange.sink(touch).store(in: &subs)
         Exporter.download = { [weak self] n, t, d in self?.download(n, t, d) }
+        editor.refreshFollowing = { [weak self] in if self?.editor.hasFollowing == true { self?.followAsk += 1 } }
+        editor.openSpaceScene = { [weak self] s in self?.openScene = s; self?.uiDirty = true }
+        editor.openSpaceFigure = { [weak self] id in
+            guard let self, let s = self.editor.sceneToEdit(id) else { return }
+            self.editor.openSpaceScene?(s)
+        }
     }
     func download(_ name: String, _ type: String, _ d: Data) {
         let b = Array(d)
@@ -162,12 +191,13 @@ final class WebApp {
         var sheet: SheetState?, curve: CurveState?, help: Int
         /// 录 MP4 的请求（加一时网页开始录）
         var videoRequest = 0
-        var assistant: Int, sideToggle: Int, aiCheck: Int, toolbar: [String: Bool]
+        var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, toolbar: [String: Bool]
         /// 外观：system / light / dark
         var appearance: String
         /// 是否处于三维画板模式，以及三维画板专属状态
         var is3D = false
         var space: SpaceState? = nil
+        var openScene = 0, followAsk = 0
         /// 自由变换的数值条（没在变换时没有）
         var transform: TransformState? = nil
     }
@@ -204,7 +234,7 @@ final class WebApp {
                      inspector: ins.rows, templates: tr, settings: gr, settingsPage: settingsPage,
                      commandInput: SettingsStore.shared.value.showCommandInput, showInspector: SettingsStore.shared.value.showInspector, showHidden: editor.showHidden,
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
-                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck,
+                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck, aiFind: aiFind,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
                                "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
@@ -213,6 +243,8 @@ final class WebApp {
         state.folded = SettingsStore.shared.value.toolbarFolded
         if gr != nil { state.settingsDirty = settingsSession.dirty }
         state.videoRequest = videoRequest
+        state.openScene = openSceneRequest
+        state.followAsk = followAsk
         if editor.showMotionConsole { let p = buildMotion(); panels["m"] = p; state.motion = p.rows } else { panels["m"] = nil }
         state.rate = editor.animationRate
         state.showInk = editor.showInk
@@ -225,7 +257,7 @@ final class WebApp {
         return state
     }
     private var banner: (String?, String) {
-        guard let id = editor.sketch.templateID else { return (nil, "") }
+        guard let id = (space?.sketch ?? editor.sketch).templateID else { return (nil, "") }
         guard let t = templates.find(id) else { return ("这个画板关联的模板已被删除", "另存为新模板") }
         return ((templates.isBuiltin(t) ? "正在编辑内置模板" : "正在编辑模板") + "“\(t.name)”：修改完成后点“保存到模板”" + (templates.isBuiltin(t) ? "（可在模板库 ⋯ 菜单中恢复默认）" : ""), "保存到模板")
     }
@@ -253,7 +285,8 @@ final class WebApp {
     private func spaceState(_ sp: SpaceEditorModel) -> State {
         let ins = buildSpaceInspector(sp, self)
         panels["i"] = ins
-        var gr: [Row]?
+        var tr: [Row]?, gr: [Row]?
+        if wantsTemplates { let p = buildTemplates(); panels["t"] = p; tr = p.rows }
         if wantsSettings { let p = buildSettings(); panels["g"] = p; gr = p.rows }
         var ss: SheetState?
         if let m = currentSheet {
@@ -282,25 +315,25 @@ final class WebApp {
             workspace: "",
             background: "#FFFFFF",
             inspector: ins.rows,
-            templates: nil,
+            templates: tr,
             settings: gr,
             settingsPage: settingsPage,
             commandInput: false,
             showInspector: settings.showInspector,
             showHidden: false,
-            banner: nil,
-            bannerOK: "",
+            banner: banner.0,
+            bannerOK: banner.1,
             sheet: ss,
             curve: nil,
             help: editor.helpRequest,
             assistant: editor.assistantRequest,
             sideToggle: editor.inspectorRequest,
-            aiCheck: aiCheck,
+            aiCheck: aiCheck, aiFind: aiFind,
             toolbar: [
                 "ai": false,
                 "export": settings.toolbarExport,
                 "help": settings.toolbarHelp,
-                "motion": false,
+                "motion": true,
                 "axes": false,
                 "axesOn": false,
                 "side": settings.toolbarInspector
@@ -314,6 +347,7 @@ final class WebApp {
         if gr != nil { st.settingsDirty = settingsSession.dirty }
         st.videoRequest = videoRequest
         st.is3D = true
+        if sp.showMotion { let p = buildSpaceMotion(sp); panels["m"] = p; st.motion = p.rows } else { panels["m"] = nil }
         st.space = SpaceState(
             preset: sp.view.preset?.rawValue ?? "",
             perspective: sp.view.projection != .parallel,
@@ -341,7 +375,7 @@ final class WebApp {
         head.append(("×" + AxesLayoutFormat.format(e.animationRate, decimals: 2), { e.animationRate = next }))
         let adding = e.animatableSelection.filter { $0.animation == nil }
         if !adding.isEmpty { head.append(("＋ 添加所选", { e.addToMotionConsole(adding.map(\.id)) })) }
-        if !objs.isEmpty { head.append(("录制 MP4", { e.activeSheet = .recordVideo })) }
+        if !objs.isEmpty { head.append(("录制", { e.activeSheet = .recordVideo })) }
         head.append(("收起", { e.showMotionConsole = false }))
         p.buttons(head, label: "运动控制台")
         if objs.isEmpty { p.caption("选中线上、圆上、曲线上的点或滑块，点“＋ 添加所选”。") }
@@ -456,14 +490,18 @@ final class WebApp {
         editor.startAutoplay()
     }
     func thumb(_ id: String, _ w: Double, _ h: Double) -> CGContext? {
-        if id.hasPrefix("space:"), let p = SpacePreset.find(String(id.dropFirst(6))) {
+        /// 按 176 宽画好再放大，字和线的粗细正常
+        func framed(_ width: Double, _ body: (CGContext, CGSize) -> Void) -> CGContext {
             let c = CGContext()
             c.setFillColor(.white)
             c.fill(CGRect(x: 0, y: 0, width: w, height: h))
-            c.scaleBy(x: w / 176, y: w / 176)
-            p.drawThumbnail(in: c, size: CGSize(width: 176, height: h * 176 / w))
+            c.scaleBy(x: w / width, y: w / width)
+            body(c, CGSize(width: width, height: h * width / w))
             return c
         }
+        if id.hasPrefix("surface:"), let x = SpaceSurfaceExample.find(String(id.dropFirst(8))) { return framed(176) { x.drawThumbnail(in: $0, size: $1) } }
+        if id == "surface", let (e, d) = surfacePreview { return framed(480) { e.drawSurfacePreview(d, in: $0, size: $1) } }
+        if let s = (id == "draft" ? draft : UUID(uuidString: id).flatMap(templates.find))?.space { return framed(200) { SpacePreset.draw(s, in: $0, size: $1, shrink: 1) } }
         if id == "flat" {
             let c = CGContext()
             c.setFillColor(.white)
@@ -754,6 +792,8 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
             case "duplicate": sp.duplicateScene(i)
             case "delete": sp.deleteScene(i)
             case "rename": sp.renameScene(i, to: r.k ?? "")
+            case "left": sp.moveScene(i, to: i - 1)
+            case "right": sp.moveScene(i, to: i + 1)
             default: break
             }
         }
@@ -770,7 +810,26 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         default: return reply("")
         }
     case "stopAnimations": e.stopAllAnimations(); return done()
-    case "motionConsole": e.showMotionConsole.toggle(); return done()
+    case "motionConsole": if let sp = app.space { sp.showMotion.toggle() } else { e.showMotionConsole.toggle() }; return done()
+    case "spaceRecord": app.space?.exportAnimation(); return done()
+    case "sceneSend":   // 三维画板：给二维画板的内容；和上次一样时返回空（f 为 true 时总给）
+        guard let sp = app.space, r.f == true || app.scenesSent != sp.board.scenes else { return reply("") }
+        app.scenesSent = sp.board.scenes
+        let ready = sp.board.scenes.map { SpaceFigure.portable($0, size: sp.viewSize) }
+        return reply(String(decoding: (try? JSONEncoder().encode(ready)) ?? Data(), as: UTF8.self))
+    case "sceneReceive":   // 二维画板：换上新的图形
+        guard app.space == nil, let list = try? JSONDecoder().decode([SpaceScene].self, from: Data((r.v ?? "").utf8)) else { return reply(false) }
+        let changed = e.follow(list)
+        if changed { app.canvasDirty = true; app.uiDirty = true }
+        return reply(changed)
+    case "sceneFollowing": return reply(app.space == nil && e.hasFollowing)
+    case "sceneShow":   // 别的画板要改这个场景：在这里就切过去
+        guard let sp = app.space, let i = sp.board.scenes.firstIndex(where: { $0.id.uuidString == r.v }) else { return reply(false) }
+        sp.selectScene(i); _ = done(); return reply(true)
+    case "openScene":   // 网页取走要打开的场景
+        let s = app.openScene; app.openScene = nil
+        guard let s else { return reply(["", ""]) }
+        return reply([s.id.uuidString, String(decoding: (try? JSONEncoder().encode(SketchDocument.space([s]).sketch)) ?? Data(), as: UTF8.self)])
     case "toggleAxes": e.toggleAxes(); return done()
     case "transform":   // 自由变换的数值条
         switch r.v {
@@ -812,7 +871,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         do {
             let (s, rep) = try GeoGebraFile.sketch(from: Data(base64Encoded: r.v ?? "") ?? Data())
             app.load(s)
-            e.zoomToFitIfOffscreen()
+            if let sp = app.space { sp.zoomToFitIfOffscreen() } else { e.zoomToFitIfOffscreen() }
             _ = done()
             return reply(["error": "", "summary": rep.summary, "details": rep.details ?? ""])
         } catch { return reply(["error": "\(error)", "summary": "", "details": ""]) }

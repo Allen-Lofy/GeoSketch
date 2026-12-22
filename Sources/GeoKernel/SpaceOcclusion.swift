@@ -54,13 +54,15 @@ struct SpaceOccluder {
     let gradient: Vec2
     let left, right, bottom, top: Double
 
-    init?(id: UUID, indices: [Int], points: [Vec3]) {
+    /// margin 是世界单位的余量：曲面用小四边形代替，贴在曲面上的线、点不能被它自己挡住
+    init?(id: UUID, indices: [Int], points: [Vec3], margin: Double = 0, scale: Double = 1) {
         let n = spaceAreaVector(points)
         guard abs(n.z) > 1e-8, let p = points.first else { return nil }
         self.id = id
         self.indices = indices
-        origin = p
         gradient = Vec2(-n.x / n.z, -n.y / n.z)
+        let slope = gradient.length * scale
+        origin = margin > 0 ? Vec3(p.x, p.y, p.z - margin * (1 + slope * slope).squareRoot()) : p
         polygon = points.map(\.xy)
         var l = p.x, r = p.x, b = p.y, t = p.y
         for q in points {

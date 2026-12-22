@@ -52,7 +52,10 @@ public enum SketchEdit {
         }
         if !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let before = t
-            do { t.objects = try ConstructionScript.apply(script, to: t.objects) } catch let e as ScriptError { throw EditError("脚本有错误：\(e.description)") }
+            do { t.objects = try ConstructionScript.apply(script, to: t.objects) } catch let e as ScriptError {
+                let all = ConstructionScript.diagnose(script, to: before.objects)
+                throw EditError("脚本有错误，什么都没改：\n" + (all.isEmpty ? e.description : all.joined(separator: "\n")))
+            }
             for o in t.objects {
                 if let old = before[o.id] { if old != o { out.modified.append(o.name) } } else { out.added.append(o.name) }
             }
@@ -70,12 +73,27 @@ public enum SketchEdit {
         return "\(e)（≈ \(d)）"
     }
 
+    /// 立体图形上的点：len、dist、angle 按空间里的量（画面上的投影长度没有意义）
+    public static func spatial(_ e: Expr, _ ctx: EvalContext) -> Expr {
+        switch e {
+        case .number, .variable: return e
+        case .negate(let a): return .negate(spatial(a, ctx))
+        case .binary(let op, let a, let b): return .binary(op, spatial(a, ctx), spatial(b, ctx))
+        case .integral(let v, let a, let b, let f): return .integral(variable: v, lower: spatial(a, ctx), upper: spatial(b, ctx), body: spatial(f, ctx))
+        case .call(let name, let args):
+            let to = ["len": "len3d", "dist": "len3d", "angle": "angle3d"][name]
+            let solids = args.map { a -> UUID? in if case .variable(let n) = a { return ctx.space(n)?.solid }; return nil }
+            if let to, let first = solids.first, first != nil, solids.allSatisfy({ $0 == first }), args.count == (to == "len3d" ? 2 : 3) { return .call(to, args) }
+            return .call(name, args.map { spatial($0, ctx) })
+        }
+    }
+
     public static func measure(_ s: Sketch, expressions: [String]) -> String {
         let r = Solver.solve(s)
         let ctx = EvalContext.of(s, result: r)
         return expressions.map { src in
             do {
-                let e = try ExprParser.parse(src), v = try e.evaluate(ctx)
+                let e = spatial(try ExprParser.parse(src), ctx), v = try e.evaluate(ctx)
                 return "\(src) = \(v.isFinite ? number(v, angle: ExactValue.isAngle(e)) : "没有意义")"
             } catch { return "\(src)：算不出来（\(error)）" }
         }.joined(separator: "\n")

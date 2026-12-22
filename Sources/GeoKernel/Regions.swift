@@ -40,7 +40,7 @@ public struct RegionArrangement: Sendable {
             if !p.isEmpty { polys[id, default: []] += p }
         }
         polylines = polys
-        cycles = Self.build(polys, lo: lo, hi: hi)
+        cycles = Self.build(polys, simple: Set(curves.filter { Self.isSimple($0.1) }.map(\.0)), lo: lo, hi: hi)
     }
 
     // MARK: 折线
@@ -120,13 +120,23 @@ public struct RegionArrangement: Sendable {
 
     private struct Seg { var a: Vec2, b: Vec2, id: UUID }
 
-    static func build(_ polys: [UUID: [(pts: [Vec2], closed: Bool)]], lo: Vec2, hi: Vec2) -> [Cycle] {
-        var segs: [Seg] = []
-        for (id, list) in polys {
+    /// 不会和自己相交的曲线：它的各小段之间不用求交（函数图像有几千段，占了绝大部分时间）
+    static func isSimple(_ g: Geometry) -> Bool {
+        switch g {
+        case .line, .circle, .conic: return true
+        case .arc(let a): return !a.sector && abs(a.sweep) < 2 * .pi
+        case .function(let f): return f.isBaseGraph
+        default: return false
+        }
+    }
+
+    static func build(_ polys: [UUID: [(pts: [Vec2], closed: Bool)]], simple: Set<UUID> = [], lo: Vec2, hi: Vec2) -> [Cycle] {
+        var segs: [Seg] = [], owner: [Int] = []       // 属于哪条不自交的曲线；其他的各段都不同，照样两两比
+        for (n, (id, list)) in polys.enumerated() {
             for (pts, closed) in list {
                 for i in 0..<(closed ? pts.count : pts.count - 1) {
                     let a = pts[i], b = pts[(i + 1) % pts.count]
-                    if a.distance(to: b) > 0 { segs.append(Seg(a: a, b: b, id: id)) }
+                    if a.distance(to: b) > 0 { owner.append(simple.contains(id) ? n : -1 - segs.count); segs.append(Seg(a: a, b: b, id: id)) }
                 }
             }
         }
@@ -151,6 +161,7 @@ public struct RegionArrangement: Sendable {
             for ii in 0..<list.count {
                 for jj in (ii + 1)..<list.count {
                     let i = min(list[ii], list[jj]), j = max(list[ii], list[jj])
+                    if owner[i] == owner[j] { continue }
                     guard tested.insert(Int64(i) * Int64(segs.count) + Int64(j)).inserted else { continue }
                     intersect(segs[i], segs[j], eps) { t, u in
                         splits[i].append(t)

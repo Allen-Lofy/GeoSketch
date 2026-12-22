@@ -25,8 +25,10 @@ final class WebTemplates {
             return o
         }
     }
-    var categories: [String] { var c = BuiltinTemplates.categories; for t in state.users where !c.contains(t.category) { c.append(t.category) }; return c }
-    func list(_ c: String) -> [SketchTemplate] { builtins.filter { $0.category == c } + state.users.filter { $0.category == c } }
+    func categories(space: Bool) -> [String] { BuiltinTemplates.categories(with: state.users, space: space) }
+    func list(_ c: String, space: Bool = false) -> [SketchTemplate] { (builtins + state.users).filter { $0.category == c && (!space || $0.isSpace) } }
+    /// 平面图的模板
+    var flat: [SketchTemplate] { (builtins + state.users).filter { !$0.isSpace } }
     func find(_ id: UUID) -> SketchTemplate? { state.users.first { $0.id == id } ?? builtins.first { $0.id == id } }
     func isBuiltin(_ t: SketchTemplate) -> Bool { builtinIDs.contains(t.id) }
     func isModified(_ t: SketchTemplate) -> Bool { state.overrides?.contains { $0.id == t.id } ?? false }
@@ -40,8 +42,8 @@ final class WebTemplates {
         } else if let i = state.users.firstIndex(where: { $0.id == t.id }) { state.users[i] = t } else { state.users.append(t) }
         store()
     }
-    func replaceContent(of t: SketchTemplate, objects: [GeoObject], view: ViewState?) { var n = t; n.objects = objects; n.view = view; save(n) }
-    func duplicate(_ t: SketchTemplate) { save(SketchTemplate(name: t.name + "（副本）", category: t.category, objects: t.objects, view: t.view)) }
+    func replaceContent(of t: SketchTemplate, with f: SketchTemplate) { var n = t; (n.objects, n.view, n.space) = (f.objects, f.view, f.space); save(n) }
+    func duplicate(_ t: SketchTemplate) { save(SketchTemplate(name: t.name + "（副本）", category: t.category, objects: t.objects, view: t.view, space: t.space)) }
     func move(_ t: SketchTemplate, to c: String) { guard !isBuiltin(t) else { return }; var n = t; n.category = c; save(n) }
     func rename(_ t: SketchTemplate, to s: String) { var n = t; n.name = s; save(n) }
     func resetBuiltin(_ t: SketchTemplate) { state.overrides?.removeAll { $0.id == t.id }; store() }
@@ -54,12 +56,15 @@ extension WebApp {
         set { UserDefaults.standard.set(newValue.sorted().joined(separator: "|"), forKey: "collapsedTemplateCategories") }
     }
 
+    /// 正在用的画板：二维或三维
+    var templateHost: any TemplateHost { space ?? editor }
+
     func buildTemplates() -> Panel {
-        let p = Panel("t"), e = editor
+        let p = Panel("t"), e = templateHost, space = e.isSpaceBoard
         p.section("")
-        p.buttons([("存所选为模板", { if !e.selection.isEmpty { self.saveTemplate(whole: false) } else { e.status.message = "先选中要存的对象" } }),
-                   ("存整个画板", { if !e.sketch.objects.isEmpty { self.saveTemplate(whole: true) } })])
-        p.caption("单击缩略图插入；右上角 ⋯ 可收藏、编辑、移动分类、重命名、删除。自己的模板存在这个浏览器里。")
+        p.buttons([("存所选为模板", { if e.hasTemplateSelection { self.saveTemplate(whole: false) } else { e.status.message = "先选中要存的对象" } }),
+                   (space ? "存整个场景" : "存整个画板", { if e.hasTemplateContent { self.saveTemplate(whole: true) } })])
+        p.caption("单击缩略图\(space ? "放进场景" : "插入")；右上角 ⋯ 可收藏、编辑、移动分类、重命名、删除。自己的模板存在这个浏览器里。")
         func cards(_ title: String, _ list: [SketchTemplate]) {
             guard !list.isEmpty else { return }
             let closed = collapsed.contains(title)
@@ -70,32 +75,31 @@ extension WebApp {
             }
             for t in list {
                 let builtin = templates.isBuiltin(t)
-                p.card(t.name, id: t.id.uuidString, version: templates.version, badge: builtin ? (templates.isModified(t) ? "已修改" : "") : "自定义",
+                p.card(t.name, id: t.id.uuidString, version: templates.version, badge: [t.isSpace && !space ? "三维" : "", builtin ? (templates.isModified(t) ? "已修改" : "") : "自定义"].filter { !$0.isEmpty }.joined(separator: " "),
                        star: templates.isFavorite(t), toggleStar: { self.templates.toggleFavorite(t) }, menu: menu(t)) { e.insertTemplate(t) }
             }
         }
-        cards("★ 收藏", templates.favorites)
-        for c in templates.categories { cards(c, templates.list(c)) }
+        cards("★ 收藏", templates.favorites.filter { !space || $0.isSpace })
+        for c in templates.categories(space: space) { cards(c, templates.list(c, space: space)) }
         return p
     }
 
     private func menu(_ t: SketchTemplate) -> [Panel.Item] {
-        let e = editor, builtin = templates.isBuiltin(t)
+        let e = templateHost, space = e.isSpaceBoard, builtin = templates.isBuiltin(t)
         var m: [Panel.Item] = [
-            .init(title: "插入到画板") { e.insertTemplate(t) },
+            .init(title: space ? "放进场景" : "插入到画板") { e.insertTemplate(t) },
             .init(title: templates.isFavorite(t) ? "取消收藏" : "收藏") { self.templates.toggleFavorite(t) }, .separator,
             .init(title: "编辑模板…") { self.editTemplate(t) },
-            .init(title: "用所选内容替换…", off: e.selection.isEmpty) {
-                self.confirm("用所选内容替换模板“\(t.name)”？", "模板的内容会被替换为当前画板中所选的对象（自动包含它们依赖的点和线），无法撤销。", "替换") {
-                    let f = e.makeTemplate(name: t.name, wholeSketch: false)
-                    self.templates.replaceContent(of: t, objects: f.objects, view: f.view)
+            .init(title: "用所选内容替换…", off: !e.hasTemplateSelection || t.isSpace != space) {
+                self.confirm("用所选内容替换模板“\(t.name)”？", "模板的内容会被替换为\(space ? "当前场景" : "当前画板")中所选的对象（自动包含它们依赖的\(space ? "对象" : "点和线")），无法撤销。", "替换") {
+                    self.templates.replaceContent(of: t, with: e.makeTemplate(name: t.name, wholeSketch: false, category: t.category))
                     e.status.message = "已用所选内容更新模板“\(t.name)”"
                 }
             },
             .init(title: "重命名…") { self.ask("重命名模板", "模板名称", t.name) { self.templates.rename(t, to: $0.isEmpty ? "未命名模板" : $0) } },
         ]
         if !builtin {
-            m.append(.init(title: "移动到分类", sub: templates.categories.filter { $0 != t.category }.map { c in .init(title: c) { self.templates.move(t, to: c) } }
+            m.append(.init(title: "移动到分类", sub: templates.categories(space: t.isSpace).filter { $0 != t.category }.map { c in .init(title: c) { self.templates.move(t, to: c) } }
                 + [.separator, .init(title: "新建分类…") { self.ask("移动到新分类", "分类名称", "") { if !$0.isEmpty { self.templates.move(t, to: $0) } } }]))
         }
         m.append(.init(title: "复制") { self.templates.duplicate(t) })
@@ -109,46 +113,46 @@ extension WebApp {
 
     /// Mac 版在新窗口里编辑；网页只有一个画板：先收起现在的，编辑完再放回来
     private func editTemplate(_ t: SketchTemplate) {
-        if editor.sketch.templateID == nil || !UserDefaults.standard.hasStash { UserDefaults.standard.set(json, forKey: "stash") }
+        if (space?.sketch ?? editor.sketch).templateID == nil || !UserDefaults.standard.hasStash { UserDefaults.standard.set(json, forKey: "stash") }
         var s = t.asSketch
         s.templateID = t.id
         load(s)
+        space?.settleTemplate(t)
     }
     func saveEditedTemplate() {
-        guard let id = editor.sketch.templateID else { return }
-        var objs = editor.sketch.objects
-        objs.removeAll { if case .axisLine = $0.definition { return true }; return false }
+        guard let id = (space?.sketch ?? editor.sketch).templateID else { return }
+        let e = templateHost
         if let t = templates.find(id) {
-            templates.replaceContent(of: t, objects: objs, view: editor.sketch.view)
-            editor.status.message = "已保存到模板“\(t.name)”"
-        } else { templates.save(editor.makeTemplate(name: "未命名模板", wholeSketch: true)) }
+            templates.replaceContent(of: t, with: e.makeTemplate(name: t.name, wholeSketch: true, category: t.category))
+            e.status.message = "已保存到模板“\(t.name)”"
+        } else { templates.save(e.makeTemplate(name: "未命名模板", wholeSketch: true, category: "其他")) }
     }
     func endTemplateEditing() {
         let d = UserDefaults.standard
-        if let j = d.data(forKey: "stash"), let s = try? JSONDecoder().decode(Sketch.self, from: j) { load(s) } else { editor.document.sketch.templateID = nil }
+        if let j = d.data(forKey: "stash"), let s = try? JSONDecoder().decode(Sketch.self, from: j) { load(s) } else { (space?.document ?? editor.document).sketch.templateID = nil }
         d.set(nil as Data?, forKey: "stash")
     }
 
     func saveTemplate(whole: Bool) {
-        let e = editor, d = UserDefaults.standard
-        let last = d.string(forKey: "lastTemplateCategory") ?? "平面几何"
-        var name = "", cat = templates.categories.contains(last) ? last : "平面几何", fresh = "", star = false
-        draft = e.makeTemplate(name: "", wholeSketch: whole)
+        let e = templateHost, d = UserDefaults.standard, space = e.isSpaceBoard, remember = space ? "lastSpaceTemplateCategory" : "lastTemplateCategory", first = space ? "立体几何" : "平面几何"
+        let last = d.string(forKey: remember) ?? first
+        var name = "", cat = templates.categories(space: space).contains(last) ? last : first, fresh = "", star = false
+        draft = e.makeTemplate(name: "", wholeSketch: whole, category: "")
         draftVersion += 1
-        sheet = SheetModel("save\(whole)", whole ? "将整个画板存为模板" : "将所选对象存为模板", close: { self.sheet = nil }, build: { p in
+        sheet = SheetModel("save\(whole)", whole ? (space ? "将整个场景存为模板" : "将整个画板存为模板") : "将所选对象存为模板", close: { self.sheet = nil }, build: { p in
             p.card("", id: "draft", version: self.draftVersion) {}
-            p.field("名称", name, live: true, placeholder: "例如：三角形内切圆") { name = $0 }
-            let cs = self.templates.categories + ["新建分类…"]
+            p.field("名称", name, live: true, placeholder: space ? "例如：正四棱锥" : "例如：三角形内切圆") { name = $0 }
+            let cs = self.templates.categories(space: space) + ["新建分类…"]
             p.picker("分类", cs, cs.firstIndex(of: cat) ?? cs.count - 1) { cat = cs[$0] }
-            if cat == "新建分类…" { p.field("新分类名称", fresh, live: true, placeholder: "例如：圆锥曲线") { fresh = $0 } }
+            if cat == "新建分类…" { p.field("新分类名称", fresh, live: true, placeholder: space ? "例如：截面" : "例如：圆锥曲线") { fresh = $0 } }
             p.toggle("加入收藏", star) { star = $0 }
-            if !whole { p.caption("会自动包含所选对象依赖的点和线。") }
+            if !whole { p.caption("会自动包含所选对象依赖的\(space ? "对象" : "点和线")。") }
         }, enabled: { cat != "新建分类…" || !fresh.trimmingCharacters(in: .whitespaces).isEmpty }, ok: {
             let n = name.trimmingCharacters(in: .whitespaces), c = cat == "新建分类…" ? fresh.trimmingCharacters(in: .whitespaces) : cat
             let t = e.makeTemplate(name: n.isEmpty ? "未命名模板" : n, wholeSketch: whole, category: c)
             self.templates.save(t)
             if star { self.templates.toggleFavorite(t) }
-            d.set(c, forKey: "lastTemplateCategory")
+            d.set(c, forKey: remember)
             e.status.message = "已保存模板“\(t.name)”到“\(c)”"
         })
         sheet?.okTitle = "保存"

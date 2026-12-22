@@ -465,7 +465,8 @@ func scratchDefaults() -> UserDefaults { MemoryDefaults(suiteName: "geosketch.te
         let host = NSHostingView(rootView: Host(editor: e))
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
-        func settle() async { try? await Task.sleep(nanoseconds: 150_000_000) }
+        // 分几次等：别的测试占着主线程时，窗口也轮得到处理事件
+        func settle() async { for _ in 0..<6 { try? await Task.sleep(nanoseconds: 40_000_000) } }
         await settle()
         func find(_ v: NSView) -> NSTextField? { (v as? NSTextField) ?? v.subviews.lazy.compactMap(find).first }
         let field = try #require(find(host))
