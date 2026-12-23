@@ -195,6 +195,7 @@ namespace GeoSketch
                 {
                     string kv = kv0;
                     string k = kv.ToLowerInvariant();
+                    if (k == "gspoint") { st["gsPoint"] = true; continue; }   // [改动 2026-12-23] GeoSketch 的点 → EE 原生点（149B 记录，实测可贴）
                     if (k.StartsWith("line width"))
                     {
                         try
@@ -768,6 +769,46 @@ namespace GeoSketch
             return rec.ToArray();
         }
 
+        // [改动 2026-12-23] EE 对「点」记录的位置敏感：必须放到记录流最后（实测：放在文字/原点标记之前会闪退）
+        public static byte[] MoveNativePointsToEnd(byte[] sde)
+        {
+            if (sde == null || sde.Length < 85 + 74 + 149) return sde;
+            int end = sde.Length - 74;
+            byte[] sig = { 0x09, 0x31, 0x05, 0x00, 0x00, 0x04, 0xff, 0xff, 0x01, 0x60, 0x00, 0x01, 0x00 };
+            var pts = new List<byte[]>();
+            var rest = new List<byte>();
+            int i = 85;
+            while (i < end)
+            {
+                bool isPt = i + 149 <= end;
+                if (isPt) for (int k = 0; k < sig.Length; k++) if (sde[i + k] != sig[k]) { isPt = false; break; }
+                if (isPt) { var r = new byte[149]; Array.Copy(sde, i, r, 0, 149); pts.Add(r); i += 149; }
+                else { rest.Add(sde[i]); i++; }
+            }
+            if (pts.Count == 0) return sde;
+            var outb = new List<byte>(sde.Length);
+            for (int k = 0; k < 85; k++) outb.Add(sde[k]);
+            outb.AddRange(rest);
+            foreach (var q in pts) outb.AddRange(q);
+            for (int k = end; k < sde.Length; k++) outb.Add(sde[k]);
+            return outb.ToArray();
+        }
+
+        // [改动 2026-12-23] EE 原生「点」对象（绘图→基本图形→点）的 WSD 记录模板（157 字节，取自 0.4.2 里手画的点存的 测试.wsd）
+        // x/y 在 0x0d/0x11（位置）和 0x21/0x25、0x29/0x2d（包围盒）；颜色 0x15..0x18（BGR+alpha）
+        const string NativePointProtoHex = "093105000004ffff0160000100b8560000781e00003d2e29ff00220000a0000000b8560000781e0000b8560000781e0000000c00320096000000000000ffff01000000000000010001000000b80b00000000000000900100009001000000fa000000000000140024000900000034089a0b3200320096009600c800c8002700000032003200fffeff04b70023006e00b70000000000";
+
+        static byte[] BuildNativePointRecord(int x, int y, byte[] col)
+        {
+            var r = Hex(NativePointProtoHex);
+            var bx = BitConverter.GetBytes(x); var by = BitConverter.GetBytes(y);
+            bx.CopyTo(r, 0x0d); by.CopyTo(r, 0x11);
+            bx.CopyTo(r, 0x21); by.CopyTo(r, 0x25);
+            bx.CopyTo(r, 0x29); by.CopyTo(r, 0x2d);
+            if (col != null && col.Length >= 4) { r[0x15] = col[0]; r[0x16] = col[1]; r[0x17] = col[2]; r[0x18] = col[3]; }
+            return r;
+        }
+
         class WsdBuilder
         {
             readonly List<byte[]> records = new List<byte[]>();
@@ -864,7 +905,12 @@ namespace GeoSketch
                     var w = P(sh.P[0], sh.P[1]);
                     var col = Bgra(ColOf(tk, sh.Style));
                     int lw = 80;   // [改动 2026-12-20] 默认 0.2mm
-                    if (circlePoly)
+                    if (sh.Style.ContainsKey("gsPoint"))
+                    {
+                        // [改动 2026-12-23] GeoSketch 的点 → EE 原生「点」对象（09 31 05 00 记录）
+                        b.AddPath(BuildNativePointRecord((int)Math.Round(w[0]), (int)Math.Round(w[1]), col));
+                    }
+                    else if (circlePoly)
                     {
                         var pts = new List<double[]>();
                         for (int t = 0; t < 72; t++)

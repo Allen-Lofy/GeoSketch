@@ -97,7 +97,8 @@ struct TikZExporter {
         let f = options.factor
         let vp = viewport
         let wMin = vp.toWorld(CGPoint(x: rect.minX, y: rect.minY)), wMax = vp.toWorld(CGPoint(x: rect.maxX, y: rect.maxY))
-        let unitBp = vp.scale * f
+        // [改动 2026-12-23] 单位对齐 EE 默认坐标系：1 世界单位 = 10mm（28.34645bp 固定），EE 默认刻度间隔(自动)=10毫米 → (1,1) 重合
+        let unitBp = 28.34645
 
         // 点的名字 → TikZ 坐标名
         var coordName: [UUID: String] = [:]
@@ -392,7 +393,8 @@ struct TikZExporter {
             guard st.showDot else { return }
             let r = st.pointSize
             let name = ref(obj.id, p)
-            out.add("\\filldraw[fill=\(color(st.color, out)), draw=\(color(st.color.darker, out)), line width=\(bp(1))] \(name) circle[radius=\(bp(r))];")
+            // [改动 2026-12-23] 点对齐 EE 原生「点」：深墨色实心圆，直径 0.8mm（半径 0.4mm ≈ 1.134bp）
+            out.add("\\filldraw[fill=\(color(.ink, out)), draw=\(color(.ink, out)), line width=\(num(1.134, 3))bp, gsPoint] \(name) circle[radius=\(num(0.567, 3))bp];")
             if obj.locked {
                 out.add("\\fill[white] \(name) circle[radius=\(bp(r * 0.45))];")
             }

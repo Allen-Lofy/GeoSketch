@@ -88,6 +88,7 @@ namespace GeoSketch
                 int ox, oy;
                 if (int.TryParse(originX, out ox) && int.TryParse(originY, out oy)) sde = TikzWsd.AppendOriginMark(sde, ox, oy);
             }
+            sde = TikzWsd.MoveNativePointsToEnd(sde);   // [改动 2026-12-23] 「点」记录必须放最后，否则 EE 闪退
             using (Session(owner))
             {
                 if (!Native.EmptyClipboard()) throw new Win32Exception();
