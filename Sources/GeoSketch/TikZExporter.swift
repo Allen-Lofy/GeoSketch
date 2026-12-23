@@ -10,6 +10,8 @@ struct TikZExporter {
     struct Options: Equatable {
         /// 相对画布实际大小的比例（1 = 和 PDF 导出一样大）
         var factor: Double = 0.6
+        /// [改动 2026-12-23] 有坐标系时：固定 1 单位 = 10mm（= 28.34645bp），不跟缩放走（对齐 EE 默认刻度）
+        var fixedUnitBp: Double? = nil
         /// 标注字号跟随文档正文（不写字号命令）
         var documentFontSize = false
         /// 带上画布底色（白色不画）
@@ -97,8 +99,9 @@ struct TikZExporter {
         let f = options.factor
         let vp = viewport
         let wMin = vp.toWorld(CGPoint(x: rect.minX, y: rect.minY)), wMax = vp.toWorld(CGPoint(x: rect.maxX, y: rect.maxY))
-        // [改动 2026-12-23] 单位对齐 EE 默认坐标系：1 世界单位 = 10mm（28.34645bp 固定），EE 默认刻度间隔(自动)=10毫米 → (1,1) 重合
-        let unitBp = 28.34645
+        // [改动 2026-12-23] 缩放 100% 时 1 世界单位 = 10mm（对齐 EE 默认刻度 10 毫米）；其他缩放按比例跟着变（导出大小跟画板缩放一致）
+        // 原为 vp.scale * f：100% 时 30bp = 10.58mm（差 6%，于是 (1,1) 对不上）；乘 28.34645/30 后 100% 正好 10mm
+        let unitBp = options.fixedUnitBp ?? (vp.scale * f * 0.9448817)
 
         // 点的名字 → TikZ 坐标名
         var coordName: [UUID: String] = [:]

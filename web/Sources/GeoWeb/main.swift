@@ -681,7 +681,8 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "sheetOK": app.sheetOK(); return done()
     case "hasFigure": return reply(app.figure != nil)
     case "sheetPick": e.sheetPick(at: CGPoint(x: r.x ?? 0, y: r.y ?? 0)); return done()
-    case "tikzTex": return reply(tikzTeXForExport(e) ?? "")   // [改动] 给转 WSD 用
+    case "tikzTex": return reply(tikzTeXForExport(e, fixedUnit: r.f == true) ?? "")   // [改动] 给转 WSD 用；f=true：有坐标系→固定 1 单位=10mm
+
     case "sheetCancel": app.sheetCancel(); return done()
     case "curveOK": app.commitCurve(); return done()
     case "curveCancel": e.closeCurveInput(); return done()

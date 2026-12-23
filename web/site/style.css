@@ -174,3 +174,5 @@ math-field::part(virtual-keyboard-toggle):hover,math-field::part(menu-toggle):ho
 #modal{pointer-events:none;background:none}
 #modal>.sheet{pointer-events:auto}
 #modal>.sheet h2{cursor:move;user-select:none}
+
+#unit-hint{flex:none;padding-left:8px;border-left:1px solid var(--line);color:var(--dim)}
