@@ -656,7 +656,7 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
 }
 @_expose(wasm, "opsCount") public func opsCount() -> Int32 { Int32(opsBuffer.count) }
 
-struct Request: Codable { var m: String; var k: String?; var v: String?; var x: Double?; var y: Double?; var p: [Int]?; var f: Bool? }
+struct Request: Codable { var m: String; var k: String?; var v: String?; var x: Double?; var y: Double?; var p: [Int]?; var f: Bool?; var c: [Double]? }
 
 @_expose(wasm, "call") public func call(_ n: Int32) -> Int32 {
     guard let r = try? JSONDecoder().decode(Request.self, from: input(n)) else { return reply("bad request") }
@@ -681,7 +681,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "sheetOK": app.sheetOK(); return done()
     case "hasFigure": return reply(app.figure != nil)
     case "sheetPick": e.sheetPick(at: CGPoint(x: r.x ?? 0, y: r.y ?? 0)); return done()
-    case "tikzTex": return reply(tikzTeXForExport(e, fixedUnit: r.f == true) ?? "")   // [改动] 给转 WSD 用；f=true：有坐标系→固定 1 单位=10mm
+    case "tikzTex": return reply(tikzTeXForExport(e, fixedUnit: r.f == true, clipWorld: (r.c?.count == 4 ? r.c : nil)) ?? "")   // [改动] 给转 WSD 用；f=true：有坐标系→固定 1 单位=10mm；c=沿用带坐标轴时的裁切范围 world x0,y0,x1,y1
 
     case "sheetCancel": app.sheetCancel(); return done()
     case "curveOK": app.commitCurve(); return done()

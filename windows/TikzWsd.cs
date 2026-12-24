@@ -114,12 +114,14 @@ namespace GeoSketch
             public List<Shape> Shapes = new List<Shape>();
             public List<TextItem> Texts = new List<TextItem>();
             public List<string> Warn = new List<string>();
+            public bool UseClip;   // [改动 2026-12-24] 有坐标系：tex 带 % gsclip 标记时，BBox 直接用 \clip 矩形（画布=坐标系范围）
+            public double[] ClipRect;
 
             public TikZ(string src) { Src = src; foreach (var kv in Named) Colors[kv.Key] = kv.Value; }
 
             public TikZ Parse()
             {
-                string s = Regex.Replace(Src, @"(?<!\\)%.*", "");
+                string s = Regex.Replace(Src, @"(?<!\\)%.*", ""); UseClip = Src.Contains("gsclip");
                 var opt = Regex.Match(s, @"\\begin\{tikzpicture\}\s*\[(.*?)\]", RegexOptions.Singleline);
                 if (opt.Success)
                 {
@@ -145,6 +147,11 @@ namespace GeoSketch
                 {
                     if (st.StartsWith("\\draw") || st.StartsWith("\\fill") || st.StartsWith("\\path")) Draw(st);
                     else if (st.StartsWith("\\node")) Node(st);
+                    else if (st.Contains("\\clip"))   // \clip 前面可能粘着 definecolor 语句（按 ; 切分），不能只 StartsWith
+                    {
+                        var mc = Regex.Match(st, @"\\clip\s*\(([-\d.]+),([-\d.]+)\)\s*rectangle\s*\(([-\d.]+),([-\d.]+)\)");
+                        if (mc.Success) ClipRect = new[] { Num(mc.Groups[1].Value), Num(mc.Groups[2].Value), Num(mc.Groups[3].Value), Num(mc.Groups[4].Value) };
+                    }
                 }
                 return this;
             }
@@ -525,6 +532,7 @@ namespace GeoSketch
 
             public double[] BBox()
             {
+                if (UseClip && ClipRect != null && ClipRect.Length == 4) return new[] { ClipRect[0], ClipRect[1], ClipRect[2], ClipRect[3] };
                 var xs = new List<double>(); var ys = new List<double>();
                 foreach (var sh in Shapes)
                 {
@@ -789,7 +797,29 @@ namespace GeoSketch
             var outb = new List<byte>(sde.Length);
             for (int k = 0; k < 85; k++) outb.Add(sde[k]);
             outb.AddRange(rest);
-            foreach (var q in pts) outb.AddRange(q);
+            if (pts.Count == 1)
+            {
+                outb.AddRange(pts[0]);
+            }
+            else
+            {
+                // [改动 2026-12-24] 多个 EE 原生「点」：EE 自己存多个点时是「每个点 33 字节头 + 一份共享尾巴（116 字节）」
+                // （从 EE 自己存的多点 wsd / 复制的 SDE 里看到的）；两份完整 149B 记录会让 EE 粘贴闪退。
+                // 共享尾巴里的 4 个坐标字段 = 所有点的包围盒中心。
+                int minx = int.MaxValue, maxx = int.MinValue, miny = int.MaxValue, maxy = int.MinValue;
+                foreach (var q in pts)
+                {
+                    int qx = BitConverter.ToInt32(q, 0x0d), qy = BitConverter.ToInt32(q, 0x11);
+                    if (qx < minx) minx = qx; if (qx > maxx) maxx = qx;
+                    if (qy < miny) miny = qy; if (qy > maxy) maxy = qy;
+                }
+                byte[] cx = BitConverter.GetBytes((minx + maxx) / 2), cy = BitConverter.GetBytes((miny + maxy) / 2);
+                foreach (var q in pts) for (int k = 0; k < 33; k++) outb.Add(q[k]);
+                var tail = new byte[116];
+                Array.Copy(pts[0], 33, tail, 0, 116);
+                cx.CopyTo(tail, 0); cy.CopyTo(tail, 4); cx.CopyTo(tail, 8); cy.CopyTo(tail, 12);
+                outb.AddRange(tail);
+            }
             for (int k = end; k < sde.Length; k++) outb.Add(sde[k]);
             return outb.ToArray();
         }
@@ -990,7 +1020,7 @@ namespace GeoSketch
             uint count = BitConverter.ToUInt32(sde, hdr + 8);
             int recEnd = sde.Length - 74;
             if (recEnd <= hdr + 12) return sde;
-            var dot = BuildCirclePath(x, y, 70, 40, new byte[] { 0x00, 0x00, 0x00, 0xff }, new byte[] { 0x00, 0x00, 0x00, 0xff });   // 原点：小黑点
+            var dot = BuildNativePointRecord(x, y, new byte[] { 0x00, 0x00, 0x00, 0xff });   // [改动 2026-12-24] 原点：EE 原生「点」对象
             var rec = BuildTextRecord("O", x - 1600, y + 250);   // O 标签往左下方偏一点，别压在小黑点上
             var outb = new List<byte>(sde.Length + rec.Length + dot.Length + 8);
             for (int i = 0; i < hdr + 8; i++) outb.Add(sde[i]);

@@ -794,11 +794,14 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
         try {
           const t1 = call('tikzTex') || ''
           const cm = t1.match(/\\clip\s*\(([-0-9.]+),([-0-9.]+)\)\s*rectangle\s*\(([-0-9.]+),([-0-9.]+)\)/)
+          const clipArr = cm ? [parseFloat(cm[1]), parseFloat(cm[2]), parseFloat(cm[3]), parseFloat(cm[4])] : null
           call('toggleAxes')
-          const t2 = call('tikzTex', { f: true }) || ''   // [改动 2026-12-23] 有坐标系：固定 1 单位=10mm（不管缩放）
+          // [改动 2026-12-24] 有坐标系：裁切范围沿用带坐标轴时的 clip（传 c），否则只有一个小点的图 canvas 缩到 2806，原点在 11840 → 跑到画布外
+          const t2 = (clipArr ? call('tikzTex', { f: true, c: clipArr }) : call('tikzTex', { f: true })) || ''
+          const t2m = (clipArr && t2) ? ('% gsclip\n' + t2) : t2   // [改动 2026-12-24] 标记：让 C# 的 TikZ.BBox 用 \clip 矩形当画布（坐标系范围），原点标记才落在画布内   // [改动 2026-12-23] 有坐标系：固定 1 单位=10mm（不管缩放）
           if (cm && t2) {
             const clip = [parseFloat(cm[1]), parseFloat(cm[2]), parseFloat(cm[3]), parseFloat(cm[4])]
-            const box = await native.tikzBox({ tex: t2 }).catch(() => '')
+            const box = await native.tikzBox({ tex: t2m }).catch(() => '')
             const p = box ? box.split(',').map(Number) : []
             if (p.length >= 5 && p.every(isFinite)) {
               const bx0 = p[0], by1 = p[3], U = p[4], org = 800
@@ -814,7 +817,7 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
                   axesBox = [Math.round(-fL * w), Math.round(-fT * h), Math.round((1 - fL) * w), Math.round((1 - fT) * h)].join(',')
               }
             }
-            wsd = await native.tikzToWsd({ tikz: t2 }).catch(() => '') || ''
+            wsd = await native.tikzToWsd({ tikz: t2m }).catch(() => '') || ''
             if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
           } else if (t2) wsd = await native.tikzToWsd({ tikz: t2 }).catch(() => '') || ''
         } finally { call('toggleAxes'); ui.changed() }
