@@ -190,7 +190,7 @@ namespace GeoSketch
                 {
                     var command = (string)m["cmd"];
                     var args = m["args"] as Args ?? new Args();
-                    reply["result"] = command == "read" ? await ClipboardBridge.ReadAsync(Handle)
+                    reply["result"] = command == "read" ? await ClipboardBridge.ReadAsync(Handle, EEUnit(args))
                         : command == "http" ? await Http.Send(args, line => Post("http", new Args { ["rid"] = args["rid"], ["line"] = line }))
                         : Run(command, args);
                 }
@@ -198,6 +198,9 @@ namespace GeoSketch
                 if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(Json.Serialize(reply));
             }));
         }
+
+        static double EEUnit(Args args) => args.TryGetValue("unit", out var v) && v != null
+            ? Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture) : SdeImport.LegacyUnit;
 
         object Run(string cmd, Args a)
         {
@@ -239,7 +242,7 @@ namespace GeoSketch
                     {
                         // [改动 2026-12-21] 插入 .wsd（EduEditor 文档）→ GeoSketch 对象片段 JSON（同 SDE 回读）
                         var wsd = Convert.FromBase64String(s("wsd"));
-                        return SdeImport.ToObjectsFromWsd(wsd) ?? "";
+                        return SdeImport.ToObjectsFromWsd(wsd, EEUnit(a)) ?? "";
                     }
                 case "tikzBox":
                     {

@@ -21,6 +21,10 @@ enum SmartKey: String, Codable, CaseIterable, Identifiable {
     var name: String { Self.pcKeyboard ? [.control: "Ctrl", .option: "Alt", .command: "Win", .shift: "Shift"][self]! : symbol }
 }
 
+enum RulerUnit: String, Codable, CaseIterable {
+    case off = "关闭", math = "数学单位", mm, cm
+}
+
 /// ⌘C 拷贝出去的格式
 enum CopyFormat: String, Codable, CaseIterable, Identifiable {
     /// emf 只在 Windows 版有
@@ -127,6 +131,8 @@ struct AppSettings: Codable, Equatable {
     /// 删除父对象时，子对象尽量留在原处
     var deleteKeepsChildren = false
     var showInspector = true
+    /// 每天查一次有没有新版本
+    var checksUpdates = true
     // 顶栏显示哪些按钮
     var toolbarAssistant = true
     var toolbarExport = true
@@ -153,6 +159,18 @@ struct AppSettings: Codable, Equatable {
     var labelAngles = false
     /// 自动避让图形和其他标签
     var labelAuto = true
+    /// 新建对象的标签字号
+    var labelSize = 16.0
+    // 新建多边形的样式
+    var polygonColor = RGBA.brown
+    var polygonFill = 0.15
+    var polygonWidth = 1.5
+    var polygonDash = DashStyle.solid
+    var polygonPattern = FillPattern.solid
+    var polygonMarks = 0
+    /// 新建网格、坐标轴的大小和样式（在属性栏里“新建的都用这个样子”）
+    var newGrid = GridPreset.grid
+    var newFrame = GridPreset.frame
     /// 函数图像的标注跟着画面移动（缩放、平移时总留在画面里）；默认固定在曲线上的一点
     var functionLabelsFollowView = false
     /// 90° 的角标记自动画成直角符号（单个角标记可以在属性栏里另外设）
@@ -168,6 +186,25 @@ struct AppSettings: Codable, Equatable {
     var axesFinite = false
     // 画布与导出
     var lineWidthUnit = LineWidthUnit.pt
+    var rulerUnit = RulerUnit.off
+    var mmPerUnit = 10.0
+    var fixedEEScale = true
+    /// 导出到 EduEditor 的线宽（毫米）和标签字号（磅）
+    var wsdLineWidth = 0.2
+    var wsdLabelSize = 10.5
+    var limitLowerView = false
+
+    var pitchRange: ClosedRange<Double> { (limitLowerView ? 0.0 : -89.0)...89.0 }
+    func constrainedPitch(_ angle: Double) -> Double { min(89, max(pitchRange.lowerBound, angle)) }
+    var eeImportUnit: Double { fixedEEScale ? mmPerUnit * 400 : 4233.4 }
+    var rulerFactor: Double {
+        switch rulerUnit {
+        case .mm: return mmPerUnit
+        case .cm: return mmPerUnit / 10
+        case .off, .math: return 1
+        }
+    }
+
     var newBackground = RGBA.white
     var exportBackground = true
     /// 导出（PNG/PDF/SVG/TikZ/CeTZ）和 ⌘C 拷贝图片时是否包含操作按钮（默认关）
@@ -220,12 +257,26 @@ struct AppSettings: Codable, Equatable {
         ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
         ("latexMacros", "标注用的 LaTeX 自定义宏，每行一个"),
         ("tikzPreamble", "TikZ 导言区附加内容"),
+        ("rulerUnit", "二维标尺（关闭 / 数学单位 / mm / cm）"),
+        ("mmPerUnit", "每个数学单位的毫米数（0.1…100）"),
+        ("fixedEEScale", "按标尺比例导入和导出 EE 图形（true / false）"),
+        ("wsdLineWidth", "导出到 EduEditor 的图形线宽，毫米（0.1…1.5）"),
+        ("wsdLabelSize", "导出到 EduEditor 的标签字号，磅（6…24，五号是 10.5）"),
+        ("limitLowerView", "三维视角不转到水平面下方（true / false）"),
         ("lineWidthUnit", "线宽单位（pt / mm / px）"),
         ("labelPoints", "新建的点显示标签（true / false）"),
         ("labelLines", "新建的线显示标签（true / false）"),
         ("labelCircles", "新建的圆显示标签（true / false）"),
         ("labelFunctions", "新建的函数显示标签（true / false）"),
         ("labelAngles", "新建的角标记显示度数（true / false）"),
+        ("checksUpdates", "每天检查一次有没有新版本（true / false）"),
+        ("labelSize", "新建对象的标签字号（8…48）"),
+        ("polygonColor", "新建多边形的颜色（#RRGGBB）"),
+        ("polygonFill", "新建多边形的填充深浅（0…1）"),
+        ("polygonWidth", "新建多边形的线宽，磅（0…20）"),
+        ("polygonDash", "新建多边形的线型：solid / dashed / dotted"),
+        ("polygonPattern", "新建多边形的填充样式：solid（纯色）/ 其余为斜线、交叉线等图案的名字"),
+        ("polygonMarks", "新建多边形的等长标记（0…3）"),
         ("labelAuto", "新建对象的标签自动避让（true / false）"),
         ("functionLabelsFollowView", "函数图像的标注跟着画面移动、总留在画面里（true / false；默认固定在曲线上）"),
         ("rightAngleSymbol", "90° 的角标记自动画成直角符号（true / false）"),
@@ -270,6 +321,12 @@ struct AppSettings: Codable, Equatable {
         highlighterColor.a = 1
         let keys = Set([relationKey, directionKey, pauseKey])
         if keys.count < 3 || !keys.isSubset(of: SmartKey.choices) { (relationKey, directionKey, pauseKey) = SmartKey.defaults }
+        mmPerUnit = min(100, max(0.1, mmPerUnit))
+        labelSize = min(120, max(4, labelSize))
+        polygonFill = min(1, max(0, polygonFill)); polygonWidth = min(20, max(0, polygonWidth)); polygonMarks = min(3, max(0, polygonMarks))
+        newGrid.spec.normalize(); newFrame.spec.normalize()
+        wsdLineWidth = min(1.5, max(0.1, wsdLineWidth))
+        wsdLabelSize = min(24, max(6, wsdLabelSize))
         snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))
     }
 

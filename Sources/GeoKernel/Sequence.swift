@@ -1001,7 +1001,7 @@ public enum SequenceSolver {
                 var renameTargets: Set<String> = [SequenceSpec.lagVariable(0)]
                 if parsedRec.allowLegacyA { renameTargets.insert("a") }
                 let gx = SolverContext.renaming(exprAST, renameTargets, to: "x")
-                var varsN1 = context.variables
+                var varsN1 = context.variables(for: [spec.expr])
                 varsN1["n"] = 1
                 let fn = FunctionGeom(form: .graph(gx), tMin: nil, tMax: nil, variables: varsN1)
                 cobwebFunc = fn

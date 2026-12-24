@@ -141,7 +141,7 @@ function build(kind) {
 const watch = new ResizeObserver(() => arrange())
 function arrange() {
   if (!pad) return
-  const w = home.clientWidth, side = home.id === 'curve' && w >= 600, was = pad.className
+  const w = home.clientWidth, side = home.id === 'curve' && w >= 600 && !home.classList.contains('parked'), was = pad.className
   home.classList.toggle('kp-side', side); home.classList.toggle('kp-tight', side && w < 860)
   pad.classList.toggle('wide', !side && w >= 560)
   if (was !== pad.className || !pad.dataset.placed) { pad.dataset.placed = '1'; restorePage() }

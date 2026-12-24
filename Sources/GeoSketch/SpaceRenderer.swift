@@ -408,10 +408,10 @@ struct SpaceRenderer {
         }
     }
 
-    private struct Tick { var at: CGPoint, normal: Vec2, item: LatexRenderer.Item, origin: CGPoint }
+    struct Tick { var at: CGPoint, normal: Vec2, text: String, item: LatexRenderer.Item, origin: CGPoint }
 
     /// 刻度短线（垂直于轴的屏幕方向）和数字的位置
-    private func ticks() -> [Tick] {
+    func ticks() -> [Tick] {
         let view = scene.view, step = scene.axes.tickStep
         guard scene.axes.showAxes, scene.axes.showTicks, step > 1e-6 else { return [] }
         var result: [Tick] = []
@@ -424,8 +424,8 @@ struct SpaceRenderer {
             while t <= hi - step * 0.5 {
                 if abs(t) > 1e-9 {
                     let p = view.project(axis * t, in: size).point
-                    let item = LatexRenderer.shared.plain(AxesLayoutFormat.format(t), size: 10, color: Self.axisColor)
-                    result.append(Tick(at: p, normal: n, item: item,
+                    let text = AxesLayoutFormat.format(t), item = LatexRenderer.shared.plain(text, size: 10, color: Self.axisColor)
+                    result.append(Tick(at: p, normal: n, text: text, item: item,
                                        origin: CGPoint(x: p.x - n.x * 11 - item.size.width / 2, y: p.y - n.y * 11 - item.size.height / 2)))
                 }
                 t += step

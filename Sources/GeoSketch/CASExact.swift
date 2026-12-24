@@ -9,7 +9,8 @@ enum CASExact {
 
     /// 只取式子里用到的滑块：别的滑块变了不用重算
     private static func key(_ vars: [String: Double], _ exprs: [String?], _ rest: String) -> String {
-        let names = Set(exprs.compactMap { $0 }.flatMap { (try? ExprParser.parse($0))?.variableNames ?? [] })
+        var names = Set(exprs.compactMap { $0 }.flatMap { (try? ExprParser.parse($0))?.variableNames ?? [] })
+        names.formUnion(vars.keys.filter { $0.hasSuffix(")") })   // x(A)、dist(A,B)
         return exprs.map { $0 ?? "" }.joined(separator: "|") + "|" + names.sorted().compactMap { n in vars[n].map { "\(n)=\($0)" } }.joined(separator: ",") + "|" + rest
     }
 

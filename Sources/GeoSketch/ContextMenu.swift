@@ -57,6 +57,7 @@ extension EditorModel {
                   .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
         }
         m += [.separator, axesMenu()]
+        if !sketch.objects.isEmpty { m.append(layerMenu()) }
         if hasInk {
             m += [.separator,
                   command(.toggleShowInk, showInk ? "隐藏手写批注" : "显示手写批注"),
@@ -97,10 +98,13 @@ extension EditorModel {
         let objs = selectedObjects
         let kinds = Set(objs.map(\.kind))
         var m: [MenuEntry] = []
-        if objs.count == 1, let o = objs.first, ![.axes, .image, .slider, .solid, .ink, .button, .iteration].contains(o.kind) {
+        if objs.count == 1, let o = objs.first, case .image(let spec) = o.definition, spec.space != nil {
+            m.append(.item("转为平面图形（可单独改）") { [weak self] in _ = self?.flattenSpaceFigure(o.id) })
+        }
+        if objs.count == 1, let o = objs.first, ![.axes, .grid, .image, .slider, .solid, .ink, .button, .iteration].contains(o.kind) {
             m.append(.item(o.kind == .text ? "编辑文本…" : "编辑标注…") { [weak self] in self?.editRequest = LabelEditRequest(target: .object(o.id)) })
         }
-        if !kinds.isSubset(of: [.text, .axes, .solid, .slider, .image, .ink, .button, .iteration]) {
+        if !kinds.isSubset(of: [.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration]) {
             m += [command(.toggleLabels, objs.contains { !$0.label.visible } ? "显示标签" : "取消标签"), command(.resetLabels)]
         }
         if !m.isEmpty { m.append(.separator) }
@@ -216,6 +220,7 @@ extension EditorModel {
             let pointIDs = orderedSelectedObjects.map(\.id)
             m.append(.item("迭代…") { [weak self] in self?.startIteration(sources: pointIDs) })
         }
+        if canMakeTool { m.append(.item("把所选做成自定义工具") { [weak self] in self?.makeToolFromSelection() }) }
         if m.count > extra { m.append(.separator) }
 
         // 操作按钮

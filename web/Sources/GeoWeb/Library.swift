@@ -3,6 +3,10 @@ import AppKit
 import SwiftUI
 import GeoKernel
 
+/// 共用代码里叫 TemplateStore
+@MainActor
+enum TemplateStore { static var shared: WebTemplates { app.templates } }
+
 /// 模板存在浏览器里
 @MainActor
 final class WebTemplates {
@@ -27,8 +31,10 @@ final class WebTemplates {
     }
     func categories(space: Bool) -> [String] { BuiltinTemplates.categories(with: state.users, space: space) }
     func list(_ c: String, space: Bool = false) -> [SketchTemplate] { (builtins + state.users).filter { $0.category == c && (!space || $0.isSpace) } }
+    var userTemplates: [SketchTemplate] { state.users }
     /// 平面图的模板
-    var flat: [SketchTemplate] { (builtins + state.users).filter { !$0.isSpace } }
+    var all: [SketchTemplate] { builtins + state.users }
+    var flat: [SketchTemplate] { all.filter { !$0.isSpace } }
     func find(_ id: UUID) -> SketchTemplate? { state.users.first { $0.id == id } ?? builtins.first { $0.id == id } }
     func isBuiltin(_ t: SketchTemplate) -> Bool { builtinIDs.contains(t.id) }
     func isModified(_ t: SketchTemplate) -> Bool { state.overrides?.contains { $0.id == t.id } ?? false }
@@ -197,6 +203,12 @@ extension WebApp {
             if native { t("AI 助手", \.toolbarAssistant) }
             t("坐标系", \.toolbarAxes); t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
             p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
+            if native {
+                p.section("更新")
+                t("每天检查一次有没有新版本", \.checksUpdates)
+                p.button("现在检查") { app.updateCheck += 1; app.uiDirty = true }
+                p.caption("只向 GitHub 查询最新版本号，不发送任何个人信息。有新版时在画布上方提示，点开是下载页。")
+            }
             p.section("窗口")
             t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
             p.section("反馈")
@@ -206,8 +218,9 @@ extension WebApp {
             p.section("新建时显示标签")
             t("点", \.labelPoints); t("线（线段、直线、射线……）", \.labelLines); t("圆", \.labelCircles); t("函数（用方程作标注）", \.labelFunctions); t("角标记（显示度数）", \.labelAngles)
             p.section("")
+            p.number("新建标签的字号", st.value.labelSize, 8...48, step: 1, limits: 4...120, decimals: 0) { st.value.labelSize = $0 }
             t("自动避让图形和其他标签", \.labelAuto)
-            p.caption("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。")
+            p.caption("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。已画好的标签：什么都不选时，在属性栏里一次改全部字号。")
             p.section("")
             t("函数图像的标注跟着画面移动", \.functionLabelsFollowView)
             p.caption("关闭（默认）：标注固定在曲线上的一点，缩放、平移时不动，可能移出画面。打开：缩放、平移时标注沿曲线移动，总留在画面右上方。")
@@ -226,6 +239,9 @@ extension WebApp {
         case 3:
             p.section("旋转")
             t("保留原图形", \.rotateKeepsOriginal); t("标出旋转角", \.rotateMarksAngle, disabled: !st.value.rotateKeepsOriginal)
+            p.caption("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
+            p.section("新建多边形的样式")
+            polygonDefaults(p, st)
             p.section("立体图形")
             t("新插入的立体图形保形（拖动只改大小）", \.solidKeepsShape)
             p.section("手写批注")
@@ -234,12 +250,24 @@ extension WebApp {
             p.color(st.value.inkMode == .highlighter ? "荧光笔颜色" : "钢笔颜色", st.value.currentInkColor, alpha: false) { st.value.currentInkColor = $0 }
             let inkWidths = InkWidth.allCases
             p.picker("粗细", inkWidths.map(\.title), inkWidths.firstIndex(of: st.value.inkWidth) ?? 1, segmented: true) { st.value.inkWidth = inkWidths[$0] }
-            p.caption("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
         case 4:
             let units = LineWidthUnit.allCases
             p.section("")
             p.picker("线宽单位", units.map(\.rawValue), units.firstIndex(of: st.value.lineWidthUnit) ?? 0, segmented: true) { st.value.lineWidthUnit = units[$0] }
             p.caption(LineWidthUnit.hint)
+            p.section("二维标尺")
+            let rulers = RulerUnit.allCases
+            p.picker("单位", rulers.map(\.rawValue), rulers.firstIndex(of: st.value.rulerUnit) ?? 0, segmented: true) { st.value.rulerUnit = rulers[$0] }
+            p.number("每个数学单位", st.value.mmPerUnit, 0.1...100, step: 0.1, unit: "mm", decimals: 2) { st.value.mmPerUnit = $0 }
+            p.caption("标尺不改变点的坐标。")
+            if native {
+                t("EE 导入和导出使用固定比例", \.fixedEEScale)
+                p.number("导出到 EE 的线宽", st.value.wsdLineWidth, 0.1...1.5, step: 0.05, unit: "mm", decimals: 2) { st.value.wsdLineWidth = $0 }
+                p.number("导出到 EE 的标签字号", st.value.wsdLabelSize, 6...24, step: 0.5, unit: "磅", decimals: 1) { st.value.wsdLabelSize = $0 }
+                p.caption("固定比例下，EE 图形大小不随缩放改变。读取旧版 30 bp 图形时可关闭，导出恢复跟随 TikZ 比例。")
+            }
+            p.section("三维视角")
+            t("限制下方视角（俯仰角不低于 0°）", \.limitLowerView)
             p.section("新建画板")
             p.color("底色", st.value.newBackground, alpha: false) { st.value.newBackground = $0 }
             p.section("")
@@ -341,12 +369,12 @@ extension WebApp {
         let d = AppSettings(), st = settingsSession.settings
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
-        case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.showCoordinates); r(\.showCommandInput)
+        case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.checksUpdates); r(\.showCoordinates); r(\.showCommandInput)
             r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarFolded); r(\.visualFormula)
-        case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.functionLabelsFollowView)
-        case 2: r(\.axesFinite)
-        case 3: r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
-        case 4: r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
+        case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.labelSize); r(\.functionLabelsFollowView)
+        case 2: r(\.axesFinite); r(\.newGrid); r(\.newFrame)
+        case 3: r(\.polygonColor); r(\.polygonFill); r(\.polygonWidth); r(\.polygonDash); r(\.polygonPattern); r(\.polygonMarks); r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
+        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.wsdLineWidth); r(\.wsdLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
         case 5:
             r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
         default: break

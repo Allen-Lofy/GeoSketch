@@ -7,12 +7,131 @@ import GeoKernel
 extension EditorModel {
     // MARK: - 曲线与数列
 
+    /// 曲线面板现在的情形：新曲线还没加入画板 / 画板上的曲线改过、还没确定 / 没有要保存的
+    enum CurveStage { case new, changed, saved }
+    var curveStage: CurveStage { editingCurve == nil ? .new : curveDraft == curveSaved && curveDraft != nil ? .saved : .changed }
+
+    /// 面板里正在改的、画板上已有的曲线（被删掉或撤销掉以后，面板里的算新曲线）
+    var editingCurve: UUID? { curveInput?.editing.flatMap { sketch.contains($0) ? $0 : nil } }
+
+    /// 工具栏上这一格要不要亮着：“曲线”看面板开没开
+    func isOn(_ t: Tool) -> Bool { t == .function ? curveInput != nil : tool == t }
+
+    /// 工具栏的“曲线”、快捷键：打开或关上面板。写了还没加入的式子不会丢，只收成一行
+    func toggleCurvePanel() {
+        guard curveInput != nil else { curveInput = CurveInput(editing: nil); return }
+        if curveParked { curveParked = false; return }
+        switch curveStage {
+        case .new: if curveDraft == curveSaved { closeCurveInput() } else { curveParked = true }
+        case .saved: closeCurveInput()
+        case .changed: if commitCurveDraft() { closeCurveInput() } else { curveParked = true }
+        }
+    }
+
+    /// 改画板上的一条曲线。面板里写好还没加入的先加入，不丢
+    func editCurve(_ id: UUID) {
+        if editingCurve == id { curveParked = false; return }
+        if curveInput != nil, curveDraft != curveSaved { commitCurveDraft() }
+        curveInput = CurveInput(editing: id)
+    }
+
     func closeCurveInput() {
         curveInput = nil
         curvePreview = nil
+        curveParked = false
         if let v = viewBeforeCurve, sketch.view == v.framed { document.sketch.view = v.old }
         viewBeforeCurve = nil
-        if tool == .function { tool = .select }
+    }
+
+    /// 在式子框里按回车：加入画板或保存修改，面板留着；没有要保存的就关上
+    func submitCurve() {
+        if curveStage == .saved { closeCurveInput() } else { commitCurveDraft() }
+    }
+
+    /// 右边的主按钮：加入画板 / 完成修改 / 新建下一条
+    func curveMainAction() {
+        switch curveStage {
+        case .new: commitCurveDraft()
+        case .changed: if commitCurveDraft() { closeCurveInput() }
+        case .saved:
+            let parked = curveParked
+            curveInput = CurveInput(editing: nil)
+            if parked { curveParked = true; curveInput?.focuses = true }
+        }
+    }
+    var curveMainTitle: String {
+        switch curveStage { case .new: return "加入画板"; case .changed: return "完成修改"; case .saved: return "新建下一条" }
+    }
+
+    /// 左边的按钮、式子框里按 Esc：丢弃 / 放弃修改 / 关闭
+    func cancelCurve() {
+        if let o = curveOriginal, sketch.contains(o.id) {
+            curveInput = nil
+            edit([o.id], action: "放弃修改") { $0.definition = o.definition; $0.label = o.label }
+        }
+        closeCurveInput()
+    }
+    var curveCancelTitle: String {
+        switch curveStage { case .new: return "丢弃"; case .changed: return "放弃修改"; case .saved: return "关闭" }
+    }
+
+    /// 把面板里写好的曲线放进画板（或改好正在编辑的那条），面板留着接着改这一条。
+    /// confirmed 为 false：点画布时先用上，还可以“放弃修改”
+    @discardableResult
+    func commitCurveDraft(confirmed: Bool = true) -> Bool {
+        guard curveInput != nil, let draft = curveDraft else { return false }
+        let id = editingCurve
+        if let id, draft != curveApplied {
+            let before = sketch[id]
+            writeCurve(draft, id)
+            guard sketch[id]?.definition == draft.definition else { return false }
+            if curveOriginal == nil { curveOriginal = before }
+        } else if id == nil {
+            curveInput?.editing = writeCurve(draft, nil)
+            viewBeforeCurve = nil
+        }
+        curveApplied = draft
+        if confirmed || id == nil { curveSaved = draft; curveOriginal = nil }
+        return true
+    }
+
+    /// 点画布时：面板里的曲线先正式用上，这一下点到的才和看到的一样（取线上的点、交点、切线…）。
+    /// 新曲线只在点到它时加入；正在改的曲线，改动直接用上
+    func useDraftCurve(at p: CGPoint) {
+        guard let draft = curveDraft, let id = display.preview else { return }
+        if editingCurve == nil {
+            let kinds = tool.hoverKinds
+            guard kinds?.isEmpty != true, hitTest(p, kinds: kinds, onlyPreview: id) != nil else { return }
+        } else if draft == curveApplied { return }
+        commitCurveDraft(confirmed: false)
+    }
+
+    /// 正在改的曲线在别处变了（撤销、属性栏、点改名）：面板重新读一遍
+    func rereadCurve(since old: Sketch) {
+        guard !writingCurve, let input = curveInput, let id = input.editing, let a = old[id], let b = sketch[id], a.definition != b.definition else { return }
+        let parked = curveParked
+        curveInput = CurveInput(editing: id, focuses: false)
+        if parked { curveParked = true }
+    }
+
+    @discardableResult
+    private func writeCurve(_ draft: CurveDraft, _ id: UUID?) -> UUID? {
+        writingCurve = true
+        defer { writingCurve = false }
+        let def = draft.definition, isSeq = def.kind == .sequence
+        var written = id
+        func write(_ s: inout Sketch) {
+            if let id {
+                s[id]?.definition = def
+                if let label = draft.label { s[id]?.label.text = label; s[id]?.label.visible = true }
+                else if s[id]?.label.text != nil, { if case .parametric = def { return false }; return true }() { s[id]?.label.visible = false }
+            } else {
+                written = s.add(def, label: LabelSpec(text: draft.label, visible: draft.label != nil, offset: Vec2(6, 6), fontSize: 16))
+            }
+        }
+        perform(id == nil ? (isSeq ? "数列" : "函数图像") : (isSeq ? "修改数列" : "修改函数"), write)
+        if id == nil, tool == .select, let written { selection = [written] }
+        return written
     }
 
     /// 画布上的高亮：正在输入的曲线也亮着。数列图上细节多，光晕会盖住，所以不加
@@ -23,7 +142,7 @@ extension EditorModel {
 
     /// 新建数列、画板上还没有别的图形时：把图放到合适的大小（蛛网图在 100% 下常常挤成一小团）
     func frameSequencePreview(_ spec: SequenceSpec) {
-        guard curveInput?.editing == nil, viewSize.width > 10, !sketch.objects.contains(where: { o in
+        guard editingCurve == nil, viewSize.width > 10, !sketch.objects.contains(where: { o in
             if case .axisLine = o.definition { return false }
             return !o.hidden && o.kind != .axes && o.kind != .slider
         }) else { return }
@@ -44,7 +163,7 @@ extension EditorModel {
         }
         var s = sketch
         let pid: UUID
-        if let id = curveInput?.editing, s.contains(id) {
+        if let id = editingCurve {
             s[id]?.definition = def
             pid = id
         } else {
@@ -53,23 +172,6 @@ extension EditorModel {
         let g = Solver.solve(s).geometry
         displayCache = (document.revision, def, s, g, pid)
         return (s, g, pid)
-    }
-
-    func commitFunction(edit id: UUID?, definition def: Definition, label: String?) {
-        let isSeq = def.kind == .sequence
-        if let id {
-            edit([id], action: isSeq ? "修改数列" : "修改函数") { o in
-                o.definition = def
-                if let label { o.label.text = label }
-            }
-        } else {
-            var newId: UUID?
-            perform(isSeq ? "数列" : "函数图像") { s in
-                newId = s.add(def, label: LabelSpec(text: label, visible: label != nil, offset: Vec2(6, 6), fontSize: 16))
-            }
-            if let newId { selection = [newId] }
-            tool = .select
-        }
     }
 
     /// 修改已有数列并记撤销（超出项数上限时在状态栏提示）
@@ -133,9 +235,9 @@ extension EditorModel {
         if let id { selection = [id] }
     }
 
-    /// 表达式能用当前的滑块变量算出有限的值（边输入边生效时，半截的输入不应用）
+    /// 表达式能用当前的滑块、坐标和长度算出有限的值（边输入边生效时，半截的输入不应用）
     func evaluates(_ s: String) -> Bool {
-        guard let e = try? ExprParser.parse(s), let v = try? e.evaluate(EvalContext(variables: solved.variables)) else { return false }
+        guard let e = try? ExprParser.parse(s), let v = try? e.evaluate(evalContext) else { return false }
         return v.isFinite
     }
 

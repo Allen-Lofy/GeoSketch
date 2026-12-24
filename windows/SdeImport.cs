@@ -15,10 +15,10 @@ namespace GeoSketch
     ///   0f 33 cf 10 … 闭合形状：0x4284 圆（r,cx,cy）、0x4702 多边形（点串）；同样带 mflag
     ///   09 31 文字标注：0x0d 的 i32 x、0x11 的 i32 y；0x26 起 UTF-16LE，到 01 ff 结束（后面 10 字节）
     /// 每条记录里的 mflag 按位给 a,b,c,d,tx,ty（bit0..5；只读有值的 bit）。
-    /// 世界坐标 = WSD / 4233.4（30bp×1/400mm），再把 y 翻上来。
+    /// 世界坐标 = WSD / 每单位的刻度数（每毫米 400 刻度），再把 y 翻上来。旧比例为 30bp。
     static class SdeImport
     {
-        const double Unit = 4233.4;
+        internal const double LegacyUnit = 4233.4;
 
         static int U16(byte[] b, int i) => b[i] | (b[i + 1] << 8);
         static int I32(byte[] b, int i) => BitConverter.ToInt32(b, i);
@@ -33,8 +33,6 @@ namespace GeoSketch
             public byte[] Color = { 0, 0, 0, 255 };
             public bool Dot;
             public bool Aux;   // 辅助点（弧的端心、直角符号的折点…）：没点名也没圆点 → 隐藏，不添乱
-            public double X => Wx / Unit;
-            public double Y => -Wy / Unit;
         }
 
         class SegRec { public Node A, B; public byte[] Col; public int Lw, Lt; }
@@ -75,7 +73,7 @@ namespace GeoSketch
                     if (b[k + 2] == 0xff && b[k + 3] == 0x00) return k;
                     if (b[k + 2] == 0xcf && b[k + 3] == 0x10) return k;
                 }
-                if (b[k] == 0x09 && b[k + 1] == 0x31 && b[k + 2] == 0x07 && b[k + 3] == 0x10) return k;
+                if (b[k] == 0x09 && b[k + 1] == 0x31 && (b[k + 2] == 0x07 && b[k + 3] == 0x10 || b[k + 2] == 0x05 && b[k + 3] == 0 && b[k + 5] == 0x04)) return k;
             }
             return -1;
         }
@@ -117,8 +115,9 @@ namespace GeoSketch
             return "{\"visible\":" + (visible ? "true" : "false") + ",\"offset\":{\"x\":6,\"y\":6},\"fontSize\":16,\"auto\":false" + (text != null ? ",\"text\":\"" + Esc(text) + "\"" : "") + "}";
         }
 
-        public static string ToObjects(byte[] b, int scanFrom = 60, int scanTo = -1)
+        public static string ToObjects(byte[] b, int scanFrom = 60, int scanTo = -1, double unit = LegacyUnit)
         {
+            if (!(unit >= 40 && unit <= 40000)) unit = LegacyUnit;
             if (b == null || b.Length < 120) return null;
             if (scanTo < 0) scanTo = Math.Min(b.Length - 4, 500);
             int p = FindStart(b, scanFrom, scanTo);
@@ -231,7 +230,7 @@ namespace GeoSketch
                                 double r = F32(b, q), cx = F32(b, q + 4), cy = F32(b, q + 8);
                                 q += 16;
                                 double[] c2 = Apply(mm2, cx, cy);
-                                if (r < 1000)
+                                if (r < 1000 * (unit / LegacyUnit))
                                 {
                                     // 点圆点（点的大小）→ GeoSketch 的点
                                     GetNode(c2[0], c2[1], col, true);
@@ -266,6 +265,18 @@ namespace GeoSketch
                     }
                     if (q >= b.Length || b[q] != 0x64) break;
                     p = q + 1;
+                }
+                else if (b[p] == 0x09 && b[p + 1] == 0x31 && p + 0x0b <= b.Length && U16(b, p + 8) == 0x6001)
+                {
+                    // EduEditor 的“点”：坐标，然后是颜色
+                    int q = p + 0x0b + 4 * Pop(b[p + 0x0a] & 0x3f);
+                    if (q + 2 > b.Length) break;
+                    int n = U16(b, q); q += 2;
+                    if (q + 8 * n + 12 > b.Length) break;
+                    var col = new byte[4];
+                    Array.Copy(b, q + 8 * n, col, 0, 4);
+                    for (int k2 = 0; k2 < n; k2++) GetNode(I32(b, q + 8 * k2), I32(b, q + 8 * k2 + 4), col, true);
+                    p = q + 8 * n + 12;
                 }
                 else if (b[p] == 0x09 && b[p + 1] == 0x31)
                 {
@@ -302,7 +313,7 @@ namespace GeoSketch
                 }
                 if (!nameLike) continue;
                 // 先在「有点圆点的点」里找最近的（弧的端点/圆心这些辅助点不该抢走点名）；找不到再从所有点里找
-                Node best = null; double bd = 2000;
+                Node best = null; double bd = 2000 * (unit / LegacyUnit);
                 for (int pass = 0; pass < 2 && best == null; pass++)
                 {
                     foreach (var n in nodes)
@@ -376,7 +387,7 @@ namespace GeoSketch
             {
                 Sep();
                 sb.Append("{\"id\":\"").Append(n.Id).Append("\",\"name\":\"").Append(Esc(n.Name)).Append("\"");
-                sb.Append(",\"definition\":{\"freePoint\":{\"x\":").Append(Num(n.X)).Append(",\"y\":").Append(Num(n.Y)).Append("}}");
+                sb.Append(",\"definition\":{\"freePoint\":{\"x\":").Append(Num(n.Wx / unit)).Append(",\"y\":").Append(Num(-n.Wy / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(n.Color, 1.5, "solid", n.Dot));
                 sb.Append(",\"label\":").Append(LabelJson(!n.Aux));
                 sb.Append(",\"hidden\":").Append(n.Aux ? "true" : "false").Append(",\"locked\":false}");
@@ -401,7 +412,7 @@ namespace GeoSketch
                 double lwPt = c.Lw * 72.0 / 25.4 / 400.0;
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(circNameList[k2]).Append("\"");
-                sb.Append(",\"definition\":{\"circleRadius\":{\"center\":\"").Append(c.C.Id).Append("\",\"radius\":\"").Append(Num(c.R / Unit)).Append("\"}}");
+                sb.Append(",\"definition\":{\"circleRadius\":{\"center\":\"").Append(c.C.Id).Append("\",\"radius\":\"").Append(Num(c.R / unit)).Append("\"}}");
                 sb.Append(",\"style\":").Append(StyleJson(c.Col, lwPt, "solid", true));
                 sb.Append(",\"label\":").Append(LabelJson(false));
                 sb.Append(",\"hidden\":false,\"locked\":false}");
@@ -426,7 +437,7 @@ namespace GeoSketch
                 string latex = "\\text{" + t.Text.Replace("\\", "").Replace("{", "").Replace("}", "") + "}";
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(textNameList[k2]).Append("\"");
-                sb.Append(",\"definition\":{\"text\":{\"x\":").Append(Num(t.Wx / Unit)).Append(",\"y\":").Append(Num(-t.Wy / Unit)).Append("}}");
+                sb.Append(",\"definition\":{\"text\":{\"x\":").Append(Num(t.Wx / unit)).Append(",\"y\":").Append(Num(-t.Wy / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(t.Col, 1.5, "solid", true));
                 sb.Append(",\"label\":{\"visible\":true,\"offset\":{\"x\":0,\"y\":0},\"fontSize\":16,\"auto\":false,\"text\":\"").Append(Esc(latex)).Append("\"}");
                 sb.Append(",\"hidden\":false,\"locked\":false}");
@@ -438,7 +449,7 @@ namespace GeoSketch
 
         /// [改动 2026-12-21] .wsd 文件（EduEditor 文档）→ 同样的对象片段
         /// .wsd 的头很大（~60KB，字体/样式表…）且 EE 保存后头长度会变 → 全文扫描第一条记录的位置
-        public static string ToObjectsFromWsd(byte[] wsd)
+        public static string ToObjectsFromWsd(byte[] wsd, double unit = LegacyUnit)
         {
             if (wsd == null || wsd.Length < 200) return null;
             int from = 0;
@@ -446,7 +457,7 @@ namespace GeoSketch
             {
                 int start = FindStart(wsd, from, wsd.Length - 4);
                 if (start < 0) return null;
-                var r = ToObjects(wsd, start, start + 4);
+                var r = ToObjects(wsd, start, start + 4, unit);
                 if (r != null) return r;
                 from = start + 1;
             }

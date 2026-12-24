@@ -73,6 +73,8 @@ public enum ObjectKind: String, Codable, Sendable {
     case function, angle, solid
     case conic, arc, slider, locus
     case image, ink, button, iteration, sequence
+    /// 放在画板上的网格、坐标轴（axes 是画板自己的坐标系）
+    case grid
 }
 
 public enum TriangleCenterKind: String, Codable, CaseIterable, Sendable {
@@ -207,6 +209,8 @@ public enum Definition: Codable, Equatable, Sendable {
     case iteration(IterationSpec)
     /// 数列可视化（通项 / 递推、点列 / 折线 / 竖条 / 数轴 / 蛛网图、前 n 项和、极限带）
     case sequence(SequenceSpec)
+    /// 放在画板上的网格、坐标轴
+    case grid(GridSpec)
 
     public var kind: ObjectKind {
         switch self {
@@ -231,12 +235,13 @@ public enum Definition: Codable, Equatable, Sendable {
         case .button: return .button
         case .iteration: return .iteration
         case .sequence: return .sequence
+        case .grid: return .grid
         }
     }
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence: return []
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence, .grid: return []
         case .polarPoint(let o, _, _): return o.map { [$0] } ?? []
         case .harmonicPoint(let a, let b, let c), .harmonicLine(let a, let b, let c): return [a, b, c]
         case .curvePiece(let c, let f, let t, _, _): return [c] + [f, t].compactMap { $0 }
@@ -280,7 +285,7 @@ public enum Definition: Codable, Equatable, Sendable {
     /// 可以被直接拖动的“自由”对象
     public var isFree: Bool {
         switch self {
-        case .freePoint, .text, .solid, .slider, .image, .ink, .button: return true
+        case .freePoint, .text, .solid, .slider, .image, .ink, .button, .grid: return true
         default: return false
         }
     }
@@ -289,7 +294,7 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence: return self
+        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence, .grid: return self
         case .polarPoint(let o, let rr, let a): return .polarPoint(origin: o.map(r), r: rr, angle: a)
         case .harmonicPoint(let a, let b, let c): return .harmonicPoint(a: r(a), b: r(b), c: r(c))
         case .harmonicLine(let a, let b, let c): return .harmonicLine(a: r(a), b: r(b), c: r(c))
@@ -348,6 +353,7 @@ public enum Definition: Codable, Equatable, Sendable {
         case .ink(var spec): spec.points = spec.points.map { $0 + d }; return .ink(spec)
         case .slider(let v, let lo, let hi, let st, let x, let y):
             return .slider(value: v, min: lo, max: hi, step: st, x: x + d.x, y: y + d.y)
+        case .grid(var spec): spec.origin += d; return .grid(spec)
         case .button(var spec):
             spec.x += d.x; spec.y += d.y; return .button(spec)
         default: return self
@@ -728,6 +734,8 @@ public struct Style: Codable, Equatable, Sendable {
             return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)
         case .axes:
             return Style(color: .gray, lineWidth: 1)
+        case .grid(let s):
+            return s.hasAxes ? Style(color: .ink, lineWidth: 1.4) : Style(color: RGBA(0.6, 0.64, 0.7), lineWidth: 1)
         case .text:
             return Style(color: .black)
         case .function, .piecewise, .parametric, .implicit, .polarCurve, .curvePiece:

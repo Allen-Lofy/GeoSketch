@@ -6,20 +6,21 @@ import Foundation
 /// 文件里依次排着这些记录：
 ///   0f 33 ff 00 … 0x4701 线段（0x0c 线型、0x10 线宽、0x21 起是变换矩阵和点）；0x4307 圆弧
 ///   0f 33 cf 10 … 闭合形状：0x4284 圆、0x4702 多边形
-///   09 31 文字标注：0x0d、0x11 是中心，0x26 起是 UTF-16LE 文字，到 01 ff 为止
+///   09 31 … 01 60 点：0x0d 起是坐标，然后是颜色
+///   09 31 … 0d 60 文字标注：0x0d、0x11 是中心，0x26 起是 UTF-16LE 文字，到 01 ff 为止
 enum WsdImport {
     /// 1 个坐标单位 = 30bp = 4233.4 个 WSD 单位
-    private static let unit = 4233.4
+    private static let legacyUnit = 4233.4
 
     /// 没有认得的图形时返回 nil。newID：测试里换成固定的 id
-    static func objects(_ wsd: Data, newID: () -> UUID = UUID.init) -> String? {
+    static func objects(_ wsd: Data, unit: Double = legacyUnit, newID: () -> UUID = UUID.init) -> String? {
         let b = [UInt8](wsd)
-        guard b.count >= 200 else { return nil }
+        guard unit.isFinite, unit > 0, b.count >= 200 else { return nil }
         // 文件头很大（约 60 KB），EduEditor 存过以后长度还会变：从头找第一条记录
         var from = 0
         for _ in 0..<20 {
             guard let start = firstRecord(b, from: from, to: b.count - 4) else { return nil }
-            var r = Reader(b: b, p: start)
+            var r = Reader(b: b, p: start, unit: unit)
             r.read()
             if !r.nodes.isEmpty || !r.texts.isEmpty { return r.json(newID) }
             from = start + 1
@@ -35,7 +36,7 @@ enum WsdImport {
             if b[k] == 0x0f, b[k + 1] == 0x33, b[k + 4] == 0x07, b[k + 5] == 0x04 {
                 return b[k + 2] == 0xff && b[k + 3] == 0x00 || b[k + 2] == 0xcf && b[k + 3] == 0x10
             }
-            return b[k] == 0x09 && b[k + 1] == 0x31 && b[k + 2] == 0x07 && b[k + 3] == 0x10
+            return b[k] == 0x09 && b[k + 1] == 0x31 && (b[k + 2] == 0x07 && b[k + 3] == 0x10 || b[k + 2] == 0x05 && b[k + 3] == 0 && b[k + 5] == 0x04)
         }
     }
 
@@ -64,7 +65,8 @@ enum WsdImport {
         private var circles: [(center: Int, radius: Double, stroke: Stroke)] = []
         private var arcs: [(center: Int, start: Int, end: Int, stroke: Stroke)] = []
 
-        init(b: [UInt8], p: Int) { self.b = b; self.p = p }
+        let unit: Double
+        init(b: [UInt8], p: Int, unit: Double) { self.b = b; self.p = p; self.unit = unit }
 
         private func u16(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 }
         private func i32(_ i: Int) -> Int32 { Int32(bitPattern: UInt32(b[i]) | UInt32(b[i + 1]) << 8 | UInt32(b[i + 2]) << 16 | UInt32(b[i + 3]) << 24) }
@@ -106,7 +108,7 @@ enum WsdImport {
                 switch (b[p], b[p + 1], b[p + 2], b[p + 3]) {
                 case (0x0f, 0x33, 0xff, 0x00): ok = readOpen()
                 case (0x0f, 0x33, 0xcf, 0x10): ok = readShape()
-                case (0x09, 0x31, _, _): ok = readText()
+                case (0x09, 0x31, _, _): ok = p + 0x0b <= b.count && u16(p + 8) == 0x6001 ? readPoint() : readText()
                 default: ok = false
                 }
                 if !ok { return }
@@ -165,7 +167,7 @@ enum WsdImport {
                         let r = f32(q), x = f32(q + 4), y = f32(q + 8)
                         q += 16
                         // 很小的圆是点的圆点
-                        if r < 1000 {
+                        if r < 1000 * (unit / legacyUnit) {
                             _ = node(x, y, dot: color)
                         } else {
                             circles.append((node(x, y), r, Stroke(color: color, width: width)))
@@ -181,6 +183,19 @@ enum WsdImport {
             if filled, q + 6 <= b.count, b[q] == 0x01, b[q + 1] == 0xff { q += 6 }
             guard q < b.count, b[q] == 0x64 else { return false }
             p = q + 1
+            return true
+        }
+
+        /// EduEditor 的“点”
+        private mutating func readPoint() -> Bool {
+            var q = p + 0x0b + matrixSize(b[p + 0x0a])
+            guard q + 2 <= b.count else { return false }
+            let n = u16(q)
+            q += 2
+            guard q + 8 * n + 12 <= b.count else { return false }
+            let color = Array(b[q + 8 * n..<q + 8 * n + 4])
+            for i in 0..<n { _ = node(Double(i32(q + 8 * i)), Double(i32(q + 8 * i + 4)), dot: color) }
+            p = q + 8 * n + 12
             return true
         }
 
@@ -206,7 +221,7 @@ enum WsdImport {
                 let units = t.text.utf16
                 guard (1...12).contains(units.count), units.allSatisfy({ $0 > 0x20 && $0 < 0x2e80 }) else { continue }
                 var best: Int?
-                var distance = 2000.0
+                var distance = 2000 * (unit / legacyUnit)
                 for dotsOnly in [true, false] where best == nil {
                     for (k, n) in nodes.enumerated() where n.dot || !dotsOnly {
                         let d = ((n.x - t.x) * (n.x - t.x) + (n.y - t.y) * (n.y - t.y)).squareRoot()

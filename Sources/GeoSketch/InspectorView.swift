@@ -10,6 +10,36 @@ enum SidePage {
     var icon: String { self == .help ? "questionmark.circle" : "sparkles" }
 }
 
+/// 说明、AI 助手这一页：标题、关闭按钮和内容（二维、三维画板共用）
+struct SidePageView<Content: View>: View {
+    let page: SidePage
+    @ObservedObject var assistant: Assistant
+    let close: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack {
+            Label(page.title, systemImage: page.icon).font(.headline)
+            Spacer()
+            if page == .assistant, !assistant.items.isEmpty {
+                Button { assistant.clear() } label: { Image(systemName: "square.and.pencil") }
+                    .buttonStyle(.borderless)
+                    .help("新对话")
+            }
+            Button(action: close) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                .buttonStyle(.borderless)
+                .help("关闭\(page.title)")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        Divider()
+        // 最小高度定成 0：面板刚打开时宽度还没定，多行文字按极窄的宽度量出来会很高，
+        // 不压住的话窗口会被撑到比屏幕还高
+        Group { content }
+            .frame(minHeight: 0, maxHeight: .infinity)
+    }
+}
+
 struct InspectorView: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject var assistant: Assistant
@@ -19,32 +49,12 @@ struct InspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let page {
-                HStack {
-                    Label(page.title, systemImage: page.icon).font(.headline)
-                    Spacer()
-                    if page == .assistant, !assistant.items.isEmpty {
-                        Button { assistant.clear() } label: { Image(systemName: "square.and.pencil") }
-                            .buttonStyle(.borderless)
-                            .help("新对话")
-                    }
-                    Button { self.page = nil } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("关闭\(page.title)")
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 44)
-                Divider()
-                // 最小高度定成 0：面板刚打开时宽度还没定，多行文字按极窄的宽度量出来会很高，
-                // 不压住的话窗口会被撑到比屏幕还高
-                Group {
+                SidePageView(page: page, assistant: assistant, close: { self.page = nil }) {
                     switch page {
                     case .help: HelpView(editor: editor)
                     case .assistant: AssistantView(editor: editor, assistant: assistant)
                     }
                 }
-                .frame(minHeight: 0, maxHeight: .infinity)
             } else {
                 Picker("", selection: $tab) {
                     Text("属性").tag(0)
@@ -78,7 +88,10 @@ struct PropertiesView: View {
                 if editor.tool == .ink {
                     InkToolSection(editor: editor)
                 }
+                if editor.tool == .custom { CustomToolSection(editor: editor) }
+                if editor.tool == .polygon || editor.tool == .regularPolygon { PolygonToolSection() }
                 BackgroundSection(editor: editor)
+                if editor.hasLabels { LabelSizeSection(editor: editor) }
                 emptyState
             } else {
                 if objs.count == 1, let obj = objs.first {
@@ -99,8 +112,10 @@ struct PropertiesView: View {
                 }
                 if let axes = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
                     AxesSection(editor: editor, id: axes.id)
+                } else if objs.count == 1, objs[0].kind == .grid {
+                    GridSection(editor: editor, id: objs[0].id)
                 } else {
-                    if objs.contains(where: { ![.text, .axes, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
+                    if objs.contains(where: { ![.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
                         LabelSection(editor: editor, objs: objs)
                     }
                     if objs.contains(where: { $0.kind != .image && $0.kind != .iteration }) { StyleSection(editor: editor, objs: objs) }
@@ -179,10 +194,10 @@ private struct ObjectSection: View {
                 Button("变为自由点") { editor.detach(obj.id) }
                     .help("解除附着，之后可以自由拖动")
             case .function:
-                Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
+                Button("编辑函数…") { editor.editCurve(obj.id) }
                 DerivativeRow(editor: editor, obj: obj)
             case .parametric, .polarCurve, .piecewise, .implicit:
-                Button("编辑函数…") { editor.curveInput = CurveInput(editing: obj.id) }
+                Button("编辑函数…") { editor.editCurve(obj.id) }
             case .polarPoint(let o, let r, let a):
                 LabeledContent("长度") {
                     LiveField(value: r) { editor.editPolarPoint(obj.id, r: $0, angle: nil) }.multilineTextAlignment(.trailing).id("pr-\(obj.id)")
@@ -193,9 +208,9 @@ private struct ObjectSection: View {
                 MathText("从 \(o.flatMap { editor.sketch[$0]?.name } ?? "原点") 出发；方向从 $x$ 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。", size: 10, dim: true)
                     .font(.caption)
             case .conicEquation:
-                Button("编辑方程…") { editor.curveInput = CurveInput(editing: obj.id) }
+                Button("编辑方程…") { editor.editCurve(obj.id) }
             case .sequence:
-                Button("编辑数列…") { editor.curveInput = CurveInput(editing: obj.id) }
+                Button("编辑数列…") { editor.editCurve(obj.id) }
             default:
                 EmptyView()
             }
@@ -219,7 +234,7 @@ private struct CoordinateFields: View {
 
     private func apply(_ axis: Int, _ text: String) {
         guard editor.evaluates(text), let e = try? ExprParser.parse(text),
-              let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)) else { return }
+              let v = try? e.evaluate(editor.evalContext) else { return }
         if case .freePoint(let x, let y)? = editor.sketch[id]?.definition {
             editor.edit([id], action: "修改坐标", coalesce: true) { o in
                 o.definition = axis == 0 ? .freePoint(x: v, y: y) : .freePoint(x: x, y: v)
@@ -247,7 +262,7 @@ private struct PolarFields: View {
 
     private func value(_ s: String) -> Double? {
         guard editor.evaluates(s), let e = try? ExprParser.parse(s) else { return nil }
-        return try? e.evaluate(EvalContext(variables: editor.solved.variables))
+        return try? e.evaluate(editor.evalContext)
     }
 
     var body: some View {
@@ -322,7 +337,7 @@ private struct LabelSection: View {
     }
 }
 
-private struct LineWidthField: View {
+struct LineWidthField: View {
     @ObservedObject var editor: EditorModel
     var axes = false
     @ObservedObject private var settings = SettingsStore.shared
@@ -344,10 +359,10 @@ private struct StyleSection: View {
         Section("样式") {
             let color = editor.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
             ColorField(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", color: color)
-            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .sequence, .solid, .angle, .conic, .arc, .locus, .ink]) {
+            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .sequence, .solid, .angle, .conic, .arc, .locus, .ink, .grid]) {
                 LineWidthField(editor: editor)
             }
-            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
+            if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus, .grid]) {
                 Picker("线型", selection: editor.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false)) {
                     Text("实线").tag(DashStyle.solid)
                     Text("虚线").tag(DashStyle.dashed)
@@ -386,6 +401,9 @@ private struct StyleSection: View {
                     ForEach(FillPattern.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .help("斜线、交叉线等适合黑白讲义。图案时“填充”控制线的深浅（0.25 以上为实线）")
+            }
+            if objs.count == 1, objs[0].kind == .polygon {
+                Button("新建的多边形都用这个样式") { editor.rememberPolygonStyle(objs[0].id) }
             }
         }
     }
@@ -434,8 +452,8 @@ private struct SpaceFigureSection: View {
                 editor.updateSpaceFigure(id, "三维场景的视角") { $0.view.yaw = v }
             }), range: -180...180, step: 5, unit: "°", decimals: 1)
             NumberField(title: "俯仰角", value: Binding(get: { scene.view.pitch }, set: { v in
-                editor.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = min(89, max(-89, v)) }
-            }), range: -89...89, step: 5, unit: "°", decimals: 1)
+                editor.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = editor.settings.value.constrainedPitch(v) }
+            }), range: editor.settings.value.pitchRange, step: 5, unit: "°", decimals: 1)
             Toggle("显示坐标轴", isOn: Binding(get: { scene.axes.showAxes }, set: { v in
                 editor.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v }
             }))
@@ -449,10 +467,12 @@ private struct SpaceFigureSection: View {
             #if os(macOS)
             Button("在三维画板中打开") { editor.openSpaceFigure?(id) }
             #endif
+            Button("转为平面图形") { editor.flattenSpaceFigure(id) }
+                .help("像 Photoshop 的栅格化图层：变成普通的点、线、面，可以单独改；不再跟随三维画板")
         } header: {
             Text("三维场景")
         } footer: {
-            Text("双击图形，在三维画板里改；两个画板都开着时，这里跟着变。选“不跟随”就固定成现在的样子。")
+            Text("双击图形，在三维画板里改；两个画板都开着时，这里跟着变。选“不跟随”就固定成现在的样子。“转为平面图形”变成普通的点、线、面，每一处都能单独改，但不能再换视角（可以撤销）。")
                 .font(.caption).foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

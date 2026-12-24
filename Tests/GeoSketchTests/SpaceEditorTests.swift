@@ -106,6 +106,19 @@ import Testing
         #expect(e.geometry[id] == .point(raised))
     }
 
+    @Test func limitLowerView() {
+        let e = editor()
+        e.settings = SettingsStore(defaults: scratchDefaults())
+        e.settings.value.limitLowerView = true
+        e.rotate(dx: 0, dy: -1000)
+        #expect(e.view.pitch == 0)
+        e.rotate(dx: 0, dy: 1000)
+        #expect(e.view.pitch == 89)
+        e.settings.value.limitLowerView = false
+        e.rotate(dx: 0, dy: -1000)
+        #expect(e.view.pitch == -89)
+    }
+
     @Test func cameraAndUndo() throws {
         let e = editor(), u = UndoManager()
         e.undoManager = u

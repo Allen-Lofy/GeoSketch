@@ -12,6 +12,8 @@ extension ConstructionScript {
     - 数字参数可以写表达式：sqrt(2)、pi/3、2*cos(pi/6)。引号里的表达式也可以用 LaTeX 写法：
       "\sqrt{2}"、"\frac{\pi}{3}"、"\lfloor x\rfloor"、"\{x\}"、"\log_{2}(x)"、"\sin^{2}x"、"x \bmod 3"。
     - 引号里的表达式参数可以用滑块的名字作变量（函数、圆锥曲线方程、旋转角、位似比）。
+    - 也可以用点的坐标和测量：x(A)、y(A)、dist(A,B)、angle(A,B,C)、radius(c)、slope(l)、area(poly)。
+      例如函数式子 "5x+y(A)-x(A)"、圆的半径 "dist(A,B)"，拖动 A 图形跟着变。A 不能又由这条曲线作出来。
 
     ## 点
     A = point(x, y)                      自由点
@@ -67,6 +69,10 @@ extension ConstructionScript {
                                          yTickStep=0.5 单独定纵轴刻度（0 为自动）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
+    gr = grid(0, 0, 8, 6)               放在画板上的网格：左下角、列数、行数；可选 cell=1 cellY major=5（每 5 格一条粗线）
+    fr = frame(3, 2, 10, 8)             放在画板上的坐标轴（原点、横向和纵向格数，原点默认在中间）；可选 left、down（原点左边、下边几格）
+                                         cell cellY lines=true（同时画网格）ticks numbers arrows origin xAxis yAxis xLabel yLabel originLabel
+                                         一张图要几个小坐标系时用 frame；函数图像只画在 axes 上
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
     f = piecewise("x^2", "", "0", "()", "2x+1", "0", "", "[)")
                                          分段函数：每段 4 个参数（表达式、左端点、右端点、开闭标记 "[]"/"[)"/"(]"/"()"），

@@ -33,7 +33,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
         editor.objectWillChange
             .sink { [weak self] _ in self?.needsDisplay = true }
             .store(in: &cancellables)
-        editor.settings.$value.map(\.latexMacros).removeDuplicates()
+        editor.settings.$value.removeDuplicates()
             .sink { [weak self] _ in self?.needsDisplay = true }
             .store(in: &cancellables)
         editor.canvasChanged

@@ -642,6 +642,8 @@ public enum Geometry: Equatable, Sendable {
     case iterationCopies(IterationGeom)
     /// 数列求解出的几何与数值结果
     case sequence(SequenceGeom)
+    /// 网格、坐标轴占的矩形
+    case grid(lo: Vec2, hi: Vec2)
     case undefined
 
     public var asPoint: Vec2? {

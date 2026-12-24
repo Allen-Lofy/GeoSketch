@@ -27,7 +27,7 @@ struct PadEditor: View {
             }
             if let input = editor.curveInput {
                 Divider()
-                CurveInputPanel(editor: editor, editing: input.editing).id(input.id).background(Color(uiColor: .systemGroupedBackground))
+                CurveInputPanel(editor: editor, editing: editor.editingCurve).id(input.id).background(Color(uiColor: .systemGroupedBackground))
             }
         }
         // 曲线面板跟着软键盘升上来；别的时候（比如在属性栏里打字）画布不动
@@ -75,11 +75,9 @@ struct PadEditor: View {
             ThumbKey(editor: editor, state: state, compact: compact)
                 .position(x: tall ? (compact ? 48 : 56) : (compact ? 100 : 112), y: size.height - (compact ? 50 : 58))
         }
-        if editor.curveInput == nil {
-            StepBar(editor: editor, status: editor.status).frame(width: size.width).padding(.top, 10)
-        }
+        StepBar(editor: editor, status: editor.status).frame(width: size.width).padding(.top, 10)
         // 小屏上属性栏盖在画布上面，操作条先收起
-        if !state.busy, !(state.showInspector && compact), editor.tool == .select, !editor.selection.isEmpty, editor.freeTransform == nil, editor.curveInput == nil, let b = SelectionBar.box(editor) {
+        if !state.busy, !(state.showInspector && compact), editor.tool == .select, !editor.selection.isEmpty, editor.freeTransform == nil, let b = SelectionBar.box(editor) {
             SelectionBarHolder(editor: editor, state: state, box: b, size: size)
         }
         Message(status: editor.status).frame(width: size.width, height: size.height - 34, alignment: .bottom)

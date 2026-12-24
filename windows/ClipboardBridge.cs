@@ -109,7 +109,7 @@ namespace GeoSketch
         }
 
         /// 有什么给什么；图片都是 base64
-        public static async Task<Dictionary<string, object>> ReadAsync(IntPtr owner)
+        public static async Task<Dictionary<string, object>> ReadAsync(IntPtr owner, double unit = SdeImport.LegacyUnit)
         {
             byte[] objects, gvml, png, rtf, dib = null, sde = null;
             using (Session(owner))
@@ -129,7 +129,7 @@ namespace GeoSketch
             if (objText == null && sde != null)
             {
                 // [改动 2026-12-21] 拷贝回来的 SDE 也能重新编辑：SDE Graphics → GeoSketch 对象片段 JSON
-                try { objText = SdeImport.ToObjects(sde); } catch { objText = null; }
+                try { objText = SdeImport.ToObjects(sde, unit: unit); } catch { objText = null; }
             }
             return new Dictionary<string, object>
             {

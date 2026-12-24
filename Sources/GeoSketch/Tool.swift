@@ -8,7 +8,7 @@ enum Tool: String, CaseIterable, Identifiable {
     case ellipse, hyperbola, parabola, function, tangent, functionPoints, region
     case freeTransform, translate, rotate, reflect, centralSymmetry, dilate, invert, matrix, iterate
     case angleMark, fill, trim, slider, locus
-    case solid, section, text, ink
+    case solid, section, text, ink, grid, frame, custom
 
     var id: String { rawValue }
 
@@ -18,7 +18,7 @@ enum Tool: String, CaseIterable, Identifiable {
          .triangleCenters, .angleWithSize, .compass, .harmonic],
         [.ellipse, .hyperbola, .parabola, .function, .tangent, .functionPoints, .region],
         [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix, .iterate],
-        [.angleMark, .fill, .trim, .slider, .locus, .text, .ink],
+        [.angleMark, .fill, .trim, .slider, .locus, .text, .ink, .grid, .frame, .custom],
         [.solid, .section],
     ]
 
@@ -74,6 +74,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .section: return "截面"
         case .text: return "LaTeX 文本"
         case .ink: return "手写批注"
+        case .custom: return "自定义工具"
+        case .grid: return "网格"
+        case .frame: return "坐标轴（可以放多个）"
         }
     }
 
@@ -131,7 +134,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .compass: return step == 0 ? "选择一条线段（或依次选两个点）作为半径" : (step == 1 ? "选择半径的另一个端点" : "选择圆心")
         case .ellipse, .hyperbola: return ["选择第一个焦点", "选择第二个焦点", "选择曲线经过的点"][min(step, 2)]
         case .parabola: return "选择焦点和准线（顺序不限）"
-        case .function: return "在下方面板输入函数、参数方程、圆锥曲线、分段函数或数列，回车确定"
+        case .function: return "在下方面板输入函数、参数方程、圆锥曲线、分段函数或数列，回车加入画板"
         case .functionPoints: return "单击函数图像，标出当前画面里的零点和极值点"
         case .region:
             return step == 0 ? "单击上方的曲线（函数图像或直线）"
@@ -157,6 +160,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .section: return "依次选择立体图形上的三个点（顶点、棱上的点、底面圆周或母线上的点、中点），作截面（\(step)/3）"
         case .text: return "单击放置 LaTeX 文本"
         case .ink: return "按住拖动手写批注；右侧属性栏可切换钢笔、荧光笔、橡皮擦以及颜色和粗细"
+        case .custom: return "在右侧选一个自定义工具，然后依次单击已知对象"
+        case .grid: return "单击放一个网格，左下角在单击处（放不下会挪进画面）；大小、颜色在右侧属性里改"
+        case .frame: return "单击放一组坐标轴，原点在单击处；长度、刻度、名字在右侧属性里改"
         }
     }
 
@@ -184,7 +190,8 @@ enum Tool: String, CaseIterable, Identifiable {
         case .iterate: return [.point]
         case .locus: return [.point, .slider]
         case .section: return [.point]
-        case .text, .ink, .function, .solid, .slider, .fill: return []
+        case .text, .ink, .function, .solid, .slider, .fill, .grid, .frame: return []
+        case .custom: return [.point, .line, .circle, .polygon, .conic, .arc, .function]
         case .trim: return [.line, .circle, .arc, .function, .conic]
         }
     }

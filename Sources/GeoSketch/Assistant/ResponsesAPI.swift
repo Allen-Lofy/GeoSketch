@@ -32,6 +32,7 @@ enum ResponsesAPI {
                                    "store": false, "include": ["reasoning.encrypted_content"]]
         let functions = tools.compactMap { $0["function"] as? [String: Any] }
         if !functions.isEmpty { body["tools"] = functions.map { $0.merging(["type": "function", "strict": false]) { a, _ in a } } }
+        body.merge(endpoint.parameters.options(.responses, provider: endpoint.provider)) { $1 }
         var thinking: [String: Any] = [:]
         if let e = endpoint.effort, !e.isEmpty { thinking["effort"] = e }
         if summary { thinking["summary"] = "auto" }

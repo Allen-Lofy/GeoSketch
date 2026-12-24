@@ -35,7 +35,7 @@ extension EditorModel {
         var v: [Double] = []
         for t in m.entries {
             guard let e = try? ExprParser.parse(t) else { return t.trimmingCharacters(in: .whitespaces).isEmpty ? "每一格都要填" : "“\(t)”不是正确的表达式" }
-            guard let x = try? e.evaluate(EvalContext(variables: solved.variables)), x.isFinite else { return "“\(t)”算不出来（滑块名字写对了吗？）" }
+            guard let x = try? e.evaluate(evalContext), x.isFinite else { return "“\(t)”算不出来（滑块、点的名字写对了吗？）" }
             v.append(x)
         }
         return abs(v[0] * v[3] - v[1] * v[2]) < 1e-12 ? "行列式为 0，图形会压成一条线" : nil
@@ -50,16 +50,74 @@ extension EditorModel {
         }
     }
 
+    /// 输入框、原地旋转和旋转角标记用同一次求值。保留表达式，让像随原角变化。
+    struct RotationInput {
+        let expression: String
+        let degrees: Double?
+        let error: String?
+        var preview: String? {
+            guard let degrees, Double(expression) == nil else { return nil }
+            return "= \(AxesLayoutFormat.format(degrees, decimals: 3))°"
+        }
+    }
+
+    func rotationInput(_ text: String) -> RotationInput {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "－", with: "-")
+        // 允许从题面粘贴 90°−ang1；只接受数值后的度数符号，避免把 9°0 拼成 90。
+        var expression = ""
+        for i in t.indices {
+            let c = t[i]
+            if c == "°", expression.last?.isNumber == true {
+                let next = t[t.index(after: i)...].first { !$0.isWhitespace }
+                if next.map({ "+-−*/^)".contains($0) }) ?? true { continue }
+            }
+            expression.append(c)
+        }
+        guard let e = try? ExprParser.parse(expression) else {
+            return RotationInput(expression: expression, degrees: nil, error: "请输入完整的角度表达式")
+        }
+        guard let deg = try? e.evaluate(evalContext), deg.isFinite else {
+            return RotationInput(expression: expression, degrees: nil, error: "无法计算，请检查角标记或滑块的名字")
+        }
+        return RotationInput(expression: expression, degrees: deg, error: nil)
+    }
+
+    /// 只列出当前可引用的角，按钮上的度数与直接输入名字时一致。
+    var rotationAngles: [(name: String, title: String)] {
+        let vars = solved.variables
+        return sketch.objects.reversed().compactMap { o in
+            guard o.kind == .angle, !o.hidden, let d = vars[o.name],
+                  (try? ExprParser.parse(o.name)) == .variable(o.name) else { return nil }
+            return (o.name, "\(o.name) (\(AxesLayoutFormat.format(d, decimals: 3))°)")
+        }
+    }
+
+    var rotationHint: String {
+        "可输入滑块名或角标记名，例如 2a+30、90-ang1。" + (prefs.rotateKeepsOriginal
+            ? "滑块或角度变化时，旋转后的图形会跟着变。" : "直接转动原图形，按当前角度计算一次。")
+    }
+
+    static func insertingAngle(_ name: String, into text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = t.last, "+-−－*/^(×÷".contains(last) { return t + name }
+        return name
+    }
+
     /// 旋转 / 位似：输入角度或位似比后生成像。旋转可以不保留原图形、自动标出旋转角
     func commitTransformParam(rotate: Bool, sources: [UUID], center: UUID, value: String) {
-        if rotate, !prefs.rotateKeepsOriginal {
-            rotateInPlace(Set(sources), center: center, value: value)
+        let input = rotate ? rotationInput(value) : nil
+        guard input?.error == nil else { return }
+        let value = input?.expression ?? value
+        if let deg = input?.degrees, !prefs.rotateKeepsOriginal {
+            rotateInPlace(Set(sources), center: center, value: value, degrees: deg)
         } else {
             let spec: TransformSpec = rotate ? .rotate(center: center, angle: value) : .dilate(center: center, factor: value)
             var created: [UUID] = []
             perform(rotate ? "旋转" : "位似") { s in
                 created = s.applyTransform(Set(sources), spec)
-                if rotate, prefs.rotateMarksAngle, !created.isEmpty { markRotation(Set(sources), spec, center: center, value: value, in: &s) }
+                if let deg = input?.degrees, prefs.rotateMarksAngle, !created.isEmpty {
+                    markRotation(Set(sources), spec, center: center, value: value, degrees: deg, in: &s)
+                }
             }
             selection = Set(created)
         }
@@ -67,9 +125,8 @@ extension EditorModel {
         if rotate, tool == .rotate { tool = .select }
     }
 
-    private func rotateInPlace(_ ids: Set<UUID>, center: UUID, value: String) {
-        guard let c = geometry[center]?.asPoint, let e = try? ExprParser.parse(value),
-              let deg = try? e.evaluate(EvalContext(variables: solved.variables)), deg.isFinite else { return }
+    private func rotateInPlace(_ ids: Set<UUID>, center: UUID, value: String, degrees deg: Double) {
+        guard let c = geometry[center]?.asPoint else { return }
         var left = Set<UUID>(), now = ids
         perform("旋转") { s in
             left = s.rotateInPlace(ids, about: c, radians: deg * .pi / 180)
@@ -86,12 +143,9 @@ extension EditorModel {
     }
 
     /// 在中心处标出旋转角：取所选图形上的一个点和它的像
-    private func markRotation(_ sources: Set<UUID>, _ spec: TransformSpec, center: UUID, value: String, in s: inout Sketch) {
+    private func markRotation(_ sources: Set<UUID>, _ spec: TransformSpec, center: UUID, value: String, degrees: Double, in s: inout Sketch) {
         let g = geometry
-        guard let c = g[center]?.asPoint else { return }
-        let vars = solved.variables
-        let number = (try? ExprParser.parse(value)).flatMap { try? $0.evaluate(EvalContext(variables: vars)) }
-        if let n = number, abs(n) >= 180 || n == 0 { return }   // 角标记画不出平角以上的角
+        guard let c = g[center]?.asPoint, abs(degrees) < 180, degrees != 0 else { return }
         let points = s.objects.filter { sources.contains($0.id) || s.ancestors(of: sources).contains($0.id) }
             .filter { $0.kind == .point && $0.id != center && (g[$0.id]?.asPoint?.distance(to: c) ?? 0) > 1e-9 }
         guard let a = points.first(where: { sources.contains($0.id) }) ?? points.first else { return }
@@ -103,7 +157,7 @@ extension EditorModel {
             return s.add(def, name: "\(SmartSnap.helperPrefix)\(i)", label: LabelSpec(visible: false), hidden: true)
         }()
         let plain = Double(value.trimmingCharacters(in: .whitespaces)) != nil
-        let text = plain ? "\(AxesLayoutFormat.format(abs(number ?? 0), decimals: 1))^\\circ" : "{{abs(\(value)):0}}^\\circ"
+        let text = plain ? "\(AxesLayoutFormat.format(abs(degrees), decimals: 1))^\\circ" : "{{abs(\(value)):0}}^\\circ"
         s.add(.angleMark(a: a.id, vertex: center, c: image, radius: 24),
               label: LabelSpec(text: text, visible: true, offset: .zero, fontSize: 14, auto: prefs.labelAuto))
     }
@@ -384,8 +438,7 @@ extension EditorModel {
             perform("正\(n)边形") { s in
                 var pts = [a, b]
                 for k in 2..<n { pts.append(s.add(.regularVertex(a: a, b: b, n: n, index: k))) }
-                var polyStyle = Style.default(for: .polygon(points: pts))
-                let edgeStyle = Style(color: polyStyle.color, lineWidth: polyStyle.lineWidth)
+                let (polyStyle, edgeStyle) = prefs.polygonStyles
                 for i in pts.indices {
                     let p = pts[i], q = pts[(i + 1) % n]
                     let exists = s.objects.contains {
@@ -394,7 +447,6 @@ extension EditorModel {
                     }
                     if !exists { s.add(.lineThrough(a: p, b: q, kind: .segment), style: edgeStyle) }
                 }
-                polyStyle.lineWidth = 0
                 poly = s.add(.polygon(points: pts), style: polyStyle)
             }
             if let poly { selection = [poly] }
@@ -613,7 +665,12 @@ extension EditorModel {
 
     /// 修改旋转角 / 位似比
     func editTransformValue(_ id: UUID, _ value: String) {
-        guard evaluates(value) else { return }
+        var value = value
+        if case .transformed(_, .rotate, _)? = sketch[id]?.definition {
+            let input = rotationInput(value)
+            guard input.error == nil else { return }
+            value = input.expression
+        } else if !evaluates(value) { return }
         edit([id], action: "修改变换参数", coalesce: true) { o in
             guard case .transformed(let src, let t, let k) = o.definition else { return }
             switch t {

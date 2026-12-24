@@ -3,7 +3,7 @@ import Foundation
 /// GeoSketch 导出的 TikZ → EduEditor 文档（.wsd）。
 /// 和 windows/TikzWsd.cs 逐字节一致（测试里有对照数据）：改一边要同时改另一边。
 /// 文字一律按 UTF-16 处理，舍入一律四舍六入五成双，都是为了和 C# 的结果相同。
-/// 线宽不跟画板走：EduEditor 里一律 0.2 毫米。
+/// 线宽和标签字号不跟画板走：默认 0.2 毫米、五号，设置里可以改，写在 tikzpicture 的选项里（ee line、ee label）。
 enum WsdExport {
     typealias Units = [UInt16]
 
@@ -14,6 +14,7 @@ enum WsdExport {
 
     struct Result {
         var data: Data
+        var sizeMM: CGSize
         /// 画板上有、但没有（完整）写进文件的内容，给状态栏提示用；不影响写出来的字节
         var skipped: [String]
     }
@@ -24,13 +25,12 @@ enum WsdExport {
     private static let bpInUnits = bpInMM * mm
     /// 图形四周留的空白
     private static let padding = 2.0 * mm
-    private static let lineWidth: Int32 = 80
 
     /// 没有东西可以写、或者画布太大时返回 nil；TikZ 里有不认识的坐标写法时抛出错误
     static func convert(_ tex: String) throws -> Result? {
         guard !Text.trim(Units(tex.utf16)).isEmpty else { return nil }
         let tikz = try TikZReader(tex)
-        let u = tikz.unitBp * bpInUnits
+        let u = tikz.unitBp * bpInUnits, lineWidth = round(tikz.lineMM * mm)
         let box = tikz.bounds()
         let w = round((box.x1 - box.x0) * u + 2 * padding), h = round((box.y1 - box.y0) * u + 2 * padding)
         guard w > 0, h > 0, w <= 0xffffff, h <= 0xffffff else { return nil }
@@ -38,7 +38,8 @@ enum WsdExport {
 
         var records: [[UInt8]] = []
         for s in tikz.shapes {
-            let rgb = tikz.colors[s.style.color] ?? [0, 0, 0]
+            // \fill[fill=c]：颜色在 fill 里
+            let rgb = tikz.colors[(s.style.isFill ? s.style.fill : nil) ?? s.style.color] ?? [0, 0, 0]
             var stroke = bgra(rgb)
             if let a = s.style.opacity, !s.isCircle { stroke[3] = alpha(a) }
             switch s.kind {
@@ -59,24 +60,33 @@ enum WsdExport {
                 let pts = points.map(place)
                 let dash: UInt8 = s.style.dotted ? 1 : s.style.dashed ? 3 : 0   // EduEditor 的线型：1 点线，3 虚线
                 let closed = pts.count >= 4 && pts[0] == pts[pts.count - 1]
-                var rec = closed ? closedLineRecord(pts, dash: dash) : openLineRecord(pts, dash: dash)
+                var rec = closed ? closedLineRecord(pts, dash: dash, lineWidth) : openLineRecord(pts, dash: dash, lineWidth)
                 rec.replaceSubrange(0x08..<0x0c, with: stroke)
                 records.append(rec)
             case .arc(let start, let r, let a0, let a1):
                 let c = place(arcCenter(start, r, a0))
-                records.append(arcRecord(center: c, radius: r * u, from: a0 * .pi / 180, to: a1 * .pi / 180, stroke: stroke))
+                records.append(arcRecord(center: c, radius: r * u, from: a0 * .pi / 180, to: a1 * .pi / 180, stroke: stroke, lineWidth))
+            case .circle(let center, _) where s.style.point != nil:
+                records.append(pointRecord(place(center), size: s.style.point ?? 4, color: s.style.fill.flatMap { tikz.colors[$0] }.map(bgra) ?? stroke))
             case .circle(let center, let r):
                 let c = place(center)
                 var seg = Bytes([0x84, 0x42, 0x00, 0, 0])
                 for v in [r * u, c.x, c.y, 0] { seg.f32(Float(v)) }
-                records.append(shapeRecord(seg.data, stroke: stroke, lineWidth: Double(lineWidth), fill: s.style.fill.flatMap { tikz.colors[$0] }.map(bgra)))
+                if s.style.isFill {
+                    var fill = bgra(rgb), edge = fill
+                    if let a = s.style.fillOpacity { fill[3] = alpha(a) }
+                    edge[3] = 0x40
+                    records.append(shapeRecord(seg.data, stroke: edge, lineWidth: 1, fill: fill))
+                } else {
+                    records.append(shapeRecord(seg.data, stroke: stroke, lineWidth: Double(lineWidth), fill: s.style.fill.flatMap { tikz.colors[$0] }.map(bgra)))
+                }
             }
         }
         for t in tikz.texts {
             let p = place(t.at)
             records.append(textRecord(t.text, at: p))
         }
-        return Result(data: Data(file(records.map(sanitize), width: w, height: h)), skipped: tikz.skipped)
+        return Result(data: Data(file(records.map(sanitize), width: w, height: h, labelSize: tikz.labelPT)), sizeMM: CGSize(width: Double(w) / mm, height: Double(h) / mm), skipped: tikz.skipped)
     }
 
     // MARK: - 数
@@ -121,7 +131,7 @@ enum WsdExport {
     }
 
     /// 开放折线：EduEditor 的“线段”，始端、末端的线帽可以在属性里改
-    private static func openLineRecord(_ pts: [Point], dash: UInt8) -> [UInt8] {
+    private static func openLineRecord(_ pts: [Point], dash: UInt8, _ lineWidth: Int32) -> [UInt8] {
         var b = Bytes(hex: "0f33ff000704ffff")
         b.data += [0, 0, 0, 0]                       // 0x08 颜色，调用的地方填
         b.data += [dash, 0x22, 0, 0]                 // 0x0c 线型；0x22 = 两端圆头
@@ -136,7 +146,7 @@ enum WsdExport {
     }
 
     /// 闭合的折线（首尾是同一点）
-    private static func closedLineRecord(_ pts: [Point], dash: UInt8) -> [UInt8] {
+    private static func closedLineRecord(_ pts: [Point], dash: UInt8, _ lineWidth: Int32) -> [UInt8] {
         var b = Bytes(Array(Bytes(hex: WsdData.polyline).data.prefix(32)))
         b.data[0x02] = 0xcf
         b.data[0x03] = 0x10
@@ -150,7 +160,7 @@ enum WsdExport {
     }
 
     /// 圆弧：EduEditor 的角从正上方起、顺时针量
-    private static func arcRecord(center c: Point, radius r: Double, from start: Double, to end: Double, stroke: [UInt8]) -> [UInt8] {
+    private static func arcRecord(center c: Point, radius r: Double, from start: Double, to end: Double, stroke: [UInt8], _ lineWidth: Int32) -> [UInt8] {
         func clockwise(_ a: Double) -> Double {
             var v = Double.pi / 2 - a
             while v < 0 { v += 2 * .pi }
@@ -194,6 +204,15 @@ enum WsdExport {
         return b.data
     }
 
+    /// EduEditor 的“点”。大小就是线宽：画布上默认的点（半径 4）对应它默认的 0.4 毫米
+    private static func pointRecord(_ p: Point, size: Double, color: [UInt8]) -> [UInt8] {
+        var b = Bytes(hex: "093105000004ffff0160000100")
+        b.point(p)
+        b.data += color + [0, 0x22, 0, 0]
+        b.i32(round(size * 40))
+        return b.data
+    }
+
     /// 文字标注，x、y 是文字的中心，各占 4 字节
     private static func textRecord(_ text: Units, at p: Point) -> [UInt8] {
         var b = Bytes(hex: WsdData.text)
@@ -225,8 +244,19 @@ enum WsdExport {
         return r
     }
 
-    private static func file(_ records: [[UInt8]], width: Int32, height: Int32) -> [UInt8] {
-        var b = Bytes(WsdData.fileHeader)
+    /// 文件头。字号写在文字用的字体样式（0x4a 号）里，不写就是五号
+    private static func header(labelSize: Double) -> [UInt8] {
+        let style = Bytes(hex: "4a0002003b0002000000").data
+        guard labelSize != 10.5, let at = WsdData.fileHeader.firstRange(of: style) else { return WsdData.fileHeader }
+        var b = Bytes(style)
+        b.data[2] |= 0x20
+        b.i32(round(labelSize * 100))
+        b.u16(0)
+        return Array(WsdData.fileHeader[..<at.lowerBound]) + b.data + Array(WsdData.fileHeader[at.upperBound...])
+    }
+
+    private static func file(_ records: [[UInt8]], width: Int32, height: Int32, labelSize: Double) -> [UInt8] {
+        var b = Bytes(header(labelSize: labelSize))
         b.data += [0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0]
         b.u16(records.count)
         b.u16(0)
@@ -255,6 +285,8 @@ private struct TikZReader {
         var opacity: Double?, fillOpacity: Double?
         /// 整条命令是 \fill
         var isFill = false
+        /// 画板上的点（ee point=半径）
+        var point: Double?
     }
     enum Kind {
         case line([Point])
@@ -269,6 +301,8 @@ private struct TikZReader {
     }
 
     var unitBp = 28.4527
+    /// 图形的线宽（毫米）、标签的字号（磅）
+    var lineMM = 0.2, labelPT = 10.5
     var colors: [String: [Double]] = [
         "black": [0, 0, 0], "white": [1, 1, 1], "red": [1, 0, 0], "green": [0, 0.5, 0], "blue": [0, 0, 1], "cyan": [0, 1, 1],
         "magenta": [1, 0, 1], "yellow": [1, 1, 0], "gray": [0.5, 0.5, 0.5], "darkgray": [0.25, 0.25, 0.25], "orange": [1, 0.5, 0],
@@ -286,6 +320,8 @@ private struct TikZReader {
             } else if let m = Rx.unitOther.first(in: options), let v = m[1] {
                 unitBp = try Self.number(v) * (m[2] == "cm" ? 28.4527 : m[2] == "mm" ? 2.84527 : 1)
             }
+            if let v = Rx.eeLine.first(in: options)?[1] { lineMM = try Self.number(v) }
+            if let v = Rx.eeLabel.first(in: options)?[1] { labelPT = try Self.number(v) }
         }
         for m in Rx.defineColor.all(in: s) { defineColor(m[1] ?? "", m[2] ?? "", m[3] ?? "") }
         let statements = Rx.pictureBegin.remove(from: s).utf16.split(separator: Text.semicolon)
@@ -360,7 +396,9 @@ private struct TikZReader {
                 return parts.count > 1 ? Text.trim(String(parts[1])) : ""
             }
             if k.hasPrefix("line width") || ["very thick", "thick", "thin"].contains(k) {
-                continue   // 线宽一律 0.2 毫米
+                continue   // 线宽一律用 ee line
+            } else if k.hasPrefix("ee point=") {
+                st.point = try? Self.number(value)
             } else if ["dashed", "dotted", "dashdotted", "loosely dashed"].contains(k) {
                 st.dashed = true
                 st.dotted = k == "dotted"
@@ -397,6 +435,8 @@ private struct TikZReader {
         var pts: [Point] = []
         /// 连着两个坐标（中间没有 --）：新的一条子路径
         var afterPoint = false
+        /// 这条子路径的起点，cycle 回到这里
+        var origin: Point?
 
         func flush(_ shapes: inout [Shape]) {
             if pts.count >= 2 { shapes.append(Shape(kind: .line(pts), style: style)) }
@@ -410,14 +450,25 @@ private struct TikZReader {
             switch t.name {
             case "pt":
                 if afterPoint { flush(&shapes) }
-                pts.append(try point(Text.string(t.value)))
+                let p = try point(Text.string(t.value))
+                if pts.isEmpty { origin = p }
+                pts.append(p)
                 afterPoint = true
                 continue
             case "arc":
                 guard let start = pts.last else { break loop }
-                if style.isFill { skip("扇形、角标记的填充") } else if pts.count > 1 { skip("扇形的半径") }
-                try arc(from: start, Text.string(t.value), style)
-                pts = []
+                guard let a = try arc(from: start, Text.string(t.value)) else { pts = []; break }
+                if style.isFill {
+                    // 填充的弧（扇形、弓形）：每 5° 取一点，和别的边一起围成多边形
+                    let n = max(2, Int((abs(a.a1 - a.a0) / 5).rounded(.up)))
+                    pts += (1...n).map { Self.arcPoint(start, a, a.a0 + (a.a1 - a.a0) * Double($0) / Double(n)) }
+                } else {
+                    flush(&shapes)
+                    shapes.append(Shape(kind: .arc(start, a.r, a.a0, a.a1), style: style))
+                    pts = [Self.arcPoint(start, a, a.a1)]
+                }
+                afterPoint = true
+                continue
             case "circle":
                 guard let center = pts.last else { break loop }
                 var r: Double?
@@ -430,12 +481,11 @@ private struct TikZReader {
                     r = try length(Text.string(tokens[i].value))
                     i += 1
                 }
-                if style.isFill, style.color != "white" { skip("圆的填充") }
                 if let r, r != 0 { shapes.append(Shape(kind: .circle(center, r), style: style)) }
                 pts = []
             case "cycle":
                 // 回到起点：补上最后一条边
-                if pts.count >= 2 { pts.append(pts[0]) }
+                if let origin, let last = pts.last, pts.count >= 2 || hypot(last.x - origin.x, last.y - origin.y) > 1e-9 { pts.append(origin) }
                 flush(&shapes)
             case "ellipse": skip("椭圆")
             case "plot": skip("手写笔迹")
@@ -447,16 +497,23 @@ private struct TikZReader {
         flush(&shapes)
     }
 
-    private mutating func arc(from start: Point, _ options: String, _ style: Style) throws {
+    /// 弧上角度为 degrees 的点
+    private static func arcPoint(_ start: Point, _ a: (r: Double, a0: Double, a1: Double), _ degrees: Double) -> Point {
+        let c = WsdExport.arcCenter(start, a.r, a.a0), d = degrees * .pi / 180
+        return Point(x: c.x + a.r * cos(d), y: c.y + a.r * sin(d))
+    }
+
+    private mutating func arc(from start: Point, _ options: String) throws -> (r: Double, a0: Double, a1: Double)? {
         var v: [String: Double] = [:]
         for option in Text.splitCommas(options) where option.contains("=") {
             let parts = option.split(separator: "=", omittingEmptySubsequences: false).map { Text.trim(String($0)) }
             if ["start angle", "end angle", "delta angle", "radius"].contains(parts[0]) { v[parts[0]] = try Self.number(parts[1]) }
         }
         guard let a0 = v["start angle"], let r = v["radius"], let a1 = v["end angle"] ?? v["delta angle"].map({ a0 + $0 }) else {
-            return skip("椭圆弧")
+            skip("椭圆弧")
+            return nil
         }
-        shapes.append(Shape(kind: .arc(start, r, a0, a1), style: style))
+        return (r, a0, a1)
     }
 
     private static func tokens(_ s: Units) -> [(name: String, value: Units)] {
@@ -692,6 +749,8 @@ private struct Rx: @unchecked Sendable {
     static let pictureBegin = Rx(#"\\begin\{tikzpicture\}.*?\]"#, dotAll: true)
     static let unitBp = Rx(#"x\s*=\s*(-?[\d.]+)\s*bp"#)
     static let unitOther = Rx(#"x\s*=\s*(-?[\d.]+)\s*(cm|mm|pt)"#)
+    static let eeLine = Rx(#"ee line=([\d.]+)"#)
+    static let eeLabel = Rx(#"ee label=([\d.]+)"#)
     static let defineColor = Rx(#"\\definecolor\s*\{(\w+)\}\s*\{(\w+)\}\s*\{([^}]*)\}"#)
     static let coordinate = Rx(#"\\coordinate\s*\(([^)]*)\)\s*at\s*\(([^)]*)\)"#)
     static let dashOn = Rx(#"\bon\s+([0-9.]+)"#)

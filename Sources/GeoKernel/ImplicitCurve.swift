@@ -32,8 +32,9 @@ public struct ImplicitGeom: Equatable, Sendable {
 
     init(validating equation: String, polar: Bool, variables: [String: Double]) throws {
         let e = try Self.parse(equation, polar: polar)
-        let names = Self.names(e, polar)
+        let names = Self.names(e, polar, known: Set(variables.keys))
         var used = [String: Double]()
+        for m in ObjectRefs.of(equation).measures { if let v = variables[m.key] { used[m.key] = v } }
         for name in names {
             guard let v = variables[name] else { throw ExprError("式子里有没定义的字母 \(name)") }
             used[name] = v
@@ -48,18 +49,21 @@ public struct ImplicitGeom: Equatable, Sendable {
         let b = parts.count == 2 ? try DynamicText.cachedParse(parts[1]) : .number(0)
         let e = Expr.binary("-", a, b)
         let vars = Dictionary(uniqueKeysWithValues: names(e, polar).map { ($0, 1.0) })
-        guard CompiledExpr(e, variable: polar ? "r" : "x", vars: vars, second: polar ? "theta" : "y") != nil else {
-            throw ExprError("隐函数方程只能用坐标、滑块和数学函数")
+        // 度量（x(A)、dist(A,B)）随便给个数，这里只看写法对不对
+        let probe = e.mappingMeasures { _, _, _ in .number(1) }
+        guard CompiledExpr(probe, variable: polar ? "r" : "x", vars: vars, second: polar ? "theta" : "y") != nil else {
+            throw ExprError("隐函数方程只能用坐标、滑块、数学函数和 x(A)、dist(A,B) 这样的量")
         }
         return e
     }
 
-    public static func freeVariables(_ equation: String, polar: Bool) -> Set<String> {
+    /// known：已经有值的名字和度量（"x(A)"），其中的 A 不再算没定义的字母
+    public static func freeVariables(_ equation: String, polar: Bool, known: Set<String> = []) -> Set<String> {
         guard let e = try? parse(equation, polar: polar) else { return [] }
-        return names(e, polar)
+        return names(e, polar, known: known)
     }
 
-    private static func names(_ expr: Expr, _ polar: Bool) -> Set<String> {
+    private static func names(_ expr: Expr, _ polar: Bool, known: Set<String> = []) -> Set<String> {
         var result = Set<String>()
         func add(_ name: String) {
             if ExprParser.greek.contains(name) || !name.allSatisfy(\.isLetter) { result.insert(name) }
@@ -71,6 +75,7 @@ public struct ImplicitGeom: Equatable, Sendable {
             case .negate(let a): visit(a)
             case .binary(_, let a, let b): visit(a); visit(b)
             case .call(let f, let args):
+                if let m = e.measure, known.contains(m.key) { return }
                 if !ExprParser.isBuiltinFunction(f) { add(f) }
                 args.forEach(visit)
             case .number, .integral: break

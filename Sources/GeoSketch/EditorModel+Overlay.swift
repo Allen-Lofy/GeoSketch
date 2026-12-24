@@ -15,6 +15,7 @@ extension EditorModel {
 
     func drawOverlay(in ctx: CGContext) {
         let vp = viewport
+        defer { if prefs.rulerUnit != .off && !Self.hidesSnapText { drawRulers(in: ctx) } }
         // 追踪痕迹
         for t in shownTraces() { SketchRenderer.drawTrace(t.points, t.color, vp, in: ctx) }
         // 修剪：鼠标下面要删掉的那段（红色虚线）
@@ -216,6 +217,48 @@ extension EditorModel {
         ctx.setFillColor(color.withAlpha(0.95))
         ctx.fillPath()
         Self.draw(text, at: CGPoint(x: box.minX + 5, y: box.minY + 2), in: ctx)
+    }
+
+    /// 只叠在编辑画布上。零刻度对准数学原点，主刻度根据缩放疏密调整。
+    private func drawRulers(in ctx: CGContext) {
+        let vp = viewport, w = vp.size.width, h = vp.size.height
+        let factor = prefs.rulerFactor, step = AxesLayout.niceStep(64 * factor / vp.scale)
+        guard w > 100, h > 80, step.isFinite, step > 0 else { return }
+        let ink = RGBA(0.23, 0.29, 0.38)
+        func text(_ s: String) -> NSAttributedString {
+            NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium), .foregroundColor: ink.nsColor])
+        }
+        ctx.saveGState()
+        ctx.setFillColor(RGBA(0.95, 0.96, 0.98, 0.94).cgColor)
+        ctx.fill(CGRect(x: 0, y: h - 20, width: w, height: 20))
+        ctx.fill(CGRect(x: 0, y: 0, width: 42, height: h - 20))
+        ctx.setStrokeColor(ink.cgColor)
+        ctx.setLineWidth(0.8)
+        Self.draw(text(prefs.rulerUnit == .math ? "单位" : prefs.rulerUnit.rawValue), at: CGPoint(x: 9, y: h - 16), in: ctx)
+        for horizontal in [true, false] {
+            let lower = (horizontal ? vp.worldMin.x : vp.worldMin.y) * factor
+            let spacing = step / 5
+            let first = ceil(lower / spacing)
+            let length = horizontal ? w : h
+            let pixels = spacing * vp.scale / factor
+            guard pixels.isFinite, pixels > 0, first.isFinite else { continue }
+            for i in 0...Int(ceil(length / pixels)) {
+                let index = first + Double(i)
+                let pos = (index * spacing - lower) * vp.scale / factor
+                guard horizontal ? pos > 44 : pos < h - 22 else { continue }
+                let major = index.truncatingRemainder(dividingBy: 5) == 0
+                let tick: CGFloat = major ? 6 : 3
+                ctx.move(to: horizontal ? CGPoint(x: pos, y: h - 20) : CGPoint(x: 42, y: pos))
+                ctx.addLine(to: horizontal ? CGPoint(x: pos, y: h - 20 + tick) : CGPoint(x: 42 - tick, y: pos))
+                ctx.strokePath()
+                if major {
+                    let t = text(AxesLayoutFormat.format(index * spacing, decimals: 6))
+                    let p = horizontal ? CGPoint(x: pos - t.size().width / 2, y: h - 14) : CGPoint(x: 34 - t.size().width, y: pos - 6)
+                    if p.x >= (horizontal ? 42 : 0) { Self.draw(t, at: p, in: ctx) }
+                }
+            }
+        }
+        ctx.restoreGState()
     }
 
     /// 放大镜里只画记号，不重复写字

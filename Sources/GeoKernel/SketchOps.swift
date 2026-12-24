@@ -15,22 +15,23 @@ extension Sketch {
         }
     }
 
-    /// 方程里的滑块按名字引用，复制片段和追踪依赖时再换成画板内的 id。
-    private func parents(of obj: GeoObject) -> [UUID] {
-        guard case .implicit(let e, let polar) = obj.definition else { return obj.parents }
+    /// 方程里的滑块按名字引用，复制片段和追踪依赖时再换成画板内的 id。named：式子里用到坐标、长度的图形也算
+    private func parents(of obj: GeoObject, named: Bool = true) -> [UUID] {
+        let used = named ? namedParents(of: obj.definition).filter { $0 != obj.id } : []
+        guard case .implicit(let e, let polar) = obj.definition else { return used.isEmpty ? obj.parents : obj.parents + used }
         let names = ImplicitGeom.freeVariables(e, polar: polar)
-        guard !names.isEmpty else { return [] }
-        return objects.compactMap { $0.kind == .slider && names.contains($0.name) ? $0.id : nil }
+        guard !names.isEmpty else { return used }
+        return used + objects.compactMap { $0.kind == .slider && names.contains($0.name) ? $0.id : nil }
     }
 
     /// 所有祖先（不含自身）
-    public func ancestors(of ids: Set<UUID>) -> Set<UUID> {
+    public func ancestors(of ids: Set<UUID>, named: Bool = true) -> Set<UUID> {
         var result = Set<UUID>()
         var stack = Array(ids)
         let byId = Dictionary(uniqueKeysWithValues: objects.map { ($0.id, $0) })
         while let id = stack.popLast() {
             guard let obj = byId[id] else { continue }
-            for p in parents(of: obj) where !result.contains(p) {
+            for p in parents(of: obj, named: named) where !result.contains(p) {
                 result.insert(p)
                 stack.append(p)
             }
@@ -38,11 +39,11 @@ extension Sketch {
         return result
     }
 
-    /// 所有后代（不含自身）。利用拓扑序一次扫描即可。
+    /// 所有后代（不含自身）。利用拓扑序一次扫描即可；式子里用到后面图形的坐标时才多扫几遍
     public func descendants(of ids: Set<UUID>) -> Set<UUID> {
         var marked = ids
         var result = Set<UUID>()
-        for obj in objects where !marked.contains(obj.id) {
+        for obj in inReferenceOrder().objects where !marked.contains(obj.id) {
             if parents(of: obj).contains(where: marked.contains) {
                 marked.insert(obj.id)
                 result.insert(obj.id)
@@ -54,7 +55,7 @@ extension Sketch {
     /// 拖动这些对象时实际要平移的自由对象（自身或祖先中未锁定的自由点 / 文本；按钮只移动自身，不连带拖动目标）
     public func freeHandles(for ids: Set<UUID>) -> Set<UUID> {
         let nonButtons = ids.filter { self[$0]?.kind != .button }
-        let all = ids.union(ancestors(of: nonButtons))
+        let all = ids.union(ancestors(of: nonButtons, named: false))   // 拖曲线不该把式子里用到的点也拖走
         return Set(objects.filter { all.contains($0.id) && $0.definition.isFree && !$0.locked }.map(\.id))
     }
 
@@ -90,6 +91,8 @@ extension Sketch {
             return first { r in ["btn\(r + 1)"] }
         case .axes:
             return first { r in [r == 0 ? "axes" : "axes\(r + 1)"] }
+        case .grid:
+            return first { r in ["grid\(r + 1)"] }
         case .function:
             let fs = ["f", "g", "h", "p", "q", "r", "s", "u", "v", "w"]
             return first { r in fs.map { r == 0 ? $0 : "\($0)_\(r)" } }
@@ -180,7 +183,7 @@ extension Sketch {
     public static func isTransformable(_ o: GeoObject) -> Bool {
         switch o.kind {
         case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function: return true
-        case .axes, .text, .slider, .image, .ink, .button, .iteration, .sequence: return false
+        case .axes, .grid, .text, .slider, .image, .ink, .button, .iteration, .sequence: return false
         }
     }
 
@@ -270,7 +273,7 @@ extension Sketch {
     @discardableResult
     public mutating func remove(_ ids: Set<UUID>) -> Set<UUID> {
         var all = ids
-        for obj in objects where !all.contains(obj.id) && obj.kind != .button {
+        for obj in inReferenceOrder().objects where !all.contains(obj.id) && obj.kind != .button {
             if parents(of: obj).contains(where: all.contains) {
                 all.insert(obj.id)
             }
@@ -294,14 +297,15 @@ extension Sketch {
     }
 
     /// 插入一组对象：重新分配 id、重映射依赖、避免重名。返回新对象的 id。
+    /// bound：片段里的这些对象不插入，换成画板上已有的（自定义工具的已知对象）
     @discardableResult
-    public mutating func insert(_ fragment: [GeoObject], skipDuplicateAxes: Bool = true) -> [UUID] {
-        var map: [UUID: UUID] = [:]
+    public mutating func insert(_ fragment: [GeoObject], skipDuplicateAxes: Bool = true, bound: [UUID: UUID] = [:]) -> [UUID] {
+        var map = bound
         var newIds: [UUID] = []
         var renamed: [String: String] = [:]
         // 已有坐标系：片段里的坐标系和轴线都换成已有的
         let axes = skipDuplicateAxes ? objects.first { $0.kind == .axes }?.id : nil
-        for var obj in fragment {
+        for var obj in fragment where bound[obj.id] == nil {
             if let axes {
                 if obj.kind == .axes { map[obj.id] = axes; continue }
                 if case .axisLine(_, let i) = obj.definition,
@@ -321,12 +325,15 @@ extension Sketch {
             objects.append(obj)
             newIds.append(newId)
         }
-        // 改了名的，片段内部的引用（动态文本、滑块变量）跟着改
+        // 换成画板上已有对象的：名字也换成那个对象的
+        for o in fragment { if let id = bound[o.id], let n = self[id]?.name, n != o.name { renamed[o.name] = n } }
+        // 改了名的，片段内部的引用（动态文本、滑块变量、式子里的坐标）跟着改
         if !renamed.isEmpty {
             let mine = Set(newIds)
             let byNew = Dictionary(objects.filter { mine.contains($0.id) }.map { ($0.name, $0.kind) }, uniquingKeysWith: { a, _ in a })
+            renameReferences(renamed, in: mine)
             let calls = Set(renamed.filter { byNew[$0.value] == .function }.keys)
-            let variables = renamed.filter { byNew[$0.value] == .slider }
+            let variables = renamed.filter { byNew[$0.value] == .slider || byNew[$0.value] == .angle }
             for i in objects.indices where mine.contains(objects[i].id) {
                 if let t = objects[i].label.text { objects[i].label.text = Self.renamingDynamic(t, renamed, calls: calls) }
                 if !variables.isEmpty {
@@ -344,15 +351,21 @@ extension Sketch {
         var placed = Set<UUID>()
         var result: [GeoObject] = []
         var remaining = objects
+        var used = Dictionary(objects.map { ($0.id, namedParents(of: $0.definition)) }, uniquingKeysWith: { a, _ in a }).filter { !$0.value.isEmpty }
         while !remaining.isEmpty {
             var next: [GeoObject] = []
             for o in remaining {
-                if o.parents.allSatisfy(placed.contains) {
+                if o.parents.allSatisfy(placed.contains), used[o.id]?.allSatisfy(placed.contains) != false {
                     result.append(o)
                     placed.insert(o.id)
                 } else {
                     next.append(o)
                 }
+            }
+            // 式子里的引用绕成了圈：放开一个，别的照常排
+            if next.count == remaining.count, let o = next.first(where: { used[$0.id] != nil && $0.parents.allSatisfy(placed.contains) }) {
+                used[o.id] = nil
+                continue
             }
             if next.count == remaining.count {   // 有环或引用缺失：原样放回，避免丢对象
                 result += next
@@ -418,6 +431,7 @@ extension Sketch {
         case .circle3(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的圆"
         case .polygon(let pts): return "多边形 " + pts.map(n).joined()
         case .axes: return "坐标轴"
+        case .grid(let g): return g.hasAxes ? "坐标轴（\(g.columns) × \(g.rows) 格）" : "网格（\(g.columns) × \(g.rows) 格）"
         case .image(let s): return s.space == nil ? "图片" : "三维场景"
         case .ink(let s): return s.highlighter ? "荧光笔笔迹" : "笔迹"
         case .button(let s):

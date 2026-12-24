@@ -213,7 +213,7 @@ extension EditorModel {
     /// 能显示标签的对象。多边形、圆弧这类对象的名字（poly1、arc1）没有意义，只有写了文字才显示
     private func labelable(_ o: GeoObject, show: Bool) -> Bool {
         switch o.kind {
-        case .text, .axes, .solid, .slider, .image, .ink, .button, .iteration: return false
+        case .text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration: return false
         case .point, .line, .circle, .function, .sequence, .angle: return true
         case .polygon, .conic, .arc, .locus: return !show || !(o.label.text ?? "").isEmpty
         }
@@ -271,7 +271,7 @@ extension EditorModel {
 }
 
 extension SpaceEditorModel {
-    /// 三维画板里也能用的菜单命令（缩放、视图、坐标轴）。返回 false 表示不归它管
+    /// 三维画板里也能用的菜单命令（缩放、视图、坐标轴、AI 助手）。返回 false 表示不归它管
     @discardableResult
     func run(_ c: EditorCommand) -> Bool {
         switch c {
@@ -280,6 +280,7 @@ extension SpaceEditorModel {
         case .standardView: resetView()
         case .zoomFit: zoomToFit()
         case .toggleAxes: toggleAxes()
+        case .assistant: assistantRequest += 1
         default: return false
         }
         return true

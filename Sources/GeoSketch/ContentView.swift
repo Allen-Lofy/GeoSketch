@@ -70,6 +70,7 @@ struct ContentView: View {
                 ZStack(alignment: .bottom) {
                     CanvasRepresentable(editor: editor)
                         .overlay(alignment: .top) { FreeTransformBar(editor: editor) }
+                        .overlay(alignment: .top) { if editor.freeTransform == nil { UpdateBanner() } }
                         .overlay(alignment: .topTrailing) {
                             if let prompt = editor.floatingAnglePrompt {
                                 FloatingPromptCard { ValuePromptSheet(editor: editor, prompt: prompt) }
@@ -88,7 +89,7 @@ struct ContentView: View {
                 }
                 if let input = editor.curveInput {
                     Divider()
-                    CurveInputPanel(editor: editor, editing: input.editing)
+                    CurveInputPanel(editor: editor, editing: editor.editingCurve)
                         .id(input.id)
                         .transition(.move(edge: .bottom))
                 }
@@ -340,7 +341,7 @@ struct NewSpaceBoardButton: View {
 
 struct EditorCommands: Commands {
     @FocusedObject var editor: EditorModel?
-    /// 前面的窗口是三维画板时：缩放、标准视图、坐标轴几项归它
+    /// 前面的窗口是三维画板时：缩放、标准视图、坐标轴、AI 助手几项归它
     @FocusedObject var space: SpaceEditorModel?
     @ObservedObject private var shortcuts = ShortcutStore.shared
 
@@ -368,6 +369,7 @@ struct EditorCommands: Commands {
     private func free(_ c: KeyCombo) -> KeyboardShortcut? { shortcuts.action(for: c) == nil ? c.menuShortcut : nil }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) { Button("检查更新…") { UpdateWindow.show() } }
         CommandGroup(replacing: .appSettings) {
             Button("设置…") { SettingsWindow.show() }
                 .keyboardShortcut(",", modifiers: .command)
@@ -449,11 +451,19 @@ struct EditorCommands: Commands {
             viewItem(.zoomOut)
             viewItem(.standardView)
             viewItem(.zoomFit)
-            item(.assistant)
+            viewItem(.assistant)
             item(.toggleInspector)
             item(.motionConsole, title: editor?.showMotionConsole == true ? "隐藏运动控制台" : "显示运动控制台")
             viewItem(.toggleAxes, title: space != nil ? "显示 / 隐藏坐标轴" : editor?.hasVisibleAxes == true ? "隐藏坐标系" : (editor?.sketch.objects.contains { $0.kind == .axes } == true ? "显示坐标系" : "插入坐标系"))
             Divider()
+            Menu("显示哪些图形") {
+                ForEach(editor?.figureLayers ?? [], id: \.layer) { l in
+                    Toggle(l.layer.title, isOn: Binding(get: { l.shown }, set: { _ in editor?.toggleLayer(l.layer) }))
+                }
+                Divider()
+                Button("全部显示") { editor?.showAllLayers() }.disabled(editor?.layersOff.isEmpty != false)
+            }
+            .disabled(editor?.sketch.objects.isEmpty != false)
             item(.toggleShowHidden, title: editor?.showHidden == true ? "不显示隐藏对象" : "显示隐藏对象")
             Toggle(isOn: Binding(get: { editor?.showInk ?? true }, set: { _ in editor?.run(.toggleShowInk) })) {
                 let combo = shortcuts.combo(.toggleShowInk)

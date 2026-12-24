@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 import GeoKernel
 
 /// 右侧的 AI 面板
-struct AssistantView: View {
-    @ObservedObject var editor: EditorModel
+struct AssistantView<Host: AssistantHost>: View {
+    @ObservedObject var editor: Host
     @ObservedObject var assistant: Assistant
     @ObservedObject private var store = AIConfigStore.shared
     @FocusState private var focused: Bool
@@ -67,7 +67,7 @@ struct AssistantView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 8) {
             Spacer()
-            ForEach(Self.examples, id: \.self) { e in
+            ForEach(Host.assistantExamples, id: \.self) { e in
                 Button { assistant.draft = e; focused = true } label: {
                     Text(e).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,12 +80,6 @@ struct AssistantView: View {
         }
         .padding(12)
     }
-
-    private static let examples = [
-        "画三角形 ABC，作它的外接圆和垂心",
-        "画 y=x²−2x−3 的图像，标出零点和顶点",
-        "正方体 ABCD-A₁B₁C₁D₁，作过 A、C、B₁ 的截面",
-    ]
 
     // MARK: 对话
 
@@ -176,7 +170,7 @@ struct AssistantView: View {
     }
 
     private var selectionHint: String {
-        let names = editor.selectedObjects.map(\.name)
+        let names = editor.selectedNames
         return names.isEmpty ? "" : "选中 " + (names.count > 3 ? "\(names.count) 个对象" : names.joined(separator: "、"))
     }
 
@@ -499,6 +493,7 @@ struct AssistantPane: View {
                 Picker("思考", selection: Binding(get: { store.value.entry.effort ?? "" }, set: { store.value.entry.effort = $0 })) {
                     Text("服务商默认").tag("")
                     Text("少（快）").tag("low")
+                    Text("中").tag("medium")
                     Text("多（难题更准）").tag("high")
                 }
                 Toggle("在对话里显示思考过程", isOn: $store.value.showReasoning)
@@ -511,6 +506,22 @@ struct AssistantPane: View {
             } footer: {
                 Text("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                DisclosureGroup("模型参数") {
+                    ForEach(AIParameters.fields(store.value.provider)) { f in
+                        LabeledContent(f.title) {
+                            LiveField(value: (store.value.entry.parameters ?? .init()).text(f), prompt: "默认") { t in
+                                var p = store.value.entry.parameters ?? .init()
+                                if p.set(f, t) { store.value.entry.parameters = p == AIParameters() ? nil : p }
+                            }
+                            .multilineTextAlignment(.trailing).id(store.value.provider + f.id)
+                        }
+                        .help(f.help)
+                    }
+                    if store.value.entry.parameters != nil { Button("全部用默认值") { store.value.entry.parameters = nil } }
+                    Text("空着就不发送，用服务商的默认值。有的模型（例如只会思考的模型）不让改温度，报错时清空这几项。").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section {
                 Picker("画图风格", selection: $store.value.style) {

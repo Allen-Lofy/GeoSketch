@@ -14,8 +14,10 @@ final class AIConfigStore: ObservableObject {
     }
 
     init(url: URL? = nil) {
-        let u = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("GeoSketch/AI.json")
+        // 测试时（GEOSKETCH_HOME）和模板库一样换到别的文件夹，不碰用户的密钥
+        let home = ProcessInfo.processInfo.environment["GEOSKETCH_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        let u = url ?? (home ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("GeoSketch"))
+            .appendingPathComponent("AI.json")
         self.url = u
         value = (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(AIConfig.self, from: $0) } ?? AIConfig()
     }

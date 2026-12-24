@@ -23,7 +23,7 @@ public enum ConstructionScript {
 
     public static func defaultLabel(for def: Definition) -> LabelSpec {
         switch def {
-        case .solid, .axes, .slider, .axisLine, .image, .ink, .button, .iteration: return LabelSpec(visible: false)
+        case .solid, .axes, .grid, .slider, .axisLine, .image, .ink, .button, .iteration: return LabelSpec(visible: false)
         case .solidVertex: return LabelSpec(offset: .zero, auto: true)
         case .angleMark: return LabelSpec(visible: false, offset: .zero, fontSize: 14)
         case .text: return LabelSpec(offset: .zero)
@@ -33,6 +33,19 @@ public enum ConstructionScript {
 
     /// 坐标轴文字在脚本里的参数名前缀：originDx、xLabelDy、yLabelSize……
     static let axisTextNames: [(AxisText, String)] = [(.origin, "origin"), (.x, "xLabel"), (.y, "yLabel")]
+    /// frame、grid 里坐标轴部分的开关和文字
+    static var gridAxisFlags: [(String, WritableKeyPath<AxesSpec, Bool>)] {
+        [("xAxis", \.showXAxis), ("yAxis", \.showYAxis), ("ticks", \.showTicks), ("numbers", \.showNumbers), ("arrows", \.showArrows), ("origin", \.showOrigin)]
+    }
+    static var gridAxisNames: [(String, WritableKeyPath<AxesSpec, String>)] {
+        [("xLabel", \.xLabel), ("yLabel", \.yLabel), ("originLabel", \.originLabel)]
+    }
+    private static func axisTextOptions(_ s: AxesSpec) -> [String] {
+        axisTextNames.flatMap { t, name -> [String] in
+            let st = s[style: t]
+            return [("Dx", st.offset.x), ("Dy", st.offset.y), ("Size", st.size)].filter { $0.1 != 0 }.map { "\(name)\($0.0)=\(num($0.1))" }
+        }
+    }
 
     static func defaultStyle(for def: Definition, axesStyle: Style?) -> Style {
         if case .axisLine = def, let s = axesStyle { return s }
@@ -142,17 +155,28 @@ public enum ConstructionScript {
             if s.yLabel != d.yLabel { kw.append("yLabel=\(quote(s.yLabel))") }
             if s.showOrigin != d.showOrigin { kw.append("origin=\(s.showOrigin)") }
             if s.originLabel != d.originLabel { kw.append("originLabel=\(quote(s.originLabel))") }
-            for (t, name) in axisTextNames {
-                let st = s[style: t]
-                if st.offset.x != 0 { kw.append("\(name)Dx=\(num(st.offset.x))") }
-                if st.offset.y != 0 { kw.append("\(name)Dy=\(num(st.offset.y))") }
-                if st.size != 0 { kw.append("\(name)Size=\(num(st.size))") }
-            }
+            kw += axisTextOptions(s)
             if s.showXAxis != d.showXAxis { kw.append("xAxis=\(s.showXAxis)") }
             if s.showYAxis != d.showYAxis { kw.append("yAxis=\(s.showYAxis)") }
             if s.xFinite { kw += ["xMin=\(num(s.xMin))", "xMax=\(num(s.xMax))"] }
             if s.yFinite { kw += ["yMin=\(num(s.yMin))", "yMax=\(num(s.yMax))"] }
             return ("axes", kw)
+        case .grid(let g):
+            let d = g.hasAxes ? GridSpec.frame(origin: g.origin, columns: g.columns, rows: g.rows) : GridSpec(origin: g.origin, columns: g.columns, rows: g.rows)
+            let s = g.axes, ds = d.axes
+            var args = [num(g.origin.x), num(g.origin.y), "\(g.columns)", "\(g.rows)"]
+            if g.cell.x != 1 { args.append("cell=\(num(g.cell.x))") }
+            if g.cell.y != g.cell.x { args.append("cellY=\(num(g.cell.y))") }
+            if g.left != d.left { args.append("left=\(g.left)") }
+            if g.down != d.down { args.append("down=\(g.down)") }
+            if g.showGrid != d.showGrid { args.append("lines=\(g.showGrid)") }
+            if g.major != 0 { args.append("major=\(g.major)") }
+            if g.hasAxes {
+                for (key, kp) in gridAxisFlags where s[keyPath: kp] != ds[keyPath: kp] { args.append("\(key)=\(s[keyPath: kp])") }
+                for (key, kp) in gridAxisNames where s[keyPath: kp] != ds[keyPath: kp] { args.append("\(key)=\(quote(s[keyPath: kp]))") }
+                args += axisTextOptions(s)
+            }
+            return (g.hasAxes ? "frame" : "grid", args)
         case .axisLine(let a, let axis): return (axis == 0 ? "xAxis" : "yAxis", [r(a)])
         case .image: return ("image", [])   // 不会用到：导出时写成注释
         case .ink(let s):
@@ -633,6 +657,7 @@ public enum ConstructionScript {
                     guard !def.dependencies.contains(where: forbidden.contains) else {
                         throw fail("\(n) 不能依赖它自己（或依赖它的对象）")
                     }
+                    if let c = sketch.nameCycle(old, def) { throw fail("\(n) 的式子里用了 \(c)，而 \(c) 又依赖 \(n)，不能绕成一圈") }
                     let (name, style, label, hidden, locked) = try attributes(st, def, baseName: n, base: obj)
                     sketch[old] = GeoObject(id: old, name: name, definition: def, style: style, label: label,
                                             hidden: hidden, locked: locked)
@@ -848,6 +873,26 @@ public enum ConstructionScript {
                     (s.yFinite, s.yMin, s.yMax) = (true, lo, hi)
                 }
                 return .axes(s)
+            case "grid", "frame":
+                let o = Vec2(try a.number(0), try a.number(1))
+                let cols = a.positionalCount > 2 ? try a.int(2) : (ctor == "grid" ? 8 : 10), rows = a.positionalCount > 3 ? try a.int(3) : (ctor == "grid" ? 6 : 10)
+                guard (1...GridSpec.maxCells).contains(cols), (1...GridSpec.maxCells).contains(rows) else { throw fail("\(ctor) 的列数、行数应为 1…\(GridSpec.maxCells)") }
+                var g = ctor == "grid" ? GridSpec(origin: o, columns: cols, rows: rows) : .frame(origin: o, columns: cols, rows: rows)
+                let w = try a.number("cell", default: 1), h = try a.number("cellY", default: w)
+                guard w > 0, h > 0 else { throw fail("cell 要大于 0") }
+                g.cell = Vec2(w, h)
+                if let l = try a.optionalNumber("left") { g.left = min(cols, max(0, Int(l))); g.right = cols - g.left }
+                if let d = try a.optionalNumber("down") { g.down = min(rows, max(0, Int(d))); g.up = rows - g.down }
+                g.showGrid = try a.bool("lines", default: g.showGrid)
+                g.major = Int(try a.number("major", default: 0))
+                for (key, kp) in ConstructionScript.gridAxisFlags { g.axes[keyPath: kp] = try a.bool(key, default: g.axes[keyPath: kp]) }
+                for (key, kp) in ConstructionScript.gridAxisNames { g.axes[keyPath: kp] = try a.string(key, default: g.axes[keyPath: kp]) }
+                for (t, name) in ConstructionScript.axisTextNames {
+                    g.axes[style: t] = AxisTextStyle(offset: Vec2(try a.number("\(name)Dx", default: 0), try a.number("\(name)Dy", default: 0)),
+                                                size: try a.number("\(name)Size", default: 0))
+                }
+                g.normalize()
+                return .grid(g)
             case "xAxis", "yAxis": return .axisLine(axes: try a.ref(0, kinds: [.axes]), axis: ctor == "xAxis" ? 0 : 1)
             case "text": return .text(x: try a.number(0), y: try a.number(1))
             case "ink":
@@ -863,7 +908,7 @@ public enum ConstructionScript {
             case "function":
                 // 范围也可以按顺序写：function("x^2", -1, 3)
                 let lo = try a.optionalNumber("xMin") ?? (a.positionalCount > 1 ? a.number(1) : nil)
-                return .function(expr: try a.expression(0), xMin: lo, xMax: try a.optionalNumber("xMax") ?? (a.positionalCount > 2 ? a.number(2) : nil))
+                return .function(expr: try a.expression(0, leftSide: "y"), xMin: lo, xMax: try a.optionalNumber("xMax") ?? (a.positionalCount > 2 ? a.number(2) : nil))
             case "piecewise":
                 guard a.positionalCount >= 4, a.positionalCount % 4 == 0 else {
                     throw fail("piecewise 每段需要 4 个参数：表达式、左端点、右端点、开闭标记（\"[]\" / \"[)\" / \"(]\" / \"()\"）")
@@ -1483,12 +1528,13 @@ public enum ConstructionScript {
         }
 
         /// 表达式参数：带引号的字符串，或者直接写数字 / 简单表达式
-        mutating func expression(_ i: Int, default d: String? = nil) throws -> String {
+        mutating func expression(_ i: Int, default d: String? = nil, leftSide: String? = nil) throws -> String {
             guard let t = pos(i) else {
                 if let d { return d }
                 throw fail("缺少第 \(i + 1) 个参数（表达式，例如 \"x^2\"）")
             }
-            let s = ConstructionScript.unquote(t) ?? t
+            var s = ConstructionScript.unquote(t) ?? t
+            if let leftSide { s = CurveAssistant.droppingLeftSide(s, leftSide) }   // "y = 2x" 里的 y = 可以不写，写了也行
             do { _ = try ExprParser.parse(s) } catch let e as ExprError { throw fail("表达式 \(s) 有误：\(e.message)") }
             return s
         }
@@ -1514,9 +1560,12 @@ public enum ConstructionScript {
     public static func problems(_ objects: [GeoObject]) -> [String] {
         let sketch = Sketch(objects: objects)
         let geo = Solver.solve(sketch).geometry
+        let ctx = EvalContext.of(sketch, geometry: geo)
         return objects.compactMap { o in
-            if case .undefined? = geo[o.id] { return "\(o.name)（\(sketch.describe(o))）" }
-            return nil
+            guard case .undefined? = geo[o.id] else { return nil }
+            var why = sketch.nameCycle(o.id, o.definition).map { "式子用到 \($0)，而 \($0) 又依赖 \(o.name)" }
+            if why == nil { why = ctx.referenceProblem(in: o.definition.expressions) }
+            return "\(o.name)（\(sketch.describe(o))\(why.map { "，" + $0 } ?? "")）"
         }
     }
 }
@@ -1529,6 +1578,7 @@ extension ObjectKind {
         case .circle: return "圆"
         case .polygon: return "多边形"
         case .axes: return "坐标轴"
+        case .grid: return "网格"
         case .image: return "图片"
         case .ink: return "笔迹"
         case .button: return "操作按钮"

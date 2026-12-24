@@ -49,17 +49,25 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
         })
     case .transformParam(let rotate, let src, let c):
         var t = rotate ? "90" : "2"
-        func error() -> String? { problem(t) ?? (!rotate && value(t) == 0 ? "位似比不能为 0" : nil) }
+        let angles = rotate ? e.rotationAngles : []
+        func error() -> String? {
+            if rotate { return e.rotationInput(t).error }
+            return problem(t) ?? (value(t) == 0 ? "位似比不能为 0" : nil)
+        }
         return SheetModel(s.id, rotate ? "旋转角度" : "位似比", close: close, build: { p in
             p.field(rotate ? "角度（°，逆时针为正）" : "位似比", t, live: true) { t = $0 }
             if let x = error() { p.warn(x) }
+            else if rotate, let preview = e.rotationInput(t).preview { p.caption(preview) }
             p.buttons((rotate ? ["90", "-90", "180", "60", "45"] : ["2", "1/2", "-1", "3"]).map { v in (v, { t = v }) })
             if rotate {
+                if !angles.isEmpty {
+                    p.menu("插入角标记", angles.map { a in (a.title, { t = EditorModel.insertingAngle(a.name, into: t) }) })
+                }
                 p.toggle("保留原图形", e.settings.value.rotateKeepsOriginal) { e.settings.value.rotateKeepsOriginal = $0 }
                 p.toggle("标出旋转角", e.settings.value.rotateMarksAngle, disabled: !e.settings.value.rotateKeepsOriginal) { e.settings.value.rotateMarksAngle = $0 }
                 p.button("拖动旋转", tip: "关掉这个面板，在画布上按住拖动来决定角度") { e.beginDragRotation(sources: src, center: c); close() }
             }
-            p.caption(rotate && !e.settings.value.rotateKeepsOriginal ? "直接转动原来的图形。角度按现在的数值算，之后不再跟着滑块变。" : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
+            p.caption(rotate ? e.rotationHint : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
         }, enabled: { error() == nil }, ok: { e.commitTransformParam(rotate: rotate, sources: src, center: c, value: t) })
     case .matrix(let src):
         var m = MatrixSpec("1", "0", "0", "1")
@@ -322,7 +330,7 @@ func labelSheet(_ req: LabelEditRequest, _ e: EditorModel) -> SheetModel {
     var text = "f(x)=x^2", size = 20.0, obj: GeoObject?
     var axisText: AxisText?
     if case .object(let id) = req.target { obj = e.sketch[id]; text = obj?.label.text ?? ""; size = obj?.label.fontSize ?? 16 }
-    if case .axisText(let id, let part) = req.target, case .axes(let spec)? = e.sketch[id]?.definition {
+    if case .axisText(let id, let part) = req.target, let spec = e.sketch[id]?.definition.axesPart {
         axisText = part; text = spec[text: part]; size = spec.size(part)
     }
     let title = axisText.map { "编辑" + $0.title } ?? (obj == nil ? "新建 LaTeX 文本" : obj!.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(obj!.name)")
@@ -370,7 +378,8 @@ final class CurveModel {
             PiecewisePiece(expr: expr, lo: lo, hi: hi, loClosed: loClosed, hiClosed: hiClosed)
         }
     }
-    let e: EditorModel, editing: UUID?, id: UUID
+    let e: EditorModel, id: UUID
+    private var editing: UUID? { e.editingCurve }
     var mode = Mode.graph, expr = "x^2-2x", x = "cos(t)", y = "sin(t)", r = #"2\cos\theta "#, lo = "", hi = ""
     var implicitExpr = CurveInputExamples.implicit, implicitPolar = false
     var label: Bool
@@ -388,9 +397,9 @@ final class CurveModel {
     private var cachedProps: (key: String, value: CurveProperties?)?
 
     init(_ e: EditorModel, _ input: CurveInput) {
-        self.e = e; editing = input.editing; id = input.id
+        self.e = e; id = input.id
         label = e.settings.value.labelFunctions
-        if let i = editing, let o = e.sketch[i] {
+        if let i = input.editing, let o = e.sketch[i] {
             func f(_ v: Double?) -> String { v.map { AxesLayoutFormat.format($0) } ?? "" }
             label = o.label.visible && o.label.text != nil
             switch o.definition {
@@ -421,7 +430,9 @@ final class CurveModel {
         }
         push()
     }
-    private var vars: [String: Double] { e.solved.variables }
+    /// 框左边已经有 y =，再写一遍也认
+    private var graphExpr: String { CurveAssistant.droppingLeftSide(expr) }
+    private var vars: [String: Double] { e.evalContext.variables(for: currentExpressions) }
     private func number(_ s: String) -> Double?? {
         let t = s.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return .some(nil) }
@@ -429,6 +440,8 @@ final class CurveModel {
         return .some(v)
     }
     var error: String? {
+        if mode != .sequence, let msg = e.evalContext.referenceProblem(in: currentExpressions) { return msg }
+        if let i = editing, let def = definitionDraft, let n = e.sketch.nameCycle(i, def) { return "\(n) 是由这条曲线作出来的，式子里不能再用它" }
         do {
             switch mode {
             case .parametric:
@@ -444,7 +457,7 @@ final class CurveModel {
                 if let k = implicitMissing.first { return "没有叫 \(k) 的滑块" }
             case .graph:
                 var v = vars; v["x"] = 0.5
-                _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
+                _ = try ExprParser.parse(graphExpr).evaluate(EvalContext(variables: v))
                 guard let p = number(lo), let q = number(hi) else { return "定义域不正确" }
                 if let s = p, let t = q, t <= s { return "定义域不正确" }
             case .conic:
@@ -472,7 +485,7 @@ final class CurveModel {
     var latex: String {
         switch mode {
         case .parametric: return "\\left\\{\\begin{matrix}x=\(tex(x))\\\\y=\(tex(y))\\end{matrix}\\right."
-        case .graph: return "y=" + tex(expr)
+        case .graph: return "y=" + tex(graphExpr)
         case .polar: return "\\rho=" + tex(r)
         case .implicit:
             let sides = implicitExpr.split(separator: "=", omittingEmptySubsequences: false).map { tex(String($0)) }
@@ -526,11 +539,12 @@ final class CurveModel {
     private var currentPiecewiseSpec: PiecewiseSpec {
         period.spec(pieces.map(\.piece), showEndpoints: showEndpoints)
     }
-    var definition: Definition? {
-        guard error == nil else { return nil }
+    var definition: Definition? { error == nil ? definitionDraft : nil }
+    /// 按现在填的内容写出的定义，还没检查对不对
+    private var definitionDraft: Definition? {
         switch mode {
         case .parametric: return .parametric(x: x, y: y, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
-        case .graph: return .function(expr: expr, xMin: number(lo) ?? nil, xMax: number(hi) ?? nil)
+        case .graph: return .function(expr: graphExpr, xMin: number(lo) ?? nil, xMax: number(hi) ?? nil)
         case .polar: return .polarCurve(expr: r, tMin: (number(lo.isEmpty ? "0" : lo) ?? nil) ?? 0, tMax: (number(hi.isEmpty ? "2pi" : hi) ?? nil) ?? 2 * .pi)
         case .implicit: return .implicit(equation: implicitExpr, polar: implicitPolar)
         case .conic: return .conicEquation(kind: kind, a: a, b: b, h: h, k: k, vertical: vertical)
@@ -544,6 +558,7 @@ final class CurveModel {
     func push(typing: Bool = false) {
         previewRevision += 1
         let next = definition
+        e.curveDraft = next.map { .init(definition: $0, label: mode != .parametric && label ? latex : nil) }
         // 刚敲完加号、分式等时表达式暂时不完整。立即提示、禁用确定，稍等一下再撤掉上一条曲线。
         if typing && next == nil && e.curvePreview != nil {
             let revision = previewRevision
@@ -558,11 +573,35 @@ final class CurveModel {
         let key = "\(seqMode)|\(seqStyle)|\(seqShowSums)"
         if key != framedKey { framedKey = key; e.frameSequencePreview(currentSequenceSpec) }
     }
-    func commit() {
-        guard let d = definition else { return }
-        e.commitFunction(edit: editing, definition: d, label: mode != .parametric && label ? latex : nil)
-        e.viewBeforeCurve = nil
-        e.closeCurveInput()
+    /// enter：在式子框里按的回车；否则是点主按钮
+    func commit(enter: Bool) {
+        guard e.curveInput?.id == id else { return }
+        push()
+        guard error == nil else { return }
+        if enter { e.submitCurve() } else { e.curveMainAction() }
+    }
+    private var stageTip: String {
+        switch e.curveStage {
+        case .new: return "回车加入画板 · Esc 丢弃 · 用作图工具点到曲线也会加入"
+        case .changed: return "回车保存修改 · Esc 放弃"
+        case .saved: return "已在画板上，接着改式子，上面的点和切线会跟着动"
+        }
+    }
+    /// 收成一行时：只有式子框
+    private func bar(_ p: Panel) -> Panel {
+        func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 16) { set($0); self.push(typing: true) } }
+        switch mode {
+        case .graph: f("$y=$", expr) { self.expr = $0 }
+        case .parametric: f("$x(t)=$", x) { self.x = $0 }; f("$y(t)=$", y) { self.y = $0 }
+        case .polar: f(#"$\rho=$"#, r) { self.r = $0 }
+        case .implicit: f("方程", implicitExpr) { self.implicitExpr = $0 }
+        case .sequence:
+            if seqMode == .explicit { f("$a_n=$", seqExplicitExpr) { self.seqExplicitExpr = $0 } }
+            else { f("$a_{n+1}=$", seqRecursiveExpr) { self.seqRecursiveExpr = $0 } }
+        case .conic, .piecewise: p.latex(latex)   // 有好几个框，一行放不下
+        }
+        if let x = error { p.warn(x) }
+        return p
     }
     private var presetMode: CurvePresetMode? {
         switch mode {
@@ -575,7 +614,7 @@ final class CurveModel {
     }
     private var currentExpressions: [String] {
         switch mode {
-        case .graph: return [expr, lo, hi]
+        case .graph: return [graphExpr, lo, hi]
         case .parametric: return [x, y, lo, hi]
         case .polar: return [r, lo, hi]
         case .implicit: return implicitExpr.split(separator: "=").map(String.init)
@@ -600,7 +639,7 @@ final class CurveModel {
     }
     /// 隐函数里还没有滑块的字母
     private var implicitMissing: [String] {
-        ImplicitGeom.freeVariables(implicitExpr, polar: implicitPolar).subtracting(vars.keys).sorted()
+        ImplicitGeom.freeVariables(implicitExpr, polar: implicitPolar, known: Set(vars.keys)).subtracting(vars.keys).sorted()
     }
     private var missingParameters: [String] {
         if mode == .implicit { return implicitMissing }
@@ -642,7 +681,7 @@ final class CurveModel {
         ].joined(separator: "\u{1}")
         if let cached = cachedProps, cached.key == key { return cached.value }
         let value = CurveAssistant.properties(
-            expr: expr,
+            expr: graphExpr,
             xMin: number(lo) ?? nil,
             xMax: number(hi) ?? nil,
             visibleX: visRange,
@@ -655,7 +694,8 @@ final class CurveModel {
     func build() -> Panel {
         let p = Panel("c" + id.uuidString)
         p.section("")
-        p.text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"), "")
+        if e.curveParked { return bar(p) }
+        p.text(editing.map { "正在编辑 \(e.sketch[$0]?.name ?? "")" } ?? (mode == .sequence ? "新建数列" : "新建曲线"), "")
         if editing == nil { p.picker("类型", ["$y=f(x)$", "参数方程", "极坐标", "隐函数", "圆锥曲线", "分段", "数列"], mode.rawValue, segmented: true) { self.mode = Mode(rawValue: $0)!; self.push() } }
         func f(_ s: String, _ v: String, _ set: @escaping (String) -> Void) { p.formula(s, v, expression: true, size: 18) { set($0); self.push(typing: true) } }
         let range: [(String, () -> Void)]
@@ -786,8 +826,8 @@ final class CurveModel {
             p.buttons(range, label: "常用范围")
         }
         if let x = error { p.warn(x) } else { p.latex(latex) }
-        p.caption(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
-        if mode != .parametric { p.toggle("方程作为标注", label) { self.label = $0 } }
+        p.caption(stageTip + #" · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字、x(A)、dist(A,B) 作参数"#)
+        if mode != .parametric { p.toggle("方程作为标注", label) { self.label = $0; self.push() } }
         let sliderKeys = e.solved.variables.keys.sorted().prefix(6).map { ($0, $0, "滑块 \($0)") }
         if SettingsStore.shared.value.visualFormula {
             // 可视化模式下去掉符号键盘，保留已有滑块按键，并补充常用预设、缺少参数和函数性质

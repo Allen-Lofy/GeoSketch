@@ -31,13 +31,14 @@ enum SpaceExporter {
         return data as Data
     }
 
-    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6) -> Data? {
+    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6, opaque: Bool = false) -> Data? {
         guard let (r, rect) = prepare(editor) else { return nil }
         let scale = Clipboard.pngScale(for: rect.size, requested: scale)
         let w = Int((rect.width * scale).rounded()), h = Int((rect.height * scale).rounded())
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        if opaque { ctx.setFillColor(.white); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h)) }
         ctx.scaleBy(x: scale, y: scale)
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: ctx)

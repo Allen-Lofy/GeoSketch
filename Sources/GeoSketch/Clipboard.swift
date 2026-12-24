@@ -141,7 +141,7 @@ enum Clipboard {
         if url.pathExtension.lowercased() == "wsd" {
             // EduEditor 文档。Windows 版由 app.js 处理
             // 空的文字标注在文件里是一个 NUL，JSON 里不能有
-            guard let json = WsdImport.objects(d), let f = Fragment(text: json.replacingOccurrences(of: "\0", with: "")) else {
+            guard let json = WsdImport.objects(d, unit: e.prefs.eeImportUnit), let f = Fragment(text: json.replacingOccurrences(of: "\0", with: "")) else {
                 e.status.message = "\(url.lastPathComponent) 里没有可识别的图形"
                 return false
             }

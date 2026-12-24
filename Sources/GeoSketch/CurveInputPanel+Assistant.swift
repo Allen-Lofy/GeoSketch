@@ -15,9 +15,9 @@ extension CurveInputPanel {
         }
     }
 
-    private var currentExpressions: [String] {
+    var currentExpressions: [String] {
         switch mode {
-        case .graph: return [expr, minText, maxText]
+        case .graph: return [graphExpr, minText, maxText]
         case .parametric: return [xExpr, yExpr, minText, maxText]
         case .polar: return [rExpr, minText, maxText]
         case .implicit: return implicitExpr.split(separator: "=").map(String.init)
@@ -63,7 +63,7 @@ extension CurveInputPanel {
 
     /// 隐函数里还没有滑块的字母
     var implicitMissing: [String] {
-        ImplicitGeom.freeVariables(implicitExpr, polar: implicitPolar).subtracting(variables.keys).sorted()
+        ImplicitGeom.freeVariables(implicitExpr, polar: implicitPolar, known: Set(variables.keys)).subtracting(variables.keys).sorted()
     }
 
     /// 换坐标：还是示例时跟着换成另一种坐标的示例
@@ -104,7 +104,7 @@ extension CurveInputPanel {
         guard key != cachedPropsKey else { return }
         cachedPropsKey = key
         cachedProps = CurveAssistant.properties(
-            expr: expr,
+            expr: graphExpr,
             xMin: number(minText) ?? nil,
             xMax: number(maxText) ?? nil,
             visibleX: visibleXRange,

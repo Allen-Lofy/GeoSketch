@@ -152,7 +152,7 @@ struct LabelEditorSheet: View {
                 text = "f(x)=x^2"
                 fontSize = 20
             case .axisText(let id, let part):
-                guard case .axes(let spec)? = editor.sketch[id]?.definition else { break }
+                guard let spec = editor.sketch[id]?.definition.axesPart else { break }
                 text = spec[text: part]
                 fontSize = spec.size(part)
             case .object:

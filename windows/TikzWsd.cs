@@ -111,6 +111,8 @@ namespace GeoSketch
             public Dictionary<string, double[]> Colors = new Dictionary<string, double[]>();
             public Dictionary<string, double[]> Coords = new Dictionary<string, double[]>();
             public double UnitBp = 28.4527;
+            /// 图形的线宽（毫米）、标签的字号（磅）；写在 tikzpicture 的选项里
+            public double LineMm = 0.2, LabelPt = 10.5;
             public List<Shape> Shapes = new List<Shape>();
             public List<TextItem> Texts = new List<TextItem>();
             public List<string> Warn = new List<string>();
@@ -134,6 +136,10 @@ namespace GeoSketch
                             UnitBp = Num(m.Groups[1].Value) * k;
                         }
                     }
+                    m = Regex.Match(opt.Groups[1].Value, @"ee line=([\d.]+)");
+                    if (m.Success) LineMm = Num(m.Groups[1].Value);
+                    m = Regex.Match(opt.Groups[1].Value, @"ee label=([\d.]+)");
+                    if (m.Success) LabelPt = Num(m.Groups[1].Value);
                 }
                 string body = Regex.Replace(s, @"\\begin\{tikzpicture\}.*?\]", "", RegexOptions.Singleline);
                 var stmts = body.Split(';').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
@@ -195,7 +201,8 @@ namespace GeoSketch
                 {
                     string kv = kv0;
                     string k = kv.ToLowerInvariant();
-                    if (k.StartsWith("line width"))
+                    if (k.StartsWith("ee point=")) st["point"] = Num(kv.Split('=')[1]);
+                    else if (k.StartsWith("line width"))
                     {
                         try
                         {
@@ -250,13 +257,19 @@ namespace GeoSketch
                 int i = 0;
                 var pts = new List<double[]>();
                 bool closed = false;
+                double[] origin = null;   // 这条子路径的起点，cycle 回到这里
                 bool lastWasPt = false;   // [改动 2026-12-21] 连着两个坐标（没有 -- 等操作符）= 新的一条子路径
 
                 void Flush()
                 {
+                    if (closed && pts.Count > 0)
+                    {
+                        var last = pts[pts.Count - 1];
+                        double dx = last[0] - origin[0], dy = last[1] - origin[1];
+                        if (pts.Count >= 2 || Math.Sqrt(dx * dx + dy * dy) > 1e-9) pts.Add(origin);
+                    }
                     if (pts.Count >= 2)
                     {
-                        if (closed) pts.Add(pts[0]);
                         Shapes.Add(new Shape { Kind = "line", Pts = pts, Style = style });
                     }
                     pts = new List<double[]>();
@@ -271,7 +284,9 @@ namespace GeoSketch
                         // TikZ: \draw (a) -- (b) (c) -- (d); 是一条命令里画两条独立线段（等长标记、坐标网格都靠这个）。
                         // 以前把所有点塞进同一条折线 → 两段之间多出一条连线，EE 里显示成歪七扭八的折线。
                         if (lastWasPt) Flush();
-                        pts.Add(Pt(val));
+                        var pt = Pt(val);
+                        if (pts.Count == 0) origin = pt;
+                        pts.Add(pt);
                         lastWasPt = true;
                         i++; continue;
                     }
@@ -289,9 +304,24 @@ namespace GeoSketch
                     if (kind == "arc")
                     {
                         if (pts.Count == 0) break;
-                        AddArc(pts[pts.Count - 1], val, style);
-                        pts = new List<double[]>();
-                        closed = false; lastWasPt = false;
+                        var from = pts[pts.Count - 1];
+                        if (!AddArc(from, val, style)) { pts = new List<double[]>(); lastWasPt = false; i++; continue; }
+                        var arc = Shapes[Shapes.Count - 1];
+                        if (fill)
+                        {
+                            // 填充的弧（扇形、弓形）：每 5° 取一点，和别的边一起围成多边形
+                            Shapes.RemoveAt(Shapes.Count - 1);
+                            int n = Math.Max(2, (int)Math.Ceiling(Math.Abs(arc.A1 - arc.A0) / 5));
+                            for (int k = 1; k <= n; k++) pts.Add(ArcPoint(arc, arc.A0 + (arc.A1 - arc.A0) * k / n));
+                        }
+                        else
+                        {
+                            Shapes.RemoveAt(Shapes.Count - 1);
+                            Flush();
+                            Shapes.Add(arc);
+                            pts = new List<double[]> { ArcPoint(arc, arc.A1) };
+                        }
+                        lastWasPt = true;
                         i++; continue;
                     }
                     if (kind == "circle")
@@ -315,7 +345,14 @@ namespace GeoSketch
             }
 
 
-            void AddArc(double[] startPt, string opt, Dictionary<string, object> style)
+            /// 弧上角度为 degrees 的点
+            static double[] ArcPoint(Shape a, double degrees)
+            {
+                double s = a.A0 * Math.PI / 180, d = degrees * Math.PI / 180;
+                return new[] { a.P[0] - a.R * Math.Cos(s) + a.R * Math.Cos(d), a.P[1] - a.R * Math.Sin(s) + a.R * Math.Sin(d) };
+            }
+
+            bool AddArc(double[] startPt, string opt, Dictionary<string, object> style)
             {
                 double? a0 = null, a1 = null, da = null, r = null;
                 foreach (var kv in SplitCommas(opt ?? ""))
@@ -328,9 +365,10 @@ namespace GeoSketch
                     else if (k == "delta angle") da = Num(v);
                     else if (k == "radius") r = Num(v);
                 }
-                if (!a0.HasValue || !r.HasValue || (!a1.HasValue && !da.HasValue)) { Warn.Add("arc 参数不全，已跳过: " + opt); return; }
+                if (!a0.HasValue || !r.HasValue || (!a1.HasValue && !da.HasValue)) { Warn.Add("arc 参数不全，已跳过: " + opt); return false; }
                 double endA = a1 ?? (a0.Value + da.Value);
                 Shapes.Add(new Shape { Kind = "arc", P = startPt, R = r.Value, A0 = a0.Value, A1 = endA, Style = style });
+                return true;
             }
 
             List<Tuple<string, string>> Tokenize(string s)
@@ -735,6 +773,56 @@ namespace GeoSketch
             return BuildEsPath(new List<List<byte[]>> { new List<byte[]> { seg.ToArray() } }, lineColorBgra, lw, fillColorBgra);
         }
 
+        /// EduEditor 的“点”，共 33 字节。大小就是线宽：画布上默认的点（半径 4）对应它默认的 0.4 毫米
+        static byte[] BuildPointRecord(double x, double y, double size, byte[] color)
+        {
+            var p = new List<byte>(Hex("093105000004ffff0160000100"));
+            AddI32(p, Rnd(x)); AddI32(p, Rnd(y));
+            p.AddRange(color);
+            p.AddRange(new byte[] { 0x00, 0x22, 0x00, 0x00 });
+            AddI32(p, Rnd(size * 40));
+            return p.ToArray();
+        }
+
+        /// 文字用的字体样式（0x4a 号），文件头和剪贴板格式里各有一份；不写字号就是五号
+        const string HeaderLabelStyle = "4a0002003b0002000000", SdeLabelStyle = "4a000200910002000000";
+
+        static byte[] WithLabelSize(byte[] header, string style, double pt)
+        {
+            if (pt == 10.5) return header;
+            int at = IndexOf(header, Hex(style));
+            if (at < 0) return header;
+            var h = new List<byte>(header);
+            h[at + 2] |= 0x20;
+            var size = new List<byte>();
+            AddI32(size, Rnd(pt * 100)); AddU16(size, 0);
+            h.InsertRange(at + 10, size);
+            return h.ToArray();
+        }
+
+        /// 文件头里写的字号；没写是五号
+        static double LabelSize(byte[] wsd)
+        {
+            var style = Hex(HeaderLabelStyle);
+            style[2] |= 0x20;
+            int at = IndexOf(wsd, style);
+            return at < 0 || at > TikzWsdData.FileHeader.Length ? 10.5 : BitConverter.ToInt32(wsd, at + 10) / 100.0;
+        }
+
+        /// 写了字号的多 6 字节
+        static int SdeHeaderLength(byte[] sde) => 73 + (sde[57] == 0x22 ? 6 : 0);
+
+        static int IndexOf(byte[] b, byte[] sub)
+        {
+            for (int i = 0; i + sub.Length <= b.Length; i++)
+            {
+                int k = 0;
+                while (k < sub.Length && b[i + k] == sub[k]) k++;
+                if (k == sub.Length) return i;
+            }
+            return -1;
+        }
+
         static byte[] BuildTextRecord(string text, double x, double y)
         {
             var rec = new List<byte>(Hex(TikzWsdData.TextNormalProtoHex));
@@ -772,6 +860,7 @@ namespace GeoSketch
         {
             readonly List<byte[]> records = new List<byte[]>();
             public int Width, Height;
+            public double LabelPt = 10.5;
 
             public void AddPath(byte[] rec) { records.Add(Sanitize(rec)); }
             public void AddCircle(byte[] rec) { AddPath(rec); }
@@ -783,7 +872,7 @@ namespace GeoSketch
                 PutU32(tail, 0x08, (uint)Width);
                 PutU32(tail, 0x0C, (uint)Height);
                 var res = new List<byte>();
-                res.AddRange(TikzWsdData.FileHeader);
+                res.AddRange(WithLabelSize(TikzWsdData.FileHeader, HeaderLabelStyle, LabelPt));
                 // 块头 <IIHHH: 0x10000000, 0, 0, recordCount, 0（14 字节）
                 res.AddRange(new byte[] { 0x00, 0x00, 0x00, 0x10, 0, 0, 0, 0, 0, 0 });
                 res.Add((byte)(records.Count & 0xff)); res.Add((byte)((records.Count >> 8) & 0xff));
@@ -813,7 +902,8 @@ namespace GeoSketch
             if (W <= 0 || H <= 0 || W > 0xffffff || H > 0xffffff) return null;
 
             Func<double, double, double[]> P = (x, y) => new[] { org + (x - x0) * U, org + (y1 - y) * U };
-            var b = new WsdBuilder { Width = W, Height = H };
+            var b = new WsdBuilder { Width = W, Height = H, LabelPt = tk.LabelPt };
+            int lw = Rnd(tk.LineMm * MM);
             foreach (var sh in tk.Shapes)
             {
                 if (sh.Kind == "line" && sh.Style.ContainsKey("fillShape"))
@@ -827,7 +917,7 @@ namespace GeoSketch
                         seg.Add(0x02); seg.Add(0x47); seg.Add(0x00);
                         seg.Add((byte)(fpts.Count & 0xff)); seg.Add((byte)((fpts.Count >> 8) & 0xff));
                         foreach (var fpt in fpts) { AddI32(seg, Rnd(fpt[0])); AddI32(seg, Rnd(fpt[1])); }
-                        var fcol = Bgra(ColOf(tk, sh.Style));
+                        var fcol = FillOf(tk, sh.Style) ?? Bgra(ColOf(tk, sh.Style));   // \fill[fill=c]：颜色在 fill 里
                         if (sh.Style.ContainsKey("falpha")) fcol[3] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255 * System.Convert.ToDouble(sh.Style["falpha"]))));
                         var lcol = (byte[])fcol.Clone();
                         lcol[3] = 0x40;
@@ -838,7 +928,6 @@ namespace GeoSketch
                 else if (sh.Kind == "line")
                 {
                     var pts = sh.Pts.Select(p => P(p[0], p[1])).ToList();
-                    int lw = 80;   // [改动 2026-12-20] 导出默认 0.2mm 线宽（晚上测试：0x10 = 80 → EE「宽度 0.20 毫米」）
                     int lt = (bool)sh.Style["dot"] ? 1 : (bool)sh.Style["dash"] ? 3 : 0;   // [改动 2026-12-22] EE 线型：1=点线，3=虚线（短虚线，1mm 左右，接近画板 3.6bp/2.4bp 的虚线）
                     // [改动] 开放折线 → ff00+0x4701 线段（线帽可调）；闭合多边形（cycle，首尾点相同）仍用 cf10+0x4702
                     bool closedPoly = pts.Count >= 4 && pts[0][0] == pts[pts.Count - 1][0] && pts[0][1] == pts[pts.Count - 1][1];
@@ -857,14 +946,23 @@ namespace GeoSketch
                     var col = Bgra(ColOf(tk, sh.Style));
                     if (sh.Style.ContainsKey("alpha")) col[3] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255 * System.Convert.ToDouble(sh.Style["alpha"]))));
                     b.AddPath(BuildArcRecord(w[0], w[1], sh.R * U, a0r, sh.A1 * Math.PI / 180,
-                        80, col, false));   // [改动 2026-12-20] 默认 0.2mm
+                        lw, col, false));
                 }
                 else if (sh.Kind == "circle")
                 {
                     var w = P(sh.P[0], sh.P[1]);
                     var col = Bgra(ColOf(tk, sh.Style));
-                    int lw = 80;   // [改动 2026-12-20] 默认 0.2mm
-                    if (circlePoly)
+                    if (sh.Style.ContainsKey("point"))
+                        b.AddPath(BuildPointRecord(w[0], w[1], (double)sh.Style["point"], FillOf(tk, sh.Style) ?? col));
+                    else if (sh.Style.ContainsKey("fillShape"))
+                    {
+                        var fcol = FillOf(tk, sh.Style) ?? col;
+                        var edge = (byte[])fcol.Clone();
+                        if (sh.Style.ContainsKey("falpha")) fcol[3] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255 * System.Convert.ToDouble(sh.Style["falpha"]))));
+                        edge[3] = 0x40;
+                        b.AddCircle(BuildCirclePath(w[0], w[1], sh.R * U, 1, edge, fcol));
+                    }
+                    else if (circlePoly)
                     {
                         var pts = new List<double[]>();
                         for (int t = 0; t < 72; t++)
@@ -904,7 +1002,8 @@ namespace GeoSketch
         public static byte[] SdeGraphics(byte[] wsd)
         {
             if (wsd == null) return null;
-            int hdrLen = TikzWsdData.FileHeader.Length;
+            double label = LabelSize(wsd);
+            int hdrLen = TikzWsdData.FileHeader.Length + (label == 10.5 ? 0 : 6);
             int recStart = hdrLen + 14;
             int recEnd = wsd.Length - 128;
             if (wsd.Length < hdrLen + 14 + 120 + 8 || recEnd <= recStart) return null;
@@ -912,7 +1011,7 @@ namespace GeoSketch
             uint W = (uint)(wsd[recEnd + 8] | (wsd[recEnd + 9] << 8) | (wsd[recEnd + 10] << 16) | (wsd[recEnd + 11] << 24));
             uint H = (uint)(wsd[recEnd + 12] | (wsd[recEnd + 13] << 8) | (wsd[recEnd + 14] << 16) | (wsd[recEnd + 15] << 24));
             var outb = new List<byte>();
-            outb.AddRange(Hex(SdeHeaderHex));
+            outb.AddRange(WithLabelSize(Hex(SdeHeaderHex), SdeLabelStyle, label));
             AddU32(outb, W); AddU32(outb, H); AddU32(outb, (uint)count);
             for (int i = recStart; i < recEnd; i++) outb.Add(wsd[i]);
             for (int i = 0; i < 74; i++) outb.Add(0);
@@ -939,7 +1038,7 @@ namespace GeoSketch
         public static byte[] AppendOriginMark(byte[] sde, int x, int y)
         {
             if (sde == null || sde.Length < 200) return sde;
-            const int hdr = 73;
+            int hdr = SdeHeaderLength(sde);
             if (hdr + 12 >= sde.Length) return sde;
             uint count = BitConverter.ToUInt32(sde, hdr + 8);
             int recEnd = sde.Length - 74;
@@ -962,7 +1061,7 @@ namespace GeoSketch
         public static byte[] AppendNativeAxes(byte[] sde, string axesBox = null, string tickUnit = null)
         {
             if (sde == null || sde.Length < 200) return sde;
-            const int hdr = 73;                       // SdeHeaderHex 的字节数
+            int hdr = SdeHeaderLength(sde);
             if (hdr + 12 >= sde.Length) return sde;
             uint count = BitConverter.ToUInt32(sde, hdr + 8);
             int recEnd = sde.Length - 74;             // 末尾 74 个 0 之前

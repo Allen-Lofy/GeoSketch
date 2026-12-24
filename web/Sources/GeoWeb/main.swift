@@ -59,6 +59,7 @@ final class WebApp {
             let fps = o.gif ? 100 / delay : min(60, max(1, o.fps)), (w, h) = AnimationPlayback.pixelSize(clip.size, scale: o.scale)
             let seconds = min(AnimationPlayback.maxSeconds, max(0.1, o.seconds ?? clip.length))
             self.clip = (clip, fps)
+            lastVideoInfo = VideoInfo(seconds: seconds, w: w, h: h, names: space.tracks.map(space.trackName).joined(separator: "、"))
             return ["frames": max(1, (seconds * Double(fps)).rounded()), "fps": Double(fps), "w": Double(w), "h": Double(h),
                     "pw": clip.size.width, "ph": clip.size.height, "gif": o.gif ? Double(delay) : 0]
         }
@@ -101,7 +102,7 @@ final class WebApp {
     // AI 助手（AI.swift）
     /// 反馈问题里附带的版本、系统（网页告诉我们：版本|浏览器信息）
     var platform = "网页版|"
-    var native = false, aiCanvas: AssistantCanvas?, aiAfter: [GeoObject]?, aiModels: [String] = [], aiCheck = 0, aiFind = 0, ollama = Ollama.State.checking, aiNote: (String, Bool)?, aiSteps: [String] = []
+    var native = false, aiBoard: (any AssistantBoard)?, aiAfter: AssistantState?, aiModels: [String] = [], aiCheck = 0, aiFind = 0, pluginPick = 0, updateCheck = 0, ollama = Ollama.State.checking, aiNote: (String, Bool)?, aiSteps: [String] = []
     private var subs = Set<AnyCancellable>()
     private var panels: [String: Panel] = [:]
     private var menu: [MenuEntry] = []
@@ -161,7 +162,7 @@ final class WebApp {
     // MARK: 状态
 
     struct SheetState: Codable { var id, title, ok: String, wide, enabled, hasOK: Bool, hasCancel: Bool = true, rows: [Row] }
-    struct CurveState: Codable { var rows: [Row], enabled, editing: Bool }
+    struct CurveState: Codable { var id: String, rows: [Row], enabled, parked: Bool, ok, cancel: String }
     struct SpaceSceneTab: Codable { var id, name: String }
     struct SpaceState: Codable {
         var preset: String
@@ -191,7 +192,7 @@ final class WebApp {
         var sheet: SheetState?, curve: CurveState?, help: Int
         /// 录 MP4 的请求（加一时网页开始录）
         var videoRequest = 0
-        var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, toolbar: [String: Bool]
+        var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, pluginPick: Int, updateCheck: Int, toolbar: [String: Bool]
         /// 外观：system / light / dark
         var appearance: String
         /// 是否处于三维画板模式，以及三维画板专属状态
@@ -223,7 +224,7 @@ final class WebApp {
         }
         if let c = editor.curveInput { if curve?.id != c.id { curve = CurveModel(editor, c) } } else { curve = nil }
         var cs: CurveState?
-        if let c = curve { let p = c.build(); panels["c"] = p; cs = CurveState(rows: p.rows, enabled: c.error == nil, editing: c.editing != nil) }
+        if let c = curve { let p = c.build(); panels["c"] = p; cs = CurveState(id: c.id.uuidString, rows: p.rows, enabled: c.error == nil, parked: editor.curveParked, ok: editor.curveMainTitle, cancel: editor.curveCancelTitle) }
         let w = WorkspaceStore.shared.current
         let st = editor.status
         var state = State(tool: editor.tool.rawValue, hint: st.smartHint ?? st.message ?? editor.hint,
@@ -234,7 +235,7 @@ final class WebApp {
                      inspector: ins.rows, templates: tr, settings: gr, settingsPage: settingsPage,
                      commandInput: SettingsStore.shared.value.showCommandInput, showInspector: SettingsStore.shared.value.showInspector, showHidden: editor.showHidden,
                      banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
-                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck, aiFind: aiFind,
+                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck, aiFind: aiFind, pluginPick: pluginPick, updateCheck: updateCheck,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
                                "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
@@ -328,9 +329,9 @@ final class WebApp {
             help: editor.helpRequest,
             assistant: editor.assistantRequest,
             sideToggle: editor.inspectorRequest,
-            aiCheck: aiCheck, aiFind: aiFind,
+            aiCheck: aiCheck, aiFind: aiFind, pluginPick: pluginPick, updateCheck: updateCheck,
             toolbar: [
-                "ai": false,
+                "ai": native && settings.toolbarAssistant,
                 "export": settings.toolbarExport,
                 "help": settings.toolbarHelp,
                 "motion": true,
@@ -681,10 +682,16 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "sheetOK": app.sheetOK(); return done()
     case "hasFigure": return reply(app.figure != nil)
     case "sheetPick": e.sheetPick(at: CGPoint(x: r.x ?? 0, y: r.y ?? 0)); return done()
-    case "tikzTex": return reply(tikzTeXForExport(e) ?? "")   // [改动] 给转 WSD 用
+    case "eeImportUnit": return reply(e.prefs.eeImportUnit)
+    case "tikzTex": return reply(tikzTeXForExport(e, originOnly: r.f == true) ?? "")   // [改动] 给转 WSD 用
     case "sheetCancel": app.sheetCancel(); return done()
-    case "curveOK": app.commitCurve(); return done()
-    case "curveCancel": e.closeCurveInput(); return done()
+    case "curveOK": app.commitCurve(enter: false); return done()
+    case "curveEnter": app.commitCurve(enter: true); return done()
+    case "curveCancel": e.cancelCurve(); return done()
+    case "curvePark": e.curveParked = true; return done()
+    case "curveOpen":
+        e.curveParked = false
+        return done()
     case "tool":
         if let sp = app.space {
             if let t = SpaceTool(rawValue: r.v ?? "") { FieldCommit.flush(); sp.tool = t }
@@ -694,7 +701,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         return done()
     case "run":
         if let sp = app.space {
-            if case .command(let c)? = ShortcutAction.byID[r.v ?? ""] { sp.run(c) }
+            if case .command(let c)? = ShortcutAction.byID[r.v ?? ""] { if c == .assistant { e.run(c) } else { sp.run(c) } }   // 网页只看二维编辑器的助手请求
             return done()
         }
         if let a = ShortcutAction.byID[r.v ?? ""] { e.run(a) }
@@ -704,7 +711,10 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
             if r.f != true, let v = r.v, let t = SpaceTool.allCases.first(where: { $0.defaultKey == v }) {
                 FieldCommit.flush(); sp.tool = t; _ = done(); return reply(true)
             }
-            if let c = KeyCombo(stored: r.v ?? ""), case .command(let cmd)? = ShortcutStore.shared.action(for: c), sp.run(cmd) { _ = done(); return reply(true) }
+            if let c = KeyCombo(stored: r.v ?? ""), case .command(let cmd)? = ShortcutStore.shared.action(for: c) {
+                if cmd == .assistant { e.run(cmd); _ = done(); return reply(true) }
+                if sp.run(cmd) { _ = done(); return reply(true) }
+            }
             return reply(false)
         }
         if let c = KeyCombo(stored: r.v ?? ""), let a = ShortcutStore.shared.action(for: c), c.modifiers.contains(.command) || r.f != true { e.run(a); _ = done(); return reply(true) }
@@ -730,6 +740,14 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "hideTool": if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
+    case "installPlugin":
+        do { let t = try e.installPlugin(Data((r.v ?? "").utf8)); e.status.message = t; _ = done(); return reply("") }
+        catch { return reply((error as? LocalizedError)?.errorDescription ?? "读不了这个文件") }
+    case "checksUpdates": return reply(SettingsStore.shared.value.checksUpdates)
+    case "layers": return reply(e.figureLayers.map { [$0.layer.rawValue, $0.layer.title, $0.shown ? "1" : ""] })
+    case "toggleLayer":
+        if let l = r.k.flatMap(FigureLayer.init(rawValue:)) { e.toggleLayer(l) }
+        return done()
     case "transforms": return reply(Tool.allCases.filter { $0.isTransform || $0 == .iterate || $0 == .freeTransform }.map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
     case "delete":
         if let sp = app.space { sp.deleteSelection() } else { e.deleteSelection() }
@@ -999,4 +1017,4 @@ struct AnyEncodable: Encodable {
     init(_ v: Encodable) { self.v = v }
     func encode(to e: Encoder) throws { try v.encode(to: e) }
 }
-extension WebApp { func commitCurve() { if let c = curveModel { c.commit() } } }
+extension WebApp { func commitCurve(enter: Bool) { if let c = curveModel { c.commit(enter: enter) } } }

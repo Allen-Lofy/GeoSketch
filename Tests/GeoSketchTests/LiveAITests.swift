@@ -51,4 +51,47 @@ import GeoKernel
         try JSONEncoder().encode(s).write(to: dir.appendingPathComponent("deepseek.geosketch"))
         #expect(video != nil)
     }
+
+    /// 三维画板：几道题同时画，图和对话存到 GEOSKETCH_LIVE_OUT，人工看
+    @Test(.enabled(if: keyFile != nil), .timeLimit(.minutes(4)))
+    func deepseekDrawsInSpace() async throws {
+        let raw = try String(contentsOfFile: Self.keyFile!, encoding: .utf8)
+        let key = try #require(raw.range(of: #"sk-[A-Za-z0-9]+"#, options: .regularExpression).map { String(raw[$0]) })
+        let dir = URL(fileURLWithPath: Self.out), file = dir.appendingPathComponent("ai-space.json"), p = AIProvider.with("deepseek")
+        let store = AIConfigStore(url: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        store.value.provider = "deepseek"
+        store.value.entries["deepseek"] = AIConfig.Entry(key: key, model: p.model, baseURL: p.baseURL, vision: false)
+        let asks = SpaceEditorModel.assistantExamples + ["底面半径 1、高 2 的圆锥和它的外接球，标出球心", "正三棱柱 ABC-A₁B₁C₁，M 是 CC₁ 的中点，作平面 A₁BM 的截面，建立空间直角坐标系"]
+        let jobs = asks.map { q -> (SpaceEditorModel, Assistant) in
+            let e = SpaceEditorModel(document: SketchDocument.fresh3D()), a = Assistant(store: store, mcp: nil)
+            e.viewSize = CGSize(width: 900, height: 640)
+            a.draft = q
+            a.send(e)
+            return (e, a)
+        }
+        let start = Date()
+        var took = [Double?](repeating: nil, count: jobs.count)
+        while took.contains(where: { $0 == nil }), Date().timeIntervalSince(start) < 200 {
+            try await Task.sleep(nanoseconds: 200_000_000)
+            for (i, j) in jobs.enumerated() where !j.1.busy && took[i] == nil { took[i] = Date().timeIntervalSince(start) }
+        }
+        for (i, (e, a)) in jobs.enumerated() {
+            let log = a.items.map { i -> String in
+                switch i.kind {
+                case .user(let t, _): return "用户：" + t
+                case .reply(let t): return "助手：" + t
+                case .step(let t): return "步骤：" + t
+                case .error(let t): return "出错：" + t
+                case .video(let u): return "视频：" + u.path
+                case .reasoning, .reasoningNote: return ""
+                }
+            }
+            try (log + ["用时 \(took[i].map { String(Int($0)) } ?? "超时") 秒", ConstructionScript.export(e.board)]).joined(separator: "\n")
+                .write(to: dir.appendingPathComponent("space-\(i + 1).txt"), atomically: true, encoding: .utf8)
+            try SpaceExporter.pngData(e, scale: 1, opaque: true)?.write(to: dir.appendingPathComponent("space-\(i + 1).png"))
+            a.stop()
+            #expect(!e.scene.objects.isEmpty)
+        }
+    }
 }

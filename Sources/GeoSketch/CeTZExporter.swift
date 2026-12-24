@@ -253,6 +253,17 @@ struct CeTZExporter {
         case .axes:
             if case .axes(let spec) = obj.definition { drawAxes(spec, st, out) }
 
+        case .grid:
+            guard case .grid(let g) = obj.definition, let plan = AxesPlan.make(g, style: st, viewport: vp) else { break }
+            out.add("// \(g.hasAxes ? "坐标轴" : "网格") \(obj.name)")
+            let pens = AxesPlan.pens(g, st)
+            for (lines, pen) in [(plan.minorGrid, pens.thin), (plan.majorGrid, pens.heavy)] where pen.lineWidth > 0 {
+                for l in lines { out.add("line(\(spt(l.a)), \(spt(l.b)), stroke: \(stroke(pen)))") }
+            }
+            var rest = plan
+            (rest.minorGrid, rest.majorGrid) = ([], [])
+            if g.hasAxes { drawAxes(rest, st, out) }
+
         case .fill(let g):
             guard st.fillOpacity > 0 else { break }
             out.add("// \(obj.name)：\(g.op.title)")
@@ -536,6 +547,10 @@ struct CeTZExporter {
     private func drawAxes(_ spec: AxesSpec, _ st: Style, _ out: Out) {
         guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
         out.add("// 坐标轴")
+        drawAxes(plan, st, out)
+    }
+
+    private func drawAxes(_ plan: AxesPlan, _ st: Style, _ out: Out) {
         let minor = "\(len(0.5)) + \(color(st.color, alpha: 0.07))", major = "\(len(0.6)) + \(color(st.color, alpha: 0.2))"
         for l in plan.minorGrid { out.add("line(\(spt(l.a)), \(spt(l.b)), stroke: \(minor))") }
         for l in plan.majorGrid { out.add("line(\(spt(l.a)), \(spt(l.b)), stroke: \(major))") }

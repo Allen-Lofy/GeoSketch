@@ -58,6 +58,7 @@ enum AIClient {
         var body: [String: Any] = ["model": endpoint.model, "messages": plain, "stream": true]
         if !tools.isEmpty { body["tools"] = tools }
         if let e = endpoint.effort, !e.isEmpty { body["reasoning_effort"] = e }
+        body.merge(endpoint.parameters.options(.completions, provider: endpoint.provider)) { $1 }
         var reply = Reply()
         try await stream(endpoint, "chat/completions", body, session) { d in
             guard let delta = ((d["choices"] as? [[String: Any]])?.first)?["delta"] as? [String: Any] else { return }

@@ -59,7 +59,7 @@ public enum Marquee {
             for s in g.segments { pts += [s.a, s.b] }
             for arc in g.arcs { pts += (0...32).map { arc.point(arc.t0 + (arc.t1 - arc.t0) * Double($0) / 32) } }
             return !pts.isEmpty && pts.allSatisfy(inside)
-        case .image(let a, let b):
+        case .image(let a, let b), .grid(let a, let b):
             return inside(a) && inside(b)
         case .ink(let pts):
             return !pts.isEmpty && pts.allSatisfy(inside)

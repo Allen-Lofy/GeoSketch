@@ -10,6 +10,20 @@ struct SpaceContentView: View {
     @State private var showHelp = false
     @State private var importNotice: GeoGebraImport.Report?
     @State private var showInspector = SettingsStore.shared.value.showInspector
+    /// 盖在 属性 / 模板 上面的 AI 助手
+    @State private var page: SidePage?
+    @StateObject private var assistant = Assistant()
+    @ObservedObject private var settings = SettingsStore.shared
+
+    /// 顶栏的 ✦ 按钮、⌘K：打开 / 关闭 AI 助手
+    private func toggleAssistant() {
+        if showInspector && page == .assistant {
+            page = nil
+        } else {
+            showInspector = true
+            page = .assistant
+        }
+    }
 
     init(document: SketchDocument) {
         self.document = document
@@ -42,12 +56,16 @@ struct SpaceContentView: View {
         }
         .sheet(item: $editor.editRequest) { req in SpaceLabelSheet(editor: editor, request: req) }
         .inspector(isPresented: $showInspector) {
-            SpaceSidePanel(editor: editor)
+            SpaceSidePanel(editor: editor, assistant: assistant, page: $page)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
         }
         .toolbar {
             ToolbarItem(placement: .principal) { SpaceViewControls(editor: editor) }
             ToolbarItemGroup {
+                if settings.value.toolbarAssistant {
+                    Button(action: toggleAssistant) { Label("AI 助手", systemImage: "sparkles") }
+                        .help("AI 助手：用一句话作图、改图" + (ShortcutStore.shared.combo(.assistant).map { "（\($0.display)）" } ?? ""))
+                }
                 Button { editor.toggleAxes() } label: {
                     Label("坐标轴", icon: editor.scene.axes.showAxes ? .axes3D : .axes3DOff)
                 }
@@ -81,6 +99,7 @@ struct SpaceContentView: View {
                     .help("显示 / 隐藏检查器")
             }
         }
+        .onChange(of: editor.assistantRequest) { _, _ in toggleAssistant() }
         .focusedSceneObject(editor)
         .onAppear {
             editor.undoManager = undoManager

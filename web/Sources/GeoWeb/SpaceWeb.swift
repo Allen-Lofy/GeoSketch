@@ -58,8 +58,8 @@ private func spaceSceneInspector(_ p: Panel, _ e: SpaceEditorModel) {
     p.number("水平转角", e.view.yaw, -180...180, step: 5, unit: "°", decimals: 1) { v in
         var w = e.view; w.yaw = v; e.setView(w)
     }
-    p.number("俯仰角", e.view.pitch, -89...89, step: 5, unit: "°", decimals: 1) { v in
-        var w = e.view; w.pitch = min(89, max(-89, v)); e.setView(w)
+    p.number("俯仰角", e.view.pitch, e.settings.value.pitchRange, step: 5, unit: "°", decimals: 1) { v in
+        var w = e.view; w.pitch = e.settings.value.constrainedPitch(v); e.setView(w)
     }
     p.number("缩放", e.view.scale / SpaceEditorModel.baseScale * 100, 20...400, step: 10, limits: 5...10000, unit: "%", decimals: 0) { v in
         var w = e.view; w.scale = max(5, v) / 100 * SpaceEditorModel.baseScale; e.setView(w)
@@ -436,9 +436,10 @@ func spaceLabelSheet(_ req: LabelEditRequest, _ e: SpaceEditorModel) -> SheetMod
 
 @MainActor
 enum SpaceWebExporter {
-    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6) -> Data? {
+    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6, opaque: Bool = false) -> Data? {
         guard let (r, rect) = SpaceExportCore.prepare(editor) else { return nil }
         let ctx = CGContext()
+        if opaque { ctx.setFillColor(.white); ctx.fill(CGRect(origin: .zero, size: rect.size)) }
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         r.draw(in: ctx)
         return Exporter.rasterize(ctx, rect.size, scale: Clipboard.pngScale(for: rect.size, requested: scale))
@@ -489,8 +490,8 @@ func spaceFigure(_ p: Panel, _ e: EditorModel, _ app: WebApp, _ id: UUID, _ scen
     p.number("水平转角", scene.view.yaw, -180...180, step: 5, unit: "°", decimals: 1) { v in
         e.updateSpaceFigure(id, "三维场景的视角") { $0.view.yaw = v }
     }
-    p.number("俯仰角", scene.view.pitch, -89...89, step: 5, unit: "°", decimals: 1) { v in
-        e.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = min(89, max(-89, v)) }
+    p.number("俯仰角", scene.view.pitch, e.settings.value.pitchRange, step: 5, unit: "°", decimals: 1) { v in
+        e.updateSpaceFigure(id, "三维场景的视角") { $0.view.pitch = e.settings.value.constrainedPitch(v) }
     }
     p.toggle("显示坐标轴", scene.axes.showAxes) { v in e.updateSpaceFigure(id, "坐标轴") { $0.axes.showAxes = v } }
     if case .image(let spec)? = e.sketch[id]?.definition {
@@ -498,7 +499,8 @@ func spaceFigure(_ p: Panel, _ e: EditorModel, _ app: WebApp, _ id: UUID, _ scen
         p.picker("跟随三维画板", ["图形", "图形和视角", "不跟随"], modes.firstIndex(of: spec.follow) ?? 2) { e.setSpaceFollow(id, modes[$0]) }
     }
     p.button("在三维画板中打开") { e.openSpaceFigure?(id) }
-    p.caption("双击图形，在三维画板里改；两个画板都开着时，这里跟着变。选“不跟随”就固定成现在的样子。")
+    p.button("转为平面图形") { e.flattenSpaceFigure(id) }
+    p.caption("双击图形，在三维画板里改；两个画板都开着时，这里跟着变。选“不跟随”就固定成现在的样子。“转为平面图形”变成普通的点、线、面，每一处都能单独改，但不能再换视角（可以撤销）。")
 }
 
 /// 三维的运动控制台（对应 Mac 版 SpaceMotionConsole）

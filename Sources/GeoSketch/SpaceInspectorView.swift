@@ -4,9 +4,23 @@ import GeoKernel
 /// 三维画板右侧：属性、模板两页，和二维画板一样
 struct SpaceSidePanel: View {
     let editor: SpaceEditorModel
+    let assistant: Assistant
+    @Binding var page: SidePage?
     @State private var tab = 0
 
     var body: some View {
+        VStack(spacing: 0) {
+            if page == .assistant {
+                SidePageView(page: .assistant, assistant: assistant, close: { page = nil }) {
+                    AssistantView(editor: editor, assistant: assistant)
+                }
+            } else {
+                properties
+            }
+        }
+    }
+
+    private var properties: some View {
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
                 Text("属性").tag(0)
@@ -75,8 +89,8 @@ private struct SpaceSceneSection: View {
                                                      set: { v in var w = editor.view; w.yaw = v; editor.setView(w) }),
                         range: -180...180, step: 5, unit: "°", decimals: 1)
             NumberField(title: "俯仰角", value: Binding(get: { editor.view.pitch },
-                                                    set: { v in var w = editor.view; w.pitch = min(89, max(-89, v)); editor.setView(w) }),
-                        range: -89...89, step: 5, unit: "°", decimals: 1)
+                                                    set: { v in var w = editor.view; w.pitch = editor.settings.value.constrainedPitch(v); editor.setView(w) }),
+                        range: editor.settings.value.pitchRange, step: 5, unit: "°", decimals: 1)
             NumberField(title: "缩放", value: Binding(get: { editor.view.scale / SpaceEditorModel.baseScale * 100 },
                                                    set: { v in var w = editor.view; w.scale = max(5, v) / 100 * SpaceEditorModel.baseScale; editor.setView(w) }),
                         range: 20...400, step: 10, unit: "%", decimals: 0)

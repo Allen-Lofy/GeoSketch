@@ -58,6 +58,8 @@ struct ToolFace: View {
     var width: CGFloat = 62
     /// 常用栏里只放图标；弹出的同组工具、全部工具里带名字
     var titled = true
+    /// 曲线面板开着（它不是工具，描边表示）
+    var open = false
 
     var body: some View {
         VStack(spacing: 3) {
@@ -66,7 +68,8 @@ struct ToolFace: View {
         }
         .frame(width: width, height: height)
         .background(RoundedRectangle(cornerRadius: titled ? 11 : 9, style: .continuous).fill(on ? Color.accentColor : .clear))
-        .foregroundStyle(on ? Color.white : Color.primary)
+        .overlay { if open { RoundedRectangle(cornerRadius: titled ? 11 : 9, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 1.5) } }
+        .foregroundStyle(on ? Color.white : open ? Color.accentColor : Color.primary)
         .overlay(alignment: .bottomTrailing) {
             // 右下角小三角：这一格还有同组的工具
             if group {
@@ -155,10 +158,10 @@ struct PadRail: View {
 
     private func slot(_ s: Slot, _ cell: CGFloat) -> some View {
         let t = face(s)
-        return ToolFace(tool: t, on: editor.tool == t, group: s.tools.count > 1, height: cell, width: cell, titled: false)
+        return ToolFace(tool: t, on: editor.tool == t, group: s.tools.count > 1, height: cell, width: cell, titled: false, open: t == .function && editor.isOn(t))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(t.title)
-            .accessibilityAddTraits(editor.tool == t ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(editor.isOn(t) ? [.isButton, .isSelected] : .isButton)
             // 长按要排在单击前面：反过来的话，要等单击判定失败（约 0.75 秒）才轮到长按
             .gesture(LongPressGesture(minimumDuration: 0.25).onEnded { _ in
                 guard s.tools.count > 1 else { use(t, in: s); return }
@@ -179,7 +182,7 @@ struct PadRail: View {
         let w: CGFloat = compact ? 58 : 64
         return LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: 2), count: cols), spacing: 2) {
             ForEach(s.tools) { t in
-                Button { use(t, in: s) } label: { ToolFace(tool: t, on: editor.tool == t, height: compact ? 48 : 54, width: w - 2) }.buttonStyle(.plain)
+                Button { use(t, in: s) } label: { ToolFace(tool: t, on: editor.tool == t, height: compact ? 48 : 54, width: w - 2, open: t == .function && editor.isOn(t)) }.buttonStyle(.plain)
             }
         }
         .padding(6)
@@ -218,7 +221,7 @@ struct AllToolsPanel: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(compact ? 58 : 64), spacing: 2), count: 7), alignment: .leading, spacing: 1) {
                             ForEach(tools.filter { $0 != .select }) { t in
                                 Button { editing ? toggle(t) : pick(t) } label: {
-                                    ToolFace(tool: t, on: !editing && editor.tool == t, height: compact ? 48 : 52, width: compact ? 56 : 62)
+                                    ToolFace(tool: t, on: !editing && editor.tool == t, height: compact ? 48 : 52, width: compact ? 56 : 62, open: !editing && t == .function && editor.isOn(t))
                                         .overlay(alignment: .topTrailing) {
                                             if editing {
                                                 let on = workspaces.current.contains(t)

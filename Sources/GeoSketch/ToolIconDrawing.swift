@@ -166,6 +166,22 @@ extension Tool {
             p.move(to: P(0.05, 0.1))
             p.addQuadCurve(to: P(0.95, 0.1), control: P(0.5, 1.7))
             ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        case .custom:
+            // 拼图块
+            var p = Path()
+            p.move(to: P(0.08, 0.3)); p.addLine(to: P(0.32, 0.3))
+            p.addCurve(to: P(0.56, 0.3), control1: P(0.2, 0.0), control2: P(0.68, 0.0))
+            p.addLine(to: P(0.76, 0.3)); p.addLine(to: P(0.76, 0.5))
+            p.addCurve(to: P(0.76, 0.74), control1: P(1.06, 0.38), control2: P(1.06, 0.86))
+            p.addLine(to: P(0.76, 0.96)); p.addLine(to: P(0.08, 0.96)); p.closeSubpath()
+            ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+        case .grid:
+            for t in [0.08, 0.36, 0.64, 0.92] { line(P(t, 0.08), P(t, 0.92)); line(P(0.08, t), P(0.92, t)) }
+        case .frame:
+            line(P(0.04, 0.62), P(0.96, 0.62)); line(P(0.36, 0.96), P(0.36, 0.04))
+            line(P(0.84, 0.51), P(0.96, 0.62)); line(P(0.84, 0.73), P(0.96, 0.62))
+            line(P(0.25, 0.16), P(0.36, 0.04)); line(P(0.47, 0.16), P(0.36, 0.04))
+            line(P(0.6, 0.52), P(0.6, 0.62)); line(P(0.36, 0.36), P(0.46, 0.36))
         case .solid:
             // 立方体（斜二测）
             let a = P(0.08, 0.95), b = P(0.68, 0.95), c = P(0.68, 0.35), d = P(0.08, 0.35)

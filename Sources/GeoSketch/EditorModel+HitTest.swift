@@ -21,12 +21,14 @@ extension EditorModel {
     }
 
     /// 锁定的图片当作背景，平时点不到；右键菜单用 includeLockedImages 才能选中它来解锁
-    func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, includeLockedImages: Bool = false) -> UUID? {
+    func hitTest(_ p: CGPoint, kinds: Set<ObjectKind>? = nil, includeLockedImages: Bool = false, onlyPreview: UUID? = nil) -> UUID? {
         let vp = viewport
-        let g = geometry, near = 6 * Self.reach
+        let sketch = onlyPreview == nil ? sketch : display.sketch
+        let g = onlyPreview == nil ? geometry : display.geometry, near = 6 * Self.reach
         var best: (id: UUID, priority: Int, dist: Double)?
         for obj in sketch.objects.reversed() where !obj.hidden || showHidden {
             if obj.kind == .ink && !showInk { continue }
+            if let onlyPreview, obj.id != onlyPreview { continue }
             if let kinds, !kinds.contains(obj.kind) { continue }
             // 选择工具点坐标轴时选中坐标轴本身；作图工具才把坐标轴当作直线
             if case .axisLine = obj.definition, kinds == nil || !isUsableAxisLine(obj) { continue }
@@ -112,6 +114,17 @@ extension EditorModel {
                 if dmin <= near { cand = (1, dmin) }
             case .fill(let f):
                 if f.contains(vp.toWorld(p)) { cand = (2, 1) }   // 和多边形内部同级，略让给多边形
+            case .grid(let a, let b):
+                guard case .grid(let g) = obj.definition else { break }
+                let w = vp.toWorld(p), pad = near / vp.scale
+                guard w.x >= a.x - pad, w.x <= b.x + pad, w.y >= a.y - pad, w.y <= b.y + pad else { break }
+                func gap(_ v: Double, _ cell: Double) -> Double { abs(v - (v / cell).rounded() * cell) * vp.scale }
+                let q = w - g.origin
+                var d = Double.infinity
+                if g.showGrid { d = min(gap(q.x, g.cell.x), gap(q.y, g.cell.y)) }
+                if g.axes.showXAxis { d = min(d, abs(q.y) * vp.scale) }
+                if g.axes.showYAxis { d = min(d, abs(q.x) * vp.scale) }
+                if d <= 5 * Self.reach { cand = (3, d) }
             case .image(let a, let b):
                 let w = vp.toWorld(p)
                 if includeLockedImages || !obj.locked, w.x >= a.x, w.x <= b.x, w.y >= a.y, w.y <= b.y { cand = (4, 0) }

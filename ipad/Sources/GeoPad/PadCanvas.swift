@@ -59,7 +59,7 @@ final class PadCanvasView: UIView, UIContextMenuInteractionDelegate {
         for p in [editor.objectWillChange.map { _ in () }.eraseToAnyPublisher(), editor.canvasChanged.map { _ in () }.eraseToAnyPublisher()] {
             p.sink { [weak self] in self?.refresh() }.store(in: &cancellables)
         }
-        editor.settings.$value.map(\.latexMacros).removeDuplicates().sink { [weak self] _ in self?.refresh() }.store(in: &cancellables)
+        editor.settings.$value.removeDuplicates().sink { [weak self] _ in self?.refresh() }.store(in: &cancellables)
         state.$thumbDown.combineLatest(state.$thumbLocked).sink { [weak self] d, l in self?.thumbChanged(d || l) }.store(in: &cancellables)
         editor.animationClock = { [weak self] on in self?.setClock(on) }
         editor.focusCanvas = { [weak self] in self?.window?.endEditing(true) }

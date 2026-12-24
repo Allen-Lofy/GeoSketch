@@ -11,9 +11,16 @@ struct LabelEditRequest: Identifiable {
 }
 
 /// 画布下方的曲线输入面板（新建或编辑曲线、数列）
+struct CurveDraft: Equatable {
+    var definition: Definition
+    var label: String?
+}
+
 struct CurveInput: Identifiable, Equatable {
     let id = UUID()
     var editing: UUID?
+    /// 打开时光标放进式子框（撤销后重新读一遍式子时不抢画布的焦点）
+    var focuses = true
 }
 
 /// n 等分的对象
@@ -106,26 +113,22 @@ final class EditorModel: ObservableObject {
 
     @Published var tool: Tool = .select {
         didSet {
-            guard oldValue != tool else { return }
+            guard oldValue != tool, oldValue != .function else { return }
+            // “曲线”是输入面板的开关，不是工具：正在用的工具和作到一半的图都不变
+            if tool == .function { tool = oldValue; toggleCurvePanel(); return }
             cancelSession()
             rotating = nil
             freeTransform = nil
             status.message = nil
             smart = nil
             status.smartHint = nil
-            // 选中“函数”工具直接打开输入面板；换成别的工具时关掉还没确定的新建面板
-            if tool == .function, curveInput == nil {
-                curveInput = CurveInput(editing: nil)
-            } else if oldValue == .function, curveInput?.editing == nil {
-                closeCurveInput()
-            }
             // 先选中对象再选变换工具：直接把所选对象作为变换的对象
             if tool.isTransform {
                 transformSources = Set(selectedObjects.filter(Sketch.isTransformable).map(\.id))
                 if tool == .matrix { askMatrix() }
             }
-            // 切到手写批注工具时取消对象选择，让右侧属性栏直接显示笔的设置
-            if tool == .ink && !selection.isEmpty {
+            // 这几个工具在右侧属性栏里有自己的设置：取消对象选择，直接显示出来
+            if [.ink, .custom, .polygon, .regularPolygon].contains(tool) && !selection.isEmpty {
                 selection = []
             }
             if tool == .freeTransform { beginFreeTransform() }
@@ -217,11 +220,34 @@ final class EditorModel: ObservableObject {
     @Published var editRequest: LabelEditRequest?
     @Published var activeSheet: ActiveSheet?
     /// 曲线输入面板；打开时输入的内容实时画在画布上（curvePreview）
-    @Published var curveInput: CurveInput?
+    @Published var curveInput: CurveInput? {
+        didSet {
+            guard curveInput?.id != oldValue?.id else { return }
+            curveParked = false; curvePreview = nil; curveDraft = nil
+            curveSaved = nil; curveApplied = nil; curveOriginal = nil; curveDraftSeen = false
+        }
+    }
+    /// 曲线面板收成一行（只有用户自己收起，换工具不影响它）
+    @Published var curveParked = false { didSet { if curveParked != oldValue { curveInput?.focuses = !curveParked } } }
+    /// 面板里写完整了、可以加入画板的曲线
+    @Published var curveDraft: CurveDraft? {
+        didSet { if !curveDraftSeen, curveInput != nil { curveDraftSeen = true; curveSaved = curveDraft; curveApplied = curveDraft } }
+    }
+    private var curveDraftSeen = false
+    /// 打开面板时、或上次确定时的内容：和它不同就是改过了
+    @Published var curveSaved: CurveDraft?
+    /// 画板上这条曲线现在的内容（点画布时改动会先用上）
+    var curveApplied: CurveDraft?
+    /// 还没确定的改动先用到了画板上：这条曲线原来的样子，“放弃修改”时还原
+    var curveOriginal: GeoObject?
     @Published var curvePreview: Definition?
+    /// 正在把面板里的曲线写进画板
+    var writingCurve = false
     /// 输入数列时自动调过画面：原来的画面和调成的画面（取消时还原）
     var viewBeforeCurve: (old: ViewState, framed: ViewState)?
     @Published var showHidden = false
+    /// “显示哪些图形”里关掉的类别，和当时一起隐藏的对象
+    @Published var layersOff: [FigureLayer: Set<UUID>] = [:]
     /// 是否显示手写批注（关掉时不画、也不能选中，导出跟随此开关）
     @Published var showInk = true
     /// 正在拖动书写的一笔（松手时化简并写入画板）
@@ -362,7 +388,7 @@ final class EditorModel: ObservableObject {
     var smart: SmartSnap.Result?
 
     static let smartTools: Set<Tool> = [.point, .segment, .line, .ray, .vector, .circle, .circleRadius, .circle3, .arc, .polygon,
-                                        .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize, .harmonic]
+                                        .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize, .harmonic, .custom]
     static let directionTools: Set<Tool> = [.segment, .line, .ray, .vector, .polygon]
 
     // MARK: - 构造与预览状态
@@ -607,6 +633,7 @@ final class EditorModel: ObservableObject {
                 return spec.keepShape ? "拖顶点或小方块改大小（已保形，按住 ⇧ 可自由变形），拖棱平移" : "拖顶点或小方块改形状（按住 ⇧ 保形），拖棱平移"
             }
         }
+        if tool == .custom { return customToolHint }
         return tool.hint(step: pending.count, hasSources: !transformSources.isEmpty)
     }
 
@@ -665,6 +692,7 @@ final class EditorModel: ObservableObject {
         var s = target
         s.view = current.view   // 撤销不改变视图
         document.sketch = s
+        rereadCurve(since: current)
         selection = selection.filter { s.contains($0) }
         // 撤销作图中途新建的点时，保留仍然存在的已选输入，可以接着作图
         pending = pending.filter { s.contains($0) }
@@ -698,9 +726,10 @@ final class EditorModel: ObservableObject {
             case .angle:
                 if prefs.labelAngles, let t = angleValueLabel(o.id) { o.label.text = t; o.label.visible = true }
             case .function, .sequence, .conic, .arc, .locus, .polygon: break
-            case .text, .axes, .solid, .slider, .image, .ink, .button, .iteration: continue
+            case .text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration: continue
             }
             o.label.auto = prefs.labelAuto
+            if o.kind != .angle { o.label.fontSize = prefs.labelSize }
             if o != s.objects[i] { s.objects[i] = o; changed = true }
         }
         if changed { document.sketch = s }
@@ -728,13 +757,24 @@ final class EditorModel: ObservableObject {
         Clipboard.importFile(url, into: self)
     }
 
+    /// 改完后有图形的式子绕成了一圈（圆的半径用了 B 的坐标，B 又在这个圆上）：说明原因，这次不改
+    private func loops(_ s: Sketch, since old: Sketch) -> Bool {
+        for o in s.objects where old[o.id]?.definition != o.definition {
+            guard let n = s.nameCycle(o.id, o.definition) else { continue }
+            status.message = "没有改：\(o.name) 的式子用到 \(n)，而 \(n) 又是由 \(o.name) 作出来的"
+            return true
+        }
+        return false
+    }
+
     /// 一次可撤销的修改
     func perform(_ action: String, _ body: (inout Sketch) -> Void) {
         let old = document.sketch
         var s = old
         body(&s)
-        guard s != old else { return }
+        guard s != old, !loops(s, since: old) else { return }
         document.sketch = s
+        rereadCurve(since: old)
         registerUndo(from: old, action: action)
     }
 
@@ -743,8 +783,9 @@ final class EditorModel: ObservableObject {
         let old = document.sketch
         var s = old
         body(&s)
-        guard s != old else { return }
+        guard s != old, !loops(s, since: old) else { return }
         document.sketch = s
+        rereadCurve(since: old)
         pending = pending.filter { s.contains($0) }
         if coalesceKey == group { applyCreationDefaults(since: old) } else { registerUndo(from: old, action: action) }
         coalesceKey = group
@@ -757,8 +798,9 @@ final class EditorModel: ObservableObject {
         for id in ids {
             if var o = s[id] { body(&o); s[id] = o }
         }
-        guard s != old else { return }
+        guard s != old, !loops(s, since: old) else { return }
         document.sketch = s
+        rereadCurve(since: old)
         let key = action + ids.map(\.uuidString).sorted().joined()
         if coalesce, key == coalesceKey, Date().timeIntervalSince(coalesceTime) < 1.5 {
             coalesceTime = Date()

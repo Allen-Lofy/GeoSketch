@@ -161,6 +161,46 @@ extension Array where Element == MenuEntry {
         #expect(DynamicText.substitute(t, context: e.evalContext) == "45^\\circ")
     }
 
+    @Test func rotationByNamedAngle() throws {
+        let e = try makeEditor(script + "\nC = (1, 1)\nang1 = angleMark(A, O, C)\na = slider(1, 0, 5, 1, 0, 0)")
+        e.settings.value.rotateMarksAngle = true
+        #expect(e.rotationAngles.map(\.name) == ["ang1"])
+        #expect(EditorModel.insertingAngle("ang1", into: "90-") == "90-ang1")
+        #expect(e.rotationInput("90-ang1").preview == "= 45°")
+        #expect(e.rotationInput("90-").error != nil)
+        #expect(e.rotationInput("90-ang2").error != nil)
+        #expect(e.rotationInput("9°0").error != nil)
+        e.commitTransformParam(rotate: true, sources: [e.id("A")], center: e.id("O"), value: "90-ang1")
+        let image = try #require(e.selection.first)
+        let label = try #require(e.sketch.objects.last?.label.text)
+        func check(_ degrees: Double) throws {
+            let p = try #require(e.geometry[image]?.asPoint)
+            let rad = degrees * .pi / 180
+            #expect(p.distance(to: Vec2(3 * cos(rad), 3 * sin(rad))) < 1e-9)
+            let renderer = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
+            #expect(DynamicText.substitute(label, context: renderer.evalContext) == "\(Int(degrees))^\\circ")
+        }
+        try check(45)
+        e.document.sketch[e.id("C")]!.definition = .freePoint(x: 1, y: sqrt(3))
+        try check(30)
+        e.editTransformValue(image, "90-unknown")
+        try check(30)
+        e.editTransformValue(image, "180-ang1")
+        let p = try #require(e.geometry[image]?.asPoint)
+        #expect(p.distance(to: Vec2(-1.5, 1.5 * sqrt(3))) < 1e-9)
+    }
+
+    @Test func inPlaceWithAngleExpression() throws {
+        let e = try makeEditor(script + "\nC = (1, 1)\nang1 = angleMark(A, O, C)")
+        e.settings.value.rotateKeepsOriginal = false
+        #expect(e.rename(e.id("ang1"), to: "α"))
+        #expect(e.rotationAngles.map(\.name) == ["α"])
+        #expect(e.rotationInput("90-angle(A,O,C)").preview == "= 45°")
+        e.commitTransformParam(rotate: true, sources: [e.id("B")], center: e.id("O"), value: "90°−α")
+        let p = try #require(e.geometry[e.id("B")]?.asPoint)
+        #expect(p.distance(to: Vec2(3 / sqrt(2), 5 / sqrt(2))) < 1e-9)
+    }
+
     @Test func inPlace() throws {
         let e = try makeEditor(script + "\nf = function(\"x^2\")")
         e.settings.value.rotateKeepsOriginal = false

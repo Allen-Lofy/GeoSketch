@@ -230,8 +230,8 @@ extension EditorModel {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return "请输入深度（数字或滑块名）" }
         guard let e = try? ExprParser.parse(t) else { return "表达式不正确" }
-        guard let v = try? e.evaluate(EvalContext(variables: solved.variables)), v.isFinite else {
-            return "无法计算（滑块名字写对了吗？）"
+        guard let v = try? e.evaluate(evalContext), v.isFinite else {
+            return "无法计算（滑块、点的名字写对了吗？）"
         }
         guard v >= -1e-9 else { return "深度不能为负数" }
         return nil

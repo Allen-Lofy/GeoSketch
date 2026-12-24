@@ -37,6 +37,43 @@ struct AxesPlan {
 
     static let numberColor = RGBA(0.25, 0.25, 0.28)
 
+    /// 坐标系，或者放在画板上的网格、坐标轴
+    @MainActor
+    static func make(for o: GeoObject, viewport vp: Viewport) -> AxesPlan? {
+        switch o.definition {
+        case .axes(let s): return make(s, style: o.style, viewport: vp)
+        case .grid(let g): return make(g, style: o.style, viewport: vp)
+        default: return nil
+        }
+    }
+
+    /// 放在画板上的：把画面平移到以它的原点为 0，坐标轴的画法不变。网格线（minorGrid 细、majorGrid 粗）用对象自己的颜色、线宽、线型
+    @MainActor
+    static func make(_ g: GridSpec, style st: Style, viewport vp: Viewport) -> AxesPlan? {
+        var local = vp
+        local.center = vp.center - g.origin
+        guard var plan = g.hasAxes ? make(g.axesSpec, style: st, viewport: local) : AxesPlan() else { return nil }
+        for l in g.lines {
+            let line = Line(a: vp.toScreen(l.a), b: vp.toScreen(l.b))
+            if l.major { plan.majorGrid.append(line) } else { plan.minorGrid.append(line) }
+        }
+        let a = vp.toScreen(g.lo), b = vp.toScreen(g.hi)
+        plan.handles = [Handle(axis: 2, upper: false, point: a), Handle(axis: 2, upper: true, point: b)]
+        let own = CGRect(from: a, to: b).intersection(vp.bounds), drawn = plan.frame ?? .null
+        plan.frame = drawn.isNull ? own : drawn.union(own)
+        return plan
+    }
+
+    /// 网格线的笔：只有网格时就是对象的样式；画了坐标轴，网格淡一些、细一些
+    static func pens(_ g: GridSpec, _ st: Style) -> (thin: Style, heavy: Style) {
+        var thin = st
+        thin.marks = 0
+        if g.hasAxes { thin.color.a *= 0.35; thin.lineWidth *= 0.6 }
+        var heavy = thin
+        heavy.lineWidth *= 2
+        return (thin, heavy)
+    }
+
     @MainActor
     static func make(_ spec: AxesSpec, style st: Style, viewport vp: Viewport) -> AxesPlan? {
         let w = vp.size.width, h = vp.size.height

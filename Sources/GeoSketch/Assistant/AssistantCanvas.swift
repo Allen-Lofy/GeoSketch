@@ -1,9 +1,9 @@
 import Foundation
 import GeoKernel
 
-/// AI 在画板上的工具、发给模型的提示。Mac 版和 Windows 版（网页内核）共用；联网和界面各自做
+/// AI 在平面画板上的工具、发给模型的提示。Mac 版和 Windows 版（网页内核）共用；联网和界面各自做
 @MainActor
-final class AssistantCanvas {
+final class AssistantCanvas: AssistantBoard {
     struct Result {
         var text: String
         var png: Data? = nil
@@ -17,6 +17,8 @@ final class AssistantCanvas {
     }
 
     let editor: EditorModel
+    var host: any AssistantHost { editor }
+    var script: String { ConstructionScript.export(editor.sketch.objects) }
     var style: FigureStyle = .auto
     var templates: Templates?
     /// 改了画板时报一句，界面上显示成小字
@@ -124,13 +126,19 @@ final class AssistantCanvas {
             e.tool = .select
             e.selection = Set(ids)
             return Result(text: "已选中")
-        case "list_templates":
-            return templates.map { Result(text: $0.list()) }
-        case "get_template":
-            guard let t = templates else { return nil }
-            return t.get(args["template"] as? String ?? "").map { Result(text: $0) } ?? Result(text: "没有这个模板，先用 list_templates 看名字", failed: true)
         default:
-            return nil
+            return Self.template(name, args, templates)
+        }
+    }
+
+    /// 看模板库的两个工具（二维、三维共用）
+    static func template(_ name: String, _ args: [String: Any], _ templates: Templates?) -> Result? {
+        guard let t = templates else { return nil }
+        switch name {
+        case "list_templates": return Result(text: t.list())
+        case "get_template":
+            return t.get(args["template"] as? String ?? "").map { Result(text: $0) } ?? Result(text: "没有这个模板，先用 list_templates 看名字", failed: true)
+        default: return nil
         }
     }
 
@@ -193,10 +201,17 @@ final class AssistantCanvas {
         ["type": "function", "function": ["name": name, "description": about, "parameters": schema]]
     }
 
+    static func tool(_ name: String, _ about: String, _ props: [String: Any], _ required: [String]) -> [String: Any] {
+        function(name, about, ["type": "object", "properties": props, "required": required])
+    }
+
+    static var templateTools: [[String: Any]] {
+        [tool("list_templates", "列出模板库里的模板（按分类）。", [:], []),
+         tool("get_template", "取得一个模板的构造脚本，可以照着改了画到画板上。", ["template": ["type": "string", "description": "模板的名字"]], ["template"])]
+    }
+
     static func tools(vision: Bool, templates: Bool) -> [[String: Any]] {
-        func tool(_ name: String, _ about: String, _ props: [String: Any] = [:], required: [String] = []) -> [String: Any] {
-            function(name, about, ["type": "object", "properties": props, "required": required])
-        }
+        func tool(_ name: String, _ about: String, _ props: [String: Any] = [:]) -> [String: Any] { Self.tool(name, about, props, []) }
         let list: [String: Any] = ["type": "array", "items": ["type": "string"]]
         var out = [
             tool("canvas_edit", "修改用户当前打开的画板。依次：remove 删除 → rename 改名 → set 执行构造脚本（已有的名字是重新定义，没写的样式和标签保持原样；新名字是新增）。有一步不成立就什么都不改。", [
@@ -216,11 +231,7 @@ final class AssistantCanvas {
             ]),
         ]
         if vision { out.append(tool("canvas_look", "看当前画板的图。画完用它检查比例、标签和虚实线。")) }
-        if templates {
-            out.append(tool("list_templates", "列出模板库里的模板（按分类）。"))
-            out.append(tool("get_template", "取得一个模板的构造脚本，可以照着改了画到画板上。", ["template": ["type": "string", "description": "模板的名字"]], required: ["template"]))
-        }
-        return out
+        return out + (templates ? templateTools : [])
     }
 
     /// others：除了画板工具以外还有哪些工具，怎么用。custom：用户自己写的提示词（代替默认的那段），

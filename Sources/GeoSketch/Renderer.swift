@@ -103,7 +103,7 @@ struct SketchRenderer {
     static func layer(of kind: ObjectKind) -> Int {
         switch kind {
         case .image: return -1
-        case .axes: return 0
+        case .axes, .grid: return 0
         case .polygon, .angle: return 2
         case .line, .circle, .function, .solid, .conic, .arc, .locus, .iteration, .sequence: return 3
         case .point, .slider: return 4
@@ -151,6 +151,26 @@ struct SketchRenderer {
         case .axes:
             if case .axes(let spec) = obj.definition {
                 drawAxes(spec, style: st, selected: selected || hovered, in: ctx)
+            }
+
+        case .grid(let a, let b):
+            guard case .grid(let spec) = obj.definition, let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { break }
+            let pens = AxesPlan.pens(spec, st)
+            for (lines, pen) in [(plan.minorGrid, pens.thin), (plan.majorGrid, pens.heavy)] where !lines.isEmpty && pen.lineWidth > 0 {
+                let path = CGMutablePath()
+                for l in lines { path.move(to: l.a); path.addLine(to: l.b) }
+                stroke(path, style: pen, selected: false, extra: 0, in: ctx)
+            }
+            var rest = plan
+            (rest.minorGrid, rest.majorGrid) = ([], [])
+            drawAxes(rest, style: st, selected: selected || hovered, in: ctx)
+            if selected || hovered {
+                ctx.saveGState()
+                ctx.setStrokeColor(Self.accent.withAlpha(selected && !spec.hasAxes ? 0.8 : 0.4))
+                ctx.setLineWidth(1)
+                if spec.hasAxes { ctx.setLineDash(phase: 0, lengths: [4, 3]) }   // 坐标轴：虚线框出范围，角上的手柄才看得出属于谁
+                ctx.stroke(CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b)))
+                ctx.restoreGState()
             }
 
         case .polygon(let pts):
@@ -855,6 +875,10 @@ struct SketchRenderer {
 
     func drawAxes(_ spec: AxesSpec, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
+        drawAxes(plan, style: st, selected: selected, in: ctx)
+    }
+
+    private func drawAxes(_ plan: AxesPlan, style st: Style, selected: Bool, in ctx: some DrawingSurface) {
         func lines(_ ls: [AxesPlan.Line]) {
             // 画到屏幕时逐条画：整组一起画要处理整个画面的像素（网格慢一倍）
             if raster { for l in ls { ctx.move(to: l.a); ctx.addLine(to: l.b); ctx.strokePath() }; return }
@@ -1045,7 +1069,7 @@ struct SketchRenderer {
                 }
                 return seq.cobwebFunc.flatMap { labelAnchor(.function($0), vp) }
             }
-        case .axes, .solid, .slider, .image, .ink, .button, .iterationCopies, .undefined:
+        case .axes, .grid, .solid, .slider, .image, .ink, .button, .iterationCopies, .undefined:
             return nil
         }
     }
@@ -1054,7 +1078,7 @@ struct SketchRenderer {
     /// layout：自动避让的结果（autoLayout）
     static func labelPlacement(_ obj: GeoObject, geometry: [UUID: Geometry], viewport vp: Viewport,
                                context: EvalContext, layout: [UUID: CGPoint] = [:]) -> (LatexRenderer.Item, CGPoint)? {
-        guard obj.kind != .axes, let geo = geometry[obj.id], geo.isDefined else { return nil }
+        guard obj.kind != .axes, obj.kind != .grid, let geo = geometry[obj.id], geo.isDefined else { return nil }
         let isText = obj.kind == .text
         if !isText && !obj.label.visible { return nil }
         let raw = isText ? (obj.label.text ?? "") : obj.labelLatex
@@ -1175,14 +1199,14 @@ struct SketchRenderer {
             case .button:
                 let r = buttonRect(o, sketch: sketch, active: false, viewport: vp)
                 ob.boxes.append(.init(x: r.minX, y: r.minY, w: r.width, h: r.height))
-            case .axes:
-                guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: vp) else { break }
+            case .axes, .grid:
+                guard let plan = AxesPlan.make(for: o, viewport: vp) else { break }
                 for l in plan.axes { path([l.a, l.b], weight: 0.5) }
                 for t in plan.texts { ob.boxes.append(.init(x: t.origin.x, y: t.origin.y, w: t.box.width, h: t.box.height)) }
             case .text, .image, .fill, .ink, .iterationCopies, .sequence, .undefined:
                 break
             }
-            guard o.kind != .axes, o.kind != .image, o.kind != .ink, o.kind != .button, o.kind != .iteration, o.label.visible || o.kind == .text else { continue }
+            guard o.kind != .axes, o.kind != .grid, o.kind != .image, o.kind != .ink, o.kind != .button, o.kind != .iteration, o.label.visible || o.kind == .text else { continue }
             if o.label.auto, o.kind != .text {
                 let raw = DynamicText.substitute(o.labelLatex, context: context)
                 guard geo.isDefined, !raw.isEmpty, let anchor = labelAnchor(geo, vp) else { continue }
@@ -1280,6 +1304,8 @@ struct SketchRenderer {
                 guard case .axes(let spec) = obj.definition,
                       let frame = AxesPlan.make(spec, style: obj.style, viewport: viewport)?.frame else { return viewport.bounds }
                 if !frame.isNull { add(frame) }
+            case .grid:
+                if let frame = AxesPlan.make(for: obj, viewport: viewport)?.frame, !frame.isNull { add(frame.insetBy(dx: -1, dy: -1)) }
             case .point(let p):
                 let s = viewport.toScreen(p), r = obj.style.pointSize + 1
                 add(CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r))
@@ -1509,6 +1535,7 @@ struct SketchRenderer {
                 for copy in ig.visibleCopies {
                     for item in copy.items { addGeom(item.geometry) }
                 }
+            case .grid(let a, let b)?: add(a); add(b)
             case .axes?:
                 guard case .axes(let spec) = obj.definition else { break }
                 if spec.xFinite { add(Vec2(spec.xMin, 0)); add(Vec2(spec.xMax, 0)) }

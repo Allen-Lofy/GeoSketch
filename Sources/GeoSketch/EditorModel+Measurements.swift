@@ -108,7 +108,7 @@ extension EditorModel {
                                    display: "(\(formatValue(l.p.x)), \(formatValue(l.p.y)))"))
             return out
         case .region(let u, let l, let sa, let sb):
-            let vars = solved.variables
+            let vars = evalContext.variables(for: [sa, sb] + [u, l].compactMap { $0.flatMap { sketch[$0]?.definition.expressions } }.flatMap { $0 })
             func num(_ s: String) -> Double? { (try? ExprParser.parse(s)).flatMap { try? $0.evaluate(EvalContext(variables: vars)) } }
             guard let a = num(sa), let b = num(sb), let r = regionIntegrals(upper: u, lower: l, a: a, b: b) else { return [] }
             let fu = n(u), fl = l.map(n)
@@ -193,7 +193,7 @@ extension EditorModel {
                 // 函数的零点、极值点：解方程得出精确值
                 if !changingContinuously, case .functionPoint(let c, let kind, _) = obj.definition, case .function(let src, _, _)? = sketch[c]?.definition,
                    let p = geometry[obj.id]?.asPoint,
-                   let ex = CASExact.functionPoint(expr: src, variables: solved.variables, kind: kind, near: p.x) {
+                   let ex = CASExact.functionPoint(expr: src, variables: evalContext.variables(for: [src]), kind: kind, near: p.x) {
                     out = out.map { var m = $0; m.symbolic = m.title == "x" ? ex.x : ex.y ?? m.symbolic; return m }
                 }
                 return out

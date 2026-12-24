@@ -82,6 +82,9 @@ final class SpaceEditorModel: ObservableObject {
     var motionBase: (scene: UUID, objects: [SpaceObject], geometry: [UUID: SpaceGeometry])?
     var hint: String { tool.hint(step: pending.count) }
     var highlighted: Set<UUID> { selection.union(pending) }
+    private var undoGroup: String?
+    /// ⌘K：打开 / 关闭 AI 助手
+    @Published var assistantRequest = 0
     var selectedObjects: [SpaceObject] { scene.objects.filter { selection.contains($0.id) } }
 
     /// 斜二测，原点在画布中间偏下：只画正半轴时图形大多在上方
@@ -145,6 +148,7 @@ final class SpaceEditorModel: ObservableObject {
 
     func registerUndo(from old: SpaceBoard, action: String) {
         guard old != board else { return }
+        undoGroup = nil
         undoManager?.registerUndo(withTarget: self) { model in
             MainActor.assumeIsolated { model.restore(old, action: action) }
         }
@@ -184,6 +188,24 @@ final class SpaceEditorModel: ObservableObject {
 
     func perform(_ action: String, _ body: (inout SpaceScene) -> Void) {
         changeBoard(action) { body(&$0.scenes[$0.current]) }
+    }
+
+    /// 换上改好的场景（AI 助手用）。同一组的几次修改合成一步撤销，中间用户自己改过或撤销过就另起一步；
+    /// 视角、坐标轴和平时一样不记撤销
+    func perform(_ action: String, group: String, scene: SpaceScene) {
+        stopMotion()
+        let old = board
+        var b = old
+        guard let i = b.scenes.firstIndex(where: { $0.id == scene.id }), b.scenes[i] != scene else { return }
+        b.scenes[i] = scene
+        let had = Set(old.scenes[i].objects.map(\.id)), gone = had.subtracting(scene.objects.map(\.id))
+        // 画到一半的步骤用到了被删的对象
+        if !gone.isEmpty, !pending.isEmpty || drag != nil { cancelSession() }
+        document.sketch.space = b
+        if i == b.current { selection.subtract(gone) }
+        guard b.figuresOnly != old.figuresOnly else { return }
+        if undoGroup != group { registerUndo(from: old, action: action) }
+        undoGroup = group
     }
 
     func addScene(name: String? = nil) {
@@ -306,12 +328,12 @@ final class SpaceEditorModel: ObservableObject {
         if playing != nil {
             // 边转边改角度
             playing!.scene.view.yaw += dx * 0.5
-            playing!.scene.view.pitch = min(89, max(-89, playing!.scene.view.pitch + dy * 0.5))
+            playing!.scene.view.pitch = settings.value.constrainedPitch(playing!.scene.view.pitch + dy * 0.5)
         }
         if v.preset == .oblique { status.message = "已切换到自由视角" }
         // 内核为斜二测保存了沿同一视线开始旋转所需的角度，写入角度会清除预设。
         v.yaw += dx * 0.5
-        v.pitch = min(89, max(-89, v.pitch + dy * 0.5))
+        v.pitch = settings.value.constrainedPitch(v.pitch + dy * 0.5)
         setView(v)
     }
 
@@ -341,4 +363,13 @@ final class SpaceEditorModel: ObservableObject {
     }
 
     func scroll(deltaY: Double, at p: CGPoint) { zoom(by: exp(deltaY * 0.01), around: p) }
+}
+
+extension SpaceBoard {
+    /// 不带视角和坐标轴：这两样不参与撤销
+    var figuresOnly: SpaceBoard {
+        var b = self
+        for i in b.scenes.indices { b.scenes[i].view = .standard; b.scenes[i].axes = SpaceAxes() }
+        return b
+    }
 }

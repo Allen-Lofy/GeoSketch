@@ -113,34 +113,43 @@ struct TransformParamSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
 
-    private var error: String? {
+    private var scaleError: String? {
         guard let e = try? ExprParser.parse(text) else { return "表达式不正确" }
-        guard let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return "无法计算（滑块名字写对了吗？）" }
-        if !rotate && v == 0 { return "位似比不能为 0" }
+        guard let v = try? e.evaluate(editor.evalContext), v.isFinite else { return "无法计算（滑块、点的名字写对了吗？）" }
+        if v == 0 { return "位似比不能为 0" }
         return nil
     }
 
     var body: some View {
+        let input = rotate ? editor.rotationInput(text) : nil
+        let error = rotate ? input?.error : scaleError
+        let angles = rotate ? editor.rotationAngles : []
         VStack(alignment: .leading, spacing: 12) {
             Text(rotate ? "旋转角度" : "位似比").font(.headline)
             HStack {
-                TextField(rotate ? "例如 90、-45、a" : "例如 2、-1/2、k", text: $text)
+                TextField(rotate ? "例如 90、-45、90-ang1" : "例如 2、-1/2、k", text: $text)
                     .font(.system(.body, design: .monospaced))
                 Text(rotate ? "°（逆时针为正）" : "").foregroundStyle(.secondary)
             }
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            else if let preview = input?.preview { Text(preview).font(.caption).foregroundStyle(.secondary) }
             HStack(spacing: 6) {
                 ForEach(rotate ? ["90", "-90", "180", "60", "45"] : ["2", "1/2", "-1", "3"], id: \.self) { v in
                     Button(v) { text = v }.controlSize(.small)
                 }
             }
             if rotate {
+                if !angles.isEmpty {
+                    Menu("插入角标记") {
+                        ForEach(angles, id: \.name) { angle in
+                            Button(angle.title) { text = EditorModel.insertingAngle(angle.name, into: text) }
+                        }
+                    }
+                }
                 Toggle("保留原图形", isOn: $settings.value.rotateKeepsOriginal)
                 Toggle("标出旋转角", isOn: $settings.value.rotateMarksAngle).disabled(!settings.value.rotateKeepsOriginal)
             }
-            Text(rotate && !settings.value.rotateKeepsOriginal
-                 ? "直接转动原来的图形。角度按现在的数值算，之后不再跟着滑块变。"
-                 : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
+            Text(rotate ? editor.rotationHint : "可以写成滑块的名字或表达式（例如 a、2a+30），之后拖动滑块，像会跟着变。")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -347,7 +356,7 @@ struct ValuePromptSheet: View {
     }
     private var expression: String { isAngle ? EditorModel.degreesExpression(text, radians: radians) : text }
     private var degreesValue: Double? {
-        (try? ExprParser.parse(expression)).flatMap { try? $0.evaluate(EvalContext(variables: editor.solved.variables)) }
+        (try? ExprParser.parse(expression)).flatMap { try? $0.evaluate(editor.evalContext) }
     }
 
     private var isAngle: Bool {
@@ -374,12 +383,12 @@ struct ValuePromptSheet: View {
         }
         if copy != nil { return nil }
         if let d = directionExpression {
-            guard let e = try? ExprParser.parse(d), let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else {
+            guard let e = try? ExprParser.parse(d), let v = try? e.evaluate(editor.evalContext), v.isFinite else {
                 return "方向写不对（例如 30、-45；弧度如 pi/6）"
             }
         }
         guard let e = try? ExprParser.parse(expression) else { return "表达式不正确" }
-        guard let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return "无法计算（滑块名字写对了吗？）" }
+        guard let v = try? e.evaluate(editor.evalContext), v.isFinite else { return "无法计算（滑块、点的名字写对了吗？）" }
         if case .setAngle = prompt { return v > 0 && v < 180 ? nil : "角度应在 0° 和 180° 之间" }
         if isAngle { return v != 0 ? nil : "角度不能为 0" }
         return v > 0 ? nil : "需要大于 0"
@@ -509,7 +518,7 @@ struct RegionSheet: View {
     @State private var bText = ""
 
     private func value(_ s: String) -> Double? {
-        guard let e = try? ExprParser.parse(s), let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite else { return nil }
+        guard let e = try? ExprParser.parse(s), let v = try? e.evaluate(editor.evalContext), v.isFinite else { return nil }
         return v
     }
 
@@ -625,7 +634,7 @@ struct IterationSheet: View {
         if let n = integerDepth {
             base = n
         } else if let e = try? ExprParser.parse(depthText),
-                  let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite {
+                  let v = try? e.evaluate(editor.evalContext), v.isFinite {
             base = Int(floor(v + 1e-9))
         } else {
             base = 3

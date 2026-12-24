@@ -53,6 +53,21 @@ public enum FigureGuide {
       g5 = text(5.4, -0.3) [label="\text{欧拉线}", fontSize=17, color=#3d6a94]
     """#
 
+    /// 三维画板（AI 助手用）
+    public static let space = #"""
+    - 用真正的构造（中点、垂足、交点、截面、平行线、垂面……），不要用算好的坐标凑，这样用户拖动时关系不变。棱长、边长取 2 左右，整个图形不超过 4；底面放在 xOy 平面上，图形靠近原点。
+    - 立体自带棱、面和虚实线，不要再用线段画一遍棱，也不要给看不见的线写 dash。
+      带顶点字母的棱柱、棱锥从底面画起，顶点就是你起的名字：
+      A = point3(0, 0, 0)   B = point3(2, 0, 0)   C = point3(2, 2, 0)   D = point3(0, 2, 0)
+      g = polygon3(A, B, C, D) [fill=0, width=0]
+      棱锥 P = point3("x(A)", "y(A)", 2)   c = pyramidFrom(g, P)；棱柱 c = prismFrom(g, 2)，上底的顶点依次是 vertex3(c, 4)…（底面 n 个点就从 n 起），例如 A_1 = vertex3(c, 4)。
+      cube、box 自己不带字母，也用 vertex3 取顶点：下底 0（左前）、1（右前）、2（右后）、3（左后），上底 4 到 7 在它们正上方。标出 ABCD-A₁B₁C₁D₁ 时八个顶点都要取。
+    - 截面用 section3，切它的平面加 hidden；只为构造服务的线、面、点都加 hidden。截面、要突出的面写 color 和 fill=0.2。
+    - 线面角、二面角、异面直线所成的角用 angleMark3(…)，写 [label="{{angle3(k)}}°", autoLabel=true] 显示度数；直角标记写 [fill=0]，不写度数。点和线的标签写 autoLabel=true 让它自动避让。
+    - 视角：默认斜二测，适合课本上的正方体、长方体、棱锥，不用写 view。有球、圆柱、圆锥、曲面时写 view(preset=isometric)。斜二测下有点重叠、要看的面被挡住时，换成 view(yaw=35, pitch=20) 这样的角度；正方体不要用 isometric（两个顶点会重合）。不要写 scale 和 cx、cy、cz，会自动缩放到合适的大小。
+    - 坐标轴默认显示。题目用不到坐标时写 axes3(show=false, grid=false)；用空间向量做题、画曲面时留着。改用户已有的图时不要动视角和坐标轴，除非要求。
+    """#
+
     /// 照着图片重画
     public static let recognition = #"""
     照着图片重画的步骤：

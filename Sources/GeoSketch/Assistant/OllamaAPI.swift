@@ -66,11 +66,11 @@ extension Ollama {
             if let id = m["tool_call_id"] as? String { out["tool_name"] = names[id] ?? "" }
             return out
         }
-        var body: [String: Any] = ["model": endpoint.model, "messages": converted, "stream": true, "options": ["num_ctx": context]]
+        var body: [String: Any] = ["model": endpoint.model, "messages": converted, "stream": true, "options": endpoint.parameters.options(.ollama, provider: "ollama")]
         if !tools.isEmpty { body["tools"] = tools }
         switch endpoint.effort ?? "" {
         case "low": body["think"] = false
-        case "high": body["think"] = true
+        case "medium", "high": body["think"] = true
         default: break
         }
         return body

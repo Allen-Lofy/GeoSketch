@@ -9,7 +9,7 @@ public enum ExactCalculus {
 
     /// y = f(x) 在 x0 附近的零点或极值点。x 有精确值而 y 太复杂时，y 为 nil
     public static func functionPoint(expr: String, variables: [String: Double], extremum: Bool, near x0: Double) -> (x: String, y: String?)? {
-        guard x0.isFinite, let e = try? ExprParser.parse(expr) else { return nil }
+        guard x0.isFinite, let e = (try? ExprParser.parse(expr))?.bindingMeasures(variables) else { return nil }
         return Work.run(budget) {
             let f = try Form.from(e, variables)
             let g = extremum ? try f.derivative() : f
@@ -32,9 +32,9 @@ public enum ExactCalculus {
 
     /// ∫ₐᵇ (upper − lower) dx；value 是数值积分的结果
     public static func integral(upper: String, lower: String?, a: String, b: String, variables: [String: Double], value: Double) -> String? {
-        guard value.isFinite, let u = try? ExprParser.parse(upper), let ea = try? ExprParser.parse(a), let eb = try? ExprParser.parse(b) else { return nil }
+        guard value.isFinite, let u = (try? ExprParser.parse(upper))?.bindingMeasures(variables), let ea = (try? ExprParser.parse(a))?.bindingMeasures(variables), let eb = (try? ExprParser.parse(b))?.bindingMeasures(variables) else { return nil }
         let l: Expr?
-        if let lower { guard let e = try? ExprParser.parse(lower) else { return nil }; l = e } else { l = nil }
+        if let lower { guard let e = (try? ExprParser.parse(lower))?.bindingMeasures(variables) else { return nil }; l = e } else { l = nil }
         return Work.run(budget) {
             var f = try Form.from(u, variables)
             if let l { f = try f - Form.from(l, variables) }

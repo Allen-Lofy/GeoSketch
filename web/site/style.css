@@ -45,7 +45,13 @@ h3{font-size:12px;margin:14px 2px 5px;color:var(--dim);font-weight:600}
 textarea{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;margin:6px 0;resize:vertical}.keys{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;padding:4px 0}.keys button{padding:3px 0;font-size:12px;overflow:hidden}
 .code{font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto;max-height:260px;margin:6px 0;user-select:text}
 .kbd{min-width:92px;margin-left:auto}.kbd.mod{color:var(--accent)}.kbd.rec{border-color:var(--accent);color:var(--accent)}
-#curve{border-top:1px solid var(--line);background:var(--panel);max-height:46%;display:flex;flex-direction:column;padding:8px 0}#curve-rows{overflow-y:auto;min-height:0;padding:0 14px}#curve>.foot{flex:none;padding-left:14px;padding-right:14px}#curve.has-keypad{max-height:74%}#curve>.keypad{padding-left:14px;padding-right:14px}#curve .group{columns:2 320px;column-gap:28px}#curve h3{display:none}#curve .row,#curve .tex,#curve .keys{break-inside:avoid}#curve .row+.row{border-top:0}
+#curve{border-top:1px solid var(--line);background:var(--panel);max-height:46%;display:flex;flex-direction:column;padding:8px 0}#curve-rows{overflow-y:auto;min-height:0;padding:0 14px}#curve>.foot{flex:none;padding-left:14px;padding-right:14px}#curve.has-keypad{max-height:74%}#curve>.keypad{padding-left:14px;padding-right:14px}#curve .group{columns:2 320px;column-gap:28px}#curve h3{display:none}
+#curve{position:relative}#curve-park{position:absolute;left:50%;top:0;width:64px;height:12px;margin-left:-32px;padding:0;border:0;background:none;cursor:pointer;z-index:2}#curve-park::after{content:'';position:absolute;left:18px;right:18px;top:4px;height:3px;border-radius:2px;background:var(--line)}#curve-park:hover::after{background:var(--dim)}
+#update{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 16px var(--shadow);z-index:9;white-space:nowrap}#update[hidden]{display:none}
+/* 收成一行：式子框 + 展开 + 两个按钮，还能接着写 */
+#curve.parked{flex-direction:row;align-items:center;gap:8px;padding:6px 14px;max-height:none;min-height:0!important}#curve.parked>#curve-rows{flex:1;min-width:0;padding:0;overflow:visible}#curve.parked .group{columns:auto;display:flex;align-items:center;gap:12px;padding:0;margin:0;border:0;background:none;box-shadow:none}#curve.parked .group>*{margin:0;padding-top:0;padding-bottom:0}#curve.parked .row{flex:1;min-width:0}#curve.parked .warn{flex:0 1 auto;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#curve.parked .tex{flex:1;overflow:hidden}#curve.parked>.foot{order:3;padding:0}#curve.parked>#curve-park{order:2;position:relative;left:0;margin:0;width:30px;height:28px;flex:none}#curve.parked>#curve-park::after{left:9px;right:9px;top:12px;width:8px;height:8px;background:none;border:solid var(--dim);border-width:2px 0 0 2px;border-radius:0;transform:rotate(45deg);margin:auto}#curve.parked.has-keypad{flex-wrap:wrap}#curve.parked>.keypad{order:4;flex:1 0 100%;padding-left:0;padding-right:0}
+#palette button.open{color:var(--accent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 70%,transparent)}
+#curve .row,#curve .tex,#curve .keys{break-inside:avoid}#curve .row+.row{border-top:0}
 .foot{display:flex;justify-content:flex-end;gap:8px;padding-top:10px}
 #modal,#prefs{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:flex-start;justify-content:center;padding-top:9vh;z-index:20}#modal{z-index:25}
 .sheet{width:400px;max-width:94vw;max-height:80vh;display:flex;flex-direction:column;background:var(--panel);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.28);padding:18px}.sheet.wide{width:640px}.sheet h2{font-size:15px;margin:0 0 8px}.sheet>div:nth-child(2){overflow-y:auto;min-height:0;padding:2px}
@@ -102,7 +108,7 @@ details.intro{background:var(--intro);border:1px solid var(--line);border-radius
 @media(max-width:620px){.layout{grid-template-columns:1fr}.lpool{position:static}.lzone.lall{min-height:60px;max-height:180px}}
 /* 可视化公式输入（MathLive） */
 /* 公式暂时没写完时，预览和性质会换成一行提示。保持输入区高度，避免画布和光标跟着跳。 */
-#curve:not(.has-keypad):has(math-field){height:280px}
+#curve:not(.has-keypad):not(.parked):has(math-field){height:280px}
 #curve-rows{scrollbar-gutter:stable}
 math-field{display:block;border:1px solid var(--line);background:var(--field);color:inherit;border-radius:5px;padding:2px 6px;min-width:0;box-sizing:border-box;--caret-color:var(--accent,#2d6cdf)}
 .row>math-field{flex:1;width:0}

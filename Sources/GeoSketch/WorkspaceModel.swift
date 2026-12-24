@@ -18,7 +18,7 @@ extension Tool {
          [.angleWithSize, .compass], [.harmonic]],
         [[.ellipse, .hyperbola, .parabola], [.function], [.tangent], [.functionPoints], [.region]],
         [[.freeTransform], [.translate, .rotate], [.reflect, .centralSymmetry], [.dilate, .invert, .matrix], [.iterate]],
-        [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text, .ink]],
+        [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text, .ink], [.grid, .frame], [.custom]],
         [[.solid], [.section]],
     ]
 
@@ -129,7 +129,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         "midpoint", "divide", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
         "function", "tangent", "functionPoints", "region",
         "freeTransform", "rotate", "reflect", "iterate",
-        "angleMark", "fill", "trim", "slider", "text", "ink",
+        "angleMark", "fill", "trim", "slider", "text", "ink", "grid", "frame", "custom",
         "solid", "section",
     ])
 
@@ -142,7 +142,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
             ("构造", [[.midpoint, .intersection, .triangleCenters], [.perpendicular, .parallel, .perpBisector, .angleBisector, .tangent]]),
             ("曲线、变换", [[.function, .ellipse, .hyperbola, .parabola, .functionPoints, .region, .slider, .locus],
                            [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix, .iterate]]),
-            ("标注", [[.text, .angleMark, .angleWithSize, .fill, .trim], [.ink]]),
+            ("标注", [[.text, .angleMark, .angleWithSize, .fill, .trim, .grid, .frame, .custom], [.ink]]),
         ]
         let sections = groups.enumerated().map { i, g in ToolSection(id: "pad\(i)", name: g.0, groups: g.1.map { $0.map(\.rawValue) }) }
         return ToolWorkspace(id: "builtin.pad", name: "iPad 常用栏", tools: sections.flatMap(\.tools), sections: sections)

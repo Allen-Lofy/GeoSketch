@@ -15,6 +15,7 @@ extension EditorModel {
             canvasChanged.send()
             return
         }
+        if !panning { useDraftCurve(at: p) }
         // 选择工具普通单击按钮时直接响应按钮，不打断正在播放的动画（否则动画按钮无法判断“正在播放 → 停止”）
         if !panning, rotating == nil, freeTransform == nil, tool == .select, !shift, !command,
            let bid = hitTest(p, kinds: [.button]) {
@@ -138,14 +139,14 @@ extension EditorModel {
             openSpaceFigure(id)
             return
         }
-        if clickCount == 2, near, !multi, let id = pointHit ?? labelHit ?? objHit, ![.axes, .image, .ink, .button].contains(sketch[id]?.kind) {
+        if clickCount == 2, near, !multi, let id = pointHit ?? labelHit ?? objHit, ![.axes, .grid, .image, .ink, .button].contains(sketch[id]?.kind) {
             selection = [id]
             // 双击分段函数或数列本身（而非其标注）直接打开曲线编辑面板
             if pointHit == nil, labelHit == nil,
                { if case .piecewise? = sketch[id]?.definition { return true }
                  if case .sequence? = sketch[id]?.definition { return true }
                  return false }() {
-                curveInput = CurveInput(editing: id)
+                editCurve(id)
             } else {
                 editRequest = LabelEditRequest(target: .object(id))
             }
@@ -154,9 +155,9 @@ extension EditorModel {
         }
 
         // 坐标轴上的 O、x、y：拖动挪位置，双击改字
-        if pointHit == nil, labelHit == nil, objHit == nil || sketch[objHit!]?.kind == .axes, !multi, let t = axisText(at: p) {
+        if pointHit == nil, labelHit == nil, objHit == nil || [.axes, .grid].contains(sketch[objHit!]!.kind), !multi, let t = axisText(at: p) {
             selection = [t.id]
-            guard let o = sketch[t.id], !o.locked, case .axes(let spec) = o.definition else { return }
+            guard let o = sketch[t.id], !o.locked, let spec = o.definition.axesPart else { return }
             if clickCount == 2, near {
                 editRequest = LabelEditRequest(target: .axisText(t.id, t.part))
                 drag = .none
@@ -372,13 +373,14 @@ extension EditorModel {
             if onObject.isEmpty {
                 let anchor = handles.compactMap { id -> Vec2? in
                     if case .freePoint(let x, let y)? = base[id]?.definition { return Vec2(x, y) }
+                    if case .grid(let g)? = base[id]?.definition, handles.count == 1 { return g.origin }
                     return nil
                 }.min { $0.distance(to: start) < $1.distance(to: start) }
                 if let anchor {
                     let moving = handles.union(base.descendants(of: handles))
                     // 只拖一个自由点时：靠近线、圆或交点会吸上去，松手后附着（按住暂停吸附键不附着）
                     let singlePoint = handles.count == 1 && selection.count == 1 && selection == handles
-                        && !snapPaused
+                        && !snapPaused && base[handles.first!]?.kind == .point
                     if singlePoint, let id = handles.first,
                        let t = attachTarget(for: anchor + delta, excluding: moving) {
                         delta = t.point - anchor
@@ -478,11 +480,11 @@ extension EditorModel {
             document.sketch[id]?.label.auto = false
 
         case .axisText(let id, let part, let start, let startOffset, _):
-            guard case .axes(var spec)? = sketch[id]?.definition else { break }
+            guard var spec = sketch[id]?.definition.axesPart else { break }
             let off = startOffset + Vec2(p.x - start.x, p.y - start.y)
             // 拖回默认位置附近就归位
             spec[style: part].offset = off.length < 3 ? .zero : Vec2(off.x.rounded(), off.y.rounded())
-            document.sketch[id]?.definition = .axes(spec)
+            document.sketch[id]?.definition.axesPart = spec
 
         case .marquee(let start, let base, let toggle):
             let rect = CGRect(from: start, to: p)
@@ -569,8 +571,7 @@ extension EditorModel {
     func axisHandles() -> [(id: UUID, handle: AxesPlan.Handle)] {
         guard freeTransform == nil else { return [] }
         return selectedObjects.flatMap { o -> [(id: UUID, handle: AxesPlan.Handle)] in
-            guard case .axes(let spec) = o.definition, !o.locked,
-                  let plan = AxesPlan.make(spec, style: o.style, viewport: viewport) else { return [] }
+            guard !o.locked, let plan = AxesPlan.make(for: o, viewport: viewport) else { return [] }
             return plan.handles.map { (o.id, $0) }
         }
     }
@@ -582,6 +583,19 @@ extension EditorModel {
 
     /// 端点吸附到半个刻度（按住暂停吸附键不吸附），两端至少隔一个像素级的距离
     private func dragAxisEnd(_ id: UUID, axis: Int, upper: Bool, to p: CGPoint) {
+        if case .grid(var g)? = sketch[id]?.definition {
+            // 两个角：按整格增减，原点不动
+            let q = viewport.toWorld(p) - g.origin, x = q.x / g.cell.x, y = q.y / g.cell.y
+            func cells(_ v: Double, _ least: Int, _ most: Int) -> Int { Int(min(Double(most), max(Double(least), v.rounded()))) }
+            if upper {
+                g.right = cells(x, g.left == 0 ? 1 : 0, GridSpec.maxCells - g.left); g.up = cells(y, g.down == 0 ? 1 : 0, GridSpec.maxCells - g.down)
+            } else {
+                g.left = cells(-x, g.right == 0 ? 1 : 0, GridSpec.maxCells - g.right); g.down = cells(-y, g.up == 0 ? 1 : 0, GridSpec.maxCells - g.up)
+            }
+            document.sketch[id]?.definition = .grid(g)
+            status.message = "\(g.columns) 列 × \(g.rows) 行"
+            return
+        }
         guard case .axes(var spec)? = sketch[id]?.definition else { return }
         let w = viewport.toWorld(p)
         var v = axis == 0 ? w.x : w.y
@@ -649,7 +663,7 @@ extension EditorModel {
         case .solidHandle(_, _, _, let base):
             status.smartHint = nil
             if document.sketch != base { registerUndo(from: base, action: "改变立体图形") }
-        case .axisEnd(_, _, _, let base): registerUndo(from: base, action: "调整坐标轴范围")
+        case .axisEnd(_, let axis, _, let base): registerUndo(from: base, action: axis == 2 ? "调整网格大小" : "调整坐标轴范围")
         case .axisText(_, _, _, _, let base): registerUndo(from: base, action: "移动坐标轴文字")
         case .inverse(_, _, let base, _): registerUndo(from: base, action: "移动")
         case .extend(_, _, _, _, _, let base):

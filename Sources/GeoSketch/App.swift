@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ShortcutMonitor.install()
         PreferencesSync.install()
         AppearanceSync.install()
+        UpdateChecker.shared.checkQuietly()
     }
 }
 

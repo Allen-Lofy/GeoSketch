@@ -87,7 +87,7 @@ enum SpaceFigure {
     static func put(_ editor: SpaceEditorModel, into flat: EditorModel) -> Bool {
         guard let o = figure(editor, room: room(flat), at: flat.sketch.view.center) else { return false }
         put(o, into: flat, action: "放进三维场景")
-        flat.status.message = "已放进三维场景：拖动、缩放四角，右侧可以换视角"
+        flat.status.message = "已放进三维场景：拖动、缩放四角，右侧可以换视角、转为平面图形"
         return true
     }
     private static func room(_ flat: EditorModel) -> CGSize {
@@ -109,7 +109,7 @@ enum SpaceFigure {
         s = portable(s.textPlaced(in: SketchTemplate.canvas), size: SketchTemplate.canvas)
         guard let spec = spec(s, at: flat.sketch.view.center) else { flat.status.message = "“\(t.name)”里没有能画出来的图形"; return }
         put(GeoObject(name: t.name, definition: .image(shrunk(spec, room(flat)))), into: flat, action: "插入模板")
-        flat.status.message = "已放进三维图“\(t.name)”：拖动、缩放四角，右侧可以换视角、在三维画板里打开"
+        flat.status.message = "已放进三维图“\(t.name)”：拖动、缩放四角，右侧可以换视角、在三维画板里打开、转为平面图形"
     }
     private static func shrunk(_ spec: ImageSpec, _ room: CGSize) -> ImageSpec {
         var spec = spec

@@ -176,7 +176,7 @@ extension Geometry {
                 })
             }
             return .iterationCopies(ig)
-        case .axes, .slider, .image, .ink, .button, .sequence, .undefined:
+        case .axes, .slider, .image, .ink, .button, .sequence, .grid, .undefined:
             return .undefined
         }
     }

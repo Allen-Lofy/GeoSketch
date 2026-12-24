@@ -21,7 +21,7 @@ final class Assistant: ObservableObject {
         let id = UUID()
         var kind: Kind
         /// 这次提问改完之后的画板：画板还是这样时可以整体撤销
-        var after: [GeoObject]?
+        var after: AssistantState?
         var isReply: Bool { if case .reply = kind { return true }; return false }
         var isReasoning: Bool {
             switch kind {
@@ -51,7 +51,7 @@ final class Assistant: ObservableObject {
     private var messages: [[String: Any]] = []
     private var lastEndpoint: AIEndpoint?
     /// 画板上的工具（和 Windows 版共用）
-    private var canvas: AssistantCanvas?
+    private var canvas: (any AssistantBoard)?
     private var task: Task<Void, Never>?
     private var trusted = false
     private var mcp: MCPClient?
@@ -73,7 +73,7 @@ final class Assistant: ObservableObject {
 
     // MARK: - 对话
 
-    func send(_ editor: EditorModel) {
+    func send(_ editor: any AssistantHost) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !text.isEmpty || !images.isEmpty else { return }
         let pictures = images
@@ -118,26 +118,26 @@ final class Assistant: ObservableObject {
         a?.answer.resume(returning: ok)
     }
 
-    func canUndo(_ item: Item, _ editor: EditorModel) -> Bool { item.after != nil && item.after == editor.sketch.objects && editor.undoManager?.canUndo == true }
+    func canUndo(_ item: Item, _ editor: any AssistantHost) -> Bool { item.after != nil && item.after == editor.assistantState && editor.undoManager?.canUndo == true }
 
     /// 这条消息现在是否显示（思考过程可以关掉）
     func shows(_ item: Item) -> Bool { store.value.showReasoning || !item.isReasoning }
 
-    func undo(_ item: Item, _ editor: EditorModel) {
+    func undo(_ item: Item, _ editor: any AssistantHost) {
         guard canUndo(item, editor) else { return }
         editor.undoManager?.undo()
     }
 
-    private func canvas(for editor: EditorModel) -> AssistantCanvas {
-        if let c = canvas, c.editor === editor { return c }
-        let c = AssistantCanvas(editor)
+    private func canvas(for editor: any AssistantHost) -> any AssistantBoard {
+        if let c = canvas, c.host === editor { return c }
+        let c = editor.makeAssistantBoard()
         c.onStep = { [weak self] in self?.items.append(Item(kind: .step($0))) }
         canvas = c
         return c
     }
 
     /// 一次提问：来回调用工具，直到模型不再调用
-    private func turn(_ text: String, _ pictures: [Data], _ editor: EditorModel) async {
+    private func turn(_ text: String, _ pictures: [Data], _ editor: any AssistantHost) async {
         let config = store.value, endpoint = config.endpoint
         let call = chat ?? { try await AIClient.chat(endpoint, messages: $0, tools: $1, onProgress: $2) }
         let board = canvas(for: editor)
@@ -156,13 +156,14 @@ final class Assistant: ObservableObject {
         lastEndpoint = endpoint
         await connect()
         let read = config.entry.vision ? await read(pictures) : nil
-        let tools = AssistantCanvas.tools(vision: config.entry.vision, templates: false) + (sent.isEmpty || !config.entry.vision ? [] : [Self.compareTool]) + mcpTools.map { AssistantCanvas.function($0.name, $0.description, $0.schema) }
+        let kind = type(of: board)
+        let tools = kind.tools(vision: config.entry.vision, templates: false) + (sent.isEmpty || !config.entry.vision ? [] : [Self.compareTool]) + mcpTools.map { AssistantCanvas.function($0.name, $0.description, $0.schema) }
         messages.append(AssistantCanvas.user(board.begin(text) + (read.map { "\n\n" + $0.text } ?? ""), pictures + (read?.pngs ?? [])))
         do {
             for round in 0..<40 {
                 if round == 39 { throw AIError(message: "步骤太多，先停下了。可以说“继续”") }
                 try Task.checkCancellation()
-                let reply = try await call([["role": "system", "content": Self.instructions(custom: config.customPrompt)]] + messages, tools) { [weak self] t, r in
+                let reply = try await call([["role": "system", "content": kind.instructions(others: Self.others, custom: config.customPrompt)]] + messages, tools) { [weak self] t, r in
                     await self?.show(t, reasoning: r)
                 }
                 show(reply.text, reasoning: reply.reasoning, force: true)
@@ -194,7 +195,7 @@ final class Assistant: ObservableObject {
                 if messages.last?["role"] as? String == "user" { messages.removeLast(); board.forget() }
             }
         }
-        if board.end(), let i = items.lastIndex(where: { !$0.isReasoning }) { items[i].after = editor.sketch.objects }
+        if board.end(), let i = items.lastIndex(where: { !$0.isReasoning }) { items[i].after = editor.assistantState }
     }
 
     private var streaming: UUID?
@@ -261,11 +262,11 @@ final class Assistant: ObservableObject {
         "type": "object", "properties": ["image": ["type": "number", "description": "第几张图片，默认最后一张"],
                                          "box": ["type": "array", "items": ["type": "number"], "description": "图片里有几张图时，读图结果里给的 box"]] as [String: Any], "required": [String]()])
 
-    private func compare(_ args: [String: Any], _ board: AssistantCanvas) async throws -> MCPClient.Result {
+    private func compare(_ args: [String: Any], _ board: any AssistantBoard) async throws -> MCPClient.Result {
         let n = (args["image"] as? NSNumber)?.intValue ?? sent.count
         guard let mcp, sent.indices.contains(n - 1) else { return .init(text: "没有第 \(n) 张图片", failed: true) }
         activity = "正在对照…"
-        var pair: [String: Any] = ["image": sent[n - 1].path, "script": ConstructionScript.export(board.editor.sketch.objects)]
+        var pair: [String: Any] = ["image": sent[n - 1].path, "script": board.script]
         if let b = args["box"] { pair["box"] = b }
         var r = try await mcp.run("compare_images", ["pairs": [pair]])
         r.text = r.text.replacingOccurrences(of: sent[n - 1].lastPathComponent, with: "图片\(n)")
@@ -284,7 +285,7 @@ final class Assistant: ObservableObject {
 
     // MARK: - 工具
 
-    private func run(_ calls: [[String: Any]], _ board: AssistantCanvas) async throws {
+    private func run(_ calls: [[String: Any]], _ board: any AssistantBoard) async throws {
         var pictures: [Data] = []
         for (i, c) in calls.enumerated() {
             let f = c["function"] as? [String: Any], name = f?["name"] as? String ?? ""
@@ -311,13 +312,13 @@ final class Assistant: ObservableObject {
         return t.isEmpty ? [:] : try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any]
     }
 
-    private func execute(_ name: String, _ args: [String: Any], _ board: AssistantCanvas) async throws -> MCPClient.Result {
+    private func execute(_ name: String, _ args: [String: Any], _ board: any AssistantBoard) async throws -> MCPClient.Result {
         if name == "canvas_edit" {
             activity = "正在作图…"
             while NSEvent.pressedMouseButtons != 0 { try await Task.sleep(nanoseconds: 50_000_000) }   // 正在拖动时不插手
-        } else if name == "canvas_look" { activity = "正在看图…" }
+        } else if name == "canvas_look" { activity = "正在看图…" } else if name == "canvas_motion" { activity = "正在设置动画…" }
         if name == "canvas_compare" { return try await compare(args, board) }
-        if name == "canvas_record" { return try await record(args, board.editor) }
+        if name == "canvas_record" { return try await record(args, board.host) }
         if let r = board.execute(name, args) { return .init(text: r.text, png: r.png, failed: r.failed) }
         guard let mcp, let t = mcpTools.first(where: { $0.name == name }) else { throw AIError(message: "没有工具 \(name)") }
         if !t.readOnly {
@@ -330,21 +331,31 @@ final class Assistant: ObservableObject {
     }
 
     /// 录动画：从时间轴的开头录，存到临时文件夹，对话里显示视频；能看图的模型另外拿到几帧截图
-    private func record(_ args: [String: Any], _ editor: EditorModel) async throws -> MCPClient.Result {
+    private func record(_ args: [String: Any], _ host: any AssistantHost) async throws -> MCPClient.Result {
         activity = "正在录视频…"
-        let s = editor.timelineOrigin != nil ? editor.sketchAtTimelineStart : editor.sketch
         var o = AnimationRecorder.Options()
         o.seconds = (args["seconds"] as? NSNumber)?.doubleValue
-        o.traced = editor.traced
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GeoSketch 动画", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("动画 \(items.filter { if case .video = $0.kind { return true }; return false }.count + 1).mp4")
-        let size = editor.viewSize.width > 10 ? editor.viewSize : CGSize(width: 800, height: 560)
-        let r = try await AnimationRecorder.record(s, size: size, to: url, options: o)
+        let r: (frames: Int, seconds: Double, pixels: CGSize), names: [String], frames: () -> Data?
+        if let e = host as? SpaceEditorModel {
+            guard !e.tracks.isEmpty else { return .init(text: "还没有会动的东西，先用 canvas_motion 设置（例如让“视角”转一圈）", failed: true) }
+            let clip = SpaceClip(e)
+            r = try await AnimationRecorder.record(clip, to: url, options: o)
+            names = e.tracks.map(e.trackName)
+            frames = { AnimationRecorder.frameSheet(clip, seconds: r.seconds) }
+        } else if let e = host as? EditorModel {
+            let s = e.timelineOrigin != nil ? e.sketchAtTimelineStart : e.sketch
+            o.traced = e.traced
+            let size = e.viewSize.width > 10 ? e.viewSize : CGSize(width: 800, height: 560), options = o
+            r = try await AnimationRecorder.record(s, size: size, to: url, options: o)
+            names = s.objects.filter { (o.objects ?? AnimationPlayback.defaultObjects(s)).contains($0.id) }.map(\.name)
+            frames = { AnimationRecorder.frameSheet(s, size: size, options: options, seconds: r.seconds) }
+        } else { return .init(text: "这个画板不能录", failed: true) }
         items.append(Item(kind: .video(url)))
-        let names = s.objects.filter { (o.objects ?? AnimationPlayback.defaultObjects(s)).contains($0.id) }.map(\.name)
         return .init(text: "已录好：\(String(format: "%.1f", r.seconds)) 秒，\(Int(r.pixels.width))×\(Int(r.pixels.height))，动的是 \(names.joined(separator: "、"))。视频已经显示在对话里，用户可以播放和保存，不用再说文件在哪。" + (store.value.entry.vision ? "下一条消息是开头、1/3、2/3、结尾四帧，看一下动得对不对。" : ""),
-                     png: store.value.entry.vision ? AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) : nil)
+                     png: store.value.entry.vision ? frames() : nil)
     }
 
     private func allowed(_ t: MCPClient.Tool, _ args: [String: Any]) async -> Bool {
@@ -357,7 +368,6 @@ final class Assistant: ObservableObject {
         return await withCheckedContinuation { ask = Ask(title: t.title, detail: detail, answer: $0) }
     }
 
-    static func instructions(custom: String? = nil) -> String {
-        AssistantCanvas.instructions(others: "其余工具用来看和改模板库、.geosketch 文件、设置、工作区，用户要求时才用；不要用它们去改当前画板对应的文件。用户要一次出很多张图、存成文件时，用一次 draw_figures 全部画完，不要一张张画在画板上；要把文件夹里的图片、PDF 重画出来时，用 read_images、compare_images，再用 draw_figures 导出。", custom: custom)
-    }
+    /// 画板以外的工具（MCP）怎么用
+    private static let others = "其余工具用来看和改模板库、.geosketch 文件、设置、工作区，用户要求时才用；不要用它们去改当前画板对应的文件。用户要一次出很多张图、存成文件时，用一次 draw_figures 全部画完，不要一张张画在画板上；要把文件夹里的图片、PDF 重画出来时，用 read_images、compare_images，再用 draw_figures 导出。"
 }

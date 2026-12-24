@@ -1,7 +1,7 @@
 import { loadKernel, call, X, paint, readOps, hooks, isMac, mem } from './host.js'
 import { hide, find } from './pixels.js'
 import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirst, mathText } from './ui.js'
-import { syncKeypad } from './keypad.js'
+import { syncKeypad, hideKeypad } from './keypad.js'
 import { setupAssistant, checkModels, findOllama } from './assistant.js'
 import { record } from './video.js'
 
@@ -136,7 +136,7 @@ function applyTheme() {
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyTheme() })
 
 let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
-let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0
+let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0, pluginSeen = 0, updateSeen = 0
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
  *  Windows 自带的这两个是“反色”光标，经 WebView2 转交后会变成纯白，在白画布上看不见 */
 const drawnCursors = (() => {
@@ -175,8 +175,7 @@ function refresh() {
   if (is3D !== was3D) {
     was3D = is3D; renamingScene = -1; sceneSig = ''
     for (const b of $('menus').children) b.hidden = is3D && (b.dataset.m === '操作' || b.dataset.m === '工作区')
-    if (is3D && tab === 'a') showTab('i')
-    else $('tabs').hidden = tab === 'h' || tab === 'a'
+    $('tabs').hidden = tab === 'h' || tab === 'a'
     if (tab === 'h' && !$('side').hidden) drawHelp()
   }
   const shownMap = is3D ? foldShown3D : foldShown
@@ -184,7 +183,7 @@ function refresh() {
   if (state.folded) for (const sec of state.sections) for (const g of sec.groups) if (g.includes(state.tool)) shownMap[g[0]] = state.tool
   const sig = JSON.stringify([is3D, state.sections, state.folded, state.folded ? shownMap : 0, is3D ? 0 : localStorage.getItem(PRE + 'shortcuts')])
   if (sig !== paletteSig) { paletteSig = sig; drawPalette() }
-  for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
+  for (const b of $('palette').querySelectorAll('button')) { const open = b.dataset.t === 'function' && !is3D && !!state.curve, on = b.dataset.t === state.tool; b.classList.toggle('on', on); b.classList.toggle('open', open); b.setAttribute('aria-pressed', on || open) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').hidden = is3D; $('coord').replaceChildren(mathText(state.coord)); $('zoom').textContent = state.zoom + '%'
@@ -229,11 +228,13 @@ function refresh() {
   if (state.help !== helpSeen) { helpSeen = state.help; toggleHelp() }
   if ((state.openScene ?? openSceneSeen) !== openSceneSeen) { openSceneSeen = state.openScene; openScene() }
   if ((state.followAsk ?? followSeen) !== followSeen) { followSeen = state.followAsk; askScenes() }
-  if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai && !is3D) toggleAI() }
+  if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
+  if (state.pluginPick !== pluginSeen) { pluginSeen = state.pluginPick; if (pluginSeen) pick('.gsplugin,.json,application/json', async f => { const err = call('installPlugin', { v: await f.text() }); if (err) alert(err); ui.changed() }) }
+  if (state.updateCheck !== updateSeen) { updateSeen = state.updateCheck; if (updateSeen) checkUpdate(true) }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
   if (state.aiFind !== aiFindSeen) { aiFindSeen = state.aiFind; if (ai) findOllama() }
-  const bar = state.toolbar; $('b-ai').hidden = is3D || !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); drawTransformBar(state.transform); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
+  const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); drawTransformBar(state.transform); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
@@ -245,13 +246,20 @@ function refresh() {
   } else if (sheetID) { sheetID = ''; ui.focusCanvas() }
   const c = state.curve, was = $('curve').hidden
   $('curve').hidden = is3D || !c
-  if (!is3D && c) { renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled; if (was) focusFirst($('curve-rows'), 'input[type=text],math-field') }
+  if (!is3D && c) {
+    const parked = $('curve').classList.contains('parked')
+    if (parked !== c.parked) hideKeypad()
+    $('curve').classList.toggle('parked', c.parked)
+    $('curve-park').title = c.parked ? '展开：定义域、曲线类型、常用曲线' : '收成一行，还能接着写'; $('curve-park').setAttribute('aria-label', c.parked ? '展开曲线面板' : '把曲线面板收成一行')
+    renderRows($('curve-rows'), c.rows); $('curve-ok').disabled = !c.enabled
+    $('curve-ok').textContent = c.ok; $('curve-cancel').textContent = c.cancel
+    if (was || parked && !c.parked) focusFirst($('curve-rows'), 'input[type=text],math-field')
+  }
   syncKeypad()
   autosave()
 }
 let lastTab = 'i'   // 关掉说明后回到原来的页
 function showTab(t) {
-  if (state.is3D && t === 'a') t = 'i'
   if (t !== 'h' && t !== 'a') lastTab = t
   tab = t; $('side').hidden = false; $('tabs').hidden = t === 'h' || t === 'a'; $('help-head').hidden = t !== 'h'; $('ai-head').hidden = t !== 'a'
   for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t)
@@ -316,7 +324,15 @@ $('help-q').oninput = drawHelp; $('help-clear').onclick = () => { $('help-q').va
 
 $('sheet-ok').onclick = () => { call('sheetOK'); copyFigure(); const t = call('take'); if (t) (async () => navigator.clipboard.writeText(t))().catch(() => note('浏览器不让写剪贴板，请在代码框里手动复制')); resetThumbs(); ui.changed() }
 $('sheet-cancel').onclick = () => { call('sheetCancel'); ui.changed() }
-$('curve-ok').onclick = () => { call('curveOK'); ui.changed(); ui.focusCanvas() }
+/** 面板里写式子时，加入画板、保存后光标留在框里；面板关了才回到画布 */
+const curveDone = () => { ui.changed(); if (!state.curve) ui.focusCanvas() }
+ui.curveEnter = () => { call('curveEnter'); curveDone() }   // 式子写没写完由内核判断：按钮的状态要到下一帧才更新
+$('curve-ok').onclick = () => {
+  const id = state.curve?.id
+  call('curveOK'); curveDone()
+  if (state.curve && state.curve.id !== id) focusFirst($('curve-rows'), 'input[type=text],math-field')   // 新建下一条
+}
+$('curve-park').onclick = () => { const parked = state.curve?.parked; call(parked ? 'curveOpen' : 'curvePark'); ui.changed(); if (!parked) ui.focusCanvas() }
 $('curve-cancel').onclick = () => { call('curveCancel'); ui.changed(); ui.focusCanvas() }
 $('b-settings').onclick = () => openPrefs(-1)
 function openPrefs(page) { if (page >= 0) call('settingsPage', { x: page }); call('openSettings'); $('prefs').hidden = false; ui.changed(); if (ai) findOllama() }
@@ -326,6 +342,28 @@ if (native?.version) {
   const [v, dev] = String(native.version).split('-dev+')
   $('prefs-nav').append(el('div', 'ver', '版本 ' + v + (dev ? '\n开发版 ' + dev.replace(/\.(\d\d)(\d\d)$/, ' · $1-$2') : '')))
 }
+// 检查更新（Windows 版；网页版总是最新的）：一天最多自动查一次，查到了只在画布上方提示一条
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false }
+async function checkUpdate(manual) {
+  if (!native?.version) return
+  const [mine, dev] = String(native.version).split('-dev+')
+  if (!manual && (dev || !call('checksUpdates') || Date.now() - (Number(localStorage.updateCheckedAt) || 0) < 864e5)) return
+  try {
+    const r = await fetch('https://api.github.com/repos/Allen-Lofy/GeoSketch/releases/latest', { cache: 'no-store' })
+    if (!r.ok) throw new Error(r.status)
+    const v = String((await r.json()).tag_name || '').replace(/^v/, '')
+    localStorage.updateCheckedAt = Date.now()
+    if (!/^\d+(\.\d+)+$/.test(v) || !newer(v, mine)) { if (manual) alert('已经是最新版（' + mine + '）'); return }
+    if (!manual && localStorage.updateSkipped === v) return
+    const bar = $('update'), a = el('a', 'btn primary', '下载页'), skip = el('button', '', '跳过这一版'), no = el('button', 'icon', '✕')
+    a.href = 'https://github.com/Allen-Lofy/GeoSketch/releases/tag/v' + v; a.target = '_blank'; a.rel = 'noopener'
+    a.onclick = no.onclick = () => { bar.hidden = true }; skip.onclick = () => { localStorage.updateSkipped = v; bar.hidden = true }
+    no.title = '这次不看'; no.setAttribute('aria-label', '关闭')
+    bar.replaceChildren(el('span', '', 'GeoSketch ' + v + ' 可以更新了'), a, skip, no); bar.hidden = false
+    if (manual) $('prefs').hidden = true
+  } catch { if (manual) alert('连不上 GitHub，请检查网络') }
+}
+setTimeout(() => checkUpdate(false), 3000)
 $('prefs-reset').onclick = () => { call('resetPage'); ui.changed() }
 $('prefs-export').onclick = () => call('exportSettings')
 $('prefs-import').onclick = () => pick('application/json,.json', async f => { const err = call('importSettings', { v: await f.text() }); if (err) alert(err); ui.changed() })
@@ -341,7 +379,7 @@ $('cmd').onkeydown = e => {
 const foldShown = {}, foldShown3D = {}
 // 双击自己算：iPad 上 dblclick 不可靠，而且选中工具后按钮可能重画。touchHeld：手指长按已经弹出同组工具，系统随后的右键菜单不要再盖上来
 let lastTap = { g: '', at: 0 }, touchHeld = false, groupOpen = { g: '', m: null }
-function pickTool(t) { call('tool', { v: t }); ui.changed(); ui.focusCanvas() }
+function pickTool(t) { call('tool', { v: t }); ui.changed(); if (t !== 'function' || !state.curve || state.curve.parked) ui.focusCanvas() }
 function groupMenu(x, y, g, cur = state.tool) {
   const tips = call('tools'), shownMap = state.is3D ? foldShown3D : foldShown
   return popupMenu(x, y, g.map(t => ({ t: tips[t], on: t === cur, run: () => { shownMap[g[0]] = t; pickTool(t) } })))
@@ -536,16 +574,22 @@ async function exportAny3() {
   const svgText = svgB && svgB.length ? new TextDecoder().decode(svgB) : ''
   const emf = (native.svgToEmf && svgText) ? await native.svgToEmf({ svg: svgText }).catch(() => '') : ''
   // [改动] WSD（EduEditor 文档里的可编辑图形）：由 TikZ 转
-  let wsd = ''
+  let wsd = '', wsdSize = ''
   try {
     const tex = call('tikzTex') || ''
     if (tex && native.tikzToWsd) wsd = (await native.tikzToWsd({ tikz: tex }).catch(() => '')) || ''
+    if (wsd && native.tikzBox) {
+      const [x0, y0, x1, y1, u] = (await native.tikzBox({ tex })).split(',').map(Number)
+      // TikzWsd.Convert 的包围盒每边再留 2 mm
+      const mm = d => (Math.round(d * u + 1600) / 400).toFixed(2)
+      if ([x0, y0, x1, y1, u].every(Number.isFinite)) wsdSize = ' · ' + mm(x1 - x0) + ' × ' + mm(y1 - y0) + ' mm'
+    }
   } catch (e) {}
   const items = []
   if (png) items.push(['png', 'PNG 图片', png])
   if (svgText) items.push(['svg', 'SVG 矢量', b64(new TextEncoder().encode(svgText))])
   if (emf) items.push(['emf', 'EMF 矢量图', emf])
-  if (wsd) items.push(['wsd', 'EduEditor 图形 (WSD)', wsd])
+  if (wsd) items.push(['wsd', 'EduEditor 图形 (WSD)' + wsdSize, wsd])
   if (!items.length) { note('画板是空的，没有可导出的内容'); return }
   const ok = await native.exportAny({
     name: docName() + '.png',
@@ -558,7 +602,7 @@ async function exportAny3() {
 // [改动] 转 WSD（EduEditor 文档里的可编辑图形）：GeoSketch 的 TikZ → 桌面端 TikzWsd.Convert 生成 .wsd
 async function wsdFromCurrent() {
   if (!native || !native.tikzToWsd) { note('这个版本不支持 WSD（需要桌面端）'); return '' }
-  const tex = call('tikzTex') || ''
+  const tex = call('tikzTex', { f: true }) || ''
   if (!tex) { note('画板是空的，没有可导出的内容'); return '' }
   const wsd = await native.tikzToWsd({ tikz: tex }).catch(() => '')
   if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
@@ -586,14 +630,14 @@ const menus = {
   显示: () => state.is3D
     ? [{ t: '放大', run: () => { call('zoomStep', { f: true }); ui.changed() } },
        { t: '缩小', run: () => { call('zoomStep', { f: false }); ui.changed() } },
-       ...commandMenu('standardView'), { sep: 1 },
+       ...commandMenu('standardView' + (native ? ' assistant' : '')), { sep: 1 },
        { t: '显示坐标轴', on: !!state.space?.showAxes, run: () => { call('spaceToggleAxes'); ui.changed() } },
        { t: '显示网格', on: !!state.space?.showGrid, run: () => { call('spaceToggleGrid'); ui.changed() } }, { sep: 1 },
        { t: '运动控制台', on: !!state.motion, run: () => { call('motionConsole'); ui.changed() } },
        { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }]
-    : commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m),
+    : [{ t: '显示哪些图形', off: !state.objects, sub: call('layers').map(([id, t, on]) => ({ t, on: !!on, run: () => { call('toggleLayer', { k: id }); ui.changed() } })) }, { sep: 1 }, ...commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m)],
   工作区: () => workspaceMenu(),
-  帮助: () => state.is3D ? [{ t: '三维画板说明', run: () => showTab('h') }] : [{ t: '入门', run: showIntro }, ...commandMenu('help')],
+  帮助: () => state.is3D ? [{ t: '三维画板说明', run: () => showTab('h') }] : [{ t: '入门', run: showIntro }, ...commandMenu('help'), ...(native?.version ? [{ t: '检查更新…', run: () => checkUpdate(true) }] : [])],
 }
 function commandMenu(ids) { const all = Object.fromEntries(call('commands').map(c => [c[0].slice(4), c])); return ids.split(' ').map(id => id === '-' ? { sep: 1 } : { id, t: all[id][1], k: all[id][2], run: run(all[id][0]) }) }
 for (const n in menus) { const b = el('button', '', n); b.dataset.m = n; b.onclick = () => { const r = b.getBoundingClientRect(); popupMenu(r.left, r.bottom + 4, menus[n]()) }; $('menus').append(b) }
@@ -750,7 +794,7 @@ addEventListener('keydown', e => {
   }
   const fixed = { 'cmd+z': () => call('undo'), 'shift+cmd+z': () => call('redo'), 'cmd+y': () => call('redo'), 'cmd+a': () => call('selectAll'), 'cmd+s': () => save(), 'cmd+o': openFile, ...(native ? { 'cmd+n': newDoc, 'shift+cmd+n': newSpaceDoc, 'shift+cmd+s': () => save(true), 'cmd+w': () => native.close() } : {}), 'cmd+,': () => openPrefs(-1),
     return: () => call('return'),
-    delete: () => call('delete'), forwardDelete: () => call('delete'), escape: () => { closeMenus(); if (!$('curve').hidden) call('curveCancel'); else call('escape') } }[c]
+    delete: () => call('delete'), forwardDelete: () => call('delete'), escape: () => { closeMenus(); call('escape') } }[c]
   if (fixed) { e.preventDefault(); fixed(); return ui.changed() }
   if (e.key === ' ') { if (!e.repeat) { space = true; dirty |= 2 } return e.preventDefault() }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
@@ -782,46 +826,9 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
   try {
     // [改动] 拷贝为 SDE Graphics（EduEditor 的图形剪贴板格式）：TikZ → WSD → SDE Graphics；失败退回图片
     if (r.sde) {
-      // [改动 2026-12-21] 图里有坐标系（axes）时：TikZ 里先把坐标系藏起来（不再画线+文字），
-      // 再让 writeSde 在 SDE 记录流末尾追加一条 EE 原生「坐标轴和曲线」记录 → EE 里 Ctrl+V 出来就是原生坐标系。
-      // 原生块的「范围框」（4 个 i32：x0,y0,x1,y1）按 GeoSketch 坐标系的画布范围（TikZ 的 clip 矩形）换算后写进去，
-      // 并把原点对齐 → 原生坐标系的大小/位置跟 GeoSketch 里一致。
-      let axesOn = false
-      try { const st = call('state', { p: [0, 0] }); axesOn = !!(st && st.toolbar && st.toolbar.axesOn) } catch {}
-      let wsd = '', axesBox = '', tickUnit = '', originX = '', originY = ''
-      if (axesOn) {
-        try { const ins = (call('state', { p: [0, 0] }).inspector || []); const f = ins.find(x => x && x.s && String(x.s).indexOf('刻度间距') === 0); if (f && f.v != null) tickUnit = String(f.v) } catch {}
-        try {
-          const t1 = call('tikzTex') || ''
-          const cm = t1.match(/\\clip\s*\(([-0-9.]+),([-0-9.]+)\)\s*rectangle\s*\(([-0-9.]+),([-0-9.]+)\)/)
-          call('toggleAxes')
-          const t2 = call('tikzTex') || ''
-          if (cm && t2) {
-            const clip = [parseFloat(cm[1]), parseFloat(cm[2]), parseFloat(cm[3]), parseFloat(cm[4])]
-            const box = await native.tikzBox({ tex: t2 }).catch(() => '')
-            const p = box ? box.split(',').map(Number) : []
-            if (p.length >= 5 && p.every(isFinite)) {
-              const bx0 = p[0], by1 = p[3], U = p[4], org = 800
-              // [改动 2026-12-21] 新做法：有坐标系时不换原生坐标系，只在画板 world (0,0) 的位置放一个「O」原点标注，供手动画坐标系用
-              originX = String(Math.round(org + (0 - bx0) * U)); originY = String(Math.round(org + (by1 - 0) * U))
-              const L0 = org + (clip[0] - bx0) * U, R0 = org + (clip[2] - bx0) * U
-              const T0 = org + (by1 - clip[3]) * U, B0 = org + (by1 - clip[1]) * U
-              const ox = org + (0 - bx0) * U, oy = org + (by1 - 0) * U
-              const w = R0 - L0, h = B0 - T0
-              if (w > 1 && h > 1) {
-                const fL = (ox - L0) / w, fT = (oy - T0) / h
-                if (fL > 0 && fL < 1 && fT > 0 && fT < 1)
-                  axesBox = [Math.round(-fL * w), Math.round(-fT * h), Math.round((1 - fL) * w), Math.round((1 - fT) * h)].join(',')
-              }
-            }
-            wsd = await native.tikzToWsd({ tikz: t2 }).catch(() => '') || ''
-            if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
-          } else if (t2) wsd = await native.tikzToWsd({ tikz: t2 }).catch(() => '') || ''
-        } finally { call('toggleAxes'); ui.changed() }
-      } else {
-        wsd = await wsdFromCurrent()
-      }
-      const ok = wsd ? await native.writeSde({ wsd, objects: r.objects, axes: '0', axesBox, tickUnit, originX, originY }).catch(() => false) : false
+      // 原点标记和图形由同一次导出定位，复制时无需切换画板上的坐标轴。
+      const wsd = await wsdFromCurrent()
+      const ok = wsd ? await native.writeSde({ wsd, objects: r.objects, axes: '0' }).catch(() => false) : false
       if (ok) return void (copied = '')
       note('没能生成 SDE Graphics，这次按图片拷贝了')
     }
@@ -902,7 +909,7 @@ async function paste(rtf, files) {
 }
 /** 桌面端：能读到 Office、WPS 剪贴板里的原图。返回是否粘贴了东西 */
 async function pasteNative() {
-  const c = await native.read()
+  const c = await native.read({ unit: call('eeImportUnit') })
   if (c.objects && call('objects', { v: c.objects })) return true
   let n = 0
   for (const b of (c.gvml && call('docx', { v: c.gvml })) || []) if (await restore(bytes(b))) n++
@@ -921,7 +928,7 @@ async function pasteAny(rtf, files) {
 }
 /** 三维画板：文字是构造脚本；图片里（或桌面端的剪贴板里）有拷来的整个场景 */
 async function pasteSpace(txt, files) {
-  if (native) { try { txt = (await native.read()).objects || txt } catch {} }
+  if (native) { try { txt = (await native.read({ unit: call('eeImportUnit') })).objects || txt } catch {} }
   for (const f of files) txt = await find(f) || txt
   if (txt ||= copied) call('pasteSpace', { v: txt })
   ui.changed()
@@ -1025,7 +1032,7 @@ async function importFile(f, x, y) {
   if (n.endsWith('.wsd')) {
     // [改动 2026-12-21] 插入 .wsd（EduEditor 文档）→ 还原成可编辑的 GeoSketch 对象（和 SDE 回读同一套解析）
     if (!native) { note('浏览器版不能插入 .wsd；桌面版可以把 .wsd 还原成可编辑对象'); ui.changed(); return }
-    const objs = await native.wsdToObjects({ wsd: b64(new Uint8Array(await f.arrayBuffer())) })
+    const objs = await native.wsdToObjects({ unit: call('eeImportUnit'), wsd: b64(new Uint8Array(await f.arrayBuffer())) })
     if (objs) { call('objects', { v: objs, x, y }); note('已把 .wsd 里的图形还原成可编辑对象') }
     else note('这个 .wsd 里没有可识别的图形')
   } else if (n.endsWith('.docx')) {

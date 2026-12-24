@@ -9,18 +9,20 @@ import GeoKernel
     /// Tests/wsd/*.tex 经 windows/TikzWsd.cs、SdeImport.cs 转换的结果：.wsd 的 SHA-256，读回来的 JSON 的 SHA-256。
     /// 改了 C# 那边要重新算：TikzWsd.Convert(tex) 的字节；ToObjectsFromWsd 的 JSON 把 id 按出现顺序换成 #0、#1…，-0 写成 0（.NET Framework 就是这样写的）
     static let reference: [(name: String, wsd: String, json: String)] = [
-        ("点和线", "09f486626be6a2e56c26b967867ab95c032eb943f0d94c23aaf8d9d432808773",
-         "a8aebacf45ebeeca678ce6da8aa50e7da211b67b2d8e7f2a0dc8f29e61919a23"),
-        ("圆和弧", "7fcb2f96dd6642d42f50f97984b0ae44baf3e733fb9510108e5553815b24a0e4",
-         "daeacd0aea9b15b4f8b75583af381c0941c66acf7da64b6426bacf2bd0dd4e7d"),
-        ("多边形和文字", "877b1d1c038250451acd5a1d724386206a1ac1e1eeae92e0b8da41d9ac6a44ae",
-         "a195dbb2efc641c916589eb700e1d901109053fa097f5661c57609c0d2a0b809"),
+        ("各种写法", "928586a165cbd3318e31227cc05d2a57a6f511174d43c75a4e080bf61ed9fd3d",
+         "8aff3902e09e43e24e9a47a15760e93f37d060c4d1e019dc0cd62a879db28d78"),
+        ("圆和弧", "2a560f58724e22854456d4a40d5bce1639906631fade8112295688e6bc1a81ac",
+         "4572d681163ec9407ec878b2e9b6367b00f588354737e5361a25c3b488b96bf6"),
         ("坐标轴和函数", "1c2eab550aaa9e001fa1bdf0ca028dd8c6fe5f8bce211a27ca3f957594537b93",
          "2c97a36ad324504ec50e5a7a3a3b6c1d0f0d6add5d52222ed1ee7bb574d7438c"),
-        ("各种写法", "b2af3e60426b468f8a4002989539cd59e69e364149e969d4a657c47b13a2f601",
-         "c05bc76fd8fdd60fbae4a540ed2960cac043a0bb3d53d57b0fa7a2d5dd5e3930"),
+        ("多边形和文字", "1aa03823866a8e1637ed6630ee63385a02382c8882f536a04a70a64e073515f1",
+         "1b088bd3172895e428419ae89f776fa734ba4a83e778e002a69c95440697461e"),
         ("标注", "37bf15c95bbbaa77e71186dd7e3afe7ba9c0dc52a70a6fe0c7eaa273e0beb203",
          "34a96581117918921a1068b9a53f13696108d009bd7e991b20446c6e6ec9e907"),
+        ("点和填充", "11686941c6bfa55aa670e219342426212c759c6cc18f183f718851b197391e72",
+         "a54973f5dba7f2faed6ac8d5aaa108e80e155d82db8b9ac1efc0af2c7efaec84"),
+        ("点和线", "09f486626be6a2e56c26b967867ab95c032eb943f0d94c23aaf8d9d432808773",
+         "a8aebacf45ebeeca678ce6da8aa50e7da211b67b2d8e7f2a0dc8f29e61919a23"),
     ]
 
     private func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
@@ -42,6 +44,63 @@ import GeoKernel
         return out + rest
     }
 
+    @Test func eePhysicalScale() throws {
+        let e = try makeEditor("A = (0,0)\nB = (1,1)\ns = segment(A,B)")
+        let defaults = scratchDefaults()
+        let baseline = try #require(try Exporter.wsd(e, defaults: defaults))
+        #expect(e.prefs.eeImportUnit == 4000)
+        for scale in [25.0, 50, 100] {
+            e.document.sketch.view.scale = scale
+            let drawing = try #require(TikZExporter.eeDrawing(e, percent: 80, documentFont: false))
+            #expect(drawing.code.contains("x=28.3465bp"))
+            let wsd = try #require(try Exporter.wsd(e, defaults: defaults))
+            #expect(wsd.sizeMM == baseline.sizeMM)
+            #expect(e.viewport.scale == scale)
+        }
+        e.document.sketch.view.scale = 50
+        e.settings.value.mmPerUnit = 20
+        e.settings.value.rulerUnit = .cm
+        #expect(e.prefs.rulerFactor == 2 && e.prefs.eeImportUnit == 8000)
+        let custom = try #require(TikZExporter.eeDrawing(e, percent: 60, documentFont: false))
+        #expect(custom.code.contains("x=56.6929bp"))
+        e.settings.value.fixedEEScale = false
+        let old = try #require(TikZExporter.eeDrawing(e, percent: 60, documentFont: false))
+        #expect(old.code.contains("x=30bp") && e.prefs.eeImportUnit == 4233.4)
+    }
+
+    @Test func eePointAndCircleAtCustomScales() throws {
+        let e = try makeEditor("A = (0,0)\nB = (1,1)\nk = circle(A,B)")
+        for mm in [1.0, 10, 20, 100] {
+            e.settings.value.mmPerUnit = mm
+            let wsd = try #require(try Exporter.wsd(e, defaults: scratchDefaults()))
+            let json = try #require(WsdImport.objects(wsd.data, unit: e.prefs.eeImportUnit))
+            let fragment = try #require(Clipboard.Fragment(text: json))
+            #expect(fragment.objects.filter { $0.kind == .circle }.count == 1)
+            #expect(Set(fragment.objects.filter { $0.kind == .point }.map(\.name)) == ["A", "B"])
+        }
+    }
+
+    @Test func eeOriginLabel() throws {
+        let e = try makeEditor("ax = axes()\nA = (1,1)")
+        var spec = AxesSpec()
+        spec.originLabel = "Q"
+        func copy() throws -> String {
+            e.document.sketch.objects[0].definition = .axes(spec)
+            let before = e.sketch
+            let drawing = try #require(TikZExporter.eeDrawing(e, percent: 60, documentFont: false, originOnly: true))
+            #expect(e.sketch == before)
+            return drawing.code
+        }
+        let original = try copy()
+        #expect(original.contains("circle[radius=0.496bp]") && original.contains("$Q$"))
+        spec.originStyle.offset = Vec2(-20, -15)
+        let moved = try copy()
+        #expect(original != moved && moved.contains("$Q$"))
+        spec.showOrigin = false
+        let hidden = try copy()
+        #expect(!hidden.contains("$Q$") && !hidden.contains("circle[radius=0.496bp]"))
+    }
+
     @Test func sameBytesAsWindows() throws {
         #expect(sha(Data(WsdData.fileHeader)) == "77a7ff309a46e90b2fe19ac7df3eb8cc0f2451cffd646f23a98bceaed9b373db")
         for r in Self.reference {
@@ -50,6 +109,33 @@ import GeoKernel
             let json = try #require(WsdImport.objects(wsd))
             #expect(sha(Data(numbered(json).utf8)) == r.json, "\(r.name)：读回来的对象和 C# 版不同")
         }
+    }
+
+    /// 点写成 EduEditor 自己的点（33 字节）；填充用填充色；线宽、字号按设置
+    @Test func nativePointsFillsAndPrintSizes() throws {
+        let e = try makeEditor("""
+            A = (0, 0) [color=#2166d9]
+            B = (4, 0)
+            C = (1, 3)
+            p = polygon(A, B, C) [color=#d93333, fill=0.3, dash=dashed]
+            """)
+        func bytes() throws -> [UInt8] { [UInt8](try #require(try Exporter.wsd(e, defaults: scratchDefaults())).data) }
+        let plain = try bytes()
+        #expect([UInt8](plain.prefix(WsdData.fileHeader.count)) == WsdData.fileHeader)
+        let point: [UInt8] = [0x09, 0x31, 0x05, 0, 0, 4, 0xff, 0xff, 1, 0x60, 0, 1, 0]
+        #expect(plain.ranges(of: point).count == 3)
+        #expect(plain.ranges(of: [0x01, 0xff, 0x33, 0x33, 0xd9, 76, 0x64] as [UInt8]).count == 1)
+        e.settings.value.wsdLineWidth = 0.35
+        e.settings.value.wsdLabelSize = 14
+        let sized = try bytes()
+        #expect(sized.count == plain.count + 6 && sized.ranges(of: [0x4a, 0, 0x22, 0, 0x3b, 0, 2, 0, 0, 0, 0x78, 5, 0, 0, 0, 0] as [UInt8]).count == 1)
+        let json = try #require(WsdImport.objects(Data(sized), unit: e.prefs.eeImportUnit))
+        let f = try #require(Clipboard.Fragment(text: json))
+        #expect(Set(f.objects.filter { $0.kind == .point && !$0.hidden }.map(\.name)) == ["A", "B", "C"])
+        // 普通 TikZ 不带这些选项
+        let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport)
+        let rect = try #require(TikZExporter.exportRect(r))
+        #expect(!TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: .init(settings: e.settings)).export().code.contains("ee "))
     }
 
     /// 和 .NET 的 ToString("0.######") 相同
@@ -120,6 +206,8 @@ import GeoKernel
         let e = try makeEditor("Z = (0, 0)")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("geosketch-\(UUID().uuidString).wsd")
         defer { try? FileManager.default.removeItem(at: url) }
+        // 本例是旧版 30 bp 图，按旧比例读回。
+        e.settings.value.fixedEEScale = false
         try wsd.data.write(to: url)
         #expect(Clipboard.importFile(url, into: e))
         var lines: [LineGeom] = []

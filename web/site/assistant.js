@@ -100,7 +100,7 @@ async function chat(c, messages, tools, onProgress, signal) {
 /** 本机的 Ollama 走它自己的 /api/chat：兼容 OpenAI 的接口不能指定上下文长度，默认的装不下构造脚本的说明。和 Mac 版 OllamaAPI.swift 一致 */
 export function ollamaBody(c, messages, tools) {
   const names = {}
-  const body = { model: c.model, stream: true, options: { num_ctx: c.ollama }, messages: messages.map(m => {
+  const body = { model: c.model, stream: true, options: { num_ctx: c.ollama, ...c.ollamaOptions }, messages: messages.map(m => {
     const out = { role: m.role }
     if (Array.isArray(m.content)) {
       out.content = m.content.map(p => p.text).filter(Boolean).join('\n')
@@ -118,7 +118,7 @@ export function ollamaBody(c, messages, tools) {
   }) }
   if (tools.length) body.tools = tools
   if (c.effort === 'low') body.think = false
-  if (c.effort === 'high') body.think = true
+  if (c.effort === 'high' || c.effort === 'medium') body.think = true
   return body
 }
 async function ollama(c, messages, tools, onProgress, signal) {
@@ -139,6 +139,7 @@ async function completions(c, messages, tools, onProgress, signal) {
   const body = { model: c.model, messages: messages.map(({ _output, ...m }) => m), stream: true }
   if (tools.length) body.tools = tools
   if (c.effort) body.reasoning_effort = c.effort
+  Object.assign(body, c.chatOptions)
   const r = { text: '', reasoning: '', calls: [] }
   await streamLive(c, 'chat/completions', body, d => { const delta = d.choices?.[0]?.delta; if (!delta) return; const before = r.text, thinking = r.reasoning; merge(delta, r); if (r.text !== before || r.reasoning !== thinking) onProgress(r.text, r.reasoning) }, signal)
   r.calls.forEach((x, i) => { if (!x.id) x.id = 'call_' + i + '_' + Date.now() })
@@ -173,6 +174,7 @@ async function responses(c, messages, tools, onProgress, signal) {
     const body = { model: c.model, input, stream: true, store: false, include: ['reasoning.encrypted_content'] }
     if (system) body.instructions = system
     if (tools.length) body.tools = tools.map(t => ({ type: 'function', strict: false, ...t.function }))
+    Object.assign(body, c.responsesOptions)
     if (c.effort || summary) {
       body.reasoning = {}
       if (c.effort) body.reasoning.effort = c.effort
@@ -321,7 +323,7 @@ async function turn(text, pictures, c, signal) {
         if (signal.aborted) out = { text: '用户停止了', failed: true }
         else {
           const name = t.function?.name ?? ''
-          activity = name === 'canvas_edit' ? '正在作图…' : name === 'canvas_look' ? '正在看图…' : activity; draw()
+          activity = name === 'canvas_edit' ? '正在作图…' : name === 'canvas_look' ? '正在看图…' : name === 'canvas_motion' ? '正在设置动画…' : activity; draw()
           let args = t.function?.arguments?.trim() || '{}'
           try { JSON.parse(args) } catch { args = null }
           if (args !== null && name === 'canvas_record') out = await recordForChat(JSON.parse(args))
@@ -365,7 +367,6 @@ function clear() {
 
 // ---------- 面板 ----------
 
-const examples = ['画三角形 ABC，作它的外接圆和垂心', '画 y=x²−2x−3 的图像，标出零点和顶点', '正方体 ABCD-A₁B₁C₁D₁，作过 A、C、B₁ 的截面', '帮我画一个九点圆与欧拉线定理']
 /** 粗体、行内代码、公式，其余原样（不当 HTML）。公式先换成占位符，粗体里也能夹公式 */
 function rich(text) {
   const tex = []
@@ -402,7 +403,7 @@ function draw() {
       const b = el('button', 'primary', '去设置…'); b.onclick = openSettings; row.append(b)
       d.append(row, el('p', 'cap', c.note))
     } else {
-      for (const t of examples) { const b = el('button', 'ai-ex', t); b.onclick = () => { $('ai-text').value = t; grow(); $('ai-text').focus() }; d.append(b) }
+      for (const t of call('aiExamples')) { const b = el('button', 'ai-ex', t); b.onclick = () => { $('ai-text').value = t; grow(); $('ai-text').focus() }; d.append(b) }
       d.append(el('p', 'cap', `提问时会把当前画板发给 ${c.provider}。`))
     }
     L.append(d)

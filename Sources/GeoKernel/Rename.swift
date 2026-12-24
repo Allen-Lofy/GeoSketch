@@ -11,7 +11,7 @@ extension Sketch {
         let other = objects.first { $0.name == newName }
         var map = [old: newName]
         var calls = Set<String>(me.kind == .function || me.kind == .sequence ? [old] : [])
-        var variables = me.kind == .slider ? [old: newName] : [:]
+        var variables = me.kind == .slider || me.kind == .angle ? [old: newName] : [:]
         if me.kind == .sequence {
             map["S_\(old)"] = "S_\(newName)"
             calls.insert("S_\(old)")
@@ -26,10 +26,11 @@ extension Sketch {
                 map["S_\(newName)"] = "S_\(swap)"
                 calls.insert("S_\(newName)")
             }
-            if other.kind == .slider { variables[newName] = swap }
+            if other.kind == .slider || other.kind == .angle { variables[newName] = swap }
         } else {
             self[id]?.name = newName
         }
+        renameReferences(map)
         for i in objects.indices {
             if let t = objects[i].label.text { objects[i].label.text = Self.renamingDynamic(t, map, calls: calls) }
             if !variables.isEmpty {

@@ -14,22 +14,30 @@ extension WebApp {
     /// 设置页里改的先放在草稿里，点“保存”才生效
     var aiDraft: WebAIDraft { settingsSession.extras.first as! WebAIDraft }
 
-    var assistant: AssistantCanvas {
-        if let a = aiCanvas { return a }
-        let a = AssistantCanvas(editor)
+    /// 打开着的画板：二维或三维
+    private var aiHost: any AssistantHost { if let space { return space }; return editor }
+
+    var assistant: any AssistantBoard {
+        let host = aiHost
+        if let a = aiBoard, a.host === host { return a }
+        let a = host.makeAssistantBoard()
+        // 平面画板只列平面的模板，三维画板只列三维的
+        let is3D = space != nil
         a.templates = .init(list: { [unowned self] in
-            // 这里只在平面画板上作图，三维的不列
-            BuiltinTemplates.categories(with: self.templates.flat).compactMap { c in
-                let names = self.templates.flat.filter { $0.category == c }.map(\.name)
+            let list = self.templates.all.filter { $0.isSpace == is3D }
+            return BuiltinTemplates.categories(with: list, space: is3D).compactMap { c in
+                let names = list.filter { $0.category == c }.map(\.name)
                 return names.isEmpty ? nil : c + "：" + names.joined(separator: "、")
             }.joined(separator: "\n")
         }, get: { [unowned self] name in
             let n = name.trimmingCharacters(in: .whitespaces)
-            guard let t = self.templates.flat.first(where: { $0.name == n }) else { return nil }
-            return "模板“\(t.name)”（\(t.category)）的构造脚本：\n```\n\(ConstructionScript.export(t.objects))\n```"
+            guard let t = self.templates.all.first(where: { $0.isSpace == is3D && $0.name == n }) else { return nil }
+            // 三维的去掉第一行 scene(…)：助手只改一个场景
+            let script = t.space.map { ConstructionScript.export(SpaceBoard(scenes: [$0])).components(separatedBy: "\n").dropFirst().joined(separator: "\n") } ?? ConstructionScript.export(t.objects)
+            return "模板“\(t.name)”（\(t.category)）的构造脚本：\n```\n\(script)\n```"
         })
         a.onStep = { [unowned self] in self.aiSteps.append($0) }
-        aiCanvas = a
+        aiBoard = a
         return a
     }
 
@@ -39,6 +47,8 @@ extension WebApp {
         var steps: [String], keyPage, note: String, needsKey: Bool, showReasoning: Bool
         /// 本机的 Ollama：上下文长度；别家为 0
         var ollama: Int
+        /// 温度等参数，按三种接口各自的写法
+        var chatOptions, responsesOptions, ollamaOptions: [String: Double]
     }
     struct AIResult: Codable { var text: String, png: String?, failed: Bool, steps: [String] }
 
@@ -50,9 +60,11 @@ extension WebApp {
             return AIEndpointState(baseURL: e.url("x").map { String($0.absoluteString.dropLast(1)) } ?? "", key: e.key, model: e.model, effort: e.effort ?? "",
                                    provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
                                    steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey,
-                                   showReasoning: c.showReasoning, ollama: c.provider == "ollama" ? Ollama.context : 0)
-        case "aiTools": return AssistantCanvas.tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
-        case "aiInstructions": return AssistantCanvas.instructions(others: "list_templates、get_template 可以看模板库。", custom: aiConfig.customPrompt)
+                                   showReasoning: c.showReasoning, ollama: c.provider == "ollama" ? Ollama.context : 0,
+                                   chatOptions: e.parameters.options(.completions, provider: e.provider), responsesOptions: e.parameters.options(.responses, provider: e.provider),
+                                   ollamaOptions: e.parameters.options(.ollama, provider: e.provider))
+        case "aiTools": return type(of: a).tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
+        case "aiInstructions": return type(of: a).instructions(others: "list_templates、get_template 可以看模板库。", custom: aiConfig.customPrompt)
         case "aiBegin":
             a.style = aiConfig.style
             aiAfter = nil
@@ -66,13 +78,14 @@ extension WebApp {
         case "aiReview": return Maybe(a.review(vision: aiConfig.entry.vision).map { AIResult(text: $0.text, png: $0.png.base64EncodedString(), failed: false, steps: []) })
         case "aiEnd":
             let changed = a.end()
-            if changed { aiAfter = editor.sketch.objects }
+            if changed { aiAfter = aiHost.assistantState }
             canvasDirty = true; uiDirty = true
             return changed
+        case "aiExamples": return type(of: aiHost).assistantExamples
         case "aiForget": a.forget(); return true
-        case "aiCanUndo": return aiAfter != nil && aiAfter == editor.sketch.objects && undo.canUndo
+        case "aiCanUndo": return aiAfter != nil && aiAfter == aiHost.assistantState && undo.canUndo
         case "aiUndo":
-            if aiAfter == editor.sketch.objects { undo.undo(); aiAfter = nil }
+            if aiAfter == aiHost.assistantState { undo.undo(); aiAfter = nil }
             canvasDirty = true; uiDirty = true
             return true
         case "aiModels":   // 取模型列表的结果：v 是 JSON 数组，或者出错的说明
@@ -147,13 +160,22 @@ extension WebApp {
                 var n = self.aiDraft.value; n.entry.model = self.aiModels[i - 1]; self.aiDraft.value = n
             }
         }
-        let efforts = [("服务商默认", ""), ("少（快）", "low"), ("多（难题更准）", "high")]
+        let efforts = [("服务商默认", ""), ("少（快）", "low"), ("中", "medium"), ("多（难题更准）", "high")]
         p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiDraft.value; n.entry.effort = efforts[i].1; self.aiDraft.value = n }
         p.toggle("在对话里显示思考过程", c.showReasoning) { v in var n = self.aiDraft.value; n.showReasoning = v; self.aiDraft.value = n }
         if !local { p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) } }
         if !local, let n = aiNote { if n.1 { p.warn(n.0) } else { p.caption(n.0) } }
         p.toggle("这个模型能看图", c.entry.vision) { v in var n = self.aiDraft.value; n.entry.vision = v; self.aiDraft.value = n }
         p.caption("自定义可以填任何兼容 OpenAI 格式的接口。模型要支持工具调用才能作图；不能看图的模型请关掉上面的开关；接口不认“思考”这一项时选“服务商默认”。\n打开“在对话里显示思考过程”后，对话里会显示模型给出的思考过程（思维链）；有些服务商不提供。")
+        p.section("模型参数")
+        let params = c.entry.parameters ?? .init()
+        for f in AIParameters.fields(c.provider) {
+            p.field(f.title, params.text(f), placeholder: "默认") { t in
+                var n = self.aiDraft.value, v = n.entry.parameters ?? .init()
+                if v.set(f, t) { n.entry.parameters = v == AIParameters() ? nil : v; self.aiDraft.value = n }
+            }
+        }
+        p.caption("空着就不发送，用服务商的默认值。" + AIParameters.fields(c.provider).map { $0.title + "：" + $0.help }.joined(separator: "；") + "。有的模型不让改温度，报错时清空这几项。")
         p.section("")
         p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiDraft.value; n.style = FigureStyle.allCases[i]; self.aiDraft.value = n }
         p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")

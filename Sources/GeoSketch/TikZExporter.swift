@@ -10,6 +10,11 @@ struct TikZExporter {
     struct Options: Equatable {
         /// 相对画布实际大小的比例（1 = 和 PDF 导出一样大）
         var factor: Double = 0.6
+        /// Windows 的 SDE 剪贴板只保留原点，供在 EE 里另建坐标轴。
+        var originOnly = false
+        /// 给 EE 用：图形线宽（毫米）、标签字号（磅），点写成 EE 自己的点
+        var ee: EE?
+        struct EE: Equatable { var line: Double, label: Double }
         /// 标注字号跟随文档正文（不写字号命令）
         var documentFontSize = false
         /// 带上画布底色（白色不画）
@@ -78,6 +83,29 @@ struct TikZExporter {
         return rect.width > 1 && rect.height > 1 ? rect : nil
     }
 
+    /// EE 的比例独立于普通 TikZ。保留可见的数学范围，按标准缩放排版，避免缩放时点径和文字位置跟着变。
+    static func eeDrawing(_ editor: EditorModel, percent: Double, documentFont: Bool, originOnly: Bool = false) -> Result? {
+        let prefs = editor.prefs
+        var vp = editor.viewport
+        var opt = Options(settings: editor.settings)
+        opt.factor = percent / 100
+        if prefs.fixedEEScale {
+            let scale = ViewState().scale
+            let ratio = scale / vp.scale
+            vp.size = CGSize(width: vp.size.width * ratio, height: vp.size.height * ratio)
+            vp.scale = scale
+            opt.factor = prefs.mmPerUnit * 72 / (25.4 * scale)
+        }
+        opt.originOnly = originOnly
+        opt.ee = .init(line: prefs.wsdLineWidth, label: prefs.wsdLabelSize)
+        opt.background = prefs.exportBackground
+        opt.documentFontSize = documentFont
+        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: vp, showInk: editor.showInk, showButtons: prefs.exportButtons)
+        guard let rect = exportRect(r) else { return nil }
+        return TikZExporter(sketch: r.sketch, geometry: r.geometry, viewport: vp, rect: rect, options: opt,
+                            showInk: editor.showInk, showButtons: prefs.exportButtons).export()
+    }
+
     // MARK: - 输出缓冲
 
     private final class Out {
@@ -139,7 +167,7 @@ struct TikZExporter {
         // 组装
         var code: [String] = []
         code.append("% GeoSketch 导出的 TikZ（粘贴到正文；导言区需要的宏包见下方说明）")
-        code.append("\\begin{tikzpicture}[x=\(num(unitBp))bp, y=\(num(unitBp))bp, line cap=round, line join=round, inner sep=0pt, outer sep=0pt]")
+        code.append("\\begin{tikzpicture}[x=\(num(unitBp))bp, y=\(num(unitBp))bp, line cap=round, line join=round, inner sep=0pt, outer sep=0pt\(options.ee.map { ", ee line=\(num($0.line)), ee label=\(num($0.label))" } ?? "")]")
         for (name, c) in out.colorOrder {
             code.append("\\definecolor{\(name)}{rgb}{\(num(c.r, 4)),\(num(c.g, 4)),\(num(c.b, 4))}")
         }
@@ -307,8 +335,29 @@ struct TikZExporter {
             }
             out.add("% 图片 \(obj.name) 没有导出：需要另存图片，再用 \\includegraphics 放进来")
 
+        case .grid:
+            guard case .grid(let g) = obj.definition, let plan = AxesPlan.make(g, style: st, viewport: vp) else { return }
+            out.add("% \(g.hasAxes ? "坐标轴" : "网格") \(obj.name)")
+            let pens = AxesPlan.pens(g, st)
+            for (lines, pen) in [(plan.minorGrid, pens.thin), (plan.majorGrid, pens.heavy)] where !lines.isEmpty && pen.lineWidth > 0 {
+                out.add("\\draw[\(strokeOptions(pen, out: out))]" + lines.map { "\n    \(pt(vp.toWorld($0.a))) -- \(pt(vp.toWorld($0.b)))" }.joined() + ";")
+            }
+            var rest = plan
+            (rest.minorGrid, rest.majorGrid) = ([], [])
+            if g.hasAxes { drawAxes(rest, style: st, out: out) }
+
         case .axes:
-            if case .axes(let spec) = obj.definition { drawAxes(spec, style: st, out: out) }
+            guard case .axes(let spec) = obj.definition else { return }
+            if options.originOnly {
+                // 点、文字和其他图形一起计算包围盒，保留拖过的 O 的偏移，不改变画板状态。
+                guard let plan = AxesPlan.make(spec, style: st, viewport: viewport),
+                      let t = plan.texts.first(where: { $0.part == .origin }) else { return }
+                let dot = bp(0.875)
+                out.add("\\filldraw[fill=black, draw=black] (0,0) circle[radius=\(dot)];")
+                out.add(node(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out))
+            } else {
+                drawAxes(spec, style: st, out: out)
+            }
 
         case .fill(let f) where f.op == .region:
             guard st.fillOpacity > 0 else { break }
@@ -392,8 +441,8 @@ struct TikZExporter {
             guard st.showDot else { return }
             let r = st.pointSize
             let name = ref(obj.id, p)
-            out.add("\\filldraw[fill=\(color(st.color, out)), draw=\(color(st.color.darker, out)), line width=\(bp(1))] \(name) circle[radius=\(bp(r))];")
-            if obj.locked {
+            out.add("\\filldraw[fill=\(color(st.color, out)), draw=\(color(st.color.darker, out)), line width=\(bp(1))\(options.ee == nil ? "" : ", ee point=\(num(r))")] \(name) circle[radius=\(bp(r))];")
+            if obj.locked, options.ee == nil {
                 out.add("\\fill[white] \(name) circle[radius=\(bp(r * 0.45))];")
             }
 
@@ -989,12 +1038,16 @@ struct TikZExporter {
 
     private func drawAxes(_ spec: AxesSpec, style st: Style, out: Out) {
         guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
+        out.add("% 坐标轴")
+        drawAxes(plan, style: st, out: out)
+    }
+
+    private func drawAxes(_ plan: AxesPlan, style st: Style, out: Out) {
         let W = { (p: CGPoint) in self.pt(self.viewport.toWorld(p)) }
         func draw(_ ls: [AxesPlan.Line], _ options: String, separator: String = " ") {
             guard !ls.isEmpty else { return }
             out.add("\\draw[\(options)]" + separator + ls.map { "\(W($0.a)) -- \(W($0.b))" }.joined(separator: separator) + ";")
         }
-        out.add("% 坐标轴")
         let c = color(st.color, out)
         draw(plan.minorGrid, "\(c), draw opacity=\(num(0.07 * st.color.a, 3)), line width=\(bp(0.5))", separator: "\n    ")
         draw(plan.majorGrid, "\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))", separator: "\n    ")

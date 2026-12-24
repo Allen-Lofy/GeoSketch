@@ -70,6 +70,7 @@ struct CompiledExpr: Sendable {
             push(o, 0, &d, -1)
             return true
         case .call(let f, let args):
+            if let m = e.measure, let v = vars[m.key] { push(.const, v, &d, 1); return true }   // x(A)、dist(A,B)
             if f == "x" || f == "y" || (args.count == 1 && !ExprParser.isBuiltinFunction(f)) {   // x(x+1)、a(x+1) 是乘法（数列不在 vars 中，load 返回 false）
                 guard load(f, name, vars, &d) else { return false }
                 for a in args { guard emit(a, name, vars, &d) else { return false }; push(.mul, 0, &d, -1) }

@@ -71,6 +71,17 @@ extension EditorModel {
         var yCands: [(value: Double, tol: Double, guide: Bool)] = []
 
         for obj in sketch.objects where !obj.hidden {
+            if case .grid(let g) = obj.definition, !excluding.contains(obj.id) {
+                // 放在画板上的网格、坐标轴：格点 12px，格线 6px
+                let pad = 6 / scale
+                guard prefs.snapGrid, w.x >= g.lo.x - pad, w.x <= g.hi.x + pad, w.y >= g.lo.y - pad, w.y <= g.hi.y + pad else { continue }
+                let q = w - g.origin
+                let node = g.origin + Vec2((q.x / g.cell.x).rounded() * g.cell.x, (q.y / g.cell.y).rounded() * g.cell.y)
+                if node.distance(to: w) * scale <= 12 * k { r.point = node; r.snapped = true; return r }
+                if g.showGrid || g.axes.showYAxis && node.x == g.origin.x { xCands.append((node.x, 6, false)) }
+                if g.showGrid || g.axes.showXAxis && node.y == g.origin.y { yCands.append((node.y, 6, false)) }
+                continue
+            }
             guard case .axes(let spec) = obj.definition else { continue }
             if spec.polar {
                 // 极坐标网格：同心圆和每 15° 一条射线的交点 12px；否则吸到最近的圆（沿半径方向）或射线 6px

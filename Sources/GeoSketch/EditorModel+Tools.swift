@@ -622,8 +622,7 @@ extension EditorModel {
             if pending.count >= 3 && id == pending[0] {
                 // 同时生成各条边（独立线段，可用于后续作图：垂线、交点等）
                 let pts = pending
-                var polyStyle = Style.default(for: .polygon(points: pts))
-                let edgeStyle = Style(color: polyStyle.color, lineWidth: polyStyle.lineWidth)
+                let (polyStyle, edgeStyle) = prefs.polygonStyles
                 for i in pts.indices {
                     let a = pts[i], b = pts[(i + 1) % pts.count]
                     let exists = sketch.objects.contains {
@@ -641,7 +640,6 @@ extension EditorModel {
                         document.sketch.add(.lineThrough(a: a, b: b, kind: .segment), name: name, style: edgeStyle)
                     }
                 }
-                polyStyle.lineWidth = 0
                 let id = document.sketch.add(.polygon(points: pts), style: polyStyle)
                 finishSession("多边形", created: id)
                 return
@@ -732,8 +730,13 @@ extension EditorModel {
             editRequest = LabelEditRequest(target: .newText(viewport.toWorld(p)))
 
         case .function:
-            sessionStart = nil
-            if curveInput == nil { curveInput = CurveInput(editing: nil) }
+            sessionStart = nil   // 是面板的开关，不会成为当前工具
+
+        case .custom:
+            customToolClick(at: p, point: resolvePoint)
+
+        case .grid, .frame:
+            placeGrid(at: p)
 
         case .solid:
             sessionStart = nil

@@ -4,10 +4,11 @@ import GeoKernel
 
 // MARK: - 曲线输入面板
 //
-// 选中“函数”工具或编辑曲线时停靠在画布下方（不挡画布）：
+// 点工具栏的“曲线”或编辑曲线时停靠在画布下方（不挡画布）：
 // · 输入框里直接打字（x^2、sin x、2pi、√x、x² 都行），输入的同时曲线实时画在画布上；
 // · 符号键插入到光标处：函数自动带括号、光标停在括号里；先选中一段再点，会把它包起来；
-// · 回车确定，Esc 取消，Tab 在输入框之间切换。
+// · 回车加入画板（面板留着，接着改这一条），Esc 丢弃，Tab 在输入框之间切换；
+// · 和作图工具互不影响：换工具时面板不动，只有用户自己收成一行或关上。
 
 struct CurveInputPanel: View {
     @ObservedObject var editor: EditorModel
@@ -102,6 +103,31 @@ struct CurveInputPanel: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if editor.curveParked { bar } else { full.overlay(alignment: .top) { parkButton } }
+        }
+        .background(.bar)
+        .onChange(of: editor.curveParked) { _, parked in if parked { editor.focusCanvas() } }
+        .onChange(of: autoLabel) { _, _ in push() }
+        .onAppear { load(); push(); refreshProperties() }
+        .onDisappear { if editor.curveInput == nil { editor.curvePreview = nil; editor.curveDraft = nil } }
+        .onChange(of: pieces) { _, rows in period.suggest(rows.map(\.piece)) }
+        .onChange(of: seqMode) { _, m in
+            if m == .explicit && seqStyle == .cobweb { seqStyle = .points }
+        }
+        // 换一种图：画板上没有别的东西时，把图放到合适的大小
+        .onChange(of: [mode == .sequence ? "1" : "0", seqMode.rawValue, seqStyle.rawValue, "\(seqShowSums)"]) { _, _ in frameSequence() }
+        .onChange(of: seqOrder) { _, order in
+            if order > 1 && seqStyle == .cobweb { seqStyle = .points }
+        }
+        .onChange(of: previewKey) { _, _ in push() }
+        .onChange(of: candidate) { _, _ in push() }
+        .onChange(of: variablesKey) { _, _ in push() }
+        .onChange(of: propertiesKey) { _, _ in refreshProperties() }
+    }
+
+    /// 展开的面板
+    private var full: some View {
         GeometryReader { panel in
             // 给公式、范围控件留出固定的最小空间。缩窄时收起键盘或辅助栏到弹出框，保持 WebView 和光标。
             let dockedKeypad = !visual && panel.size.width >= 720
@@ -129,7 +155,7 @@ struct CurveInputPanel: View {
                             .disabled(editing != nil)
                             Spacer(minLength: 0)
                             if dockedKeypad || width >= 540 {
-                                Text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : (mode == .sequence ? "编辑数列" : "编辑曲线"))
+                                Text(editing == nil ? (mode == .sequence ? "新建数列" : "新建曲线") : "正在编辑 \(editor.sketch[editing!]?.name ?? "")")
                                     .font(.callout).foregroundStyle(.secondary).fixedSize()
                             }
                             if (!visual && !dockedKeypad) || Self.needsKeys {
@@ -180,22 +206,6 @@ struct CurveInputPanel: View {
             }
         }
         .frame(height: panelHeight)
-        .background(.bar)
-        .onAppear { load(); push(); refreshProperties() }
-        .onDisappear { editor.curvePreview = nil }
-        .onChange(of: pieces) { _, rows in period.suggest(rows.map(\.piece)) }
-        .onChange(of: seqMode) { _, m in
-            if m == .explicit && seqStyle == .cobweb { seqStyle = .points }
-        }
-        // 换一种图：画板上没有别的东西时，把图放到合适的大小
-        .onChange(of: [mode == .sequence ? "1" : "0", seqMode.rawValue, seqStyle.rawValue, "\(seqShowSums)"]) { _, _ in frameSequence() }
-        .onChange(of: seqOrder) { _, order in
-            if order > 1 && seqStyle == .cobweb { seqStyle = .points }
-        }
-        .onChange(of: previewKey) { _, _ in push() }
-        .onChange(of: candidate) { _, _ in push() }
-        .onChange(of: variablesKey) { _, _ in push() }
-        .onChange(of: propertiesKey) { _, _ in refreshProperties() }
     }
 
     /// 数列：右栏够宽时公式预览放在右栏里，中间全留给输入
@@ -315,7 +325,7 @@ struct CurveInputPanel: View {
             } else if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1)
             } else {
-                Text(#"回车确定 · Esc 取消 · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字作参数"#)
+                Text(stageTip + #" · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字、x(A)、dist(A,B) 作参数"#)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -327,12 +337,7 @@ struct CurveInputPanel: View {
             } else if mode != .parametric && candidate == nil {
                 Toggle("方程作为标注", isOn: $autoLabel).toggleStyle(.checkbox).font(.callout)
             }
-            Button("取消", action: cancel)
-            if candidate == nil {
-                Button("确定", action: commit)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(error != nil)
-            }
+            closingButtons
         }
     }
 
@@ -340,7 +345,7 @@ struct CurveInputPanel: View {
     @ViewBuilder
     func exprField(_ name: String, _ text: Binding<String>, autofocus: Bool, fontSize: CGFloat = 16) -> some View {
         if visual {
-            VisualMathField(text: text, expression: true, fontSize: fontSize, autofocus: autofocus, focus: focus,
+            VisualMathField(text: text, expression: true, fontSize: fontSize, autofocus: autofocus && wantsFocus, focus: focus,
                             onCommand: { command in
                                 if command != nil { activeField = name }
                                 candidates[name] = command
@@ -350,7 +355,7 @@ struct CurveInputPanel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.35)))
         } else {
-            MathField(text: text, focus: focus, autofocus: autofocus, onSubmit: commit, onCancel: cancel)
+            MathField(text: text, focus: focus, autofocus: autofocus && wantsFocus, onSubmit: commit, onCancel: cancel)
         }
     }
 
@@ -364,7 +369,7 @@ struct CurveInputPanel: View {
     private func small(_ title: String, _ text: Binding<String>, autofocus: Bool = false) -> some View {
         HStack(spacing: 4) {
             MathText(title, size: 12).font(.callout)
-            MathField(text: text, focus: focus, autofocus: autofocus, fontSize: 13, onSubmit: commit, onCancel: cancel)
+            MathField(text: text, focus: focus, autofocus: autofocus && wantsFocus, fontSize: 13, onSubmit: commit, onCancel: cancel)
                 .frame(width: 64, height: 24)
         }
     }
@@ -391,8 +396,11 @@ struct CurveInputPanel: View {
 
     // MARK: 解析
 
-    /// 可用的变量：所有滑块
-    var variables: [String: Double] { editor.solved.variables }
+    /// 框左边已经有 y =，再写一遍也认
+    var graphExpr: String { CurveAssistant.droppingLeftSide(expr) }
+
+    /// 可用的变量：所有滑块，和式子里用到的 x(A)、dist(A,B) 等
+    var variables: [String: Double] { editor.evalContext.variables(for: currentExpressions) }
 
     func number(_ s: String) -> Double?? {
         let t = s.trimmingCharacters(in: .whitespaces)
@@ -402,6 +410,8 @@ struct CurveInputPanel: View {
     }
 
     var error: String? {
+        if mode != .sequence, let msg = editor.evalContext.referenceProblem(in: currentExpressions) { return msg }
+        if let id = editing, let def = definitionDraft, let n = editor.sketch.nameCycle(id, def) { return "\(n) 是由这条曲线作出来的，式子里不能再用它" }
         do {
             switch mode {
             case .parametric:
@@ -420,7 +430,7 @@ struct CurveInputPanel: View {
                 if let k = implicitMissing.first { return "没有叫 \(k) 的滑块" }
             case .graph:
                 var v = variables; v["x"] = 0.5
-                _ = try ExprParser.parse(expr).evaluate(EvalContext(variables: v))
+                _ = try ExprParser.parse(graphExpr).evaluate(EvalContext(variables: v))
                 guard let a = number(minText), let b = number(maxText) else { return "定义域不正确" }
                 if let lo = a, let hi = b, hi <= lo { return "定义域不正确" }
             case .conic:
@@ -464,7 +474,7 @@ struct CurveInputPanel: View {
         case .parametric:
             return "\\left\\{\\begin{matrix}x=\(tex(xExpr))\\\\y=\(tex(yExpr))\\end{matrix}\\right."
         case .graph:
-            return "y=" + tex(expr)
+            return "y=" + tex(graphExpr)
         case .polar:
             return "\\rho=" + tex(rExpr)
         case .implicit:
@@ -490,15 +500,17 @@ struct CurveInputPanel: View {
         }
     }
 
-    private var definition: Definition? {
-        guard error == nil else { return nil }
+    private var definition: Definition? { error == nil ? definitionDraft : nil }
+
+    /// 按现在填的内容写出的定义，还没检查对不对
+    private var definitionDraft: Definition? {
         switch mode {
         case .parametric:
             let lo = (number(minText.isEmpty ? "0" : minText) ?? nil) ?? 0
             let hi = (number(maxText.isEmpty ? "2pi" : maxText) ?? nil) ?? 2 * .pi
             return .parametric(x: xExpr, y: yExpr, tMin: lo, tMax: hi)
         case .graph:
-            return .function(expr: expr, xMin: number(minText) ?? nil, xMax: number(maxText) ?? nil)
+            return .function(expr: graphExpr, xMin: number(minText) ?? nil, xMax: number(maxText) ?? nil)
         case .polar:
             let lo = (number(minText.isEmpty ? "0" : minText) ?? nil) ?? 0
             let hi = (number(maxText.isEmpty ? "2pi" : maxText) ?? nil) ?? 2 * .pi
@@ -531,6 +543,7 @@ struct CurveInputPanel: View {
         } else {
             editor.curvePreview = candidate == nil ? definition : nil
         }
+        editor.curveDraft = example == nil && candidate == nil ? definition.map { .init(definition: $0, label: mode != .parametric && autoLabel ? previewLatex : nil) } : nil
     }
 
     private func load() {
@@ -571,15 +584,87 @@ struct CurveInputPanel: View {
         }
     }
 
-    func cancel() { editor.closeCurveInput() }
+    func cancel() { editor.cancelCurve() }
 
     func commit() {
         guard candidate == nil else { return }
-        guard let def = definition else { NSSound.beep(); return }
-        let label: String? = (mode != .parametric && autoLabel) ? previewLatex : nil
-        editor.commitFunction(edit: editing, definition: def, label: label)
-        editor.viewBeforeCurve = nil
-        editor.closeCurveInput()
+        push()
+        guard editor.curveStage == .saved || editor.curveDraft != nil else { NSSound.beep(); return }
+        editor.submitCurve()
     }
 
+    private var wantsFocus: Bool { editor.curveInput?.focuses ?? true }
+
+    private var stageTip: String {
+        switch editor.curveStage {
+        case .new: return "回车加入画板 · Esc 丢弃 · 用作图工具点到曲线也会加入"
+        case .changed: return "回车保存修改 · Esc 放弃"
+        case .saved: return "已在画板上，接着改式子，上面的点和切线会跟着动"
+        }
+    }
+
+    /// 丢弃 / 放弃修改 / 关闭，和 加入画板 / 完成修改 / 新建下一条
+    @ViewBuilder private var closingButtons: some View {
+        Button(editor.curveCancelTitle, action: cancel).fixedSize()
+        if candidate == nil {
+            Button(editor.curveMainTitle) { push(); editor.curveMainAction() }
+                .buttonStyle(.borderedProminent)
+                .disabled(error != nil)
+                .fixedSize()
+        }
+    }
+
+    /// 面板上边中间的小横条：点一下收成一行
+    private var parkButton: some View {
+        Button { editor.curveParked = true } label: {
+            Image(systemName: "chevron.compact.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(.tertiary)
+                .frame(width: 60, height: 11).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("收成一行，还能接着写").accessibilityLabel("把曲线面板收成一行")
+    }
+
+    // MARK: 收成一行
+
+    /// 只留式子框和按钮；定义域、类型、常用曲线展开以后再改
+    private var bar: some View {
+        HStack(spacing: 8) {
+            barFields
+            if let candidate {
+                CandidateControls(item: candidate).fixedSize()
+            } else if let error {
+                Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: 220).fixedSize(horizontal: true, vertical: false).help(error)
+            }
+            Button { editor.curveParked = false } label: { Image(systemName: "chevron.up").frame(height: 16) }
+                .help("展开：定义域、曲线类型、常用曲线").accessibilityLabel("展开曲线面板")
+            closingButtons
+        }
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .frame(height: 50)
+    }
+
+    @ViewBuilder private var barFields: some View {
+        switch mode {
+        case .graph: barField("y=", $expr, first: true)
+        case .parametric:
+            barField("x(t)=", $xExpr, first: true)
+            barField("y(t)=", $yExpr)
+        case .polar: barField("\\rho=", $rExpr, first: true)
+        case .implicit: barField("方程", $implicitExpr, first: true)
+        case .sequence:
+            if seqMode == .explicit { barField("a_n=", $seqExplicitExpr, first: true) } else { barField("a_{n+1}=", $seqRecursiveExpr, first: true) }
+        case .conic, .piecewise:
+            // 有好几个框，一行放不下：只显示方程
+            LatexView(latex: previewLatex, fontSize: 14).frame(maxWidth: .infinity, maxHeight: 36)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 5))
+                .onTapGesture { editor.curveParked = false }.help("展开面板修改")
+        }
+    }
+
+    private func barField(_ title: String, _ text: Binding<String>, first: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            MathText(title == "方程" ? title : "$\(title)$", size: title == "方程" ? 13 : 15).font(.callout).fixedSize()
+            exprField(title, text, autofocus: first, fontSize: 15).frame(minWidth: 90, maxWidth: .infinity).frame(height: visual ? 36 : 26)
+        }
+    }
 }

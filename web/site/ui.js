@@ -48,7 +48,7 @@ const say = (tag, cls, s) => { const e = el(tag, cls); if (s?.includes('$')) e.a
 export const keys = s => isMac ? s : s.replace(/[⌃⌥⇧⌘](?=[\s，、。；）)+]|$)/g, k => pcNames[k]).replace(/⌃/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌫/g, 'Backspace').replace(/⎋/g, 'Esc')
 export const el = (tag, cls = '', text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
 const act = (k, v = '') => { call('act', { k, v: String(v) }); ui.afterAct(); ui.changed() }
-export const ui = { changed() {}, afterAct() {}, focusCanvas() {}, record() {}, assign() {}, icon: () => '' }
+export const ui = { changed() {}, afterAct() {}, focusCanvas() {}, curveEnter() {}, record() {}, assign() {}, icon: () => '' }
 
 let lastField = null   // 符号键插到这里
 document.addEventListener('focusin', e => { if (e.target.matches('input[type=text],textarea,math-field')) lastField = e.target })
@@ -107,7 +107,7 @@ function mathField(r) {
     if (latex || e.isComposing) return
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault(); e.stopPropagation(); act(r.k, m.getValue('latex'))
-      if (m.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (m.closest('#curve')) document.getElementById('curve-ok')?.click(); else { m.blur(); ui.focusCanvas() }
+      if (m.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (m.closest('#curve')) ui.curveEnter(); else { m.blur(); ui.focusCanvas() }
     }
   }, true)
   m.addEventListener('keydown', e => { if (latex && e.key === 'Escape') e.stopPropagation() })
@@ -132,7 +132,7 @@ function textField(r, cls = '') {
   i.setAttribute('aria-label', plainMath(r.s))
   if (r.on) i.oninput = () => act(r.k, i.value)
   else i.onchange = () => act(r.k, i.value)
-  i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (i.closest('#curve')) document.getElementById('curve-ok')?.click(); else { i.blur(); ui.focusCanvas() } } }
+  i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (i.closest('#curve')) ui.curveEnter(); else { i.blur(); ui.focusCanvas() } } }
   return i
 }
 
@@ -205,7 +205,16 @@ const makers = {
   latex(r) { const d = el('div', 'tex'), c = el('canvas'); d.append(c); callPaint('tex', { v: r.v, x: 18 }, c); return d },
   button(r) { const b = el('button', r.on ? 'danger' : '', keys(r.s)); b.disabled = r.d; b.title = keys(r.tip); b.onclick = () => act(r.k); const d = el('div', 'row btns'); d.append(b); return d },
   buttons(r) { const d = el('div', 'row btns'); if (r.s) d.append(say('span', 'lab', r.s)); for (const o of r.o) { const b = el('button', o.s.startsWith('删除') ? 'danger' : '', keys(o.s)); b.onclick = () => act(o.k); d.append(b) } return d },
-  menu(r) { const d = el('div', 'row'), s = el('select'); s.append(new Option(r.s, '')); for (const o of r.o) s.append(new Option(o.s, o.k)); s.onchange = () => { if (s.value) act(s.value) }; d.append(s); return d },
+  menu(r) {
+    const d = el('div', 'row'), s = el('select')
+    s.setAttribute('aria-label', r.s)
+    s.append(new Option(r.s, ''))
+    for (const o of r.o) s.append(new Option(o.s, o.k))
+    // 菜单可能改写输入框。先转移焦点，否则 renderRows 会保留输入框里的旧值。
+    s.onchange = () => { if (s.value) { s.focus(); act(s.value) } }
+    d.append(s)
+    return d
+  },
   toggle(r) { const d = el('label', 'row tog'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = keys(r.tip); d.append(say('span', 'lab', keys(r.s)), i); return d },
   number(r) {
     const d = el('div', 'row num'), s = el('input'), t = el('input'); s.type = 'range'; s.min = r.lo; s.max = r.hi; s.step = r.st; s.value = r.v; s.dataset.k = r.k + '~'

@@ -68,6 +68,71 @@ struct AIProvider: Identifiable, Hashable {
     static func with(_ id: String) -> AIProvider { all.first { $0.id == id } ?? all[0] }
 }
 
+/// 生成参数。没填的不发送，用服务商的默认值
+struct AIParameters: Codable, Equatable {
+    var temperature: Double?
+    var topP: Double?
+    /// 只有 Ollama 和一部分兼容接口认
+    var topK: Double?
+    /// 一次回答最长多少 token
+    var maxTokens: Double?
+    /// 上下文长度，只有 Ollama 能指定
+    var context: Double?
+
+    static let contextRange = 8192.0...1_048_576
+
+    enum Kind { case completions, responses, ollama }
+
+    /// 请求里要加的项（Ollama 是 options 里的）
+    func options(_ kind: Kind, provider: String) -> [String: Double] {
+        var out: [String: Double] = [:]
+        out["temperature"] = temperature.map { min(2, max(0, $0)) }
+        out["top_p"] = topP.map { min(1, max(0, $0)) }
+        let tokens = maxTokens.map { max(256, $0.rounded()) }, k = topK.map { max(1, $0.rounded()) }
+        switch kind {
+        case .completions:
+            out[provider == "openai" ? "max_completion_tokens" : "max_tokens"] = tokens
+            if Self.takesTopK(provider) { out["top_k"] = k }
+        case .responses:
+            out["max_output_tokens"] = tokens
+        case .ollama:
+            out["num_predict"] = tokens
+            out["top_k"] = k
+            out["num_ctx"] = context.map { min(Self.contextRange.upperBound, max(Self.contextRange.lowerBound, $0.rounded())) } ?? Double(Ollama.context)
+        }
+        return out
+    }
+
+    /// OpenAI、Claude 等的接口收到不认识的 top_k 会报错
+    static func takesTopK(_ provider: String) -> Bool { ["ollama", "custom", "openrouter", "siliconflow", "qwen"].contains(provider) }
+
+    /// 设置页里的一行：名字、说明、现在的值
+    struct Field: Identifiable {
+        let id: String
+        let title: String, help: String
+        let path: WritableKeyPath<AIParameters, Double?>
+        let range: ClosedRange<Double>
+    }
+    static func fields(_ provider: String) -> [Field] {
+        var list = [Field(id: "temperature", title: "温度", help: "0 到 2。越低越稳定，作图可以用 0.2 左右", path: \.temperature, range: 0...2),
+                    Field(id: "topP", title: "top_p", help: "0 到 1。和温度一般只改一个", path: \.topP, range: 0...1)]
+        if takesTopK(provider) { list.append(Field(id: "topK", title: "top_k", help: "只在概率最高的几个字里选，常见 40", path: \.topK, range: 1...1000)) }
+        list.append(Field(id: "maxTokens", title: "回答长度上限", help: "单位 token。太小时复杂的图会画到一半被截断", path: \.maxTokens, range: 256...1_000_000))
+        if provider == "ollama" { list.append(Field(id: "context", title: "上下文长度", help: "单位 token，不填为 \(Ollama.context)。作图的说明就要一万多，太小会答非所问；越大越占内存", path: \.context, range: contextRange)) }
+        return list
+    }
+    /// 输入框里的字：空着为默认；不是数时返回 false
+    @discardableResult
+    mutating func set(_ f: Field, _ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty { self[keyPath: f.path] = nil; return true }
+        guard let v = Double(t), v.isFinite else { return false }
+        self[keyPath: f.path] = min(f.range.upperBound, max(f.range.lowerBound, v))
+        return true
+    }
+    func text(_ f: Field) -> String { self[keyPath: f.path].map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? "" }
+}
+
 /// 一次调用用到的全部内容
 struct AIEndpoint: Equatable {
     var baseURL: String
@@ -78,6 +143,8 @@ struct AIEndpoint: Equatable {
     var showReasoning = false
     /// 本机的 Ollama：走它自己的接口
     var ollama = false
+    var parameters = AIParameters()
+    var provider = ""
 
     func url(_ path: String) -> URL? {
         var b = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -115,6 +182,8 @@ struct AIConfig: Codable, Equatable {
         var vision = true
         /// reasoning_effort；空为服务商的默认
         var effort: String?
+        /// 温度等；没有为全部用默认
+        var parameters: AIParameters?
     }
     var provider = "deepseek"
     var entries: [String: Entry] = [:]
@@ -145,7 +214,8 @@ struct AIConfig: Codable, Equatable {
         AIEndpoint(baseURL: provider == "custom" ? entry.baseURL : current.baseURL,
                    key: entry.key.trimmingCharacters(in: .whitespacesAndNewlines),
                    model: entry.model.trimmingCharacters(in: .whitespacesAndNewlines), effort: entry.effort,
-                   showReasoning: showReasoning, ollama: provider == "ollama")
+                   showReasoning: showReasoning, ollama: provider == "ollama",
+                   parameters: entry.parameters ?? AIParameters(), provider: provider)
     }
 
     /// 还缺什么；nil 表示可以用了

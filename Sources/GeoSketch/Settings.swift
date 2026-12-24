@@ -232,6 +232,14 @@ struct SettingsView: View {
                 Text("关掉的功能在菜单栏里都有：导出在“文件”，AI 助手和检查器在“显示”，说明在“帮助”。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section {
+                Toggle("每天检查一次有没有新版本", isOn: $settings.value.checksUpdates)
+                Button("现在检查…") { UpdateWindow.show() }
+            } header: {
+                Text("更新")
+            } footer: {
+                Text("只向 GitHub 查询最新版本号，不发送任何个人信息。有新版时在画布上方提示，下载和安装都要你点。").font(.caption).foregroundStyle(.secondary)
+            }
             Section("窗口") {
                 Toggle("新窗口显示右侧属性栏", isOn: $settings.value.showInspector)
                 Toggle("状态栏显示鼠标坐标", isOn: $settings.value.showCoordinates)
@@ -267,9 +275,10 @@ struct SettingsView: View {
                 Toggle("角标记（显示度数）", isOn: $settings.value.labelAngles)
             }
             Section {
+                NumberField(title: "新建标签的字号", value: $settings.value.labelSize, range: 8...48, step: 1, limits: 4...120)
                 Toggle("自动避让图形和其他标签", isOn: $settings.value.labelAuto)
             } footer: {
-                Text("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。")
+                Text("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。已画好的标签：什么都不选时，在属性栏里一次改全部字号。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -322,6 +331,7 @@ struct SettingsView: View {
                 Text("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("新建多边形的样式") { PolygonDefaults(settings: settings) }
             Section {
                 Picker("延长部分的线型", selection: $settings.value.extensionDash) {
                     Text("虚线").tag(DashStyle.dashed)
@@ -359,7 +369,22 @@ struct SettingsView: View {
                     ForEach(LineWidthUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
             } footer: {
-                Text(LineWidthUnit.hint)
+                Text(LineWidthUnit.hint).font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("二维标尺", selection: $settings.value.rulerUnit) {
+                    ForEach(RulerUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                NumberField(title: "每个数学单位", value: $settings.value.mmPerUnit, range: 0.1...100, step: 0.1, unit: "mm")
+                Toggle("EE 导入和导出使用固定比例", isOn: $settings.value.fixedEEScale)
+                NumberField(title: "导出到 EE 的线宽", value: $settings.value.wsdLineWidth, range: 0.1...1.5, step: 0.05, unit: "mm")
+                NumberField(title: "导出到 EE 的标签字号", value: $settings.value.wsdLabelSize, range: 6...24, step: 0.5, unit: "磅")
+            } footer: {
+                Text("标尺不改变点的坐标。固定比例下，EE 图形大小不随缩放改变。读取旧版 30 bp 图形时可关闭，导出恢复跟随 TikZ 比例。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("三维视角") {
+                Toggle("限制下方视角（俯仰角不低于 0°）", isOn: $settings.value.limitLowerView)
             }
             Section("新建画板") {
                 ColorField("底色", color: $settings.value.newBackground, allowsAlpha: false)
@@ -432,14 +457,16 @@ struct SettingsView: View {
         func reset<T>(_ kp: WritableKeyPath<AppSettings, T>) { settings.value[keyPath: kp] = d[keyPath: kp] }
         switch nav.pane {
         case .general:
-            reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.showCoordinates); reset(\.showCommandInput)
+            reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.checksUpdates); reset(\.showCoordinates); reset(\.showCommandInput)
             reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes); reset(\.toolbarFolded); reset(\.visualFormula)
         case .labels:
-            reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto)
+            reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto); reset(\.labelSize)
             reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol); reset(\.latexMacros); reset(\.tikzPreamble)
-        case .axes: reset(\.axesFinite)
-        case .transform: reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
-        case .canvas: reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
+        case .axes: reset(\.axesFinite); reset(\.newGrid); reset(\.newFrame)
+        case .transform:
+            reset(\.polygonColor); reset(\.polygonFill); reset(\.polygonWidth); reset(\.polygonDash); reset(\.polygonPattern); reset(\.polygonMarks)
+            reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
+        case .canvas: reset(\.rulerUnit); reset(\.mmPerUnit); reset(\.fixedEEScale); reset(\.wsdLineWidth); reset(\.wsdLabelSize); reset(\.limitLowerView); reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)

@@ -34,9 +34,17 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 p.button("清除所有手写批注", danger: true) { e.clearAllInk() }
             }
         }
+        if e.tool == .custom { customTools(p, e) }
+        if e.tool == .polygon || e.tool == .regularPolygon { p.section("新建多边形的样式"); polygonDefaults(p, e.settings) }
         p.section("画布")
         p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
         p.button(e.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系", tip: "范围、刻度、原点和轴名") { e.editAxes() }
+        if e.hasLabels {
+            let size = e.commonLabelSize
+            p.section("标签")
+            p.number("全部标签的字号", size, 8...48, step: 1, limits: 4...120, decimals: 0) { e.setAllLabelSizes($0) }
+            if size != e.prefs.labelSize { p.button("新建的标签也用 \(AxesLayoutFormat.format(size)) 号") { e.settings.value.labelSize = size } }
+        }
         p.section("提示")
         p.text("未选择对象", "")
         let t: [(Tool, String)] = [(.select, "选择"), (.point, "点"), (.segment, "线段"), (.line, "直线"), (.circle, "圆"), (.polygon, "多边形"), (.midpoint, "中点"), (.intersection, "交点"), (.text, "文本")]
@@ -49,7 +57,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     func live(_ id: UUID, _ axis: Int) -> (String, String, (String) -> Void) {
         let q = e.geometry[id]?.asPoint
         return (axis == 0 ? "$x$" : "$y$", q.map { AxesLayoutFormat.format(axis == 0 ? $0.x : $0.y, decimals: 4) } ?? "", { text in
-            guard e.evaluates(text), let x = try? ExprParser.parse(text), let v = try? x.evaluate(EvalContext(variables: e.solved.variables)) else { return }
+            guard e.evaluates(text), let x = try? ExprParser.parse(text), let v = try? x.evaluate(e.evalContext) else { return }
             if case .freePoint(let a, let b)? = e.sketch[id]?.definition {
                 e.edit([id], action: "修改坐标", coalesce: true) { $0.definition = axis == 0 ? .freePoint(x: v, y: b) : .freePoint(x: a, y: v) }
             } else { _ = e.setPointCoordinate(id, axis: axis, value: v) }
@@ -63,7 +71,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         case .freePoint:
             p.fields([live(o.id, 0), live(o.id, 1)])
             if let pc = e.polarCoordinates(of: o.id) {
-                func v(_ t: String) -> Double? { e.evaluates(t) ? (try? ExprParser.parse(t)).flatMap { try? $0.evaluate(EvalContext(variables: e.solved.variables)) } : nil }
+                func v(_ t: String) -> Double? { e.evaluates(t) ? (try? ExprParser.parse(t)).flatMap { try? $0.evaluate(e.evalContext) } : nil }
                 p.fields([("r", AxesLayoutFormat.format(pc.r, decimals: 4), { t in if let r = v(t) { e.setPolar(o.id, r: r, degrees: pc.degrees) } }),
                           ("θ°", AxesLayoutFormat.format(pc.degrees, decimals: 3), { t in if let d = v(t) { e.setPolar(o.id, r: pc.r, degrees: d) } })])
             }
@@ -72,20 +80,20 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             p.button("变为自由点", tip: "解除附着，之后可以自由拖动") { e.detach(o.id) }
         case .intersection: p.button("变为自由点", tip: "解除附着，之后可以自由拖动") { e.detach(o.id) }
         case .function:
-            p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+            p.button("编辑函数…") { e.editCurve(o.id) }
             switch e.derivative(of: o.id) {
             case .success(let d):
                 p.latex("\(o.name)'(x)=" + d.latex)
                 p.button("作导函数图像", tip: "作出导函数的图像，并标注它的表达式") { e.createDerivative(of: o.id) }
             case .failure(let x): p.caption(x.description)
             }
-        case .parametric, .polarCurve, .piecewise, .implicit: p.button("编辑函数…") { e.curveInput = CurveInput(editing: o.id) }
+        case .parametric, .polarCurve, .piecewise, .implicit: p.button("编辑函数…") { e.editCurve(o.id) }
         case .polarPoint(let origin, let r, let a):
             p.field("长度", r, live: true) { e.editPolarPoint(o.id, r: $0, angle: nil) }
             p.field("方向（°）", a, live: true) { e.editPolarPoint(o.id, r: nil, angle: $0) }
             p.caption("从 \(origin.flatMap { e.sketch[$0]?.name } ?? "原点") 出发；方向从 $x$ 轴正方向逆时针量。可以写滑块名字或表达式，弧度写成 (pi/6)*180/pi。")
-        case .conicEquation: p.button("编辑方程…") { e.curveInput = CurveInput(editing: o.id) }
-        case .sequence: p.button("编辑数列…") { e.curveInput = CurveInput(editing: o.id) }
+        case .conicEquation: p.button("编辑方程…") { e.editCurve(o.id) }
+        case .sequence: p.button("编辑数列…") { e.editCurve(o.id) }
         default: break
         }
         if o.kind == .text { p.button("编辑 LaTeX 文本…") { e.editRequest = LabelEditRequest(target: .object(o.id)) } }
@@ -122,8 +130,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     if let ax = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
         axes(p, e, ax.id)
+    } else if objs.count == 1, objs[0].kind == .grid {
+        grid(p, e, objs[0].id)
     } else {
-        if objs.contains(where: { ![.text, .axes, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
+        if objs.contains(where: { ![.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
             p.section("LaTeX 标注")
             p.toggle("显示标注", e.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
             if objs.count == 1, let o = objs.first {
@@ -166,10 +176,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.section("样式")
     let c = e.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
     p.color(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", c.wrappedValue) { c.wrappedValue = $0 }
-    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .sequence, .solid, .angle, .conic, .arc, .locus, .ink]) {
+    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .sequence, .solid, .angle, .conic, .arc, .locus, .ink, .grid]) {
         p.lineWidth(e)
     }
-    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus]) {
+    if !kinds.isDisjoint(with: [.line, .circle, .polygon, .function, .solid, .angle, .conic, .arc, .locus, .grid]) {
         p.picker("线型", [("实线", DashStyle.solid), ("虚线", .dashed), ("点线", .dotted)], e.styleBinding(\.dash, fallback: .solid, action: "线型", stroke: true, coalesce: false), segmented: true)
     }
     if kinds.contains(.line) || kinds.contains(.polygon) {
@@ -190,6 +200,89 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
         p.picker("填充样式", FillPattern.allCases.map { ($0.title, $0) }, e.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false))
     }
+    if objs.count == 1, objs[0].kind == .polygon { p.button("新建的多边形都用这个样式") { e.rememberPolygonStyle(objs[0].id) } }
+}
+
+/// 自定义工具和插件（对应 Mac 版 CustomToolSection）
+@MainActor private func customTools(_ p: Panel, _ e: EditorModel) {
+    let store = PluginStore.shared, tools = store.tools
+    p.section("自定义工具")
+    if tools.isEmpty {
+        p.caption("先作好一个图（比如三角形的外接圆和圆心），选中要的部分，右键“把所选做成自定义工具”。以后依次单击已知的点就能作出同样的图。")
+    } else {
+        p.picker("用哪个", store.mine.tools.map(\.name) + store.installed.flatMap { q in q.tools.map { "\($0.name)（\(q.name)）" } },
+                 tools.firstIndex { $0.id == store.current?.id } ?? 0) { store.currentID = tools[$0].id; e.pending = [] }
+    }
+    if let t = store.current {
+        p.text("依次选", t.inputs.joined(separator: "、"))
+        if let h = t.help, !h.isEmpty { p.caption(h) }
+        if store.isMine(t) {
+            p.field("名字", t.name) { v in store.changeMine { l in if let i = l.firstIndex(where: { $0.id == t.id }) { l[i].name = v } } }
+            p.button("删除这个工具", danger: true) { store.changeMine { $0.removeAll { $0.id == t.id } } }
+        }
+    }
+    p.section("插件")
+    for q in store.installed {
+        p.text(q.name + (q.version.map { " \($0)" } ?? ""), [q.author, "\(q.tools.count) 个工具"].compactMap { $0 }.joined(separator: "，"))
+        p.button("移除“\(q.name)”", danger: true) { store.remove(q.id) }
+    }
+    p.button("导入插件…") { app.pluginPick += 1; app.uiDirty = true }
+    if !store.mine.tools.isEmpty {
+        p.button("把我的工具导出成插件…") {
+            let name = store.mine.tools.count == 1 ? store.mine.tools[0].name : "我的工具"
+            if let d = try? e.exportedPlugin(name: name, templates: false) { app.download("GeoSketch 工具.\(Plugin.fileExtension)", "application/json", d) }
+        }
+    }
+    p.caption("插件（.gsplugin）里只有构造和模板，没有程序，不会执行任何代码。")
+}
+
+/// 新建多边形的默认样式：设置里和选着多边形工具时用同一份
+@MainActor func polygonDefaults(_ p: Panel, _ st: SettingsStore) {
+    let u = st.value.lineWidthUnit, dashes: [DashStyle] = [.solid, .dashed, .dotted], patterns = FillPattern.allCases
+    p.color("颜色", st.value.polygonColor) { st.value.polygonColor = $0 }
+    p.number("填充", st.value.polygonFill, 0...1, step: 0.05) { st.value.polygonFill = $0 }
+    p.number("线宽", u.display(st.value.polygonWidth), u.display(0...6), step: u.display(0.25), limits: u.display(0...20), unit: u.rawValue) { st.value.polygonWidth = u.points($0) }
+    p.picker("线型", ["实线", "虚线", "点线"], dashes.firstIndex(of: st.value.polygonDash) ?? 0, segmented: true) { st.value.polygonDash = dashes[$0] }
+    p.picker("填充样式", patterns.map(\.title), patterns.firstIndex(of: st.value.polygonPattern) ?? 0) { st.value.polygonPattern = patterns[$0] }
+    p.picker("等长标记", ["无", "|", "||", "|||"], st.value.polygonMarks, segmented: true) { st.value.polygonMarks = $0 }
+}
+
+@MainActor private func grid(_ p: Panel, _ e: EditorModel, _ id: UUID) {
+    guard case .grid(let g)? = e.sketch[id]?.definition else { return }
+    func number(_ s: String, _ v: Double, _ set: @escaping (Double) -> Void) {
+        p.field(s, AxesLayoutFormat.format(v, decimals: 4), live: true) { if let v = e.gridNumber($0) { set(v) } }
+    }
+    p.section(g.hasAxes ? "坐标轴" : "网格")
+    p.number("横向格数", Double(g.columns), 1...40, step: 1, limits: 1...Double(GridSpec.maxCells), decimals: 0) { e.setGridCells(id, columns: Int($0)) }
+    p.number("纵向格数", Double(g.rows), 1...40, step: 1, limits: 1...Double(GridSpec.maxCells), decimals: 0) { e.setGridCells(id, rows: Int($0)) }
+    number("格宽", g.cell.x) { v in e.editGrid(id, "格子大小") { $0.cell.x = v } }
+    number("格高", g.cell.y) { v in e.editGrid(id, "格子大小") { $0.cell.y = v } }
+    if g.hasAxes { p.toggle("同时画网格", g.showGrid) { v in e.editGrid(id) { $0.showGrid = v } } }
+    if g.showGrid {
+        p.number("粗线间隔", Double(g.major), 0...20, step: 1, limits: 0...50, decimals: 0) { v in e.editGrid(id, "粗线间隔") { $0.major = Int(v) } }
+        p.caption("每隔几格画一条粗线，0 是没有粗线")
+    }
+    if g.hasAxes {
+        p.section("刻度和文字")
+        p.toggle("箭头", e.axesBinding(id, \.showArrows, fallback: true))
+        p.toggle("刻度", e.axesBinding(id, \.showTicks, fallback: true))
+        p.toggle("刻度数字", e.axesBinding(id, \.showNumbers, fallback: true))
+        p.toggle("原点标注", e.axesBinding(id, \.showOrigin, fallback: true))
+        let xl = e.axesBinding(id, \.xLabel, fallback: "x"), yl = e.axesBinding(id, \.yLabel, fallback: "y")
+        p.formula("$x$ 轴名称", xl.wrappedValue, placeholder: "LaTeX") { xl.wrappedValue = $0 }
+        p.formula("$y$ 轴名称", yl.wrappedValue, placeholder: "LaTeX") { yl.wrappedValue = $0 }
+        if AxisText.allCases.contains(where: { g.axes[style: $0].offset != .zero }) { p.button("文字回到默认位置") { e.resetAxisTexts(id) } }
+    }
+    p.section("位置")
+    number(g.hasAxes ? "原点 $x$" : "左下角 $x$", g.origin.x) { v in e.editGrid(id, "移动网格") { $0.origin.x = v } }
+    number(g.hasAxes ? "原点 $y$" : "左下角 $y$", g.origin.y) { v in e.editGrid(id, "移动网格") { $0.origin.y = v } }
+    p.buttons([("对齐到格子", { e.alignGrid(id) }), ("画面居中", { e.centerGrid(id) })])
+    p.section("样式")
+    let c = e.binding(\.style.color, fallback: RGBA.gray, action: "颜色")
+    p.color("颜色", c.wrappedValue) { c.wrappedValue = $0 }
+    p.lineWidth(e, axes: true)
+    p.picker(g.hasAxes ? "网格线型" : "线型", [("实线", DashStyle.solid), ("虚线", .dashed), ("点线", .dotted)], e.binding(\.style.dash, fallback: .solid, action: "线型", coalesce: false), segmented: true)
+    p.button("新建的都用这个样子", tip: "以后用这个工具放的，大小和样式都和这一个一样") { e.rememberGrid(id) }
 }
 
 @MainActor private func axes(_ p: Panel, _ e: EditorModel, _ id: UUID) {
@@ -364,7 +457,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         if let n = Int(spec.depth.trimmingCharacters(in: .whitespacesAndNewlines)) {
             base = n
         } else if let ex = try? ExprParser.parse(spec.depth),
-                  let v = try? ex.evaluate(EvalContext(variables: e.solved.variables)), v.isFinite {
+                  let v = try? ex.evaluate(e.evalContext), v.isFinite {
             base = Int(floor(v + 1e-9))
         } else {
             base = 3

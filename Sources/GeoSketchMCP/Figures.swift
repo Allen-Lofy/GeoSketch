@@ -250,33 +250,6 @@ func sceneIndex(_ b: SpaceBoard, _ args: [String: Any]) throws -> Int {
     throw ToolError(message: "没有叫 \(n) 的场景。现有：" + b.scenes.map(\.name).joined(separator: "、"))
 }
 
-/// 三维场景的运动设置
-private func setMotion(_ s: inout SpaceScene, _ list: [[String: Any]]) throws -> String {
-    var lines: [String] = []
-    for item in list {
-        let name = item["name"] as? String ?? "", o = s.objects.first { $0.name == name }
-        guard o != nil || name == "视角" else { throw ToolError(message: "没有叫 \(name) 的对象（视角转动写“视角”）") }
-        if let o, !s.canMove(o) { throw ToolError(message: "\(name) 不能动：三维里能放动画的是滑块、线上和棱上的点、空间曲线上的点、展开图，以及“视角”") }
-        let i = s.motion.firstIndex { $0.target == o?.id }
-        if item["remove"] as? Bool == true { if let i { s.motion.remove(at: i) }; lines.append("\(name)：移出运动控制台"); continue }
-        var t = i.map { s.motion[$0] } ?? SpaceTrack(target: o?.id, seconds: o == nil ? 8 : 4, mode: o == nil ? .loop : .bounce)
-        if let v = (item["seconds"] as? NSNumber)?.doubleValue { guard v >= 0.1, v <= 120 else { throw ToolError(message: "seconds 应在 0.1 到 120 之间") }; t.seconds = v }
-        else if let v = (item["speed"] as? NSNumber)?.doubleValue { guard v > 0, v <= 50 else { throw ToolError(message: "speed 应在 0 到 50 之间") }; t.seconds = (o == nil ? 8 : 4) / v }
-        if let v = (item["degrees"] as? NSNumber)?.doubleValue { t.sweep = v }
-        switch item["direction"] as? String {
-        case "forward"?: t.mode = .loop; t.sweep = abs(t.sweep)
-        case "backward"?: t.mode = .loop; t.sweep = -abs(t.sweep)
-        case "bounce"?: t.mode = .bounce
-        case nil: break
-        default: throw ToolError(message: "direction 只能是 bounce、forward、backward")
-        }
-        if let v = item["once"] as? Bool { if v { t.mode = .once } else if t.mode == .once { t.mode = o == nil ? .loop : .bounce } }
-        if let i { s.motion[i] = t } else { s.motion.append(t) }
-        lines.append("\(name)：\(t.mode.title)，一趟 \(String(format: "%g", t.seconds)) 秒" + (o == nil ? "，转 \(String(format: "%g", t.sweep))°" : ""))
-    }
-    return lines.joined(separator: "\n")
-}
-
 // MARK: - 工具
 
 func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult? {
@@ -364,14 +337,14 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
             let u = try fileURL(str(args, "path"), ext: "geosketch")
             var s = try readSketch(u)
             let text: String
-            if let b = s.space { text = try setMotion(&s.space!.scenes[try sceneIndex(b, args)], list) } else { text = try apply(&s) }
+            if let b = s.space { text = try SpaceEdit.setMotion(&s.space!.scenes[try sceneIndex(b, args)], list) } else { text = try apply(&s) }
             let saved = try backup(u)
             try write(s, to: u)
             return ToolResult(text: "\(u.lastPathComponent) 已修改：\n\(text)\n原来的备份在 \(saved?.path ?? "")\(openNote)")
         }
         var t = try findTemplate(str(args, "template")!)
         var s = t.asSketch
-        let text = try s.space == nil ? apply(&s) : setMotion(&s.space!.scenes[0], list)
+        let text = try s.space == nil ? apply(&s) : SpaceEdit.setMotion(&s.space!.scenes[0], list)
         t.setContent(s)
         try library.save(t)
         return ToolResult(text: "模板“\(t.name)”已修改：\n\(text)")

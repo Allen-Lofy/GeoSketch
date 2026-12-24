@@ -16,7 +16,7 @@ struct IterationSection: View {
         if let n = integerDepth(current) {
             base = n
         } else if let e = try? ExprParser.parse(current),
-                  let v = try? e.evaluate(EvalContext(variables: editor.solved.variables)), v.isFinite {
+                  let v = try? e.evaluate(editor.evalContext), v.isFinite {
             base = Int(floor(v + 1e-9))
         } else {
             base = 3

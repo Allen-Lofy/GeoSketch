@@ -64,6 +64,13 @@ struct PadSettingsView: View {
                     Text("用放大镜瞄准时范围会自动缩小。作图时按住左下角的“不吸附”可以临时关掉。")
                 }
 
+                Section("画板") {
+                    Picker("二维标尺", selection: $settings.value.rulerUnit) {
+                        ForEach(RulerUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Stepper(String(format: "每个数学单位 %.1f mm", settings.value.mmPerUnit), value: $settings.value.mmPerUnit, in: 0.1...100, step: 0.1)
+                    Toggle("限制三维下方视角（俯仰角不低于 0°）", isOn: $settings.value.limitLowerView)
+                }
                 Section("公式输入") {
                     Toggle("可视化编辑", isOn: $settings.value.visualFormula)
                 }

@@ -574,7 +574,7 @@ public enum CurveAssistant {
                 if geometryFunctions.contains(fn) { return }
                 // x(A) / y(A) 若参数是已有对象名，则是坐标度量；否则当作乘法展开检查子表达式
                 if (fn == "x" || fn == "y"), args.count == 1,
-                   case .variable(let argName) = args[0], existingObjectNames.contains(argName) {
+                   case .variable(let argName) = args[0], existingObjectNames.contains(argName) || argName.first?.isUppercase == true {
                     return
                 }
                 // 非内置单参数调用：若 fn 不是已有对象或 S_<对象>，视为隐式乘法中的变量检查
@@ -664,6 +664,14 @@ public enum CurveAssistant {
             totalExtrema: classifiedExtrema.count,
             yIntercept: yIntercept
         )
+    }
+
+    /// 式子开头多写的 "y ="（输入框左边已经有了）
+    public static func droppingLeftSide(_ s: String, _ name: String = "y") -> String {
+        let t = s.drop { $0 == " " }
+        guard t.hasPrefix(name) else { return s }
+        let r = t.dropFirst(name.count).drop { $0 == " " }
+        return r.first == "=" ? String(r.dropFirst()) : s
     }
 
     private static func containsIntegral(_ expr: Expr) -> Bool {

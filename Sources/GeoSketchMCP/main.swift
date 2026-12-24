@@ -7,7 +7,7 @@ import GeoKernel
 
 let library = TemplateLibrary()
 /// 和 App 的版本号一致，发布时一起改
-let version = "0.4.2"
+let version = "0.5.0"
 
 // MARK: - 协议
 

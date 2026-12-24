@@ -14,6 +14,7 @@ static class Tests
     {
         SvgTests(args.Length > 2 ? args[2] : null);
         WsdDashTests();
+        WsdScaleTests();
         var png = File.ReadAllBytes(args[0]);
         Check(Formats.PixelsPerMeter(png) == 8504, "PNG 的分辨率");
         Check(Formats.PixelsPerMeter(png.Take(40).ToArray()) == 3780, "没写完的 PNG 按 96 dpi");
@@ -72,6 +73,29 @@ static class Tests
         foreach (var f in Directory.GetFiles(args[1], "*.dib")) File.WriteAllBytes(f + ".bmp", Formats.BmpFile(File.ReadAllBytes(f)));
         Console.WriteLine(failed == 0 ? "全部通过" : failed + " 项没有通过");
         return failed;
+    }
+
+    static void WsdScaleTests()
+    {
+        foreach (var (bp, unit) in new[] { ("28.3465", 4000.0), ("56.6929", 8000.0), ("283.4646", 40000.0), ("30", SdeImport.LegacyUnit) })
+        {
+            var tex = "\\begin{tikzpicture}[x=" + bp + "bp, y=" + bp + "bp]\n\\draw (0,0) -- (1,1);\n"
+                + "\\filldraw[fill=black] (0,0) circle[radius=0.08];\n\\node at (-0.2,-0.25) {$O$};\n\\end{tikzpicture}";
+            var wsd = TikzWsd.Convert(tex);
+            void CheckUnit(string json, string format)
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(json);
+                var objects = doc.RootElement.GetProperty("objects").EnumerateArray().ToArray();
+                Check(objects.Length == 3 && objects[0].GetProperty("name").GetString() == "O", format + " 原点和标注（" + bp + " bp）");
+                var points = objects.Select(o => o.GetProperty("definition"))
+                    .Where(d => d.TryGetProperty("freePoint", out _)).Select(d => d.GetProperty("freePoint")).ToArray();
+                double Delta(string key) => points[1].GetProperty(key).GetDouble() - points[0].GetProperty(key).GetDouble();
+                Check(points.Length == 2 && Math.Abs(Delta("x") - 1) < 0.001 && Math.Abs(Delta("y") - 1) < 0.001,
+                      format + " 的坐标往返（" + bp + " bp）");
+            }
+            CheckUnit(SdeImport.ToObjectsFromWsd(wsd, unit), "WSD");
+            CheckUnit(SdeImport.ToObjects(TikzWsd.SdeGraphics(wsd), unit: unit), "SDE");
+        }
     }
 
     /// 线型写进 EduEditor 图形再读回来：实线、虚线、点线各是各的

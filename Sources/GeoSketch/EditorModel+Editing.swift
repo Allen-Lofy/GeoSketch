@@ -296,7 +296,7 @@ extension EditorModel {
     /// 图片宽度（保持比例）
     func setImageWidth(_ id: UUID, _ text: String) {
         guard case .image(var s)? = sketch[id]?.definition, let e = try? ExprParser.parse(text),
-              let v = try? e.evaluate(EvalContext(variables: solved.variables)), v.isFinite, v > 0 else { return }
+              let v = try? e.evaluate(evalContext), v.isFinite, v > 0 else { return }
         s.height *= v / s.width
         s.width = v
         edit([id], action: "图片大小", coalesce: true) { $0.definition = .image(s) }
@@ -374,7 +374,7 @@ extension EditorModel {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let v: Double
         if t.isEmpty || t == "自动" { v = 0 } else {
-            guard let e = try? ExprParser.parse(t), let x = try? e.evaluate(EvalContext(variables: solved.variables)), x.isFinite, x >= 0 else { return false }
+            guard let e = try? ExprParser.parse(t), let x = try? e.evaluate(evalContext), x.isFinite, x >= 0 else { return false }
             v = x
         }
         let source = AxisStep.source(t)
@@ -392,7 +392,7 @@ extension EditorModel {
     /// 看得见的坐标轴里，p 落在哪个字（原点、x、y）上
     func axisText(at p: CGPoint) -> (id: UUID, part: AxisText, box: CGRect)? {
         for o in sketch.objects.reversed() where !o.hidden || showHidden {
-            guard case .axes(let spec) = o.definition, let plan = AxesPlan.make(spec, style: o.style, viewport: viewport) else { continue }
+            guard let plan = AxesPlan.make(for: o, viewport: viewport) else { continue }
             let hits = plan.texts.compactMap { t in t.part.map { ($0, CGRect(origin: t.origin, size: t.box)) } }
                 .filter { $0.1.insetBy(dx: -3, dy: -3).contains(p) }
             if let h = hits.first { return (o.id, h.0, h.1) }
@@ -402,16 +402,14 @@ extension EditorModel {
 
     /// 选择工具停在坐标轴的字上：可以拖
     var overAxisText: Bool {
-        guard tool == .select, let h = hover, sketch[h]?.kind == .axes, sketch[h]?.locked == false, let p = mouseScreen else { return false }
+        guard tool == .select, let h = hover, sketch[h]?.kind == .axes || sketch[h]?.kind == .grid, sketch[h]?.locked == false, let p = mouseScreen else { return false }
         return axisText(at: p) != nil
     }
 
     /// 三个字都回到默认位置
     func resetAxisTexts(_ id: UUID) {
         edit([id], action: "坐标轴文字归位") { o in
-            guard case .axes(var spec) = o.definition else { return }
-            for t in AxisText.allCases { spec[style: t].offset = .zero }
-            o.definition = .axes(spec)
+            for t in AxisText.allCases { o.definition.axesPart?[style: t].offset = .zero }
         }
     }
 
@@ -450,7 +448,7 @@ extension EditorModel {
     @discardableResult
     func setAxisBound(_ id: UUID, axis: Int, upper: Bool, _ text: String) -> Bool {
         guard case .axes(var spec)? = sketch[id]?.definition, let e = try? ExprParser.parse(text),
-              let v = try? e.evaluate(EvalContext(variables: solved.variables)), v.isFinite else { return false }
+              let v = try? e.evaluate(evalContext), v.isFinite else { return false }
         switch (axis, upper) {
         case (0, false): spec.xMin = v
         case (0, true): spec.xMax = v
@@ -494,12 +492,12 @@ extension EditorModel {
             tool = .select
         case .axisText(let id, let part):
             edit([id], action: "编辑坐标轴文字") { o in
-                guard case .axes(var spec) = o.definition else { return }
+                guard var spec = o.definition.axesPart else { return }
                 if part == .origin, trimmed.isEmpty { spec.showOrigin = false } else {
                     spec[text: part] = trimmed
                     spec[style: part].size = fontSize == spec.defaultSize(part) ? 0 : fontSize
                 }
-                o.definition = .axes(spec)
+                o.definition.axesPart = spec
             }
         case .object(let id):
             guard let obj = sketch[id] else { return }
@@ -534,14 +532,11 @@ extension EditorModel {
     func axesBinding<T: Equatable>(_ id: UUID, _ kp: WritableKeyPath<AxesSpec, T>, fallback: T) -> Binding<T> {
         Binding(
             get: { [weak self] in
-                guard case .axes(let spec)? = self?.sketch[id]?.definition else { return fallback }
-                return spec[keyPath: kp]
+                self?.sketch[id]?.definition.axesPart?[keyPath: kp] ?? fallback
             },
             set: { [weak self] v in
                 self?.edit([id], action: "修改坐标轴", coalesce: true) { obj in
-                    guard case .axes(var spec) = obj.definition else { return }
-                    spec[keyPath: kp] = v
-                    obj.definition = .axes(spec)
+                    obj.definition.axesPart?[keyPath: kp] = v
                 }
             }
         )

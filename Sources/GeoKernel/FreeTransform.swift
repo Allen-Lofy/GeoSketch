@@ -53,6 +53,10 @@ extension Definition {
         case .ink(var spec):
             spec.points = spec.points.map(m.apply)
             return .ink(spec)
+        case .grid(var spec):
+            spec.origin = m.apply(spec.origin)
+            spec.cell = Vec2(spec.cell.x * m.widthFactor, spec.cell.y * m.heightFactor)
+            return .grid(spec)
         case .image(var spec):
             // 图片不转；三维场景放进来的图只能等比缩放
             spec.center = m.apply(spec.center)

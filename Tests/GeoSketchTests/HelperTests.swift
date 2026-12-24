@@ -13,7 +13,7 @@ import GeoKernel
     func json(_ t: String) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(Sketch(objects: try ConstructionScript.parse(t)))) }
 
     @Test func catalogCoversEverySetting() {
-        #expect(Set(AppSettings.catalog.map(\.key)) == Set(AppSettings.dictionary(AppSettings())!.keys))
+        #expect(Set(AppSettings.catalog.map(\.key)) == Set(AppSettings.dictionary(AppSettings())!.keys).subtracting(["newGrid", "newFrame"]))   // 这两项是整个图形的样子，在属性栏里记
         #expect(AppSettings.catalog.count == Set(AppSettings.catalog.map(\.key)).count)
     }
 

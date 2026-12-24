@@ -84,10 +84,7 @@ func isEmpty(_ s: Sketch) -> Bool { s.objects.isEmpty && s.space?.scenes.allSati
 /// 作不出来的对象
 func undefined(_ s: Sketch) -> [String] {
     guard let b = s.space else { return ConstructionScript.problems(s.objects) }
-    return b.scenes.flatMap { c -> [String] in
-        let g = SpaceSolver.solve(c)
-        return c.objects.filter { o in ![.text, .slider].contains(o.definition.kind) && { if case .undefined? = g[o.id] { return true }; return g[o.id] == nil }() }.map(\.name)
-    }
+    return b.scenes.flatMap(SpaceEdit.undefined)
 }
 
 /// “len(A,B)=5” 成立吗。不成立时说出实际的值

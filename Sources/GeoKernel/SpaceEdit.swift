@@ -68,7 +68,47 @@ public enum SpaceEdit {
         return new
     }
 
+    // MARK: 动画
+
+    /// 运动设置（MCP 和 AI 助手用）：一项一个对象，写法见 set_animation 的说明
+    public static func setMotion(_ s: inout SpaceScene, _ list: [[String: Any]]) throws -> String {
+        func number(_ v: Any?) -> Double? { v as? Double ?? (v as? Int).map(Double.init) }      // 网页内核没有 NSNumber
+        var lines: [String] = []
+        for item in list {
+            let name = item["name"] as? String ?? "", o = s.objects.first { $0.name == name }
+            guard o != nil || name == "视角" else { throw EditError("没有叫 \(name) 的对象（视角转动写“视角”）") }
+            if let o, !s.canMove(o) { throw EditError("\(name) 不能动：三维里能放动画的是滑块、线上和棱上的点、空间曲线上的点、展开图，以及“视角”") }
+            let i = s.motion.firstIndex { $0.target == o?.id }
+            if item["remove"] as? Bool == true { if let i { s.motion.remove(at: i) }; lines.append("\(name)：移出运动控制台"); continue }
+            var t = i.map { s.motion[$0] } ?? SpaceTrack(target: o?.id, seconds: o == nil ? 8 : 4, mode: o == nil ? .loop : .bounce)
+            if let v = number(item["seconds"]) { guard v >= 0.1, v <= 120 else { throw EditError("seconds 应在 0.1 到 120 之间") }; t.seconds = v }
+            else if let v = number(item["speed"]) { guard v > 0, v <= 50 else { throw EditError("speed 应在 0 到 50 之间") }; t.seconds = (o == nil ? 8 : 4) / v }
+            if let v = number(item["degrees"]) { t.sweep = v }
+            switch item["direction"] as? String {
+            case "forward"?: t.mode = .loop; t.sweep = abs(t.sweep)
+            case "backward"?: t.mode = .loop; t.sweep = -abs(t.sweep)
+            case "bounce"?: t.mode = .bounce
+            case nil: break
+            default: throw EditError("direction 只能是 bounce、forward、backward")
+            }
+            if let v = item["once"] as? Bool { if v { t.mode = .once } else if t.mode == .once { t.mode = o == nil ? .loop : .bounce } }
+            if let i { s.motion[i] = t } else { s.motion.append(t) }
+            lines.append("\(name)：\(t.mode.title)，一趟 \(String(format: "%g", t.seconds)) 秒" + (o == nil ? "，转 \(String(format: "%g", t.sweep))°" : ""))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: 测量
+
+    /// 现在作不出来的对象
+    public static func undefined(_ s: SpaceScene) -> [String] {
+        let g = SpaceSolver.solve(s)
+        return s.objects.filter { o in
+            guard ![.text, .slider].contains(o.definition.kind) else { return false }
+            if case .undefined? = g[o.id] { return true }
+            return g[o.id] == nil
+        }.map(\.name)
+    }
 
     public static func measure(_ s: SpaceScene, expressions: [String]) -> String {
         let ctx = EvalContext.of(s, geometry: SpaceSolver.solve(s))

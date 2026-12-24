@@ -8,7 +8,7 @@ public struct SpacePoint: Equatable, Sendable {
 
 public struct SolveResult: Sendable {
     public var geometry: [UUID: Geometry]
-    /// 滑块变量
+    /// 滑块和已求出的角标记（度）
     public var variables: [String: Double]
     public var space: [UUID: SpacePoint]
     /// 按草稿精度算的轨迹（拖动时点少一半），松手后要重算
@@ -34,6 +34,7 @@ public enum Solver {
     public static func evaluate(_ sketch: Sketch) -> [UUID: Geometry] { solve(sketch).geometry }
 
     public static func solve(_ sketch: Sketch, reusing previous: PreviousSolve? = nil) -> SolveResult {
+        let sketch = sketch.inReferenceOrder()
         var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
         for obj in sketch.objects where !obj.isLocus && !obj.isIteration {
             ctx.evaluate(obj, obj.definition)
@@ -41,14 +42,8 @@ public enum Solver {
         var r = SolveResult(geometry: [:], variables: [:], space: [:])
         loci(sketch, &ctx, previous: previous, draft: false, into: &r)
         iterations(sketch, &ctx, previous: previous, draft: false, into: &r)
-        // [改动] 角标记的量（度）也当成变量，这样「定角」里可以直接写角的名字
-        var vars = ctx.variables
-        for obj in sketch.objects {
-            if case .angle(let a) = ctx.geometry[obj.id] ?? .undefined, !obj.name.isEmpty, vars[obj.name] == nil {
-                vars[obj.name] = abs(a.sweep) * 180 / .pi
-            }
-        }
-        r.geometry = ctx.geometry; r.variables = vars; r.space = ctx.space
+        r.geometry = ctx.geometry; r.space = ctx.space
+        r.variables = includingAngles(sketch.objects, geometry: ctx.geometry, variables: ctx.variables)
         return r
     }
 
@@ -112,6 +107,7 @@ public enum Solver {
     /// 不按固定的序号，所以曲线的交点数变了、或者交点的先后变了，点也不会突然跳到另一个交点上。
     /// 返回求解结果、需要写回的新序号（只含变了的）和下一帧用的记忆
     public static func solve(_ sketch: Sketch, following memory: Continuity, reusing previous: PreviousSolve? = nil, draft: Bool = false) -> (result: SolveResult, branches: [UUID: Int], memory: Continuity) {
+        let sketch = sketch.inReferenceOrder()
         var ctx = SolverContext(sketch: sketch, variables: variables(of: sketch))
         ctx.follow = memory
         for obj in sketch.objects where !obj.isLocus && !obj.isIteration {
@@ -125,14 +121,8 @@ public enum Solver {
             guard let k = k >= 0 ? k : ctx.parked[id] else { continue }
             if let old = ctx.objects[id]?.definition.branchGroup?.branch, old != k { branches[id] = k }
         }
-        // [改动] 角标记的量（度）也当成变量，这样「定角」里可以直接写角的名字
-        var vars = ctx.variables
-        for obj in sketch.objects {
-            if case .angle(let a) = ctx.geometry[obj.id] ?? .undefined, !obj.name.isEmpty, vars[obj.name] == nil {
-                vars[obj.name] = abs(a.sweep) * 180 / .pi
-            }
-        }
-        r.geometry = ctx.geometry; r.variables = vars; r.space = ctx.space
+        r.geometry = ctx.geometry; r.space = ctx.space
+        r.variables = includingAngles(sketch.objects, geometry: ctx.geometry, variables: ctx.variables)
         return (r, branches, ctx.remembered(memory))
     }
 
@@ -151,6 +141,16 @@ public enum Solver {
             }
         }
         return v
+    }
+
+    /// 求解中只加入已算出的角。绘图、导出也按同一规则取值，保留滑块的优先级。
+    static func includingAngles(_ objects: some Sequence<GeoObject>, geometry: [UUID: Geometry],
+                                variables: [String: Double]) -> [String: Double] {
+        var vars = variables
+        for o in objects where o.kind == .angle && !o.name.isEmpty && vars[o.name] == nil {
+            if case .angle(let a)? = geometry[o.id] { vars[o.name] = abs(a.sweep) * 180 / .pi }
+        }
+        return vars
     }
 
     // MARK: 轨迹
@@ -661,21 +661,31 @@ struct SolverContext {
 
     func evalContext() -> EvalContext {
         let geom = geometry, names = byName, defSeq = defaultSequenceID, sp = space
-        // [改动] 角标记的名字（如 ang1）也能当数值用：定角/旋转里写角名时，求解过程中要能查到
-        var vars = variables
-        for o in objects.values where !o.name.isEmpty && vars[o.name] == nil {
-            if case .angle(let a) = geom[o.id] ?? .undefined {
-                vars[o.name] = abs(a.sweep) * 180 / .pi
-            }
-        }
         return EvalContext(
-            variables: vars,
+            variables: Solver.includingAngles(objects.values, geometry: geom, variables: variables),
             object: { name in
                 if name == EvalContext.defaultSequenceKey { return defSeq.flatMap { geom[$0] } }
                 return names[name].flatMap { geom[$0] }
             },
             space: { name in names[name].flatMap { sp[$0] } }
         )
+    }
+
+    /// 滑块，加上这些式子用到的坐标、长度和角。没用到的不带，拖别的点时曲线就不用重画
+    func variables(for sources: [String]) -> [String: Double] {
+        var v = variables, needs = false
+        for s in sources {
+            let r = ObjectRefs.of(s)
+            if !r.measures.isEmpty { needs = true }
+            for n in r.variables where v[n] == nil {
+                if case .angle(let a)? = byName[n].flatMap({ geometry[$0] }) { v[n] = abs(a.sweep) * 180 / .pi }
+                else if ObjectRefs.subscripted(n) != nil { needs = true }
+            }
+        }
+        guard needs else { return v }
+        var ctx = evalContext()
+        ctx.variables = v
+        return ctx.variables(for: sources)
     }
 
     func g(_ id: UUID) -> Geometry { geometry[id] ?? .undefined }
@@ -968,6 +978,8 @@ struct SolverContext {
             return .axes
         case .image(let s):
             return .image(lo: s.lo, hi: s.hi)
+        case .grid(let s):
+            return .grid(lo: s.lo, hi: s.hi)
         case .ink(let s):
             return s.points.isEmpty ? .undefined : .ink(s.points)
         case .button(let s):
@@ -1108,24 +1120,28 @@ struct SolverContext {
             return .circle(center: center, radius: r)
 
         case .function(let src, let xMin, let xMax):
-            guard let e = try? DynamicText.cachedParse(src) else { return .undefined }
-            return .function(FunctionGeom(form: .graph(e), tMin: xMin, tMax: xMax, variables: variables))
+            let vars = variables(for: [src])
+            guard let e = try? DynamicText.cachedParse(src), e.resolves("x", vars) else { return .undefined }
+            return .function(FunctionGeom(form: .graph(e.bindingMeasures(vars)), tMin: xMin, tMax: xMax, variables: vars))
 
         case .piecewise(let spec):
-            guard let pw = try? PiecewiseGeom(spec: spec, variables: variables) else { return .undefined }
+            let vars = variables(for: def.expressions)
+            guard let pw = try? PiecewiseGeom(spec: spec, variables: vars), pw.pieces.allSatisfy({ $0.expr.resolves("x", vars) }) else { return .undefined }
             let dom = pw.totalDomain()
-            return .function(FunctionGeom(form: .piecewise(pw), tMin: dom.min, tMax: dom.max, variables: variables))
+            return .function(FunctionGeom(form: .piecewise(pw), tMin: dom.min, tMax: dom.max, variables: vars))
 
         case .implicit(let equation, let polar):
-            guard let f = try? ImplicitGeom(validating: equation, polar: polar, variables: variables) else { return .undefined }
+            guard let f = try? ImplicitGeom(validating: equation, polar: polar, variables: variables(for: [equation])) else { return .undefined }
             return .implicit(f)
 
         case .polarCurve(let src, let tMin, let tMax):
             // r = f(θ)：x = f(θ)cos θ，y = f(θ)sin θ，按参数曲线算（参数名换成 t）
+            let vars = variables(for: [src])
             guard let e = try? DynamicText.cachedParse(src), tMax > tMin else { return .undefined }
-            let f = Self.renaming(e, ["theta", "θ"], to: "t"), t = Expr.variable("t")
+            let f = Self.renaming(e.bindingMeasures(vars), ["theta", "θ"], to: "t"), t = Expr.variable("t")
+            guard f.resolves("t", vars) else { return .undefined }
             return .function(FunctionGeom(form: .parametric(.binary("*", f, .call("cos", [t])), .binary("*", f, .call("sin", [t]))),
-                                          tMin: tMin, tMax: tMax, variables: variables))
+                                          tMin: tMin, tMax: tMax, variables: vars))
 
         case .polarPoint(let o, let rs, let angle):
             let base: Vec2
@@ -1177,7 +1193,9 @@ struct SolverContext {
         case .parametric(let sx, let sy, let tMin, let tMax):
             guard let ex = try? DynamicText.cachedParse(sx), let ey = try? DynamicText.cachedParse(sy),
                   tMax > tMin else { return .undefined }
-            return .function(FunctionGeom(form: .parametric(ex, ey), tMin: tMin, tMax: tMax, variables: variables))
+            let vars = variables(for: [sx, sy])
+            guard ex.resolves("t", vars), ey.resolves("t", vars) else { return .undefined }
+            return .function(FunctionGeom(form: .parametric(ex.bindingMeasures(vars), ey.bindingMeasures(vars)), tMin: tMin, tMax: tMax, variables: vars))
 
         case .pointOnCurve(let cid, let t):
             switch g(cid) {

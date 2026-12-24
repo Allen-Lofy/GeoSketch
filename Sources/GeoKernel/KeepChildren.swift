@@ -28,8 +28,19 @@ extension Sketch {
             result.append(o)
             return o.id
         }
-        for o in all {
-            if gone.contains(o.id) { continue }
+        let ctx = EvalContext.of(self, geometry: g)
+        for original in all {
+            if gone.contains(original.id) { continue }
+            var o = original
+            // 式子里用到被删图形的坐标、长度：换成现在的数
+            let used = namedParents(of: o.definition).filter(gone.contains)
+            if !used.isEmpty {
+                let names = Set(used.compactMap { self[$0]?.name })
+                let angles = names.reduce(into: [String: String]()) { if let v = ctx.variables[$1] { $0[$1] = MeasureText.number(v) } }
+                func fix(_ s: String) -> String { MeasureText.freezing(Sketch.replacing(s, angles, calls: []), names, ctx) }
+                o.definition = o.definition.mapExpressions(fix)
+                if let t = o.label.text, !t.contains("{{") { o.label.text = fix(t) }
+            }
             if o.kind == .button {
                 var kept = o
                 if case .button(var spec) = kept.definition {

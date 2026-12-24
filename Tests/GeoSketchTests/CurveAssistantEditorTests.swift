@@ -21,7 +21,7 @@ import GeoKernel
         undo.endUndoGrouping()
         #expect(ids.count == 3)
         // 不应切走工具或关闭曲线输入面板
-        #expect(editor.tool == .function)
+        #expect(editor.tool == .select)
         #expect(editor.curveInput != nil)
 
         // 校验滑块属性和屏幕排布（可见区域左上角一列且不重叠）

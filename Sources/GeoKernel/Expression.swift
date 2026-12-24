@@ -488,19 +488,11 @@ public struct EvalContext {
     public static let defaultSequenceKey = "\0seq"
 
     public static func of(_ sketch: Sketch, geometry: [UUID: Geometry], space: [UUID: SpacePoint] = [:]) -> EvalContext {
-        let byName = Dictionary(sketch.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
-        let defaultSeq = sketch.objects.first { $0.kind == .sequence && $0.name == "a" }?.id
-            ?? sketch.objects.first { $0.kind == .sequence }?.id
-        return EvalContext(variables: Solver.variables(of: sketch),
-                           object: { name in
-                               if name == defaultSequenceKey { return defaultSeq.flatMap { geometry[$0] } }
-                               return byName[name].flatMap { geometry[$0] }
-                           },
-                           space: { name in byName[name].flatMap { space[$0] } })
+        let vars = Solver.includingAngles(sketch.objects, geometry: geometry, variables: Solver.variables(of: sketch))
+        return of(sketch, result: SolveResult(geometry: geometry, variables: vars, space: space))
     }
 
     public static func of(_ sketch: Sketch, result: SolveResult) -> EvalContext {
-        // [改动] 用求解结果里的变量（含角标记的名字，如 ang1）；原来回退到只有滑块的 Solver.variables(of:)
         let byName = Dictionary(sketch.objects.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
         let defaultSeq = sketch.objects.first { $0.kind == .sequence && $0.name == "a" }?.id
             ?? sketch.objects.first { $0.kind == .sequence }?.id
@@ -515,6 +507,7 @@ public struct EvalContext {
 
 extension Expr {
     public func evaluate(_ ctx: EvalContext) throws -> Double {
+        if case .call = self, let m = measure, let v = ctx.variables[m.key] { return v }
         switch self {
         case .number(let v):
             return v
@@ -597,6 +590,7 @@ extension Expr {
             }
             if ok { return product }
         }
+        if let c = ObjectRefs.subscripted(name), let p = ctx.object(c.point)?.asPoint { return c.axis == "x" ? p.x : p.y }
         throw ExprError("未知变量“\(name)”")
     }
 
@@ -904,8 +898,9 @@ extension Expr {
         case .call(let name, let args):
             let inner = args.map { $0.latexString(parentPrec: 0) }.joined(separator: ",")
             switch name {
-            case "x" where !(args.count == 1 && { if case .variable = args[0] { return true }; return false }()),
-                 "y" where !(args.count == 1 && { if case .variable = args[0] { return true }; return false }()):
+            // 点的坐标按教材写 x_A（点的名字是大写字母）
+            case "x", "y":
+                if args.count == 1, case .variable(let n) = args[0], n.first?.isUppercase == true { s = name + "_{" + n + "}"; break }
                 s = name + "\\left(" + inner + "\\right)"
             case "sqrt": s = "\\sqrt{" + inner + "}"
             case "cbrt": s = "\\sqrt[3]{" + inner + "}"

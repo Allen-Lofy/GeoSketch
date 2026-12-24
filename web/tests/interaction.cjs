@@ -9,6 +9,73 @@ const site = path.resolve(__dirname, '../../build/web-dist')
 // 可把 Windows 包解压后的 site 目录作为参数，直接检查随包发布的脚本和内核。
 const windowsSite = process.argv[2] ? path.resolve(process.argv[2]) : site
 
+// 画出 45° 的 ang1，保持角标记选中，像录屏里那样点旋转、点顶点。
+async function checkRotationInput(page) {
+  const canvas = page.locator('#canvas')
+  const vertex = { x: 300, y: 420 }
+  await page.click('#palette [data-t="angleMark"]')
+  for (const position of [{ x: 500, y: 420 }, vertex, { x: 500, y: 220 }]) await canvas.click({ position })
+  await page.click('#palette [data-t="rotate"]')
+  await canvas.click({ position: vertex })
+  const field = page.locator('#sheet-rows input[type=text]')
+  const ok = page.locator('#sheet-ok')
+  await field.fill('90-')
+  await page.locator('#sheet-ok:disabled').waitFor()
+  await page.locator('#sheet-rows select').selectOption({ label: 'ang1 (45°)' })
+  await page.locator('#sheet-rows').getByText('= 45°', { exact: true }).waitFor()
+  assert.equal(await field.inputValue(), '90-ang1')
+  assert.ok(await ok.isEnabled())
+  await field.fill('90-ang2')
+  await page.locator('#sheet-ok:disabled').waitFor()
+  await field.fill('')
+  await field.pressSequentially('90-ang1', { delay: 40 })
+  await ok.click()
+  await page.locator('#modal').waitFor({ state: 'hidden' })
+  const objects = await page.evaluate(() => JSON.parse(geo.call('save')).objects)
+  const image = objects.find(o => o.name === "ang1'")
+  assert.equal(image.definition.transformed.transform.rotate.angle, '90-ang1')
+  await page.evaluate(() => geo.call('new'))
+}
+
+// 用 Windows 的剪贴板接口检查 SDE，标尺和复制都不应改动几何对象。
+async function checkEE(page) {
+  const result = await page.evaluate(() => {
+    const error = geo.call('script', { v: 'ax = axes()\nA = (1,1)' })
+    const before = geo.call('save')
+    const unit = geo.call('eeImportUnit')
+    const full = geo.call('tikzTex')
+    geo.call('openSettings')
+    geo.call('settingsPage', { x: 4 })
+    const rows = geo.call('state', { p: [0, 1] }).settings
+    const set = (s, v) => geo.call('act', { k: rows.find(r => r.s === s).k, v })
+    set('单位', '2')
+    set('每个数学单位', '20')
+    set('⌘C 拷贝为', '3')
+    geo.call('saveSettings')
+    geoNative.tikzToWsd = async r => { window.eeTex = r.tikz; return 'test' }
+    geoNative.writeSde = async r => { window.eeCopy = r; return true }
+    document.dispatchEvent(new ClipboardEvent('copy'))
+    return { error, before, unit, full, custom: geo.call('eeImportUnit') }
+  })
+  assert.equal(result.error, '')
+  assert.equal(result.unit, 4000)
+  assert.ok(result.full.includes('x=28.3465bp'))
+  assert.equal(result.custom, 8000)
+  await page.waitForFunction(() => window.eeCopy)
+  const copy = await page.evaluate(() => {
+    const after = geo.call('save')
+    geo.call('resetPage')
+    geo.call('saveSettings')
+    geo.call('settingsPage', { x: 0 })
+    geo.call('new')
+    return { after, tex: eeTex, data: eeCopy, unit: geo.call('eeImportUnit') }
+  })
+  assert.deepEqual(JSON.parse(copy.after), JSON.parse(result.before))
+  assert.ok(copy.tex.includes('x=56.6929bp') && copy.tex.includes('circle[radius=0.992bp]') && copy.tex.includes('$O$'))
+  assert.equal(copy.data.axes, '0')
+  assert.equal(copy.unit, 4000)
+}
+
 // 录屏里的操作：画完线段保持原工具，滚到属性栏底部，鼠标依次停在 A、B、A。
 // 画布上的点可能一直高亮，但属性行在重建后的第一帧会失去 :hover，须逐帧检查行本身。
 async function checkSegmentHover(page) {
@@ -89,6 +156,14 @@ async function checkSpaceTemplates(page) {
     out.flat = [st().is3D, card('线面角').u, cards().some(r => r.s === '坐标系')]
     press(card('线面角').k)
     out.inserted = st().hint
+    out.figure = st().objects
+    const panel = geo.call('state', { p: [0, 0] }), rows = panel.inspector ?? panel.rows ?? []
+    const button = rows.flatMap(r => [r, ...(r.o ?? [])]).find(r => (r.s ?? r.l ?? '').includes?.('转为平面图形'))
+    out.keys = button ? null : JSON.stringify(Object.keys(panel)).slice(0, 900) + JSON.stringify(rows.slice(-6))
+    if (button) press(button.k)
+    out.flat2 = [st().objects, st().hint]
+    geo.call('undo')
+    out.back = st().objects
     geo.call('new')
     return out
   })
@@ -97,6 +172,157 @@ async function checkSpaceTemplates(page) {
   assert.deepEqual(r.editing, [true, r.first, true])
   assert.equal(r.badge, '已修改'); assert.equal(r.restored, '')
   assert.deepEqual(r.flat, [false, '三维', true]); assert.match(r.inserted, /已放进三维图/)
+  assert.equal(r.keys, null)
+  assert.ok(r.flat2[0] > 10, String(r.flat2)); assert.match(r.flat2[1], /已转为平面图形/); assert.equal(r.back, r.figure)
+}
+
+// Windows 版：三维画板里也有 AI 助手。模型是假的（window.fakeAI 依次给出工具调用），走完一次提问、录视频、撤销
+async function checkSpaceAssistant(page) {
+  await page.evaluate(() => {
+    const calls = [
+      ['canvas_edit', { set: 'A = point3(0,0,0)\nB = point3(2,0,0)\nC = point3(0,2,0)\nP = point3("x(A)","y(A)",2)\ng = polygon3(A,B,C) [fill=0, width=0]\nc = pyramidFrom(g, P)' }],
+      ['canvas_motion', { objects: [{ name: '视角', seconds: 0.5 }] }], ['canvas_look', {}], ['canvas_record', {}],
+    ]
+    window.asked = []
+    geoNative.http = async r => {
+      const b = JSON.parse(r.body), n = b.messages.filter(m => m.role === 'tool').length, c = calls[n]
+      asked.push(b)
+      const delta = c ? { tool_calls: [{ index: 0, id: 'c' + n, type: 'function', function: { name: c[0], arguments: JSON.stringify(c[1]) } }] } : { content: '画好了' }
+      geoNative.onhttp({ rid: r.rid, line: 'data: ' + JSON.stringify({ choices: [{ delta }] }) })
+      geoNative.onhttp({ rid: r.rid, line: 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}' })
+      geoNative.onhttp({ rid: r.rid, line: 'data: [DONE]' })
+      return { status: 200, body: '' }
+    }
+    geo.call('newSpace')
+  })
+  // 快捷键和“显示”菜单走同一个请求：开、关、再用图标打开
+  await page.keyboard.press('Control+k')
+  await page.locator('.ai-ex').first().waitFor({ timeout: 5000 })
+  await page.evaluate(() => geo.call('run', { v: 'cmd:assistant' }))
+  await page.locator('.ai-ex').first().waitFor({ state: 'hidden', timeout: 5000 })
+  await page.click('#b-ai')
+  assert.deepEqual(await page.locator('.ai-ex').count(), 3)
+  assert.match(await page.locator('.ai-ex').nth(1).textContent(), /二面角/)
+  await page.fill('#ai-text', '画一个三棱锥，让视角转一圈')
+  await page.press('#ai-text', 'Enter')
+  await page.locator('.ai-reply').getByText('画好了').waitFor({ timeout: 30000 })
+  const r = await page.evaluate(() => ({ st: geo.call('state', { p: [0, 0] }), first: asked[0], tools: asked.at(-1).messages.filter(m => m.role === 'tool').map(m => m.content) }))
+  assert.equal(r.st.objects, 6)
+  assert.ok(r.st.motion, '运动控制台应打开')
+  assert.match(r.first.messages[0].content, /pyramidFrom/)
+  assert.match(r.first.messages.at(-1).content, /\[当前画板\] 三维/)
+  assert.ok(r.first.tools.some(t => t.function.name === 'canvas_motion'))
+  assert.equal(r.tools.length, 4)
+  assert.ok(r.tools.every(t => !t.startsWith('失败')), r.tools.join('\n'))
+  assert.match(r.tools[3], /动的是 视角/)
+  assert.equal(await page.locator('.ai-video video').count(), 1)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+  await page.getByText('撤销这次修改').click()
+  assert.equal(await page.evaluate(() => geo.call('state', { p: [0, 0] }).objects), 0)
+  // 回到平面画板：换成平面的工具和例子，⌘K / 图标照常
+  await page.evaluate(() => geo.call('new'))
+  await page.click('#ai-new')
+  assert.match(await page.locator('.ai-ex').first().textContent(), /外接圆/)
+  await page.click('#ai-close')
+}
+
+// 曲线面板和工具分开；按类别显示；网格工具；自定义工具和插件
+async function checkGroupFeatures(page, native) {
+  const canvas = page.locator('#canvas'), pick = t => page.click(`#palette [data-t="${t}"]`)
+  const objects = () => page.evaluate(() => JSON.parse(geo.call('save')).objects)
+  const kinds = async () => (await objects()).map(o => Object.keys(o.definition)[0])
+  await page.evaluate(() => geo.call('new'))
+  await pick('function')
+  await page.locator('#curve').waitFor()
+  // 换工具：面板不动，两个按钮各亮各的
+  await pick('point')
+  await page.locator('#palette [data-t="point"].on').waitFor()
+  const cls = t => page.locator(`#palette [data-t="${t}"]`).getAttribute('class')
+  assert.ok(await page.locator('#curve').evaluate(c => !c.classList.contains('parked') && c.offsetHeight > 150))
+  assert.deepEqual([await cls('function'), await cls('point')], ['open', 'on'])
+  // 收成一行还能写；画布上按 Esc 只退出工具
+  await page.click('#curve-park')
+  await page.waitForFunction(() => document.querySelector('#curve.parked math-field[data-ready]'))
+  const parked = () => page.locator('#curve').evaluate(c => [c.offsetHeight, c.querySelector('math-field').offsetWidth])
+  assert.ok((await parked())[0] < 64 && (await parked())[1] > 300, '收成一行 ' + await parked())
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-row.png' })
+  await page.keyboard.press('Escape')
+  assert.ok(await page.locator('#curve').isVisible())
+  await page.locator('#curve math-field').evaluate(m => { m.focus(); m.executeCommand('selectAll') })
+  await page.keyboard.type('x+1', { delay: 20 })
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 1)
+  await page.locator('#curve-ok').getByText('新建下一条').waitFor()
+  await page.click('#curve-park')
+  await page.waitForFunction(() => document.querySelector('#curve:not(.parked) math-field[data-ready]'))
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-full.png' })
+  // 光标在式子框里时点一下画布，单字母快捷键就归画布；F 是面板的开关
+  await page.locator('#curve math-field').first().evaluate(m => m.focus())
+  await canvas.click({ position: { x: 60, y: 60 } })
+  await page.keyboard.press('p')
+  await page.locator('#palette [data-t="point"].on').waitFor()
+  assert.ok(await page.locator('#curve').isVisible())
+  await page.keyboard.press('f')
+  await page.locator('#curve').waitFor({ state: 'hidden' })
+  await page.locator('#palette [data-t="point"].on').waitFor()
+  assert.equal((await kinds()).length, 1)
+  await pick('grid')
+  await canvas.click({ position: { x: 200, y: 500 } })
+  assert.ok((await kinds()).includes('grid'))
+  const layer = await page.evaluate(() => geo.call('layers'))
+  assert.ok(layer.length >= 2 && JSON.stringify(layer).includes('坐标系和网格'))
+
+  // 式子里用点的坐标：拖动 A，曲线跟着变；没有的点要说清楚
+  await page.evaluate(() => geo.call('new'))
+  await pick('point')
+  await canvas.click({ position: { x: 300, y: 300 } })
+  await pick('function')
+  await page.waitForFunction(() => document.querySelector('#curve math-field[data-ready]'))
+  const write = async t => {
+    await page.locator('#curve math-field').first().evaluate(m => { m.focus(); m.executeCommand('selectAll') })
+    await page.keyboard.type(t, { delay: 20 })
+  }
+  await write('y=x+y(Q)')
+  await page.locator('#curve').getByText('画板上没有叫 Q 的点').waitFor()
+  await write('y=5x+y(A)-x(A)')
+  await page.locator('#curve').getByText('画板上没有叫 Q 的点').waitFor({ state: 'hidden' })
+  await page.click('#curve-ok')
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 2)
+  await page.click('#curve-cancel')
+  await pick('select')
+  const shot = () => canvas.screenshot({ clip: undefined })
+  const before = await shot()
+  await page.mouse.move(...await canvas.boundingBox().then(b => [b.x + 300, b.y + 300]))
+  await page.mouse.down()
+  await page.mouse.move(...await canvas.boundingBox().then(b => [b.x + 420, b.y + 200]), { steps: 6 })
+  await page.mouse.up()
+  const after = await shot()
+  assert.ok(!before.equals(after))
+  if (process.env.SHOTS) { require('fs').writeFileSync(process.env.SHOTS + '/fa.png', before); require('fs').writeFileSync(process.env.SHOTS + '/fb.png', after) }
+
+  await page.evaluate(() => geo.call('new'))
+  const plugin = name => JSON.stringify({ name: '测试插件', tools: [{ name, inputs: ['A', 'B'], script: 'A=(0,0)\nB=(2,0)\nM=midpoint(A,B)\nc=circle(M,A)' }] })
+  assert.ok(await page.evaluate(() => geo.call('installPlugin', { v: '{}' })), '不是插件的文件要报错')
+  assert.equal(await page.evaluate(v => geo.call('installPlugin', { v }), plugin('中点圆')), '')
+  await canvas.click({ position: { x: 300, y: 300 } })
+  await canvas.click({ position: { x: 420, y: 300 } })
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 4)
+  await page.evaluate(() => geo.call('new'))
+
+  if (!native) return
+  // 检查更新：只提示，链接固定指向 GitHub 的发布页
+  let tag = 'v9.0.1'
+  await page.route('https://api.github.com/**', r => r.fulfill({ json: { tag_name: tag, html_url: 'https://example.com/' }, headers: { 'access-control-allow-origin': '*' } }))
+  const menu = async () => { await page.getByRole('button', { name: '帮助', exact: true }).click(); await page.getByText('检查更新…', { exact: true }).click() }
+  await menu()
+  await page.locator('#update').getByText('GeoSketch 9.0.1 可以更新了').waitFor()
+  assert.equal(await page.locator('#update a').getAttribute('href'), 'https://github.com/Allen-Lofy/GeoSketch/releases/tag/v9.0.1')
+  await page.locator('#update').getByText('跳过这一版').click()
+  await page.locator('#update').waitFor({ state: 'hidden' })
+  tag = 'v0.4.2'
+  const said = page.waitForEvent('dialog').then(async d => { const m = d.message(); await d.accept(); return m })
+  await menu()
+  assert.ok((await said).startsWith('已经是最新版'))
 }
 
 async function check(browser, native) {
@@ -106,9 +332,10 @@ async function check(browser, native) {
   page.setDefaultTimeout(7000)
   await page.addInitScript(win => {
     localStorage.setItem('geosketch-intro-shown', '1')
+    if (win) localStorage.setItem('geosketch.aiConfig', JSON.stringify({ v: btoa(JSON.stringify({ provider: 'custom', entries: { custom: { key: '', model: 'fake', baseURL: 'http://127.0.0.1:9/v1', vision: true } }, confirms: true })) }))
     Object.defineProperty(navigator, 'platform', { value: 'Win32' })
     window.copies = []
-    if (win) window.geoNative = { slot: 1, title() {}, write: async r => { copies.push([r.png, r.flat]); (window.vectors ??= []).push(r.svg); (window.emfs ??= []).push(!!r.emf) } }
+    if (win) window.geoNative = { slot: 1, version: '0.4.2-dev+test.1224', title() {}, write: async r => { copies.push([r.png, r.flat]); (window.vectors ??= []).push(r.svg); (window.emfs ??= []).push(!!r.emf) } }
     else Object.defineProperty(navigator, 'clipboard', { value: { async write([item]) {
       const reader = new FileReader()
       reader.onload = () => copies.push([reader.result.split(',')[1]])
@@ -121,6 +348,8 @@ async function check(browser, native) {
   } else await page.goto(pathToFileURL(path.join(site, 'GeoSketch.html')).href)
   await page.waitForFunction(() => window.geo)
   await checkWheel(page)
+  await checkRotationInput(page)
+  if (native) await checkEE(page)
   await checkSegmentHover(page)
   assert.equal(await page.evaluate(() => geo.call('script', { v: 'A = (-2,0)\nB = (2,0)\ns = segment(A,B)\nC = midpoint(A,B)' })), '')
   const canvas = page.locator('#canvas')
@@ -231,7 +460,10 @@ async function check(browser, native) {
     await frames()
     assert.deepEqual(await page.evaluate(() => stopSampling()), { blank: 0, moved: 0, lost: 0 }, mode)
   }
+  await checkGroupFeatures(page, native)
   await checkSpaceTemplates(page)
+  if (native) await checkSpaceAssistant(page)
+  else assert.ok(await page.locator('#b-ai').isHidden())
   assert.deepEqual(errors, [])
   console.log(native ? 'Windows 接口' : '单文件版', sizes, '通过')
   await page.close()

@@ -62,7 +62,8 @@ struct ToolPalette: View {
     }
 
     private func button(_ slot: Slot) -> some View {
-        let tool = slot.tool, active = editor.tool == tool
+        let tool = slot.tool, active = editor.isOn(tool)
+        let open = active && tool == .function   // 曲线面板开着：描边，和正在用的工具分得开
         let highlight = hovered == tool
         let folds = settings.value.toolbarFolded && slot.group.count > 1
         let key = slot.group[0].rawValue
@@ -72,7 +73,7 @@ struct ToolPalette: View {
             .frame(width: 22, height: 22)
             .frame(width: 34, height: 34)
             // 选中态保持 0.18 强调色背景，未选中悬停态使用 0.10 强调色背景，悬停与选中图标均高亮为强调色
-            .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.accentColor.opacity(0.18) : (highlight ? Color.accentColor.opacity(0.10) : Color.clear)))
+            .background(cell(active: active && !open, hover: highlight, open: open))
             .overlay(alignment: .bottomTrailing) {
                 if folds {
                     Path { p in p.move(to: CGPoint(x: 5, y: 0)); p.addLine(to: CGPoint(x: 5, y: 5)); p.addLine(to: CGPoint(x: 0, y: 5)); p.closeSubpath() }
@@ -109,6 +110,12 @@ struct ToolPalette: View {
                 Toggle("折叠工具栏（双击或长按换同组工具）", isOn: $settings.value.toolbarFolded)
                 workspaceItems
             }
+    }
+
+    private func cell(active: Bool, hover: Bool, open: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7), tint = active ? 0.18 : hover ? 0.10 : 0
+        return shape.fill(Color.accentColor.opacity(tint))
+            .overlay(shape.strokeBorder(Color.accentColor.opacity(open ? 0.7 : 0), lineWidth: 1.5))
     }
 
     /// 右键菜单：切换 / 编辑工作区（与“窗口 → 工作区”相同）

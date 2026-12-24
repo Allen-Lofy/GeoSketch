@@ -242,7 +242,7 @@ extension Geometry {
             guard f.inversion == nil else { return .undefined }
             f.inversion = i
             return .implicit(f)
-        case .text, .axes, .angle, .solid, .slider, .image, .ink, .button, .iterationCopies, .sequence, .undefined:
+        case .text, .axes, .angle, .solid, .slider, .image, .ink, .button, .iterationCopies, .sequence, .grid, .undefined:
             return .undefined
         }
     }
