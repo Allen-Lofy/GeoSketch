@@ -185,7 +185,7 @@ function refresh() {
   const sig = JSON.stringify([is3D, state.sections, state.folded, state.folded ? shownMap : 0, is3D ? 0 : localStorage.getItem(PRE + 'shortcuts')])
   if (sig !== paletteSig) { paletteSig = sig; drawPalette() }
   for (const b of $('palette').querySelectorAll('button')) { b.classList.toggle('on', b.dataset.t === state.tool); b.setAttribute('aria-pressed', b.dataset.t === state.tool) }
-  $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
+  $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); const _uh = state.toolbar && state.toolbar.axesOn ? '有坐标系：拷贝只带原点 O，1 单位 = 10mm（对齐 EE 默认刻度）' : '无坐标系：拷贝按缩放（100% = 10mm/单位）'; $('unit-hint').textContent = _uh; $('unit-hint').title = _uh;   // [改动 2026-12-23] 底栏单位规则提示 $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
   if (state.appearance !== appearance) { appearance = state.appearance; applyTheme() }
   $('coord').hidden = is3D; $('coord').replaceChildren(mathText(state.coord)); $('zoom').textContent = state.zoom + '%'
   $('z-slider').hidden = is3D
@@ -795,7 +795,7 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
           const t1 = call('tikzTex') || ''
           const cm = t1.match(/\\clip\s*\(([-0-9.]+),([-0-9.]+)\)\s*rectangle\s*\(([-0-9.]+),([-0-9.]+)\)/)
           call('toggleAxes')
-          const t2 = call('tikzTex') || ''
+          const t2 = call('tikzTex', { f: true }) || ''   // [改动 2026-12-23] 有坐标系：固定 1 单位=10mm（不管缩放）
           if (cm && t2) {
             const clip = [parseFloat(cm[1]), parseFloat(cm[2]), parseFloat(cm[3]), parseFloat(cm[4])]
             const box = await native.tikzBox({ tex: t2 }).catch(() => '')
