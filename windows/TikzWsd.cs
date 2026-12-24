@@ -747,7 +747,7 @@ namespace GeoSketch
         static byte[] BuildTextRecord(string text, double x, double y)
         {
             var rec = new List<byte>(Hex(TikzWsdData.TextNormalProtoHex));
-            rec[0x15] = 0x4a;                                        // FS Math Type 斜体
+            rec[0x15] = 0x0b;                                        // [改动 2026-12-25] 标签样式：用 EE「文字标注」Times New Roman 的字体槽 0x0b（原为 FS Math Type 的 0x4a）
             PutI32(rec, 0x0d, (int)x);                               // 坐标各 4 字节（和线段的一样）；只写低 16 位时，163 毫米以外的文字会绕回去
             PutI32(rec, 0x11, (int)y);
             byte[] textBytes = Encoding.Unicode.GetBytes(text);
@@ -977,6 +977,8 @@ namespace GeoSketch
         //   实测：把它放上剪贴板，EduEditor 里 Ctrl+V 直接粘出可编辑图形（不是文件图标）
         const string SdeHeaderHex = "04370800020400000004000000010001002e019100fffeff0c4600530020004d0061007400680020005400790070006500fffeff004a004a0002009100020000000000000000000000";
 
+        static string MathSdeHeaderHex = "043708000204000000040000000100010029011101fffeff0f540069006d006500730020004e0065007700200052006f006d0061006e00fffeff000b000b002200110102000000840300000000f5210000a91a00001c280000bd22000001000000";   // [改动 2026-12-25] EE「文字标注·数学」自己的 97 字节 SDE 头（count 在 0x5d）
+
         public static byte[] SdeGraphics(byte[] wsd)
         {
             if (wsd == null) return null;
@@ -988,8 +990,10 @@ namespace GeoSketch
             uint W = (uint)(wsd[recEnd + 8] | (wsd[recEnd + 9] << 8) | (wsd[recEnd + 10] << 16) | (wsd[recEnd + 11] << 24));
             uint H = (uint)(wsd[recEnd + 12] | (wsd[recEnd + 13] << 8) | (wsd[recEnd + 14] << 16) | (wsd[recEnd + 15] << 24));
             var outb = new List<byte>();
-            outb.AddRange(Hex(SdeHeaderHex));
-            AddU32(outb, W); AddU32(outb, H); AddU32(outb, (uint)count);
+            // [改动 2026-12-25] 改用 EE「文字标注·数学」的 97 字节头（Times New Roman），不再用 FS Math Type 的 85 字节头
+            var mh = Hex(MathSdeHeaderHex);
+            BitConverter.GetBytes((uint)count).CopyTo(mh, 0x5d);
+            outb.AddRange(mh);
             for (int i = recStart; i < recEnd; i++) outb.Add(wsd[i]);
             for (int i = 0; i < 74; i++) outb.Add(0);
             return outb.ToArray();
