@@ -24,6 +24,7 @@ namespace GeoSketch
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Contains("--mcp")) { Mcp.Run(); return; }
             args = args.Where(a => a != "--dev").ToArray();
             if (!File.Exists(Path.Combine(Home, "site", "geo.wasm")) || !File.Exists(Path.Combine(Home, "Microsoft.Web.WebView2.WinForms.dll")))
             {
@@ -140,7 +141,7 @@ namespace GeoSketch
                 {
                     try
                     {
-                        if (p.Id != me.Id && p.SessionId == me.SessionId)
+                        if (p.Id != me.Id && p.SessionId == me.SessionId && !IsMcp(p.Id))
                         {
                             version = System.Diagnostics.FileVersionInfo.GetVersionInfo(p.MainModule.FileName).ProductVersion;
                             if (!string.IsNullOrEmpty(version) && version != Application.ProductVersion) return p;
@@ -150,6 +151,14 @@ namespace GeoSketch
                     p.Dispose();
                 }
             return null;
+        }
+
+        /// AI 客户端在后台开着的 MCP 服务：没有窗口，不用问要不要关
+        static bool IsMcp(int process)
+        {
+            if (!Mutex.TryOpenExisting(Mcp.Mark(process), out var m)) return false;
+            m.Dispose();
+            return true;
         }
 
         static bool Send(string[] args)

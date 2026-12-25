@@ -300,8 +300,8 @@ extension ImplicitGeom {
         }
         var step = dense ? 4.0 : 2.0
         for _ in 0..<5 {
-            let nx = 16 * max(1, Int(ceil(resolution.x / (16 * step))))
-            let ny = 16 * max(1, Int(ceil(resolution.y / (16 * step))))
+            let nx = 16 * max(1, Int(limited: ceil(resolution.x / (16 * step)), 1e4))
+            let ny = 16 * max(1, Int(limited: ceil(resolution.y / (16 * step)), 1e4))
             let grid = Grid(start: start, dx: size.x / Double(nx), dy: size.y / Double(ny),
                             nx: nx, ny: ny, wrap: program.periodic, reverse: program.symmetric,
                             evaluate: evaluate)

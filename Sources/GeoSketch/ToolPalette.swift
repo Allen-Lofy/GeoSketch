@@ -7,6 +7,7 @@ struct ToolPalette: View {
     @ObservedObject var workspaces = WorkspaceStore.shared
     @ObservedObject private var shortcuts = ShortcutStore.shared
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var plugins = PluginStore.shared
     private let columns = [GridItem(.fixed(34), spacing: 4), GridItem(.fixed(34), spacing: 4)]
     /// 折叠时每组上次用的工具（组里第一个工具 → 显示的工具）
     @State private var shown: [String: Tool] = [:]
@@ -106,6 +107,7 @@ struct ToolPalette: View {
                 }
                 if tool != .select {
                     Button("在工具栏中隐藏“\(tool.title)”") { workspaces.hide(tool) }
+                    if tool.isPlugin { Button("管理自定义工具和插件…") { editor.tool = .custom } }
                 }
                 Toggle("折叠工具栏（双击或长按换同组工具）", isOn: $settings.value.toolbarFolded)
                 workspaceItems

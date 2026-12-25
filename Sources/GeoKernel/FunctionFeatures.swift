@@ -28,7 +28,7 @@ public enum FunctionFeatures {
         // 导函数（符号求导）：极值点在导数的零点上，求零点能准到 1e-15；直接找最小值只能准到 1e-8 左右
         // （函数在极值附近很平），那样 √3/3 这类精确值就认不出来
         var deriv: FunctionGeom?
-        if case .graph(let e) = f.form, let d = try? Symbolic.derivative(e) {
+        if case .graph(let e) = f.form, let d = try? Symbolic.derivative(e, known: Set(f.variables.keys)) {
             deriv = FunctionGeom(form: .graph(d), tMin: f.tMin, tMax: f.tMax, variables: f.variables)
         }
         let xs = (0...n).map { r.lowerBound + (r.upperBound - r.lowerBound) * Double($0) / Double(n) }

@@ -863,7 +863,7 @@ public enum SequenceSolver {
         // 最后四项的变化比整体变化小得多，才算“趋于稳定”
         guard spread <= max(1e-9, 0.1 * abs((vals.max() ?? last) - (vals.min() ?? first))) else { return nil }
         let r = (last * 1e4).rounded() / 1e4
-        if r == r.rounded() { return String(Int(r)) }
+        if r == r.rounded(), abs(r) < 1e15 { return String(Int64(r)) }
         return String(r)
     }
 
@@ -876,7 +876,7 @@ public enum SequenceSolver {
               let rawN = try? countAST.evaluate(context),
               rawN.isFinite else { return nil }
 
-        let requested = max(0, Int(floor(rawN + 1e-9)))
+        let requested = max(0, Int(limited: floor(rawN + 1e-9)))
         let actualCount = min(requested, SequenceSpec.maxCount)
         let truncated = requested > SequenceSpec.maxCount
 

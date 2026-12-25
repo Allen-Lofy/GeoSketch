@@ -86,6 +86,7 @@ struct PadRail: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject var state: PadState
     @ObservedObject private var workspaces = WorkspaceStore.shared
+    @ObservedObject private var plugins = PluginStore.shared
     @State private var shown: [String: Tool] = [:]
     @State private var lastTap: (key: String, at: TimeInterval) = ("", 0)
     let height: CGFloat
@@ -196,6 +197,7 @@ struct PadRail: View {
 struct AllToolsPanel: View {
     @ObservedObject var editor: EditorModel
     @ObservedObject private var workspaces = WorkspaceStore.shared
+    @ObservedObject private var plugins = PluginStore.shared
     @State private var editing = false
     let height: CGFloat
     var compact = false
@@ -216,8 +218,10 @@ struct AllToolsPanel: View {
             .frame(height: 46).padding(.horizontal, 16)
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(Tool.groups.enumerated()), id: \.offset) { i, tools in
-                        Text(Tool.groupTitles[i]).font(.footnote).foregroundStyle(.secondary).padding(.leading, 8).padding(.top, 5)
+                    let groups = Tool.groups.enumerated().map { (Tool.groupTitles[$0], $1) } + PluginRegistry.groups.map { ($0.title, $0.tools) }
+                    ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                        let tools = g.1
+                        Text(g.0).font(.footnote).foregroundStyle(.secondary).padding(.leading, 8).padding(.top, 5)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(compact ? 58 : 64), spacing: 2), count: 7), alignment: .leading, spacing: 1) {
                             ForEach(tools.filter { $0 != .select }) { t in
                                 Button { editing ? toggle(t) : pick(t) } label: {

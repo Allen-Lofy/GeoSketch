@@ -1,6 +1,6 @@
 import Foundation
 
-public struct EditError: Error, CustomStringConvertible {
+public struct EditError: LocalizedError, CustomStringConvertible {
     public let description: String
     public init(_ d: String) { description = d }
 }

@@ -10,7 +10,7 @@ import Foundation
 // 格式见 GeoGebra 仓库的 doc/xsd/common.xsd。代码是照着格式自己写的，没有用 GeoGebra 的源码。
 
 public enum GeoGebraImport {
-    public struct Failure: Error, CustomStringConvertible {
+    public struct Failure: LocalizedError, CustomStringConvertible {
         public var description: String
         public init(_ d: String) { description = d }
     }
@@ -353,10 +353,8 @@ final class GGBBuilder {
         return (x, y)
     }
 
-    /// 坐标是式子的点：先沿 x 轴走 x，再往上走 y
-    func computed(_ x: String, _ y: String) -> Definition {
-        .polarPoint(origin: helper(.polarPoint(origin: nil, r: x, angle: "0")), r: y, angle: "90")
-    }
+    /// 坐标是式子的点
+    func computed(_ x: String, _ y: String) -> Definition { .computedPoint(x: x, y: y) }
 
     /// x = a、y = a x + b，里面有滑块或算出来的数
     func lineEquation(_ l: String, _ exp: String) -> Definition? {
@@ -620,7 +618,7 @@ final class GGBBuilder {
 
         case "Derivative":
             guard let src = inp.first.flatMap({ functions[$0] }) else { return false }
-            let times = inp.count >= 2 ? (value(inp[1], sliders: false).map { Int($0) } ?? 0) : 1
+            let times = inp.count >= 2 ? (value(inp[1], sliders: false).map { Int(limited: $0, 1e6) } ?? 0) : 1
             guard (1...4).contains(times), var e = try? ExprParser.parse(src) else { return false }
             for _ in 0..<times { guard let d = try? Symbolic.derivative(e) else { return false }; e = d }
             functions[first] = e.latex
@@ -708,7 +706,7 @@ final class GGBBuilder {
             return inner.trimmingCharacters(in: .whitespaces).isEmpty ? [] : Self.splitTopLevel(inner, by: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         }
         guard let (name, a) = Self.call(t) else { return nil }
-        func count(_ i: Int) -> Int? { a.indices.contains(i) ? value(a[i]).map { Int($0.rounded()) } : nil }
+        func count(_ i: Int) -> Int? { a.indices.contains(i) ? value(a[i]).map { Int(limited: $0.rounded(), 1e9) } : nil }
         switch name {
         case "Sequence", "序列":
             if a.count <= 3, let x = value(a[0]) {      // Sequence(5)、Sequence(2, 8)
@@ -758,7 +756,7 @@ final class GGBBuilder {
         guard let l = a.first.flatMap(items), !l.isEmpty else { return nil }
         switch (name, a.count) {
         case ("Element", 2):
-            guard let i = value(a[1]).map({ Int($0.rounded()) }), l.indices.contains(i - 1) else { return nil }
+            guard let i = value(a[1]).map({ Int(limited: $0.rounded(), 1e9) }), l.indices.contains(i - 1) else { return nil }
             return l[i - 1]
         case ("First", 1): return l.first
         case ("Last", 1): return l.last
@@ -833,7 +831,7 @@ final class GGBBuilder {
         guard let first = out.first, !first.isEmpty || out.count > 1 else { return false }
         var verts: [UUID]
         let pts = inp.map { point($0) }
-        if inp.count == 3, let a = pts[0], let b = pts[1], let n = value(inp[2]).map({ Int($0.rounded()) }), n >= 3, n <= 100 {
+        if inp.count == 3, let a = pts[0], let b = pts[1], let n = value(inp[2]).map({ Int(limited: $0.rounded(), 1e9) }), n >= 3, n <= 100 {
             // 正多边形：输出里新的顶点按位置对应到第几个顶点
             verts = [a, b]
             var made: [Int: UUID] = [:]

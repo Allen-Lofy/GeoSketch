@@ -10,11 +10,42 @@ static class Tests
     static int failed;
     static void Check(bool ok, string what) { Console.WriteLine((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; }
 
+    /// MCP 读写文件
+    static void McpFileTests()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "geosketch 测试 " + Guid.NewGuid().ToString("N"));
+        var old = McpFiles.Backups;
+        McpFiles.Backups = Path.Combine(dir, "Backups");
+        string error(string op, string path, string to = null, string data = null) => McpFiles.Do(op, path, to, data).TryGetValue("error", out var e) ? (string)e : null;
+        bool yes(string op, string path) => (bool)McpFiles.Do(op, path, null, null)["yes"];
+        try
+        {
+            var a = Path.Combine(dir, "图 1.geosketch"); byte[] one = { 1, 2, 3 }, two = { 4 };
+            Check(error("write", a, null, "AQID") != null, "MCP：文件夹不存在时写不进去");
+            Check(error("makeDirectory", dir) == null && yes("isDirectory", dir) && yes("exists", dir), "MCP：新建文件夹");
+            Check(error("write", a, null, Convert.ToBase64String(one)) == null && File.ReadAllBytes(a).SequenceEqual(one), "MCP：写新文件");
+            Check(error("write", a, null, Convert.ToBase64String(two)) == null && File.ReadAllBytes(a).SequenceEqual(two), "MCP：覆盖文件");
+            Check((string)McpFiles.Do("read", a, null, null)["data"] == Convert.ToBase64String(two) && !yes("isDirectory", a), "MCP：读文件");
+            Check(Directory.GetFiles(dir).Length == 1, "MCP：没有留下临时文件");
+            Check(error("remove", a) != null && File.Exists(a), "MCP：备份文件夹以外的文件不删");
+            Check(error("makeDirectory", McpFiles.Backups) == null, "MCP：备份文件夹");
+            var b = Path.Combine(McpFiles.Backups, "b.geosketch"); var c = Path.Combine(McpFiles.Backups, "a.geosketch");
+            Check(error("copy", a, b) == null && error("copy", a, c) == null && error("copy", a, c) != null, "MCP：备份，不覆盖已有的");
+            File.SetLastWriteTimeUtc(c, DateTime.UtcNow.AddHours(1));
+            Check(((string[])McpFiles.Do("list", McpFiles.Backups, "geosketch", null)["list"]).SequenceEqual(new[] { b, c }), "MCP：旧的在前");
+            Check(error("remove", b) == null && !File.Exists(b), "MCP：清理旧备份");
+            Check(McpFiles.Absolute("图.png") == null && McpFiles.Absolute("C:图.png") == null && McpFiles.Absolute("") == null, "MCP：相对路径不收");
+            Check(McpFiles.Absolute("~/x.png") == Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "x.png")), "MCP：~ 是用户文件夹");
+        }
+        finally { McpFiles.Backups = old; if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
     static int Main(string[] args)
     {
         SvgTests(args.Length > 2 ? args[2] : null);
         WsdDashTests();
         WsdScaleTests();
+        McpFileTests();
         var png = File.ReadAllBytes(args[0]);
         Check(Formats.PixelsPerMeter(png) == 8504, "PNG 的分辨率");
         Check(Formats.PixelsPerMeter(png.Take(40).ToArray()) == 3780, "没写完的 PNG 按 96 dpi");
@@ -95,6 +126,19 @@ static class Tests
             }
             CheckUnit(SdeImport.ToObjectsFromWsd(wsd, unit), "WSD");
             CheckUnit(SdeImport.ToObjects(TikzWsd.SdeGraphics(wsd), unit: unit), "SDE");
+        }
+        // EduEditor 2.0.8 里复制的、没有文字的图：头里没有字体，只有 33 字节，第一个图形也要读到
+        int Count(string hex, string key) => System.Text.RegularExpressions.Regex.Matches(
+            SdeImport.ToObjects(System.Convert.FromHexString(hex.PadRight(514, '0')), unit: 4000) ?? "", "\"" + key + "\"").Count;
+        Check(Count("04370800020000000000000000660900006d070000a62800004d36000003000000093105000004ffff01603000c0a0440040434401006004000040330000d96621ff00220000a0000000093105000004ffff01603000c0a044004043440100a0230000a0230000d96621ff00220000a0000000093105000004ffff01603000c0a0440040434401000014000060040000d96621ff00220000a0000000", "freePoint") == 3, "从 EduEditor 复制 3 个没有标签的点");
+        Check(Count("04370800020000000000000000260800002d06000006370000cd150000010000000f33ff000704ffff000000ff0022000050000000000400040001000100000001473000c0a04400404344020020030000c01200000032000020030000640000", "lineThrough") == 1, "从 EduEditor 复制 1 条线段");
+        // 剪贴板格式的头差一个字节，EduEditor 粘贴时就会闪退：头 85 字节、宽、高、记录数，然后紧跟第一条记录
+        foreach (var pt in new[] { "", ", ee label=14" })
+        {
+            var sde = TikzWsd.SdeGraphics(TikzWsd.Convert("\\begin{tikzpicture}[x=28.3465bp, y=28.3465bp" + pt + "]\n\\draw (0,0) -- (1,1);\n"
+                + "\\filldraw[fill=black, draw=black, ee point=4] (0,0) circle[radius=2bp];\n\\filldraw[fill=black, draw=black, ee point=4] (1,1) circle[radius=2bp];\n\\node at (2,1) {$A_{1}$};\n\\end{tikzpicture}"));
+            Check(BitConverter.ToInt32(sde, 85 + 8) == 4 && sde[85 + 12] == 0x0f && sde[85 + 13] == 0x33, "SDE 的头和记录数" + pt);
+            Check(System.Text.Encoding.Unicode.GetString(sde, 25, 30) == "Times New Roman" && BitConverter.ToInt32(sde, 71) == (pt == "" ? 900 : 1400), "SDE 的标签字体和字号" + pt);
         }
     }
 

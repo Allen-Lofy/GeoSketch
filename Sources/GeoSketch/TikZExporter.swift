@@ -84,20 +84,17 @@ struct TikZExporter {
     }
 
     /// EE 的比例独立于普通 TikZ。保留可见的数学范围，按标准缩放排版，避免缩放时点径和文字位置跟着变。
-    static func eeDrawing(_ editor: EditorModel, percent: Double, documentFont: Bool, originOnly: Bool = false) -> Result? {
+    static func eeDrawing(_ editor: EditorModel, documentFont: Bool, originOnly: Bool = false) -> Result? {
         let prefs = editor.prefs
         var vp = editor.viewport
         var opt = Options(settings: editor.settings)
-        opt.factor = percent / 100
-        if prefs.fixedEEScale {
-            let scale = ViewState().scale
-            let ratio = scale / vp.scale
-            vp.size = CGSize(width: vp.size.width * ratio, height: vp.size.height * ratio)
-            vp.scale = scale
-            opt.factor = prefs.mmPerUnit * 72 / (25.4 * scale)
-        }
+        // 每个数学单位的毫米数固定，和画板缩放、TikZ 的比例无关：EE 的坐标轴默认 10 毫米一格，这样 (1,1) 才对得上刻度
+        let scale = ViewState().scale, ratio = scale / vp.scale
+        vp.size = CGSize(width: vp.size.width * ratio, height: vp.size.height * ratio)
+        vp.scale = scale
+        opt.factor = prefs.mmPerUnit * 72 / (25.4 * scale)
         opt.originOnly = originOnly
-        opt.ee = .init(line: prefs.wsdLineWidth, label: prefs.wsdLabelSize)
+        opt.ee = .init(line: prefs.wsdLineWidth, label: prefs.eeLabelSize)
         opt.background = prefs.exportBackground
         opt.documentFontSize = documentFont
         let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: vp, showInk: editor.showInk, showButtons: prefs.exportButtons)
@@ -353,7 +350,7 @@ struct TikZExporter {
                 guard let plan = AxesPlan.make(spec, style: st, viewport: viewport),
                       let t = plan.texts.first(where: { $0.part == .origin }) else { return }
                 let dot = bp(0.875)
-                out.add("\\filldraw[fill=black, draw=black] (0,0) circle[radius=\(dot)];")
+                out.add("\\filldraw[fill=black, draw=black\(options.ee == nil ? "" : ", ee point=4")] (0,0) circle[radius=\(dot)];")
                 out.add(node(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out))
             } else {
                 drawAxes(spec, style: st, out: out)
@@ -613,12 +610,12 @@ struct TikZExporter {
                 guard b > a + 1e-12 else { continue }
                 if let pgf = Self.tikzExpr(seg.expr, shift: seg.shift, variables: fg.variables),
                    Self.isCleanOnSegment(fg, seg, a: a, b: b, viewport: vp) {
-                    let samples = max(25, min(120, Int(((b - a) * vp.scale / 3).rounded(.up))))
+                    let samples = max(25, min(120, Int(limited: ((b - a) * vp.scale / 3).rounded(.up))))
                     out.add("\\draw[\(strokeOptions(st, out: out)), domain=\(num(a)):\(num(b)), samples=\(samples)] plot (\\x, {\(pgf)});")
                 } else {
                     // 回退：按本段单独采样输出折线
                     let eval: (Double) -> Vec2? = { fg.piecewiseSegmentPoint(seg, at: $0) }
-                    let steps = min(2000, max(2, Int((b - a) * vp.scale / 4)))
+                    let steps = min(2000, max(2, Int(limited: (b - a) * vp.scale / 4)))
                     var cur: [CGPoint] = []
                     func flush() {
                         if cur.count >= 2 { out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(cur));") }
@@ -824,6 +821,7 @@ struct TikZExporter {
 
     /// 把 Expr 转成 PGF/TikZ plot / \foreach 可求值的数学表达式；不支持的运算返回 nil
     static func tikzExpr(_ expr: Expr, shift: Double, variables: [String: Double], variable: String = "x", atom: String? = nil) -> String? {
+        let expr = expr.splittingNames { $0 == variable || variables[$0] != nil }
         func fmt(_ v: Double) -> String {
             var s = String(format: "%.6f", v)
             if s.contains(".") {
@@ -1015,7 +1013,7 @@ struct TikZExporter {
             let rx = a.u.x, ry = a.v.y
             return "\(pt(a.point(a.t0))) arc[start angle=\(num(a.t0 * 180 / .pi, 3)), end angle=\(num(a.t1 * 180 / .pi, 3)), x radius=\(num(rx)), y radius=\(num(ry))]"
         }
-        let n = max(24, Int(abs(a.t1 - a.t0) / (2 * .pi) * 96))
+        let n = max(24, Int(limited: abs(a.t1 - a.t0) / (2 * .pi) * 96))
         return worldPolyline((0...n).map { a.point(a.t0 + (a.t1 - a.t0) * Double($0) / Double(n)) })
     }
 
@@ -1028,7 +1026,7 @@ struct TikZExporter {
         out.add("\\draw[\(color(RGBA(0.75, 0.75, 0.78), out)), line width=\(bp(4))] \(w(p0)) -- \(w(CGPoint(x: p0.x + len, y: p0.y)));")
         out.add("\\draw[\(color(st.color, out)), line width=\(bp(4))] \(w(p0)) -- \(w(knob));")
         out.add("\\filldraw[fill=white, draw=\(color(st.color, out)), line width=\(bp(2))] \(w(knob)) circle[radius=\(bp(7))];")
-        let decimals = sg.step > 0 ? max(0, Int(ceil(-log10(sg.step) - 1e-9))) : 2
+        let decimals = sg.step > 0 ? max(0, Int(limited: ceil(-log10(sg.step) - 1e-9))) : 2
         let text = "\(name)=\(AxesLayoutFormat.format(sg.value, decimals: min(4, decimals)))"
         let item = LatexRenderer.shared.item(text, size: 14, color: SketchRenderer.labelDefault)
         out.add(node(text, at: CGPoint(x: p0.x, y: p0.y + 10), size: item.size, fontSize: 14, color: SketchRenderer.labelDefault, out: out))

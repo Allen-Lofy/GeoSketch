@@ -46,6 +46,8 @@ public struct GeoObject: Codable, Equatable, Identifiable, Sendable {
     public var locked: Bool = false
     /// 动画设置（速度、方向……）。不为 nil 就是加进了运动控制台
     public var animation: AnimationSpec?
+    /// 按条件显示；nil 是一直显示
+    public var showWhen: ShowCondition?
 
     public init(id: UUID = UUID(), name: String, definition: Definition,
                 style: Style? = nil, label: LabelSpec? = nil, hidden: Bool = false, locked: Bool = false) {
@@ -190,6 +192,8 @@ public enum Definition: Codable, Equatable, Sendable {
     case section(a: UUID, b: UUID, c: UUID)
     /// 极坐标给出的点：从 origin（nil 为坐标原点）出发，长 r、方向 angle 度（从 x 轴正方向逆时针）。r、angle 是表达式
     case polarPoint(origin: UUID?, r: String, angle: String)
+    /// 坐标由式子决定的点：x、y 是表达式，可以用滑块、x(A)、dist(A,B)……
+    case computedPoint(x: String, y: String)
     /// 隐函数曲线，省略等号时右边为 0
     case implicit(equation: String, polar: Bool)
     /// 极坐标方程 r = f(θ)，θ ∈ [tMin, tMax]（弧度）
@@ -214,7 +218,7 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var kind: ObjectKind {
         switch self {
-        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint, .triangleCenter, .divisionPoint, .curveDivision, .footPoint, .polarPoint, .harmonicPoint: return .point
+        case .freePoint, .pointOnLine, .pointOnCircle, .midpoint, .intersection, .pointOnCurve, .solidVertex, .solidEdgePoint, .solidSurfacePoint, .regularVertex, .functionPoint, .triangleCenter, .divisionPoint, .curveDivision, .footPoint, .polarPoint, .computedPoint, .harmonicPoint: return .point
         case .lineThrough, .perpendicular, .parallel, .perpendicularBisector, .angleBisector, .axisLine, .tangent, .harmonicLine: return .line
         case .tangentPoint: return .point
         case .circle, .circle3, .circleRadius, .incircle, .compassCircle: return .circle
@@ -241,7 +245,7 @@ public enum Definition: Codable, Equatable, Sendable {
 
     public var dependencies: [UUID] {
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence, .grid: return []
+        case .freePoint, .computedPoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence, .grid: return []
         case .polarPoint(let o, _, _): return o.map { [$0] } ?? []
         case .harmonicPoint(let a, let b, let c), .harmonicLine(let a, let b, let c): return [a, b, c]
         case .curvePiece(let c, let f, let t, _, _): return [c] + [f, t].compactMap { $0 }
@@ -294,7 +298,7 @@ public enum Definition: Codable, Equatable, Sendable {
     public func remapped(_ m: [UUID: UUID]) -> Definition {
         func r(_ id: UUID) -> UUID { m[id] ?? id }
         switch self {
-        case .freePoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence, .grid: return self
+        case .freePoint, .computedPoint, .axes, .text, .function, .piecewise, .parametric, .solid, .conicEquation, .slider, .image, .implicit, .polarCurve, .ink, .sequence, .grid: return self
         case .polarPoint(let o, let rr, let a): return .polarPoint(origin: o.map(r), r: rr, angle: a)
         case .harmonicPoint(let a, let b, let c): return .harmonicPoint(a: r(a), b: r(b), c: r(c))
         case .harmonicLine(let a, let b, let c): return .harmonicLine(a: r(a), b: r(b), c: r(c))
@@ -722,7 +726,7 @@ public struct Style: Codable, Equatable, Sendable {
         switch def {
         case .freePoint, .pointOnLine, .pointOnCircle:
             return Style(color: .blue, pointSize: 4)
-        case .midpoint, .intersection, .tangentPoint, .regularVertex, .divisionPoint, .curveDivision, .footPoint, .harmonicPoint, .polarPoint:
+        case .midpoint, .intersection, .tangentPoint, .regularVertex, .divisionPoint, .curveDivision, .footPoint, .harmonicPoint, .polarPoint, .computedPoint:
             return Style(color: .gray, pointSize: 3.5)
         case .functionPoint:
             return Style(color: .red, pointSize: 3.5)

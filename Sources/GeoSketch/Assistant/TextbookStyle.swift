@@ -4,8 +4,8 @@ import GeoKernel
 /// AI 画的图的默认样子：黑线、不画网格、坐标轴只画需要的一段、立体里看不见的线用虚线。
 /// 只管还是默认样子的新对象；AI 写了颜色、线型的不动
 enum TextbookStyle {
-    /// 刚新建的对象。rich：讲解图，点大一些
-    static func apply(to s: inout Sketch, created: Set<UUID>, rich: Bool = false) {
+    /// 刚新建的对象。rich：讲解图，点大一些。keep：脚本里明写了要画的坐标轴部分（ConstructionScript.writtenAxisParts）
+    static func apply(to s: inout Sketch, created: Set<UUID>, rich: Bool = false, keep: Set<String> = []) {
         for i in s.objects.indices where created.contains(s.objects[i].id) {
             let base = Style.default(for: s.objects[i].definition)
             if rich && s.objects[i].style.color != base.color {       // 讲解图颜色多，太艳的收一收
@@ -35,7 +35,7 @@ enum TextbookStyle {
                 if o.style.color == base.color { s.objects[i].style.color = .blue; s.objects[i].style.lineWidth = 0 }
             case .axes(var a):
                 // 具体函数/数列要看得出数值，圆锥曲线的示意图不要刻度；写了间距的、数轴，留着
-                if a.showNumbers, a.tickStep == 0, a.showXAxis, a.showYAxis, !s.objects.contains(where: {
+                if a.showNumbers, keep.isDisjoint(with: ["ticks", "numbers"]), a.tickStep == 0, a.showXAxis, a.showYAxis, !s.objects.contains(where: {
                     if case .function = $0.definition { return true }
                     if case .piecewise = $0.definition { return true }
                     if case .sequence = $0.definition { return true }
@@ -75,13 +75,13 @@ enum TextbookStyle {
     }
 
     /// 每改一次之后：重定坐标轴的范围、立体里的虚线。
-    /// axes：这次提问里新建的、没写范围的坐标轴
+    /// axes：这次提问里新建的、没写范围的坐标轴；grid：用户或脚本说了要网格
     static func finish(_ s: inout Sketch, created: Set<UUID>, axes: Set<UUID>, grid: Bool = false) {
         dashHidden(&s, created: created)
         turnAngles(&s, created: created)
         for i in s.objects.indices where created.contains(s.objects[i].id) {
             guard case .axes(var a) = s.objects[i].definition else { continue }
-            a.showGrid = grid
+            a.showGrid = a.showGrid && (grid || !a.showXAxis && !a.showYAxis)      // 两根轴都不画的，就是只要网格
             if axes.contains(s.objects[i].id) {
                 a.xFinite = false
                 a.yFinite = false

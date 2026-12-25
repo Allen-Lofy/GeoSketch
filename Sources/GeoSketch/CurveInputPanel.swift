@@ -324,6 +324,7 @@ struct CurveInputPanel: View {
                 Text(width < 420 ? "补全积分或使用示例" : "请补全定积分，如 ∫₀ˣ t dt").font(.callout).lineLimit(1)
             } else if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1)
+                if mode != .sequence, !missingParams.isEmpty { Button("创建滑块") { createSliders(missingParams) }.controlSize(.small).fixedSize() }
             } else {
                 Text(stageTip + #" · LaTeX 写法：\sqrt{x}、\frac{1}{x}、\lfloor x\rfloor；也可以用滑块名字、x(A)、dist(A,B) 作参数"#)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -411,6 +412,7 @@ struct CurveInputPanel: View {
 
     var error: String? {
         if mode != .sequence, let msg = editor.evalContext.referenceProblem(in: currentExpressions) { return msg }
+        if mode != .sequence, !missingParams.isEmpty { return "还没有滑块 " + missingParams.joined(separator: "、") + "，点“创建滑块”添加" }
         if let id = editing, let def = definitionDraft, let n = editor.sketch.nameCycle(id, def) { return "\(n) 是由这条曲线作出来的，式子里不能再用它" }
         do {
             switch mode {
@@ -538,12 +540,12 @@ struct CurveInputPanel: View {
     /// 示例仅用于预览，提交始终校验完整的输入。
     func push() {
         guard loaded else { return }
-        if let example {
-            editor.curvePreview = .function(expr: example, xMin: number(minText) ?? nil, xMax: number(maxText) ?? nil)
-        } else {
-            editor.curvePreview = candidate == nil ? definition : nil
-        }
-        editor.curveDraft = example == nil && candidate == nil ? definition.map { .init(definition: $0, label: mode != .parametric && autoLabel ? previewLatex : nil) } : nil
+        let def = example == nil && candidate == nil ? definition : nil
+        let preview = example.map { Definition.function(expr: $0, xMin: number(minText) ?? nil, xMax: number(maxText) ?? nil) } ?? def
+        let draft = def.map { CurveDraft(definition: $0, label: mode != .parametric && autoLabel ? previewLatex : nil) }
+        // 拖滑块时每一步都会到这里，内容多半没变：一样就不写，写一次整个界面就要刷新一次
+        if editor.curvePreview != preview { editor.curvePreview = preview }
+        if editor.curveDraft != draft || !editor.curveDraftSeen { editor.curveDraft = draft }
     }
 
     private func load() {
@@ -634,6 +636,7 @@ struct CurveInputPanel: View {
             } else if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: 220).fixedSize(horizontal: true, vertical: false).help(error)
+                if mode != .sequence, !missingParams.isEmpty { Button("创建滑块") { createSliders(missingParams) }.fixedSize() }
             }
             Button { editor.curveParked = false } label: { Image(systemName: "chevron.up").frame(height: 16) }
                 .help("展开：定义域、曲线类型、常用曲线").accessibilityLabel("展开曲线面板")

@@ -227,7 +227,7 @@ struct SpaceRenderer {
         func line(_ from: Double, _ to: Double, _ at: (Double) -> CGPoint) {
             if to - from > 1e-9 { ctx.move(to: at(from)); ctx.addLine(to: at(to)) }
         }
-        let count = Int((g / step + 1e-9).rounded(.down))
+        let count = Int(limited: (g / step + 1e-9).rounded(.down), 1e4)
         for i in -count...count {
             let t = Double(i) * step
             if i == 0, scene.axes.showAxes {

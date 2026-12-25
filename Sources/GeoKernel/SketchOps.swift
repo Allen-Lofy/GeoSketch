@@ -292,7 +292,10 @@ extension Sketch {
 
     /// 取出这些对象及其全部祖先（保持顺序），用于保存模板
     public func extract(_ ids: Set<UUID>) -> [GeoObject] {
-        let all = ids.union(ancestors(of: ids))
+        var all = ids.union(ancestors(of: ids))
+        // 按条件显示的，条件里用到的图形也带上
+        let more = Set(objects.filter { all.contains($0.id) && $0.showWhen != nil }.flatMap { namedParents(in: ShowCondition.sides($0.showWhen!.text)) })
+        if !more.isSubset(of: all) { all.formUnion(more); all.formUnion(ancestors(of: more)) }
         return objects.filter { all.contains($0.id) }
     }
 
@@ -300,6 +303,12 @@ extension Sketch {
     /// bound：片段里的这些对象不插入，换成画板上已有的（自定义工具的已知对象）
     @discardableResult
     public mutating func insert(_ fragment: [GeoObject], skipDuplicateAxes: Bool = true, bound: [UUID: UUID] = [:]) -> [UUID] {
+        insertMapped(fragment, skipDuplicateAxes: skipDuplicateAxes, bound: bound).ids
+    }
+
+    /// 同 insert，另外返回片段里的对象各自成了画板上的哪一个（含 bound）
+    @discardableResult
+    public mutating func insertMapped(_ fragment: [GeoObject], skipDuplicateAxes: Bool = true, bound: [UUID: UUID] = [:]) -> (ids: [UUID], map: [UUID: UUID]) {
         var map = bound
         var newIds: [UUID] = []
         var renamed: [String: String] = [:]
@@ -318,7 +327,7 @@ extension Sketch {
             // 依赖缺失（被跳过的对象）则丢弃
             guard obj.parents.allSatisfy({ contains($0) }) else { continue }
             if objects.contains(where: { $0.name == obj.name }) {
-                let name = nextName(for: obj.kind)
+                let name = SmartSnap.isHelper(obj) ? SmartSnap.nextHelperName(self) : nextName(for: obj.kind)
                 renamed[obj.name] = name
                 obj.name = name
             }
@@ -332,17 +341,19 @@ extension Sketch {
             let mine = Set(newIds)
             let byNew = Dictionary(objects.filter { mine.contains($0.id) }.map { ($0.name, $0.kind) }, uniquingKeysWith: { a, _ in a })
             renameReferences(renamed, in: mine)
+            let names = Set(fragment.map(\.name))
             let calls = Set(renamed.filter { byNew[$0.value] == .function }.keys)
             let variables = renamed.filter { byNew[$0.value] == .slider || byNew[$0.value] == .angle }
             for i in objects.indices where mine.contains(objects[i].id) {
                 if let t = objects[i].label.text { objects[i].label.text = Self.renamingDynamic(t, renamed, calls: calls) }
                 if !variables.isEmpty {
-                    objects[i].definition = objects[i].definition.renamingSliders(variables)
+                    objects[i].definition = objects[i].definition.renamingSliders(variables, known: names)
+                    objects[i].mapCondition { Self.replacing($0, variables, calls: [], products: true, known: names) }
                 }
             }
         }
         ensureAxisLines()
-        return newIds
+        return (newIds, map)
     }
 
     /// 重新排成拓扑序（父对象在前），尽量保持原有相对顺序。
@@ -450,6 +461,7 @@ extension Sketch {
         case .implicit(let e, _): return "隐函数曲线 \(MathText.plain(e))"
         case .polarCurve(let e, _, _): return "极坐标曲线 r = \(MathText.plain(e))"
         case .polarPoint(let o, let r, let a): return "从 \(o.map(n) ?? "原点") 出发、长 \(MathText.plain(r))、方向 \(MathText.plain(a))° 的点"
+        case .computedPoint(let x, let y): return "坐标为 (\(x), \(y)) 的点"
         case .harmonicPoint(let a, let b, let c): return "\(n(c)) 关于 \(n(a))、\(n(b)) 的调和点"
         case .harmonicLine(let a, let b, let c): return "\(n(c)) 关于 \(n(a))、\(n(b)) 的调和线"
         case .curvePiece(let c, let f, let t, _, _): return "\(n(c)) 从 \(f.map(n) ?? "端点") 到 \(t.map(n) ?? "端点") 的一段"

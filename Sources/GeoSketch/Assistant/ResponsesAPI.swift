@@ -34,8 +34,8 @@ enum ResponsesAPI {
         if !functions.isEmpty { body["tools"] = functions.map { $0.merging(["type": "function", "strict": false]) { a, _ in a } } }
         body.merge(endpoint.parameters.options(.responses, provider: endpoint.provider)) { $1 }
         var thinking: [String: Any] = [:]
-        if let e = endpoint.effort, !e.isEmpty { thinking["effort"] = e }
-        if summary { thinking["summary"] = "auto" }
+        if let e = endpoint.effort, !e.isEmpty { thinking["effort"] = e == AIEffort.off ? "none" : e }
+        if summary, endpoint.effort != AIEffort.off { thinking["summary"] = "auto" }
         if !thinking.isEmpty { body["reasoning"] = thinking }
         var reply = AIClient.Reply()
         var finished = false

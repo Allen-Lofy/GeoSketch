@@ -134,7 +134,7 @@ extension SpaceEditorModel {
     /// 写进坐标框的数：去掉反算带来的尾数，整数不带 .0
     static func number(_ v: Double) -> String {
         let r = (v * 1e6).rounded() / 1e6
-        return r == r.rounded() && abs(r) < 1e15 ? String(Int(r)) : String(r)
+        return r == r.rounded() && abs(r) < 1e15 ? String(Int64(r)) : String(r)
     }
 
     /// 放立体的位置：已有的点、别的立体朝上的面、z 轴或 xOy 平面

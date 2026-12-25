@@ -1,6 +1,7 @@
 import GeoKernel
 
-enum Tool: String, CaseIterable, Identifiable {
+/// 工具栏上的工具。plugin 是插件里（或自己做的）自定义工具，后面跟它的编号
+enum Tool: Hashable, CaseIterable, Identifiable {
     case select, point, segment, fixedSegment, line, ray, vector, circle, circleRadius, circle3, arc, polygon, regularPolygon
     case vectorAt
     case midpoint, divide, intersection, perpendicular, parallel, perpBisector, angleBisector
@@ -9,6 +10,56 @@ enum Tool: String, CaseIterable, Identifiable {
     case freeTransform, translate, rotate, reflect, centralSymmetry, dilate, invert, matrix, iterate
     case angleMark, fill, trim, slider, locus
     case solid, section, text, ink, grid, frame, custom
+    case plugin(String)
+
+    /// 自带工具的编号：存在工作区、快捷键里，不能改
+    private static let names: [Tool: String] = [
+        .select: "select", .point: "point", .segment: "segment", .fixedSegment: "fixedSegment", .line: "line", .ray: "ray",
+        .vector: "vector", .circle: "circle", .circleRadius: "circleRadius", .circle3: "circle3", .arc: "arc", .polygon: "polygon",
+        .regularPolygon: "regularPolygon", .vectorAt: "vectorAt", .midpoint: "midpoint", .divide: "divide", .intersection: "intersection",
+        .perpendicular: "perpendicular", .parallel: "parallel", .perpBisector: "perpBisector", .angleBisector: "angleBisector",
+        .triangleCenters: "triangleCenters", .angleWithSize: "angleWithSize", .compass: "compass", .harmonic: "harmonic",
+        .ellipse: "ellipse", .hyperbola: "hyperbola", .parabola: "parabola", .function: "function", .tangent: "tangent",
+        .functionPoints: "functionPoints", .region: "region", .freeTransform: "freeTransform", .translate: "translate", .rotate: "rotate",
+        .reflect: "reflect", .centralSymmetry: "centralSymmetry", .dilate: "dilate", .invert: "invert", .matrix: "matrix",
+        .iterate: "iterate", .angleMark: "angleMark", .fill: "fill", .trim: "trim", .slider: "slider", .locus: "locus", .solid: "solid",
+        .section: "section", .text: "text", .ink: "ink", .grid: "grid", .frame: "frame", .custom: "custom"
+    ]
+    /// 自带的工具，按工具栏里的顺序
+    static let allCases: [Tool] = [
+        .select, .point, .segment, .fixedSegment, .line, .ray,
+        .vector, .circle, .circleRadius, .circle3, .arc, .polygon,
+        .regularPolygon, .vectorAt, .midpoint, .divide, .intersection,
+        .perpendicular, .parallel, .perpBisector, .angleBisector,
+        .triangleCenters, .angleWithSize, .compass, .harmonic,
+        .ellipse, .hyperbola, .parabola, .function, .tangent,
+        .functionPoints, .region, .freeTransform, .translate, .rotate,
+        .reflect, .centralSymmetry, .dilate, .invert, .matrix,
+        .iterate, .angleMark, .fill, .trim, .slider, .locus, .solid,
+        .section, .text, .ink, .grid, .frame, .custom
+    ]
+    private static let byName = Dictionary(uniqueKeysWithValues: names.map { ($1, $0) })
+    static let pluginPrefix = "plugin:"
+    /// 自带的，加上现在能用的插件工具
+    static var available: [Tool] { allCases + PluginRegistry.tools }
+
+    var rawValue: String {
+        if case .plugin(let id) = self { return Self.pluginPrefix + id }
+        return Self.names[self] ?? ""
+    }
+    /// 插件工具要装着、没停用才有
+    init?(rawValue: String) {
+        if rawValue.hasPrefix(Self.pluginPrefix) {
+            let id = String(rawValue.dropFirst(Self.pluginPrefix.count))
+            guard PluginRegistry.entry(id) != nil else { return nil }
+            self = .plugin(id)
+        } else if let t = Self.byName[rawValue] { self = t } else { return nil }
+    }
+    /// 工作区里能存的编号：停用的插件工具也留着，启用后还在原处
+    static func isKnown(_ raw: String) -> Bool { raw.hasPrefix(pluginPrefix) || byName[raw] != nil }
+    var isPlugin: Bool { if case .plugin = self { return true }; return false }
+    /// 用自定义工具的方式作图：插件工具，和“自定义工具”入口
+    var isCustom: Bool { self == .custom || isPlugin }
 
     var id: String { rawValue }
 
@@ -75,6 +126,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .text: return "LaTeX 文本"
         case .ink: return "手写批注"
         case .custom: return "自定义工具"
+        case .plugin(let id): return PluginRegistry.entry(id)?.tool.name ?? "停用的插件工具"
         case .grid: return "网格"
         case .frame: return "坐标轴（可以放多个）"
         }
@@ -160,7 +212,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .section: return "依次选择立体图形上的三个点（顶点、棱上的点、底面圆周或母线上的点、中点），作截面（\(step)/3）"
         case .text: return "单击放置 LaTeX 文本"
         case .ink: return "按住拖动手写批注；右侧属性栏可切换钢笔、荧光笔、橡皮擦以及颜色和粗细"
-        case .custom: return "在右侧选一个自定义工具，然后依次单击已知对象"
+        case .custom, .plugin: return "在右侧选一个自定义工具，然后依次单击已知对象"
         case .grid: return "单击放一个网格，左下角在单击处（放不下会挪进画面）；大小、颜色在右侧属性里改"
         case .frame: return "单击放一组坐标轴，原点在单击处；长度、刻度、名字在右侧属性里改"
         }
@@ -191,7 +243,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .locus: return [.point, .slider]
         case .section: return [.point]
         case .text, .ink, .function, .solid, .slider, .fill, .grid, .frame: return []
-        case .custom: return [.point, .line, .circle, .polygon, .conic, .arc, .function]
+        case .custom, .plugin: return [.point, .line, .circle, .polygon, .conic, .arc, .function]
         case .trim: return [.line, .circle, .arc, .function, .conic]
         }
     }

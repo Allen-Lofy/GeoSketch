@@ -11,9 +11,11 @@ extension Error { public var localizedDescription: String { (self as? any Locali
 
 public struct CharacterSet: Sendable {
     let has: @Sendable (Character) -> Bool
-    public static let whitespaces = CharacterSet { $0.isWhitespace && !$0.isNewline }
-    public static let whitespacesAndNewlines = CharacterSet { $0.isWhitespace }
-    public static let newlines = CharacterSet { $0.isNewline }
+    public static let whitespaces = CharacterSet(has: { $0.isWhitespace && !$0.isNewline })
+    public static let whitespacesAndNewlines = CharacterSet(has: { $0.isWhitespace })
+    public init(charactersIn s: String) { let all = Set(s); has = { all.contains($0) } }
+    init(has: @escaping @Sendable (Character) -> Bool) { self.has = has }
+    public static let newlines = CharacterSet(has: { $0.isNewline })
 }
 extension StringProtocol {
     public func trimmingCharacters(in s: CharacterSet) -> String {
@@ -68,6 +70,8 @@ public struct NSRegularExpression {
 
 // MARK: JSON（任意结构）
 
+public struct NSNull: Sendable { public init() {} }
+
 public enum JSONSerialization {
     public struct WritingOptions: OptionSet, Sendable { public let rawValue: Int; public init(rawValue: Int) { self.rawValue = rawValue }
         public static let prettyPrinted = WritingOptions(rawValue: 1), sortedKeys = WritingOptions(rawValue: 2) }
@@ -97,7 +101,7 @@ public enum JSONSerialization {
         }
         var any: Any {
             switch self {
-            case .null: return Optional<Int>.none as Any
+            case .null: return NSNull()
             case .bool(let b): return b
             case .number(let n): return n
             case .string(let s): return s
@@ -107,6 +111,7 @@ public enum JSONSerialization {
         }
         init?(_ v: Any) {
             switch v {
+            case is NSNull: self = .null
             case let b as Bool: self = .bool(b)
             case let n as Double: guard n.isFinite else { return nil }; self = .number(n)
             case let n as Int: self = .number(Double(n))

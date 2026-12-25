@@ -17,7 +17,7 @@ struct IterationSection: View {
             base = n
         } else if let e = try? ExprParser.parse(current),
                   let v = try? e.evaluate(editor.evalContext), v.isFinite {
-            base = Int(floor(v + 1e-9))
+            base = Int(limited: floor(v + 1e-9))
         } else {
             base = 3
         }

@@ -263,7 +263,7 @@ final class Assistant: ObservableObject {
                                          "box": ["type": "array", "items": ["type": "number"], "description": "图片里有几张图时，读图结果里给的 box"]] as [String: Any], "required": [String]()])
 
     private func compare(_ args: [String: Any], _ board: any AssistantBoard) async throws -> MCPClient.Result {
-        let n = (args["image"] as? NSNumber)?.intValue ?? sent.count
+        let n = Int(limited: HelperTool.number(args["image"]) ?? Double(sent.count), 1e6)
         guard let mcp, sent.indices.contains(n - 1) else { return .init(text: "没有第 \(n) 张图片", failed: true) }
         activity = "正在对照…"
         var pair: [String: Any] = ["image": sent[n - 1].path, "script": board.script]
@@ -334,7 +334,7 @@ final class Assistant: ObservableObject {
     private func record(_ args: [String: Any], _ host: any AssistantHost) async throws -> MCPClient.Result {
         activity = "正在录视频…"
         var o = AnimationRecorder.Options()
-        o.seconds = (args["seconds"] as? NSNumber)?.doubleValue
+        o.seconds = HelperTool.number(args["seconds"])
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GeoSketch 动画", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("动画 \(items.filter { if case .video = $0.kind { return true }; return false }.count + 1).mp4")

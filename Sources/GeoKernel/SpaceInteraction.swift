@@ -79,7 +79,7 @@ extension SpaceObject {
         func collect(_ source: String, except bound: Set<String> = []) {
             guard let e = try? ExprParser.parse(source) else { return }
             e.collectSpaceParents(names, into: &ids)
-            for o in scene.objects where o.definition.kind == .slider && !bound.contains(o.name) && e.variableNames.contains(o.name) {
+            for o in scene.objects where o.definition.kind == .slider && !bound.contains(o.name) && e.variableLetters.contains(o.name) {
                 ids.insert(o.id)
             }
         }

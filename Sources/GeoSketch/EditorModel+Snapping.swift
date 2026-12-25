@@ -169,12 +169,7 @@ extension EditorModel {
     static var snapScale = 1.0
 
     /// 吸到的是方向（平行、垂直、水平、竖直），不是一个确定的点
-    static func isDirection(_ m: SmartSnap.Result) -> Bool {
-        switch m.recipe {
-        case .parallel, .perpendicular, .horizontal, .vertical: return true
-        default: return false
-        }
-    }
+    static func isDirection(_ m: SmartSnap.Result) -> Bool { m.recipe.isDirection }
 
     /// 不按键时的智能吸附：中点、垂足这些点照常吸；平行、垂直这些方向只在很接近时才吸，免得乱跳
     private func quietSmart(_ g: [UUID: Geometry], start: UUID?, mouse w: Vec2, radius r: Double) -> SmartSnap.Result? {
@@ -189,7 +184,14 @@ extension EditorModel {
 
     /// 点 p 处的智能吸附；没按键、这个工具用不上、或者正指着已有的点时为 nil
     func smartResult(at p: CGPoint) -> SmartSnap.Result? {
-        guard prefs.smartSnap, Self.smartTools.contains(tool), !snapPaused, hitTest(p, kinds: [.point]) == nil else { return nil }
+        guard let m = smartTarget(at: p) else { return nil }
+        guard Self.isDirection(m) else { return m }
+        let r = 14 * prefs.snapStrength * Self.snapScale
+        return SmartSnap.meeting(m, curvesNear(p, tolerance: r), sketch, geometry, radius: r / viewport.scale)
+    }
+
+    private func smartTarget(at p: CGPoint) -> SmartSnap.Result? {
+        guard prefs.smartSnap, Self.smartTools.contains(tool) || tool.isCustom, !snapPaused, hitTest(p, kinds: [.point]) == nil else { return nil }
         let g = geometry, w = viewport.toWorld(p), r = 14 * prefs.snapStrength * Self.snapScale / viewport.scale
         let start = pending.last { g[$0]?.asPoint != nil }
         if Self.alwaysSmart {
@@ -216,7 +218,7 @@ extension EditorModel {
         guard new != smart else { return }
         smart = new
         status.smartHint = new.map { $0.hint + (makesCircle($0) ? "：单击作\(circleTitle($0))" : "") }
-        if let new { feedback(key: "smart-\(new.recipe)") } else { lastSnapKey = nil }
+        if let new { feedback(key: "smart-\(new.recipe)\(new.curve?.uuidString ?? "")") } else { lastSnapKey = nil }
         objectWillChange.send()
     }
 

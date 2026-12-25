@@ -60,7 +60,7 @@ public enum SpaceSolver {
                 expressions[o.id] = exprs
                 for expr in exprs {
                     expr.collectSpaceParents(names, into: &parents)
-                    for name in expr.variableNames where sliders[name] != nil && !bound.contains(name) {
+                    for name in expr.variableLetters where sliders[name] != nil && !bound.contains(name) {
                         if let id = names[name] { parents.insert(id) }
                     }
                 }

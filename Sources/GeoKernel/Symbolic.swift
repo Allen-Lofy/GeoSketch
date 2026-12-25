@@ -86,14 +86,16 @@ public enum Symbolic {
 
     // MARK: 求导
 
-    public struct DerivativeError: Error, CustomStringConvertible {
+    public struct DerivativeError: LocalizedError, CustomStringConvertible {
         public let description: String
         public init(description: String) { self.description = description }
     }
 
     /// 对变量 v 求导（结果已化简）
-    public static func derivative(_ e: Expr, _ v: String = "x") throws -> Expr {
-        simplify(try d(e, v))
+    /// known：滑块的名字。没列出来的、含有自变量的连写（ax）当作乘积
+    public static func derivative(_ e: Expr, _ v: String = "x", known: Set<String> = []) throws -> Expr {
+        let e = e.splittingNames({ $0 == v || known.contains($0) || !$0.contains(v) }) { _ in true }
+        return simplify(try d(e, v))
     }
 
     /// 表达式里是否出现变量 v

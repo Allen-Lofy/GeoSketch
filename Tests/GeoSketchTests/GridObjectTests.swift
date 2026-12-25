@@ -69,7 +69,7 @@ struct GridObjectTests {
         let tikz = TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: .init(settings: e.settings)).export().code
         #expect(tikz.contains("% 网格 g") && tikz.contains("% 坐标轴 k") && tikz.contains("(-3,-2) -- (-3,1)"))
         // 拷贝到 EduEditor 时坐标系只留原点，放在画板上的照画
-        let ee = try #require(TikZExporter.eeDrawing(e, percent: 100, documentFont: false, originOnly: true)).tex(standalone: false)
+        let ee = try #require(TikZExporter.eeDrawing(e, documentFont: false, originOnly: true)).tex(standalone: false)
         #expect(ee.contains("% 坐标轴 k"))
         let wsd = try #require(try Exporter.wsd(e, defaults: scratchDefaults()))
         #expect(wsd.data.count > WsdData.fileHeader.count + 9 * 60)

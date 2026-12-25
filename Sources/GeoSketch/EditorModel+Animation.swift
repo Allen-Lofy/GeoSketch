@@ -77,7 +77,7 @@ extension EditorModel {
         let bottomMargin: CGFloat = 32
         let rowPitch: CGFloat = 46
         let colPitch: CGFloat = trackWidth + 36
-        let maxRows = max(1, Int((height - topMargin - bottomMargin) / rowPitch) + 1)
+        let maxRows = max(1, Int(limited: (height - topMargin - bottomMargin) / rowPitch) + 1)
 
         var result: [Vec2] = []
         var slot = 0

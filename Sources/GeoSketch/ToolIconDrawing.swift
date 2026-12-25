@@ -166,6 +166,7 @@ extension Tool {
             p.move(to: P(0.05, 0.1))
             p.addQuadCurve(to: P(0.95, 0.1), control: P(0.5, 1.7))
             ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        case .plugin(let id): PluginRegistry.icon(id).draw(&ctx, size)
         case .custom:
             // 拼图块
             var p = Path()

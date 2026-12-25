@@ -3,7 +3,7 @@ import Foundation
 /// GeoSketch 导出的 TikZ → EduEditor 文档（.wsd）。
 /// 和 windows/TikzWsd.cs 逐字节一致（测试里有对照数据）：改一边要同时改另一边。
 /// 文字一律按 UTF-16 处理，舍入一律四舍六入五成双，都是为了和 C# 的结果相同。
-/// 线宽和标签字号不跟画板走：默认 0.2 毫米、五号，设置里可以改，写在 tikzpicture 的选项里（ee line、ee label）。
+/// 线宽和标签字号不跟画板走：默认 0.2 毫米、9 磅，设置里可以改，写在 tikzpicture 的选项里（ee line、ee label）。
 enum WsdExport {
     typealias Units = [UInt16]
 
@@ -216,7 +216,7 @@ enum WsdExport {
     /// 文字标注，x、y 是文字的中心，各占 4 字节
     private static func textRecord(_ text: Units, at p: Point) -> [UInt8] {
         var b = Bytes(hex: WsdData.text)
-        b.data[0x15] = 0x4a                          // 数学斜体
+        b.data[0x15] = 0x4a                          // 字体样式，见 header
         b.put(i32: truncate(p.x), at: 0x0d)
         b.put(i32: truncate(p.y), at: 0x11)
         var chars = Bytes()
@@ -244,12 +244,12 @@ enum WsdExport {
         return r
     }
 
-    /// 文件头。字号写在文字用的字体样式（0x4a 号）里，不写就是五号
+    /// 文件头。文字用的字体样式（0x4a 号）是 Times New Roman 斜体加字号：
+    /// 正好 9 磅时 EduEditor 的“文字标注”认成它自带的“几何”样式，别的字体、字号认不出来
     private static func header(labelSize: Double) -> [UInt8] {
         let style = Bytes(hex: "4a0002003b0002000000").data
-        guard labelSize != 10.5, let at = WsdData.fileHeader.firstRange(of: style) else { return WsdData.fileHeader }
-        var b = Bytes(style)
-        b.data[2] |= 0x20
+        guard let at = WsdData.fileHeader.firstRange(of: style) else { return WsdData.fileHeader }
+        var b = Bytes(hex: "4a002200900002000000")
         b.i32(round(labelSize * 100))
         b.u16(0)
         return Array(WsdData.fileHeader[..<at.lowerBound]) + b.data + Array(WsdData.fileHeader[at.upperBound...])
@@ -302,7 +302,7 @@ private struct TikZReader {
 
     var unitBp = 28.4527
     /// 图形的线宽（毫米）、标签的字号（磅）
-    var lineMM = 0.2, labelPT = 10.5
+    var lineMM = 0.2, labelPT = 9.0
     var colors: [String: [Double]] = [
         "black": [0, 0, 0], "white": [1, 1, 1], "red": [1, 0, 0], "green": [0, 0.5, 0], "blue": [0, 0, 1], "cyan": [0, 1, 1],
         "magenta": [1, 0, 1], "yellow": [1, 1, 0], "gray": [0.5, 0.5, 0.5], "darkgray": [0.25, 0.25, 0.25], "orange": [1, 0.5, 0],

@@ -123,8 +123,8 @@ extension ConstructionScript {
 
     /// 主题 → 说明书里的小标题
     public static let topics: [(key: String, title: String, sections: [String])] = [
-        ("plane", "平面几何：点、线、圆、多边形、角标记、文本", ["点", "线", "圆、弧、多边形", "标注、参数"]),
-        ("function", "坐标轴、函数、圆锥曲线、数列", ["坐标轴、函数、圆锥曲线"]),
+        ("plane", "平面几何：点、线、圆、多边形、角标记、文本", ["点", "线", "圆、弧、多边形", "标注、参数", "网格、小坐标系"]),
+        ("function", "坐标轴、函数、圆锥曲线、数列", ["坐标轴、函数、圆锥曲线", "网格、小坐标系"]),
         ("transform", "变换、迭代", ["变换"]),
         ("solid", "平面画板里的立体图形（课本斜二测）", ["立体几何"]),
         ("3d", "独立的三维画板（可以旋转视角，有曲面、向量、二面角）", ["独立三维画板"]),
@@ -149,7 +149,8 @@ extension ConstructionScript {
     A = point(0,0)  P = pointOnLine(l,0.3)  M = midpoint(A,B)  X = intersection(a,b,0)  H = foot(P,A,B)  I = triangleCenter(A,B,C,incenter|circumcenter|centroid|orthocenter)
     s = segment(A,B)  l = line(A,B)  v = vector(A,B)  p = perpendicular(l,P)  q = parallel(l,P)  b = angleBisector(A,V,C)  t = tangent(c,P,0)
     c = circle(O,A)  c = circleRadius(O,"2")  c = circle3(A,B,C)  k = incircle(A,B,C)  a = arc(O,A,B)  g = polygon(A,B,C)（边另用 segment 画）
-    ax = axes()  f = function("x^2-2x", xMin=-1, xMax=3)  k = conic(ellipse,"3","2")  S = region(f,"0","2")  k = implicit("x^2+y^2=4")
+    ax = axes()（要网格写 axes(grid=true)，要刻度数字写 ticks=true, numbers=true）  gr = grid(0,0,8,6)（方格纸：左下角、列数、行数）  fr = frame(0,0,10,8,lines=true)（独立的小坐标系：原点、格数、带网格）
+    f = function("x^2-2x", xMin=-1, xMax=3)  k = conic(ellipse,"3","2")  S = region(f,"0","2")  k = implicit("x^2+y^2=4")
     ang = angleMark(A,V,C)（90° 自动画直角）  T = text(x,y) [label="\text{文字}\frac{a}{b}"]  A' = rotate(A,O,"60")  reflect(src,l)  translate(src,A,B)  dilate(src,O,"2")
     S = solid(cuboid, width=4, depth=3, height=3)（顶点自动叫 A B C D A_1…；还有 pyramid prism cylinder cone sphere）  sec = section(P,Q,R)
     坐标轴、函数的范围：axes() 不写范围会自动合适；函数只画有代表性的一段。辅助线用虚线，只为作图服务的加 hidden；三角形底边水平；立体的棱不用自己画。字母自动避让，不用挪。

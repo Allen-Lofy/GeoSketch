@@ -151,7 +151,7 @@ public struct RegionArrangement: Sendable {
         let cells = max(1, min(400, Int(Double(segs.count).squareRoot())))
         let cw = span / Double(cells) + 1e-12
         var grid: [Int: [Int]] = [:]
-        func cell(_ x: Double, _ y: Double) -> (Int, Int) { (min(cells - 1, max(0, Int((x - bl.x) / cw))), min(cells - 1, max(0, Int((y - bl.y) / cw)))) }
+        func cell(_ x: Double, _ y: Double) -> (Int, Int) { (min(cells - 1, max(0, Int(limited: (x - bl.x) / cw))), min(cells - 1, max(0, Int(limited: (y - bl.y) / cw)))) }
         for (i, s) in segs.enumerated() {
             let (x0, y0) = cell(min(s.a.x, s.b.x) - eps, min(s.a.y, s.b.y) - eps), (x1, y1) = cell(max(s.a.x, s.b.x) + eps, max(s.a.y, s.b.y) + eps)
             for x in x0...x1 { for y in y0...y1 { grid[x * cells + y, default: []].append(i) } }
@@ -177,7 +177,7 @@ public struct RegionArrangement: Sendable {
         let q = eps * 100
         func key(_ x: Int64, _ y: Int64) -> Int64 { x &* 73_856_093 ^ y &* 19_349_663 }
         func vertex(_ p: Vec2) -> Int {
-            let kx = Int64((p.x / q).rounded()), ky = Int64((p.y / q).rounded())
+            let kx = Int64(limited: (p.x / q).rounded()), ky = Int64(limited: (p.y / q).rounded())
             for dx in -1...1 { for dy in -1...1 {
                 for v in index[key(kx + Int64(dx), ky + Int64(dy))] ?? [] where verts[v].distance(to: p) <= q { return v }
             } }

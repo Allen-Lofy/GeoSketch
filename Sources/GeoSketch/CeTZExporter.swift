@@ -88,7 +88,7 @@ struct CeTZExporter {
     /// 屏幕尺寸（点）→ Typst 长度
     private func len(_ v: Double) -> String { "\(num(v * options.factor, 3))pt" }
     private func color(_ c: RGBA, alpha: Double = 1) -> String {
-        func h(_ v: Double) -> String { String(format: "%02x", Int((min(1, max(0, v)) * 255).rounded())) }
+        func h(_ v: Double) -> String { String(format: "%02x", Int(limited: (min(1, max(0, v)) * 255).rounded())) }
         let a = c.a * alpha
         return "rgb(\"#\(h(c.r))\(h(c.g))\(h(c.b))\(a < 1 ? h(a) : "")\")"
     }
@@ -343,7 +343,7 @@ struct CeTZExporter {
             hs.lineWidth = max(0.5, st.lineWidth * 0.85)
             for s in g.segments where s.visible || dashHidden { out.add("line(\(pt(s.a)), \(pt(s.b)), stroke: \(stroke(s.visible ? st : hs)))") }
             for a in g.arcs where a.visible || dashHidden {
-                let n = max(24, Int(abs(a.t1 - a.t0) / (2 * .pi) * 96))
+                let n = max(24, Int(limited: abs(a.t1 - a.t0) / (2 * .pi) * 96))
                 out.add(polyline((0...n).map { a.point(a.t0 + (a.t1 - a.t0) * Double($0) / Double(n)) }, a.visible ? st : hs))
             }
 

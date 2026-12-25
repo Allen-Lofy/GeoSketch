@@ -124,6 +124,19 @@ extension EditorModel {
         drawFreeTransform(in: ctx)
         if let r = smart { drawSmart(r, in: ctx) }
         if tool == .iterate, let draft = iterationDraft { drawIterationOverlay(draft, in: ctx) }
+        // 自定义工具只差最后一个点：先画出将要作的图形
+        if let (s, g, made) = customToolPreview {
+            var only = s
+            for i in only.objects.indices where !made.contains(only.objects[i].id) { only.objects[i].hidden = true }
+            ctx.saveGState()
+            ctx.setAlpha(0.6)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            var r = SketchRenderer(sketch: only, geometry: g, viewport: vp)
+            r.labels = false
+            r.draw(in: ctx)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
         guard !pending.isEmpty, let m = mouseScreen else { return }
         let mw = smart?.point ?? vp.toWorld(m)
         let g = geometry

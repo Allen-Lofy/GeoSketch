@@ -693,7 +693,7 @@ struct Form: Hashable {
     /// 整数、有限小数和分母不大的分数；别的小数没有精确值
     static func number(_ v: Double) throws -> Rat {
         guard v.isFinite else { throw ExactFail() }
-        if v == v.rounded(), Swift.abs(v) < 1e12 { return Rat(Int(v)) }
+        if v == v.rounded(), Swift.abs(v) < Swift.min(1e12, Double(Int.max / 2)) { return Rat(Int(v)) }
         guard let (p, q) = ExactValue.rational(v, maxDen: 10000, tol: 1e-12 * max(1, Swift.abs(v))) else { throw ExactFail() }
         return try Rat(p, q)
     }

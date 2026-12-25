@@ -2,7 +2,7 @@ import Foundation
 import GeoKernel
 
 // 看图、导出、读写 .geosketch 文件、增量修改、测量、设置与工作区。
-// 画图和设置要用到 App 的代码：由同一个文件夹里的 GeoSketch 以 --mcp-helper 方式运行一次完成。
+// 画图和设置要用到 App 的代码，由 helper 完成（Mac 版另开一次 GeoSketch，Windows 版在同一个内核里）。
 
 /// 工具的结果：文字，可以带图
 struct ToolResult {
@@ -33,10 +33,10 @@ let figureTools: [[String: Any]] = [
         "height": ["type": "number", "description": "画面高（点），默认 560"],
      ])), "annotations": ["readOnlyHint": true]],
     ["name": "export_figure", "title": "导出图形",
-     "description": "导出一张图：PNG、PDF、SVG（矢量）或 TikZ 代码（很多张用 draw_figures）。除 TikZ 外必须给 output；TikZ 不给 output 时直接返回代码。PNG、SVG 里带着图形数据（平面图），拖回 GeoSketch 可以继续编辑；白色底色导出为透明。",
+     "description": "导出一张图：PNG、\(Host.formats.contains("pdf") ? "PDF、" : "")SVG（矢量）或 TikZ 代码（很多张用 draw_figures）。除 TikZ 外必须给 output；TikZ 不给 output 时直接返回代码。PNG、SVG 里带着图形数据（平面图），拖回 GeoSketch 可以继续编辑；白色底色导出为透明。",
      "inputSchema": schema(withSource([
-        "format": ["type": "string", "enum": ["png", "pdf", "svg", "tikz"]],
-        "output": ["type": "string", "description": "保存到的绝对路径，扩展名与格式一致（.png / .pdf / .svg / .tex）"],
+        "format": ["type": "string", "enum": Host.formats],
+        "output": ["type": "string", "description": "保存到的绝对路径，扩展名与格式一致（\(Host.formats.map { $0 == "tikz" ? ".tex" : "." + $0 }.joined(separator: " / "))）"],
         "overwrite": ["type": "boolean", "description": "文件已存在时覆盖，默认 false"],
         "scale": ["type": "number", "description": "PNG 的倍数，默认 3"],
         "width": ["type": "number", "description": "脚本和模板的画面宽（点），默认 800；.geosketch 文件按它自己的缩放"],
@@ -61,21 +61,6 @@ let figureTools: [[String: Any]] = [
             "remove": ["type": "boolean", "description": "移出运动控制台（去掉动画设置）"],
         ], "required": ["name"]]],
      ], required: ["objects"]), "annotations": ["destructiveHint": true]],
-    ["name": "export_animation", "title": "导出动画（MP4 / GIF）",
-     "description": "把动画录成 MP4 视频（H.264）或 GIF（看 output 的扩展名），并返回开头、1/3、2/3、结尾四帧的预览图。默认让运动控制台里的对象动（没有就是所有能动的），时长为“播放一遍”（每个动画转一圈 / 走一个来回，以最慢的为准，最多 120 秒）。画面自动框住全部图形；.geosketch 文件可以用 keep_view 按文件里保存的视图。三维画板的文件也可以录：没设动画时让视角转一圈。",
-     "inputSchema": schema(withSource([
-        "scene": sceneArg,
-        "output": ["type": "string", "description": "保存到的绝对路径（.mp4 或 .gif）"],
-        "overwrite": ["type": "boolean", "description": "文件已存在时覆盖，默认 false"],
-        "seconds": ["type": "number", "description": "时长（秒）；不给为播放一遍"],
-        "fps": ["type": "number", "description": "帧率，默认 30"],
-        "width": ["type": "number", "description": "画面宽（点），默认 800"],
-        "height": ["type": "number", "description": "画面高（点），默认 560"],
-        "scale": ["type": "number", "description": "像素倍数，默认 2（800×560 → 1600×1120）"],
-        "objects": stringList.merging(["description": "让哪些对象动（名字）；不给为运动控制台里的全部"]) { a, _ in a },
-        "trace": stringList.merging(["description": "留下痕迹的点（名字）"]) { a, _ in a },
-        "keep_view": ["type": "boolean", "description": ".geosketch 文件按它自己保存的视图（中心、缩放），默认 false：自动框住"],
-     ]), required: ["output"])],
     ["name": "read_sketch", "title": "读取画板文件",
      "description": "读取一个 .geosketch 文件的构造脚本和对象说明。修改前先读。",
      "inputSchema": schema(["path": sourceProps["path"]!], required: ["path"]), "annotations": ["readOnlyHint": true]],
@@ -139,49 +124,41 @@ let figureTools: [[String: Any]] = [
 
 // MARK: - 文件
 
-func fileURL(_ raw: String?, ext: String) throws -> URL {
+func fileURL(_ raw: String?, ext: String) throws -> FilePath {
     guard let raw, !raw.isEmpty else { throw ToolError(message: "缺少文件路径") }
-    let p = (raw as NSString).expandingTildeInPath
-    guard p.hasPrefix("/") else { throw ToolError(message: "请用绝对路径（或以 ~ 开头）：\(raw)") }
-    let u = URL(fileURLWithPath: p).standardizedFileURL
+    guard let u = Files.absolute(raw) else { throw ToolError(message: "请用绝对路径（或以 ~ 开头）：\(raw)") }
     guard u.pathExtension.lowercased() == ext else { throw ToolError(message: "文件的扩展名应是 .\(ext)：\(raw)") }
     return u
 }
 
-func readSketch(_ u: URL) throws -> Sketch {
-    guard FileManager.default.fileExists(atPath: u.path) else { throw ToolError(message: "没有这个文件：\(u.path)") }
-    do { return try JSONDecoder().decode(Sketch.self, from: Data(contentsOf: u)) } catch { throw ToolError(message: "\(u.lastPathComponent) 不是 GeoSketch 画板，或者已损坏") }
+func readSketch(_ u: FilePath) throws -> Sketch {
+    guard Files.exists(u) else { throw ToolError(message: "没有这个文件：\(u.path)") }
+    do { return try JSONDecoder().decode(Sketch.self, from: Files.read(u)) } catch { throw ToolError(message: "\(u.lastPathComponent) 不是 GeoSketch 画板，或者已损坏") }
 }
 
 /// 覆盖之前先备份（最多留 50 份）
-func backup(_ u: URL) throws -> URL? {
-    let fm = FileManager.default
-    guard fm.fileExists(atPath: u.path) else { return nil }
-    let dir = library.base.appendingPathComponent("Backups", isDirectory: true)
-    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.dateFormat = "yyyyMMdd-HHmmss"
-    let stem = "\(u.deletingPathExtension().lastPathComponent) \(f.string(from: Date()))"
+func backup(_ u: FilePath) throws -> FilePath? {
+    guard Files.exists(u) else { return nil }
+    let dir = Files.backups
+    try Files.makeDirectory(dir)
+    let stem = "\(u.deletingPathExtension().lastPathComponent) \(Files.timestamp())"
     var dst = dir.appendingPathComponent("\(stem).geosketch"), i = 2
-    while fm.fileExists(atPath: dst.path) { dst = dir.appendingPathComponent("\(stem)-\(i).geosketch"); i += 1 }
-    try fm.copyItem(at: u, to: dst)
-    let all = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey])) ?? []).filter { $0.pathExtension == "geosketch" }
-    if all.count > 50 {
-        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast }
-        for old in all.sorted(by: { date($0) < date($1) }).prefix(all.count - 50) { try? fm.removeItem(at: old) }
-    }
+    while Files.exists(dst) { dst = dir.appendingPathComponent("\(stem)-\(i).geosketch"); i += 1 }
+    try Files.copy(u, to: dst)
+    for old in Files.oldestFirst(dir, ext: "geosketch").dropLast(50) { Files.remove(old) }
     return dst
 }
 
-func write(_ s: Sketch, to u: URL) throws {
+func write(_ s: Sketch, to u: FilePath) throws {
     let dir = u.deletingLastPathComponent()
-    var isDir: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { throw ToolError(message: "文件夹不存在：\(dir.path)") }
+    guard Files.isDirectory(dir) else { throw ToolError(message: "文件夹不存在：\(dir.path)") }
     let enc = JSONEncoder()
     enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try enc.encode(s).write(to: u, options: .atomic)
+    try Files.write(enc.encode(s), to: u)
 }
+
+/// JSON 里的数。大得离谱的收到 ±10 亿以内：换成整数时才不会出错
+func number(_ v: Any?) -> Double? { (v is String ? nil : (v as? Double) ?? (v as? Int).map(Double.init)).map { min(1e9, max(-1e9, $0)) } }
 
 /// 三选一：脚本、模板、文件
 func source(_ args: [String: Any]) throws -> (sketch: Sketch, title: String, isFile: Bool) {
@@ -203,42 +180,11 @@ let openNote = "\n（如果这个文件正在 GeoSketch 里打开着，窗口里
 
 // MARK: - 调用 App
 
-func helper(_ request: [String: Any], timeout: Double = 60) throws -> [String: Any] {
-    var me = [CChar](repeating: 0, count: 4096)
-    let n = proc_pidpath(getpid(), &me, UInt32(me.count))
-    let exe = n > 0 ? URL(fileURLWithPath: String(cString: me)) : URL(fileURLWithPath: CommandLine.arguments[0])
-    let app = exe.deletingLastPathComponent().appendingPathComponent("GeoSketch")
-    guard FileManager.default.isExecutableFile(atPath: app.path) else { throw ToolError(message: "找不到 GeoSketch 程序（应和 geosketch-mcp 在同一个文件夹）：\(app.path)") }
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("geosketch-mcp-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let req = dir.appendingPathComponent("request.json"), resp = dir.appendingPathComponent("response.json")
-    try JSONSerialization.data(withJSONObject: request).write(to: req)
-    let p = Process()
-    p.executableURL = app
-    p.arguments = ["--mcp-helper", req.path, resp.path]
-    p.standardInput = FileHandle.nullDevice
-    p.standardOutput = FileHandle.nullDevice
-    p.standardError = FileHandle.nullDevice
-    let done = DispatchSemaphore(value: 0)
-    p.terminationHandler = { _ in done.signal() }
-    try p.run()
-    if done.wait(timeout: .now() + timeout) == .timedOut {
-        p.terminate()
-        throw ToolError(message: "GeoSketch 没有在 \(Int(timeout)) 秒内完成")
-    }
-    guard let data = try? Data(contentsOf: resp), let out = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        throw ToolError(message: "GeoSketch 没有返回结果（退出码 \(p.terminationStatus)）。它的版本可能比 geosketch-mcp 旧")
-    }
-    guard out["ok"] as? Bool == true else { throw ToolError(message: out["error"] as? String ?? "出错了") }
-    return out
-}
-
 func sketchJSON(_ s: Sketch) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) }
 
 func renderRequest(_ s: Sketch, _ args: [String: Any], format: String) throws -> [String: Any] {
     var r: [String: Any] = ["op": "render", "sketch": try sketchJSON(s), "format": format]
-    for k in ["width", "height", "factor", "scale"] { if let v = args[k] as? NSNumber { r[k] = v } }
+    for k in ["width", "height", "factor", "scale"] { if let v = number(args[k]) { r[k] = v } }
     if let v = args["document_font"] as? Bool { r["documentFont"] = v }
     return r
 }
@@ -258,7 +204,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         // 导出好的 PNG：直接给它看
         if let p = str(args, "path"), p.lowercased().hasSuffix(".png") {
             let u = try fileURL(p, ext: "png")
-            guard let d = try? Data(contentsOf: u) else { throw ToolError(message: "读不了这个文件：\(u.path)") }
+            guard let d = try? Files.read(u) else { throw ToolError(message: "读不了这个文件：\(u.path)") }
             guard d.count < 4_000_000 else { throw ToolError(message: "这张图太大（\(d.count / 1_000_000) MB），用 script 或 .geosketch 文件看") }
             return ToolResult(text: u.lastPathComponent, png: d)
         }
@@ -274,13 +220,13 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
 
     case "export_figure":
         let format = str(args, "format") ?? ""
-        guard ["png", "pdf", "svg", "tikz"].contains(format) else { throw ToolError(message: "format 只能是 png、pdf、svg、tikz") }
+        guard Host.formats.contains(format) else { throw ToolError(message: "format 只能是 \(Host.formats.joined(separator: "、"))") }
         let (s, title, isFile) = try source(args)
         let dst = (str(args, "output") ?? "").isEmpty ? nil : try fileURL(str(args, "output"), ext: format == "tikz" ? "tex" : format)
         if dst == nil, format != "tikz" { throw ToolError(message: "导出 \(format.uppercased()) 要给 output（保存到哪里）") }
         if let dst {
-            if FileManager.default.fileExists(atPath: dst.path), args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(dst.path)。要覆盖就传 overwrite=true") }
-            guard FileManager.default.fileExists(atPath: dst.deletingLastPathComponent().path) else { throw ToolError(message: "文件夹不存在：\(dst.deletingLastPathComponent().path)") }
+            if Files.exists(dst), args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(dst.path)。要覆盖就传 overwrite=true") }
+            guard Files.isDirectory(dst.deletingLastPathComponent()) else { throw ToolError(message: "文件夹不存在：\(dst.deletingLastPathComponent().path)") }
         }
         var req = try renderRequest(s, args, format: format)
         req["keepScale"] = isFile
@@ -291,12 +237,12 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         if format == "tikz" {
             let code = out["text"] as? String ?? ""
             guard let dst else { return ToolResult(text: "导言区：\n\(pre)\n\n\(code)") }
-            try Data((pre.split(separator: "\n").map { "% 导言区：\($0)" }.joined(separator: "\n") + "\n" + code + "\n").utf8).write(to: dst, options: .atomic)
+            try Files.write(Data((pre.split(separator: "\n").map { "% 导言区：\($0)" }.joined(separator: "\n") + "\n" + code + "\n").utf8), to: dst)
             return ToolResult(text: "\(title) 已导出：\(dst.path)\n导言区需要：\n\(pre)")
         }
         guard let data = (out["data"] as? String).flatMap({ Data(base64Encoded: $0) }), let dst else { throw ToolError(message: "没有画出来") }
-        try data.write(to: dst, options: .atomic)
-        let size = (out["size"] as? [Int]).map { "，\($0[0])×\($0[1]) 像素" } ?? ""
+        try Files.write(data, to: dst)
+        let size = ((out["size"] as? [Any])?.compactMap(number).map { Int($0) }).flatMap { $0.count == 2 ? "，\($0[0])×\($0[1]) 像素" : nil } ?? ""
         return ToolResult(text: "\(title) 已导出：\(dst.path)（\(data.count / 1024 + 1) KB\(size)）\(problemsText(s.objects))")
 
     case "set_animation":
@@ -318,11 +264,11 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
                     guard let v = AnimationSpec.Direction(rawValue: d) else { throw ToolError(message: "direction 只能是 bounce、forward、backward") }
                     a.direction = v
                 }
-                if let v = (item["speed"] as? NSNumber)?.doubleValue { guard v > 0, v <= 50 else { throw ToolError(message: "speed 应在 0 到 50 之间") }; a.speed = v }
+                if let v = number(item["speed"]) { guard v > 0, v <= 50 else { throw ToolError(message: "speed 应在 0 到 50 之间") }; a.speed = v }
                 if let v = item["once"] as? Bool { a.once = v }
                 if let v = item["autoplay"] as? Bool { a.autoplay = v }
-                if item.keys.contains("from") { a.from = (item["from"] as? NSNumber)?.doubleValue }
-                if item.keys.contains("to") { a.to = (item["to"] as? NSNumber)?.doubleValue }
+                if item.keys.contains("from") { a.from = number(item["from"]) }
+                if item.keys.contains("to") { a.to = number(item["to"]) }
                 s[o.id]?.animation = a
                 var desc = ["速度 ×" + String(format: "%g", a.speed)]
                 if let d = a.direction { desc.append(d.title) }
@@ -349,29 +295,6 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         try library.save(t)
         return ToolResult(text: "模板“\(t.name)”已修改：\n\(text)")
 
-    case "export_animation":
-        var (s, title, isFile) = try source(args)
-        let gif = str(args, "output")?.lowercased().hasSuffix(".gif") == true
-        let dst = try fileURL(str(args, "output"), ext: gif ? "gif" : "mp4")
-        if FileManager.default.fileExists(atPath: dst.path), args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(dst.path)。要覆盖就传 overwrite=true") }
-        guard FileManager.default.fileExists(atPath: dst.deletingLastPathComponent().path) else { throw ToolError(message: "文件夹不存在：\(dst.deletingLastPathComponent().path)") }
-        func ids(_ key: String) throws -> [String]? {
-            guard let names = args[key] as? [String] else { return nil }
-            for n in names where !s.objects.contains(where: { $0.name == n }) && s.space == nil { throw ToolError(message: "没有叫 \(n) 的对象") }
-            return names
-        }
-        if let b = s.space { s.space!.current = try sceneIndex(b, args) }
-        var req: [String: Any] = ["op": "video", "gif": gif, "sketch": try sketchJSON(s), "output": dst.path, "keepView": isFile && args["keep_view"] as? Bool == true]
-        for k in ["width", "height", "scale", "seconds", "fps"] { if let v = args[k] as? NSNumber { req[k] = v } }
-        if let o = try ids("objects") { req["objects"] = o }
-        if let t = try ids("trace") { req["trace"] = t }
-        let out = try helper(req, timeout: 600)
-        let size = (out["size"] as? [Int]).map { "\($0[0])×\($0[1])" } ?? ""
-        let secs = (out["seconds"] as? NSNumber)?.doubleValue ?? 0
-        let bytes = (try? FileManager.default.attributesOfItem(atPath: dst.path)[.size] as? Int) ?? 0
-        let sheet = (out["sheet"] as? String).flatMap { Data(base64Encoded: $0) }
-        return ToolResult(text: "\(title) 的动画已导出：\(dst.path)（\(String(format: "%.1f", secs)) 秒，\(out["fps"] ?? 30) 帧 / 秒，\(size)，\(bytes / 1024 + 1) KB）。动的对象：\((out["objects"] as? [String] ?? []).joined(separator: "、"))" + (sheet == nil ? "" : "\n附图是开头、1/3、2/3、结尾四帧（左上、右上、左下、右下），看一下动得对不对。"), png: sheet)
-
     case "read_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")
         let s = try readSketch(u)
@@ -389,7 +312,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         let made: Sketch
         do { made = try parseAny(str(args, "script") ?? "") } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
         let objects = made.objects
-        let exists = FileManager.default.fileExists(atPath: u.path)
+        let exists = Files.exists(u)
         if exists, args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(u.path)。要覆盖就传 overwrite=true；只改一部分用 edit_objects") }
         var s = made
         if s.space == nil { s.ensureAxisLines() }
@@ -481,12 +404,8 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
 
     case "get_settings":
         let out = try helper(["op": "settings"])
-        func show(_ v: Any?) -> String {
-            if let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
-            return "\(v ?? "")"
-        }
         let lines = (out["settings"] as? [[String: Any]] ?? []).map { i -> String in
-            let v = show(i["value"]), d = show(i["default"])
+            let v = Host.text(i["value"]), d = Host.text(i["default"])
             return "- \(i["key"] ?? "") = \(v)\(v == d ? "" : "（默认 \(d)）")　\(i["about"] ?? "")"
         }
         let all = args["shortcuts"] as? Bool ?? false
@@ -501,11 +420,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         let out = try helper(["op": "settings.set", "changes": changes, "reset": reset])
         let list = out["changed"] as? [[String: Any]] ?? []
         if list.isEmpty { return ToolResult(text: "和现在的设置一样，没有变化") }
-        func show(_ v: Any?) -> String {
-            if let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
-            return "\(v ?? "")"
-        }
-        return ToolResult(text: "已修改：\n" + list.map { "- \($0["key"] ?? "")：\(show($0["from"])) → \(show($0["to"]))" }.joined(separator: "\n"))
+        return ToolResult(text: "已修改：\n" + list.map { "- \($0["key"] ?? "")：\(Host.text($0["from"])) → \(Host.text($0["to"]))" }.joined(separator: "\n"))
 
     case "set_shortcut":
         var req: [String: Any] = ["op": "shortcut.set"]

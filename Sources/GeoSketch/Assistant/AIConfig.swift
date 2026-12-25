@@ -68,6 +68,31 @@ struct AIProvider: Identifiable, Hashable {
     static func with(_ id: String) -> AIProvider { all.first { $0.id == id } ?? all[0] }
 }
 
+/// “思考”这一项
+enum AIEffort {
+    static let off = "off"
+    /// 设置里能选的。Claude 的兼容接口不理会这一项，关不掉
+    static func choices(_ provider: String) -> [(title: String, value: String)] {
+        [("服务商默认", "")] + (provider == "anthropic" ? [] : [("关闭（最快）", off)]) + [("少（快）", "low"), ("中", "medium"), ("多（难题更准）", "high")]
+    }
+    /// Chat Completions 请求里要加的项。强度大家都认 reasoning_effort，关闭的写法各家不同
+    static func body(_ effort: String?, provider: String, model: String) -> [String: Any] {
+        guard let effort, !effort.isEmpty else { return [:] }
+        guard effort == off else { return ["reasoning_effort": effort] }
+        let m = model.lowercased()
+        func named(_ s: String...) -> Bool { s.contains { m.contains($0) } }
+        switch provider {
+        case "anthropic": return [:]
+        case "deepseek", "kimi", "glm", "doubao": return ["thinking": ["type": "disabled"]]
+        case "qwen", "siliconflow": return ["enable_thinking": false]
+        case "openrouter": return ["reasoning": ["effort": "none"]]
+        case "custom" where named("deepseek", "kimi", "glm", "doubao"): return ["thinking": ["type": "disabled"]]   // 中转站：看模型的名字
+        case "custom" where named("qwen"): return ["enable_thinking": false]
+        default: return ["reasoning_effort": "none"]
+        }
+    }
+}
+
 /// 生成参数。没填的不发送，用服务商的默认值
 struct AIParameters: Codable, Equatable {
     var temperature: Double?
@@ -82,6 +107,17 @@ struct AIParameters: Codable, Equatable {
     static let contextRange = 8192.0...1_048_576
 
     enum Kind { case completions, responses, ollama }
+
+    /// 温度、top_p 在这家服务商上起不起作用（各家文档写的），设置页里提醒
+    static func samplingNote(_ provider: String, effort: String?) -> String? {
+        switch provider {
+        case "deepseek": return effort == AIEffort.off ? nil : "DeepSeek 思考的时候不理会温度（不报错，也不起作用），top_p 也基本不起作用。想让它们起作用，把上面的“思考”改成“关闭”。"
+        case "openai": return effort == AIEffort.off ? nil : "OpenAI 的推理模型只有“思考”选“关闭”时才能改温度和 top_p，否则会报错。"
+        case "kimi": return "Kimi K2.6、K3 等模型的温度和 top_p 是固定的，填别的值会报错。"
+        case "anthropic": return "Claude 4.7 以后的模型不能改温度和 top_p，填了会报错。"
+        default: return nil
+        }
+    }
 
     /// 请求里要加的项（Ollama 是 options 里的）
     func options(_ kind: Kind, provider: String) -> [String: Double] {
@@ -130,7 +166,7 @@ struct AIParameters: Codable, Equatable {
         self[keyPath: f.path] = min(f.range.upperBound, max(f.range.lowerBound, v))
         return true
     }
-    func text(_ f: Field) -> String { self[keyPath: f.path].map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? "" }
+    func text(_ f: Field) -> String { self[keyPath: f.path].map { $0 == $0.rounded() && abs($0) < 1e15 ? String(Int64($0)) : String($0) } ?? "" }
 }
 
 /// 一次调用用到的全部内容

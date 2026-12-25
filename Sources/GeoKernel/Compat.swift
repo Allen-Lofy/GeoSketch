@@ -3,7 +3,7 @@ import Foundation
 // 宽松解码：缺失的字段使用默认值，保证以后加字段时旧文件 / 旧模板仍能打开。
 
 extension GeoObject {
-    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked, animation }
+    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked, animation, showWhen }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -14,6 +14,7 @@ extension GeoObject {
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
         animation = try? c.decodeIfPresent(AnimationSpec.self, forKey: .animation)
+        showWhen = try? c.decodeIfPresent(ShowCondition.self, forKey: .showWhen)
         // 旧文件中的立体顶点：标注改为自动避让
         if case .solidVertex = definition,
            let lc = try? c.nestedContainer(keyedBy: LabelSpec.CodingKeys.self, forKey: .label), !lc.contains(.auto) {
@@ -116,4 +117,9 @@ extension Sketch {
         space = try c.decodeIfPresent(SpaceBoard.self, forKey: .space)
         if space != nil { formatVersion = 2 }
     }
+}
+
+/// 报错时说出原因，而不是系统的“The operation couldn’t be completed”
+extension LocalizedError where Self: CustomStringConvertible {
+    public var errorDescription: String? { description }
 }

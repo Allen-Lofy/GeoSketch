@@ -491,10 +491,7 @@ struct AssistantPane: View {
                     }
                 }
                 Picker("思考", selection: Binding(get: { store.value.entry.effort ?? "" }, set: { store.value.entry.effort = $0 })) {
-                    Text("服务商默认").tag("")
-                    Text("少（快）").tag("low")
-                    Text("中").tag("medium")
-                    Text("多（难题更准）").tag("high")
+                    ForEach(AIEffort.choices(store.value.provider), id: \.value) { Text($0.title).tag($0.value) }
                 }
                 Toggle("在对话里显示思考过程", isOn: $store.value.showReasoning)
                 if !isOllama { HStack {
@@ -518,6 +515,10 @@ struct AssistantPane: View {
                             .multilineTextAlignment(.trailing).id(store.value.provider + f.id)
                         }
                         .help(f.help)
+                    }
+                    if let note = AIParameters.samplingNote(store.value.provider, effort: store.value.entry.effort) {
+                        let filled = store.value.entry.parameters.map { $0.temperature != nil || $0.topP != nil } ?? false
+                        Label(note, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(filled ? Color.orange : .secondary)
                     }
                     if store.value.entry.parameters != nil { Button("全部用默认值") { store.value.entry.parameters = nil } }
                     Text("空着就不发送，用服务商的默认值。有的模型（例如只会思考的模型）不让改温度，报错时清空这几项。").font(.caption).foregroundStyle(.secondary)

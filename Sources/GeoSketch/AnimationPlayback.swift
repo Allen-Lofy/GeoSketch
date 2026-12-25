@@ -22,7 +22,7 @@ enum AnimationPlayback {
         var rate: Double = 1
     }
 
-    struct Failure: Error, CustomStringConvertible { let description: String }
+    struct Failure: LocalizedError, CustomStringConvertible { let description: String }
 
     /// 最长录多久
     static let maxSeconds = 120.0

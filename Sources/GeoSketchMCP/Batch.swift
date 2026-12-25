@@ -1,7 +1,7 @@
 import Foundation
 import GeoKernel
 
-// 批量出图、识图（读图、对照）、提示词
+// 批量出图、提示词
 
 let batchTools: [[String: Any]] = [
     ["name": "draw_figures", "title": "批量出图",
@@ -20,8 +20,8 @@ let batchTools: [[String: Any]] = [
                                     required: ["name"])],
         "file": ["type": "string", "description": "图很多时：先把脚本写进一个文本文件，每张图前面一行 “=== 图名”，这里给它的绝对路径（不用再转义反斜杠）"],
         "output_dir": ["type": "string", "description": "存到哪个文件夹（绝对路径，没有就新建）；不给只看图不存"],
-        "formats": ["type": "array", "items": ["type": "string", "enum": ["png", "pdf", "svg", "tikz", "geosketch"]], "description": "默认 [\"png\"]；png、svg 里带着图形数据，拖回 GeoSketch 能继续编辑"],
-        "style": ["type": "string", "enum": ["plain", "rich", "none"], "description": "plain 黑白习题配图（默认；你写了颜色线型的不动），rich 彩色讲解图，none 完全按脚本"],
+        "formats": ["type": "array", "items": ["type": "string", "enum": Host.formats + ["geosketch"]], "description": "默认 [\"png\"]；png、svg 里带着图形数据，拖回 GeoSketch 能继续编辑"],
+        "style": ["type": "string", "enum": ["plain", "rich", "none"], "description": "plain 黑白习题配图（默认；你写了颜色线型的不动；坐标系默认不画网格，写了 axes(grid=true) 才画），rich 彩色讲解图，none 完全按脚本"],
         "overwrite": ["type": "boolean", "description": "覆盖同名文件，默认 false"],
         "preview": ["type": "boolean", "description": "返回总览图，默认 true"],
         "width": ["type": "number", "description": "每张的画面宽（点），默认 640"],
@@ -29,31 +29,12 @@ let batchTools: [[String: Any]] = [
         "scale": ["type": "number", "description": "PNG 倍数，默认 3"],
         "factor": ["type": "number", "description": "TikZ 缩放，默认 0.6"],
      ])],
-    ["name": "read_images", "title": "读图（照着画的第一步）",
-     "description": """
-     要照着图片画图时先用它：裁掉空白、铺上坐标格（长边 10 个单位，左下角是原点），并认出图里的字母、文字和它们的坐标。照格子读出各点坐标写脚本，再用 compare_images 对照。一次可以给很多张；整页的试卷、讲义（PDF 或照片）会自动把每张图分开，给出各自的 box（compare_images 要用）和页面上的文字；分得不对时自己给 box。从 GeoSketch 导出的 PNG 会直接给出原来的脚本。
-     """,
-     "inputSchema": schema([
-        "images": ["type": "array", "description": "图片或 PDF，最多 24 个",
-                   "items": schema(["path": ["type": "string", "description": "绝对路径（PNG、JPEG、HEIC、PDF…）；给文件夹就读里面全部图片"],
-                                    "page": ["type": "number", "description": "PDF 的第几页，从 1 起"],
-                                    "box": ["type": "array", "items": ["type": "number"], "description": "只要其中一块：[左, 上, 右, 下]，占整张图的百分比，左上角是 0, 0"]],
-                                   required: ["path"])],
-     ], required: ["images"]), "annotations": ["readOnlyHint": true]],
-    ["name": "compare_images", "title": "和原图对照",
-     "description": "把你写的脚本画出来，和原图叠在一起比：返回 原图 | 你画的 | 重叠（灰的是对上的，红的是原图有你没画的，蓝的是你多画的），并说出差在哪个坐标附近。脚本用 read_images 的坐标时直接重叠；函数图像等用别的坐标时自动按大小和位置对齐。page、box 和 read_images 时给的一样。",
-     "inputSchema": schema([
-        "pairs": ["type": "array", "items": schema(["image": ["type": "string", "description": "原图的绝对路径"],
-                                                    "page": ["type": "number"], "box": ["type": "array", "items": ["type": "number"]],
-                                                    "script": ["type": "string", "description": "构造脚本"],
-                                                    "path": ["type": "string", "description": "或者 .geosketch 文件"]], required: ["image"])],
-     ], required: ["pairs"]), "annotations": ["readOnlyHint": true]],
-]
+] + platformTools
 
 // MARK: - 出图
 
 private struct Figure {
-    var name: String, sketch: Sketch?, errors: [String] = [], notes: [String] = []
+    var name: String, sketch: Sketch?, keep: [String] = [], errors: [String] = [], notes: [String] = []
 }
 
 /// “=== 图名” 隔开的脚本文件
@@ -111,7 +92,7 @@ private let extensions = ["png": "png", "pdf": "pdf", "svg": "svg", "tikz": "tex
 func drawFigures(_ args: [String: Any]) throws -> ToolResult {
     var plain = args
     plain["overwrite"] = nil
-    let file = str(args, "file").flatMap { try? Data(contentsOf: URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) } ?? Data()
+    let file = str(args, "file").flatMap { Files.absolute($0) }.flatMap { try? Files.read($0) } ?? Data()
     let key = ((try? JSONSerialization.data(withJSONObject: plain, options: .sortedKeys)) ?? Data()) + file
     if let l = lastDraw, l.key == key { return ToolResult(text: "和上一次的内容完全一样，图没有变化，没有重画。上次的结果：\(l.text)\n要改就先改脚本；不用改就直接回答用户。") }
     var figures: [Figure] = []
@@ -120,12 +101,11 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
             let s = try parseAny(script)
             guard !isEmpty(s) else { throw ToolError(message: "脚本是空的") }
             let bad = undefined(s)
-            figures.append(Figure(name: name, sketch: s, notes: (bad.isEmpty ? [] : ["作不出来：" + bad.joined(separator: "、")]) + failedChecks(checks, s)))
+            figures.append(Figure(name: name, sketch: s, keep: ConstructionScript.writtenAxisParts(script).sorted(), notes: (bad.isEmpty ? [] : ["作不出来：" + bad.joined(separator: "、")]) + failedChecks(checks, s)))
         } catch { figures.append(Figure(name: name, sketch: nil, errors: [(error as? ToolError)?.message ?? "\(error)"])) }
     }
     if let f = str(args, "file"), !f.isEmpty {
-        let u = URL(fileURLWithPath: (f as NSString).expandingTildeInPath)
-        guard let t = try? String(contentsOf: u, encoding: .utf8) else { throw ToolError(message: "读不了这个文件：\(f)") }
+        guard let u = Files.absolute(f), let t = (try? Files.read(u)).flatMap({ String(data: $0, encoding: .utf8) }) else { throw ToolError(message: "读不了这个文件：\(f)") }
         let parts = figureSections(t)
         guard !parts.isEmpty else { throw ToolError(message: "\(u.lastPathComponent) 里没有图：每张图前面要有一行 “=== 图名”") }
         for p in parts { add(p.name, p.script) }
@@ -141,30 +121,30 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
     guard !figures.isEmpty else { throw ToolError(message: "要给 figures 或 file") }
     guard figures.count <= 100 else { throw ToolError(message: "一次最多 100 张，这里有 \(figures.count) 张：分几次画") }
 
-    var dir: URL?
+    var dir: FilePath?
     let formats = args["formats"] as? [String] ?? ["png"]
-    if let bad = formats.first(where: { extensions[$0] == nil }) { throw ToolError(message: "没有格式 \(bad)，可以用 png、pdf、svg、tikz、geosketch") }
+    let allowed = Host.formats + ["geosketch"]
+    if let bad = formats.first(where: { !allowed.contains($0) }) { throw ToolError(message: "没有格式 \(bad)，可以用 \(allowed.joined(separator: "、"))") }
     if let d = str(args, "output_dir"), !d.isEmpty {
-        let p = (d as NSString).expandingTildeInPath
-        guard p.hasPrefix("/") else { throw ToolError(message: "output_dir 要用绝对路径（或以 ~ 开头）") }
-        dir = URL(fileURLWithPath: p, isDirectory: true).standardizedFileURL
-        do { try FileManager.default.createDirectory(at: dir!, withIntermediateDirectories: true) } catch { throw ToolError(message: "建不了文件夹 \(p)：\(error.localizedDescription)") }
+        guard let u = Files.absolute(d) else { throw ToolError(message: "output_dir 要用绝对路径（或以 ~ 开头）") }
+        dir = u
+        do { try Files.makeDirectory(u) } catch { throw ToolError(message: "建不了文件夹 \(u.path)：\(error.localizedDescription)") }
     }
     var used = Set<String>(), items: [[String: Any]] = [], order: [Int] = []
     for i in figures.indices {
         guard let s = figures[i].sketch else { continue }
-        var item: [String: Any] = ["name": figures[i].name, "sketch": try sketchJSON(s)]
+        var item: [String: Any] = ["name": figures[i].name, "sketch": try sketchJSON(s), "keep": figures[i].keep]
         if let dir {
-            let stem = String(figures[i].name.map { "/:\\\n\t".contains($0) ? "-" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+            let stem = String(figures[i].name.map { "/:\\*?\"<>|\n\t".contains($0) ? "-" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
             guard !stem.isEmpty, used.insert(stem.lowercased()).inserted else { figures[i].errors.append("图名\(stem.isEmpty ? "是空的" : "重复了")，没有存"); figures[i].sketch = nil; continue }
             var files: [String: String] = [:]
             for f in formats { files[f] = dir.appendingPathComponent(stem + "." + extensions[f]!).path }
-            let exist = files.values.filter { !written.contains($0) && FileManager.default.fileExists(atPath: $0) }.sorted()
+            let exist = files.values.filter { !written.contains($0) && Files.absolute($0).map(Files.exists) == true }.sorted()
             if !exist.isEmpty {
                 guard args["overwrite"] as? Bool == true else {
-                    figures[i].errors.append("文件已存在：\(exist.map { ($0 as NSString).lastPathComponent }.joined(separator: "、"))。要覆盖就传 overwrite=true"); figures[i].sketch = nil; continue
+                    figures[i].errors.append("文件已存在：\(exist.compactMap { Files.absolute($0)?.lastPathComponent }.joined(separator: "、"))。要覆盖就传 overwrite=true"); figures[i].sketch = nil; continue
                 }
-                for p in exist where p.hasSuffix(".geosketch") { _ = try backup(URL(fileURLWithPath: p)) }
+                for p in exist where p.hasSuffix(".geosketch") { _ = try Files.absolute(p).flatMap(backup) }
             }
             item["files"] = files
         }
@@ -174,7 +154,7 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
     var sheets: [Data] = []
     if !items.isEmpty {
         var req: [String: Any] = ["op": "figures", "items": items, "style": str(args, "style") ?? "plain", "sheet": args["preview"] as? Bool ?? true]
-        for k in ["width", "height", "scale", "factor"] { if let v = args[k] as? NSNumber { req[k] = v } }
+        for k in ["width", "height", "scale", "factor"] { if let v = number(args[k]) { req[k] = v } }
         let out = try helper(req, timeout: 300)
         for (i, r) in zip(order, out["items"] as? [[String: Any]] ?? []) {
             if let e = r["error"] as? String { figures[i].errors.append(e); figures[i].sketch = nil }
@@ -198,91 +178,12 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
     return ToolResult(text: text, images: sheets, failed: good == 0)
 }
 
-private func images(_ out: [String: Any]) -> [Data] { (out["sheets"] as? [String] ?? []).compactMap { Data(base64Encoded: $0) } }
-
-// MARK: - 识图
-
-func readImages(_ args: [String: Any]) throws -> ToolResult {
-    var items: [[String: Any]] = []
-    for raw in args["images"] as? [Any] ?? [] {
-        var item = raw as? [String: Any] ?? [:]
-        if let p = raw as? String { item = ["path": p] }
-        guard let p = item["path"] as? String else { throw ToolError(message: "每一项要有 path") }
-        let path = (p as NSString).expandingTildeInPath
-        guard path.hasPrefix("/") else { throw ToolError(message: "请用绝对路径：\(p)") }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else { throw ToolError(message: "没有这个文件：\(path)") }
-        if isDir.boolValue {
-            let names = ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).filter { ["png", "jpg", "jpeg", "heic", "gif", "tif", "tiff", "bmp", "webp"].contains(($0 as NSString).pathExtension.lowercased()) }
-            items += names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { ["path": path + "/" + $0, "name": $0] }
-            continue
-        }
-        item["path"] = path
-        item["name"] = (path as NSString).lastPathComponent + ((item["page"] as? NSNumber).map { " 第 \($0) 页" } ?? "") + (item["box"] == nil ? "" : " 局部")
-        items.append(item)
-    }
-    guard !items.isEmpty else { throw ToolError(message: "images 是空的（文件夹里没有图片？）") }
-    guard items.count <= 24 else { throw ToolError(message: "一次最多 24 张，这里有 \(items.count) 张：分几次读") }
-    let out = try helper(["op": "images.read", "items": items], timeout: 180)
-    var text = "", n = 0
-    var told = Set<Int>()
-    for r in out["items"] as? [[String: Any]] ?? [] {
-        let k = r["item"] as? Int ?? 0, box = (r["box"] as? [NSNumber])?.map(\.doubleValue)
-        if let t = r["text"] as? [String], told.insert(k).inserted, !t.isEmpty { text += "\(items[k]["name"] ?? "") 上的文字：\(t.joined(separator: " / "))\n" }
-        let name = (items[k]["name"] as? String ?? "") + (box.map { " box=[\($0.map { String(format: "%g", $0) }.joined(separator: ", "))]" } ?? "")
-        if let e = r["error"] as? String { text += "✗ \(name)：\(e)\n"; continue }
-        if let s = r["script"] as? String { text += "\(name)：这张是 GeoSketch 导出的，原来的脚本：\n```\n\(s)\n```\n"; continue }
-        n += 1
-        let u = r["units"] as? [Double] ?? [10, 10]
-        text += "\(n) \(name)：宽 \(String(format: "%.1f", u[0]))、高 \(String(format: "%.1f", u[1]))。"
-        let words = (r["words"] as? [[String: Any]] ?? []).prefix(60).map { w in "\(w["text"] ?? "")(\(String(format: "%.1f", w["x"] as? Double ?? 0)), \(String(format: "%.1f", w["y"] as? Double ?? 0)))" }
-        text += words.isEmpty ? "没认出文字。\n" : "认出的文字（字的中心，可能有认错、漏掉的）：\(words.joined(separator: " "))\n"
-    }
-    if n > 0 { text += "格子每 1 个单位一条粗线、0.5 一条细线；字母在点的旁边，点的位置以线的交点、端点为准。脚本直接用这些坐标，写完用 compare_images 对照。函数图像、坐标系的图按图上的刻度写真正的函数和坐标，不用这里的格子。" }
-    return ToolResult(text: text, images: images(out), failed: n == 0 && !text.contains("原来的脚本"))
-}
-
-func compareImages(_ args: [String: Any]) throws -> ToolResult {
-    let pairs = args["pairs"] as? [[String: Any]] ?? []
-    guard !pairs.isEmpty else { throw ToolError(message: "pairs 是空的") }
-    guard pairs.count <= 24 else { throw ToolError(message: "一次最多 24 对") }
-    var items: [[String: Any]] = [], lines = [String](repeating: "", count: pairs.count), order: [Int] = []
-    for (i, p) in pairs.enumerated() {
-        let path = ((str(p, "image") ?? "") as NSString).expandingTildeInPath, name = (path as NSString).lastPathComponent
-        do {
-            guard FileManager.default.fileExists(atPath: path) else { throw ToolError(message: "没有这个文件") }
-            let s: Sketch
-            if let t = str(p, "script"), !t.isEmpty { s = try parseAny(t) } else { s = try readSketch(fileURL(str(p, "path"), ext: "geosketch")) }
-            guard !isEmpty(s) else { throw ToolError(message: "脚本是空的") }
-            var item: [String: Any] = ["path": path, "name": name, "sketch": try sketchJSON(s)]
-            for k in ["page", "box"] { if let v = p[k] { item[k] = v } }
-            items.append(item)
-            order.append(i)
-        } catch { lines[i] = "✗ \(name)：\((error as? ToolError)?.message ?? "\(error)")" }
-    }
-    var sheets: [Data] = []
-    if !items.isEmpty {
-        let out = try helper(["op": "images.compare", "items": items], timeout: 180)
-        for (n, (i, r)) in zip(order, out["items"] as? [[String: Any]] ?? []).enumerated() {
-            let name = items[n]["name"] as? String ?? ""
-            if let e = r["error"] as? String { lines[i] = "✗ \(name)：\(e)"; continue }
-            let missing = Int(((r["missing"] as? Double ?? 0) * 100).rounded()), extra = Int(((r["extra"] as? Double ?? 0) * 100).rounded())
-            let places = r["where"] as? [String] ?? []
-            lines[i] = "\(n + 1) \(name)：原图有 \(missing)% 的线没对上，你画的有 \(extra)% 是多出来的\(r["aligned"] as? Bool == true ? "（坐标和原图不同，按大小、位置对齐后比的）" : "")。"
-                + (max(missing, extra) <= 5 ? "线条一致。" : places.isEmpty ? "" : places.joined(separator: "；") + "。")
-                + ((r["letters"] as? [String]).flatMap { $0.isEmpty ? nil : "原图里好像还有字母 \($0.joined(separator: "、"))，看看是不是漏了。" } ?? "")
-        }
-        sheets = images(out)
-    }
-    return ToolResult(text: lines.joined(separator: "\n") + "\n只比线条，字母不算在内；都对上了就不用再改。有问题的只改那几处，再对照一次。", images: sheets, failed: items.isEmpty)
-}
+func images(_ out: [String: Any]) -> [Data] { (out["sheets"] as? [String] ?? []).compactMap { Data(base64Encoded: $0) } }
 
 func callBatchTool(_ name: String, _ args: [String: Any]) throws -> ToolResult? {
     switch name {
     case "draw_figures": return try drawFigures(args)
-    case "read_images": return try readImages(args)
-    case "compare_images": return try compareImages(args)
-    default: return nil
+    default: return try callPlatformTool(name, args)
     }
 }
 
@@ -296,9 +197,9 @@ struct Prompt {
 
 private let rules = FigureGuide.construct + "\n" + FigureGuide.composition
 
-let prompts: [Prompt] = [
+private let allPrompts: [Prompt] = [
     Prompt(name: "draw", title: "按题目出图", about: "给一道或一批题目、图名清单，画好并导出",
-           args: [("task", "题目或要画的图，可以有很多", true), ("output_dir", "存到哪个文件夹", false), ("formats", "png、pdf、svg、tikz、geosketch，逗号隔开", false)]) { a in
+           args: [("task", "题目或要画的图，可以有很多", true), ("output_dir", "存到哪个文件夹", false), ("formats", "\((Host.formats + ["geosketch"]).joined(separator: "、"))，逗号隔开", false)]) { a in
         """
         用 GeoSketch 画下面的图\(a["output_dir"].map { "，存到 \($0)" } ?? "")\(a["formats"].map { "，格式 \($0)" } ?? "")。
 
@@ -316,7 +217,7 @@ let prompts: [Prompt] = [
         """
     },
     Prompt(name: "redraw", title: "识图重画", about: "照着图片、试卷或讲义里的图重画成可以编辑的图",
-           args: [("images", "图片、PDF 或文件夹的绝对路径，可以有很多个", true), ("output_dir", "存到哪个文件夹", false), ("formats", "png、pdf、svg、tikz、geosketch，逗号隔开", false)]) { a in
+           args: [("images", "图片、PDF 或文件夹的绝对路径，可以有很多个", true), ("output_dir", "存到哪个文件夹", false), ("formats", "\((Host.formats + ["geosketch"]).joined(separator: "、"))，逗号隔开", false)]) { a in
         """
         把下面图片里的几何图重画成 GeoSketch 的图\(a["output_dir"].map { "，存到 \($0)" } ?? "")\(a["formats"].map { "，格式 \($0)" } ?? "")。
 
@@ -342,6 +243,8 @@ let prompts: [Prompt] = [
         """
     },
 ]
+
+let prompts = allPrompts.filter { Host.readsImages || $0.name != "redraw" }
 
 func promptResult(_ name: String, _ args: [String: Any]) -> [String: Any]? {
     guard let p = prompts.first(where: { $0.name == name }) else { return nil }

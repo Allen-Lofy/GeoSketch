@@ -433,7 +433,7 @@ struct SketchRenderer {
         ctx.setLineWidth(2)
         ctx.strokeEllipse(in: CGRect(x: knob.x - 7, y: knob.y - 7, width: 14, height: 14))
         ctx.restoreGState()
-        let decimals = sg.step > 0 ? max(0, Int(ceil(-log10(sg.step) - 1e-9))) : 2
+        let decimals = sg.step > 0 ? max(0, Int(limited: ceil(-log10(sg.step) - 1e-9))) : 2
         let text = "\(Self.greekName(name))=\(AxesLayoutFormat.format(sg.value, decimals: min(4, decimals)))"
         let item = LatexRenderer.shared.item(text, size: 14, color: Self.labelDefault)
         LatexRenderer.shared.draw(item, at: CGPoint(x: p0.x, y: p0.y + 10), in: ctx)
@@ -470,7 +470,7 @@ struct SketchRenderer {
                 let lo = max(seg.lo ?? range.lowerBound, range.lowerBound)
                 let hi = min(seg.hi ?? range.upperBound, range.upperBound)
                 guard hi > lo + 1e-12 else { continue }
-                let steps = min(4000, max(2, Int((hi - lo) * vp.scale * scaleFactor / 4)))
+                let steps = min(4000, max(2, Int(limited: (hi - lo) * vp.scale * scaleFactor / 4)))
                 let eval: (Double) -> Vec2? = { f.piecewiseSegmentPoint(seg, at: $0) }
                 let samples = adaptive(lo, hi, steps: steps, visible: vp.bounds, eval, screen: { vp.toScreen($0) })
                 if f.isGraph {
@@ -502,7 +502,7 @@ struct SketchRenderer {
             let lo = max(vp.worldMin.x, f.tMin ?? -.infinity)
             let hi = min(vp.worldMax.x, f.tMax ?? .infinity)
             guard hi > lo else { return [] }
-            let samples = adaptive(lo, hi, steps: max(2, Int((hi - lo) * vp.scale / 4)), visible: vp.bounds, { f.point(at: $0) }, screen: { vp.toScreen($0) })
+            let samples = adaptive(lo, hi, steps: min(20000, max(2, Int(limited: (hi - lo) * vp.scale / 4))), visible: vp.bounds, { f.point(at: $0) }, screen: { vp.toScreen($0) })
             var prev: (x: Double, p: Vec2)?
             for s in samples {
                 let p = s.p
@@ -520,7 +520,7 @@ struct SketchRenderer {
             // 变换过的函数图像：按画面里看得见的那段取点
             guard let range = f.visibleRange(vp.worldMin, vp.worldMax) else { return [] }
             let a = range.lowerBound, b = range.upperBound
-            let n = min(4000, max(2, Int((b - a) * vp.scale * (f.map?.scale ?? 1) / 4)))
+            let n = min(4000, max(2, Int(limited: (b - a) * vp.scale * (f.map?.scale ?? 1) / 4)))
             var last: Vec2?
             for s in adaptive(a, b, steps: n, visible: vp.bounds, { f.point(at: $0) }, screen: { vp.toScreen($0) }) {
                 // 渐近线：任何方向上的大跳都断开
@@ -679,7 +679,7 @@ struct SketchRenderer {
             let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
                            CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
             let proj = corners.map { ($0.x - o.x) * n.x + ($0.y - o.y) * n.y }
-            let lo = Int((proj.min()! / s).rounded(.down)), hi = Int((proj.max()! / s).rounded(.up))
+            let lo = Int(limited: (proj.min()! / s).rounded(.down)), hi = Int(limited: (proj.max()! / s).rounded(.up))
             guard hi - lo < 4000 else { return }
             let c = CGPoint(x: r.midX, y: r.midY), half = hypot(r.width, r.height) / 2 + 1
             for k in lo...hi {
@@ -699,9 +699,9 @@ struct SketchRenderer {
         case .vertical: family(0, 1)
         case .dots:
             // 错开排列的点
-            let i0 = Int(((r.minX - o.x) / s).rounded(.down)) - 1, i1 = Int(((r.maxX - o.x) / s).rounded(.up)) + 1
-            let j0 = Int(((r.minY - o.y) / s).rounded(.down)) - 1, j1 = Int(((r.maxY - o.y) / s).rounded(.up)) + 1
-            guard (i1 - i0) * (j1 - j0) < 40000 else { break }
+            let i0 = Int(limited: ((r.minX - o.x) / s).rounded(.down), 1e9) - 1, i1 = Int(limited: ((r.maxX - o.x) / s).rounded(.up), 1e9) + 1
+            let j0 = Int(limited: ((r.minY - o.y) / s).rounded(.down), 1e9) - 1, j1 = Int(limited: ((r.maxY - o.y) / s).rounded(.up), 1e9) + 1
+            guard Double(i1 - i0) * Double(j1 - j0) < 40000 else { break }
             for j in j0...j1 {
                 let shift: CGFloat = j % 2 == 0 ? 0 : s / 2
                 for i in i0...i1 {
@@ -849,11 +849,12 @@ struct SketchRenderer {
         let tile: CGFloat = 64, pad = width / 2 + 2
         // 一列一列地算直线在这一列里的上下范围，一个方块都不漏（只擦过一角的也要画，不然线上会缺一小截）
         let (p, q) = a.x <= b.x ? (a, b) : (b, a), k = (q.y - p.y) / (q.x - p.x)
-        for i in Int(((p.x - pad) / tile).rounded(.down))...Int(((q.x + pad) / tile).rounded(.down)) {
+        guard max(dx, dy) < tile * 4000 else { draw(); return }     // 伸到很远的地方：不值得一格一格画
+        for i in Int(limited: ((p.x - pad) / tile).rounded(.down))...Int(limited: ((q.x + pad) / tile).rounded(.down)) {
             let x0 = max(p.x, CGFloat(i) * tile - pad), x1 = min(q.x, CGFloat(i + 1) * tile + pad)
             guard x0 <= x1 else { continue }
             let y0 = p.y + k * (x0 - p.x), y1 = p.y + k * (x1 - p.x)
-            for j in Int(((min(y0, y1) - pad) / tile).rounded(.down))...Int(((max(y0, y1) + pad) / tile).rounded(.down)) {
+            for j in Int(limited: ((min(y0, y1) - pad) / tile).rounded(.down))...Int(limited: ((max(y0, y1) + pad) / tile).rounded(.down)) {
                 ctx.saveGState()
                 ctx.clip(to: CGRect(x: CGFloat(i) * tile, y: CGFloat(j) * tile, width: tile, height: tile))
                 draw()
@@ -1147,7 +1148,7 @@ struct SketchRenderer {
         func coarse(_ f: FunctionGeom) -> [[CGPoint]] {
             guard let v = f.visibleRange(vp.worldMin, vp.worldMax) else { return [] }
             let a = v.lowerBound, b = v.upperBound
-            let n = f.isBaseGraph ? min(2000, max(8, Int((b - a) * vp.scale * (f.map?.scale ?? 1) / 4))) : 240
+            let n = f.isBaseGraph ? min(2000, max(8, Int(limited: (b - a) * vp.scale * (f.map?.scale ?? 1) / 4))) : 240
             var runs: [[CGPoint]] = [[]]
             for i in 0...n {
                 let p = f.point(at: a + (b - a) * Double(i) / Double(n)).map { vp.toScreen($0) }

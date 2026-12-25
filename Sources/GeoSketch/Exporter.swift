@@ -97,8 +97,7 @@ enum Exporter {
     #if os(macOS)
     /// EE 的文件尺寸包含四周各 2 mm 的留白。
     static func wsd(_ editor: EditorModel, defaults: UserDefaults = .standard) throws -> WsdExport.Result? {
-        let percent = defaults.object(forKey: "tikzFactor") as? Double ?? 60
-        guard let res = TikZExporter.eeDrawing(editor, percent: percent, documentFont: defaults.bool(forKey: "tikzDocumentFont")) else { return nil }
+        guard let res = TikZExporter.eeDrawing(editor, documentFont: defaults.bool(forKey: "tikzDocumentFont")) else { return nil }
         guard let wsd = try WsdExport.convert(res.tex(standalone: false)) else { throw WsdExport.Failure(reason: "图太大，放不进 EduEditor 文档") }
         return wsd
     }

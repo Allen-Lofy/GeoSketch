@@ -34,7 +34,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 p.button("清除所有手写批注", danger: true) { e.clearAllInk() }
             }
         }
-        if e.tool == .custom { customTools(p, e) }
+        if e.tool.isCustom { customTools(p, e, app) }
         if e.tool == .polygon || e.tool == .regularPolygon { p.section("新建多边形的样式"); polygonDefaults(p, e.settings) }
         p.section("画布")
         p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
@@ -55,13 +55,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         return p
     }
     func live(_ id: UUID, _ axis: Int) -> (String, String, (String) -> Void) {
-        let q = e.geometry[id]?.asPoint
-        return (axis == 0 ? "$x$" : "$y$", q.map { AxesLayoutFormat.format(axis == 0 ? $0.x : $0.y, decimals: 4) } ?? "", { text in
-            guard e.evaluates(text), let x = try? ExprParser.parse(text), let v = try? x.evaluate(e.evalContext) else { return }
-            if case .freePoint(let a, let b)? = e.sketch[id]?.definition {
-                e.edit([id], action: "修改坐标", coalesce: true) { $0.definition = axis == 0 ? .freePoint(x: v, y: b) : .freePoint(x: a, y: v) }
-            } else { _ = e.setPointCoordinate(id, axis: axis, value: v) }
-        })
+        (axis == 0 ? "$x$" : "$y$", e.coordinateText(id, axis: axis), { e.setCoordinate(id, axis: axis, $0) })
     }
     if objs.count == 1, let o = objs.first {
         p.section("对象")
@@ -75,6 +69,9 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 p.fields([("r", AxesLayoutFormat.format(pc.r, decimals: 4), { t in if let r = v(t) { e.setPolar(o.id, r: r, degrees: pc.degrees) } }),
                           ("θ°", AxesLayoutFormat.format(pc.degrees, decimals: 3), { t in if let d = v(t) { e.setPolar(o.id, r: pc.r, degrees: d) } })])
             }
+        case .computedPoint:
+            p.fields([live(o.id, 0), live(o.id, 1)])
+            p.button("变为自由点", tip: "停在现在的位置，之后可以自由拖动") { e.detach(o.id) }
         case .pointOnLine, .pointOnCircle, .pointOnCurve:
             p.fields([live(o.id, 0), live(o.id, 1)])
             p.button("变为自由点", tip: "解除附着，之后可以自由拖动") { e.detach(o.id) }
@@ -155,7 +152,10 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     p.section("其他")
     p.toggle("隐藏", e.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
-    if objs.contains(where: \.hidden) { p.caption("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。") }
+    if objs.contains(where: { $0.hidden && $0.showWhen?.off != true }) { p.caption("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。") }
+    p.field("显示条件", e.conditionText, live: true, placeholder: "一直显示") { t in app.conditionProblem = e.setCondition(t).map { (e.selection, $0) }; app.uiDirty = true }
+    if let c = app.conditionProblem, c.0 == e.selection { p.warn(c.1) }
+    else if objs.contains(where: { $0.showWhen?.off == true }) { p.caption("条件不成立，现在不显示。") }
     if objs.contains(where: { $0.definition.isFree }) { p.toggle("锁定位置", e.binding(\.locked, fallback: false, action: "锁定", coalesce: false)) }
     p.buttons([("存为模板…", { app.saveTemplate(whole: false) }), ("删除", { e.deleteSelection() })])
     return p
@@ -204,36 +204,60 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
 }
 
 /// 自定义工具和插件（对应 Mac 版 CustomToolSection）
-@MainActor private func customTools(_ p: Panel, _ e: EditorModel) {
-    let store = PluginStore.shared, tools = store.tools
-    p.section("自定义工具")
-    if tools.isEmpty {
-        p.caption("先作好一个图（比如三角形的外接圆和圆心），选中要的部分，右键“把所选做成自定义工具”。以后依次单击已知的点就能作出同样的图。")
-    } else {
-        p.picker("用哪个", store.mine.tools.map(\.name) + store.installed.flatMap { q in q.tools.map { "\($0.name)（\(q.name)）" } },
-                 tools.firstIndex { $0.id == store.current?.id } ?? 0) { store.currentID = tools[$0].id; e.pending = [] }
-    }
-    if let t = store.current {
-        p.text("依次选", t.inputs.joined(separator: "、"))
+@MainActor private func customTools(_ p: Panel, _ e: EditorModel, _ app: WebApp) {
+    let store = PluginStore.shared, ws = WorkspaceStore.shared
+    if e.tool.isPlugin, let t = e.customTool {
+        p.section(t.name)
+        p.text("依次选", PluginStore.shared.inputNames(t).joined(separator: "、"))
         if let h = t.help, !h.isEmpty { p.caption(h) }
-        if store.isMine(t) {
-            p.field("名字", t.name) { v in store.changeMine { l in if let i = l.firstIndex(where: { $0.id == t.id }) { l[i].name = v } } }
-            p.button("删除这个工具", danger: true) { store.changeMine { $0.removeAll { $0.id == t.id } } }
+        if let params = t.params, !params.isEmpty {
+            p.section("参数")
+            for q in params {
+                func set(_ v: String) { app.paramProblem = store.setValue(t, q, v).map { (t.id + q.name, $0) }; app.uiDirty = true }
+                let v = store.value(t, q)
+                if q.kind == .choice {
+                    let o = q.options ?? []
+                    p.picker(q.shownTitle, o.map(\.title), o.firstIndex { $0.value == v } ?? 0) { set(o[$0].value) }
+                } else { p.field(q.shownTitle, v, live: true, set) }
+                if let c = app.paramProblem, c.0 == t.id + q.name { p.warn(c.1) }
+            }
+            if store.values[t.id] != nil { p.button("恢复默认值") { store.resetValues(t); app.paramProblem = nil } }
         }
+        if store.isMine(t) {
+            func change(_ f: @escaping (inout Plugin.Tool) -> Void) { store.changeMine { l in if let i = l.firstIndex(where: { $0.id == t.id }) { f(&l[i]) } } }
+            p.section("改这个工具")
+            p.field("名字", t.name) { v in change { $0.name = v } }
+            p.field("说明", t.help ?? "", placeholder: "可以不写") { v in change { $0.help = v.isEmpty ? nil : v } }
+            p.button("删除这个工具", danger: true) { e.removeMyTool(t.id) }
+        }
+        p.button("管理自定义工具和插件…") { e.tool = .custom }
+        return
     }
+    p.section("自定义工具")
+    if store.tools.isEmpty {
+        p.caption("先作好一个图（比如三角形的外接圆和圆心），选中要的部分，右键“把所选做成自定义工具”。工具栏上会多出一个按钮，以后依次单击已知的点就能作出同样的图。")
+    }
+    for t in store.tools { p.item(t.name, ws.current.contains(.plugin(t.id)) ? "" : "不在工具栏上") { e.tool = .plugin(t.id) } }
+    let hidden = store.tools.map(\.id).filter { !ws.current.contains(.plugin($0)) }
+    if !hidden.isEmpty { p.button("都放到工具栏上") { ws.setShown(hidden, true) } }
     p.section("插件")
     for q in store.installed {
-        p.text(q.name + (q.version.map { " \($0)" } ?? ""), [q.author, "\(q.tools.count) 个工具"].compactMap { $0 }.joined(separator: "，"))
-        p.button("移除“\(q.name)”", danger: true) { store.remove(q.id) }
+        p.toggle(q.name + (q.version.map { " \($0)" } ?? ""), !store.off.contains(q.id), tip: [q.author, "\(q.tools.count) 个工具", q.help].compactMap { $0 }.joined(separator: "，")) { e.setPluginEnabled(q.id, $0) }
+        p.button("移除“\(q.name)”", danger: true) { e.removePlugin(q.id) }
     }
     p.button("导入插件…") { app.pluginPick += 1; app.uiDirty = true }
-    if !store.mine.tools.isEmpty {
-        p.button("把我的工具导出成插件…") {
-            let name = store.mine.tools.count == 1 ? store.mine.tools[0].name : "我的工具"
-            if let d = try? e.exportedPlugin(name: name, templates: false) { app.download("GeoSketch 工具.\(Plugin.fileExtension)", "application/json", d) }
-        }
+    p.caption(PluginPlan.safety)
+    p.section("导出成插件")
+    if !store.mine.tools.isEmpty { p.text("我的工具", "\(store.mine.tools.count) 个") }
+    let x = app.pluginExport
+    p.toggle("带上我的模板", x.templates) { app.pluginExport.templates = $0; app.uiDirty = true }
+    p.toggle("带上样式、宏和导言区", x.styles) { app.pluginExport.styles = $0; app.uiDirty = true }
+    p.toggle("带上现在的工作区", x.workspace) { app.pluginExport.workspace = $0; app.uiDirty = true }
+    p.button("导出…", disabled: store.mine.tools.isEmpty && !x.templates && !x.styles && !x.workspace) {
+        let name = store.mine.tools.count == 1 ? store.mine.tools[0].name : store.mine.tools.isEmpty ? "我的设置" : "我的工具"
+        do { app.download("GeoSketch 工具.\(Plugin.fileExtension)", "application/json", try e.exportedPlugin(name: name, templates: x.templates, styles: x.styles, workspace: x.workspace)) }
+        catch { e.status.message = (error as? LocalizedError)?.errorDescription ?? "导出不了" }
     }
-    p.caption("插件（.gsplugin）里只有构造和模板，没有程序，不会执行任何代码。")
 }
 
 /// 新建多边形的默认样式：设置里和选着多边形工具时用同一份

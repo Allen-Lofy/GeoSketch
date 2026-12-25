@@ -18,7 +18,7 @@ extension SpaceScene {
             scene.objects.append(n)
             return n.id
         }
-        func num(_ v: Double) -> String { let r = (v * 1e9).rounded() / 1e9; return r == r.rounded() ? String(Int(r)) : String(r) }
+        func num(_ v: Double) -> String { let r = (v * 1e9).rounded() / 1e9; return r == r.rounded() && abs(r) < 1e15 ? String(Int64(r)) : String(r) }
         func point(_ v: Vec3) -> SpaceDefinition { let q = p3(v); return .point(x: num(q.x), y: num(q.y), z: num(q.z)) }
 
         // 顶点：题目里有名字的用它的名字，其余的隐藏

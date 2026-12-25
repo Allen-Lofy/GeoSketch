@@ -57,7 +57,7 @@ enum AIClient {
         let plain = messages.map { $0.filter { $0.key != outputKey } }
         var body: [String: Any] = ["model": endpoint.model, "messages": plain, "stream": true]
         if !tools.isEmpty { body["tools"] = tools }
-        if let e = endpoint.effort, !e.isEmpty { body["reasoning_effort"] = e }
+        body.merge(AIEffort.body(endpoint.effort, provider: endpoint.provider, model: endpoint.model)) { $1 }
         body.merge(endpoint.parameters.options(.completions, provider: endpoint.provider)) { $1 }
         var reply = Reply()
         try await stream(endpoint, "chat/completions", body, session) { d in

@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import GeoKernel
+import GeoMCP
 
 struct PaletteSection: Codable { var name: String, groups: [[String]] }
 
@@ -102,7 +103,7 @@ final class WebApp {
     // AI 助手（AI.swift）
     /// 反馈问题里附带的版本、系统（网页告诉我们：版本|浏览器信息）
     var platform = "网页版|"
-    var native = false, aiBoard: (any AssistantBoard)?, aiAfter: AssistantState?, aiModels: [String] = [], aiCheck = 0, aiFind = 0, pluginPick = 0, updateCheck = 0, ollama = Ollama.State.checking, aiNote: (String, Bool)?, aiSteps: [String] = []
+    var native = false, nativeExe = "", aiBoard: (any AssistantBoard)?, aiAfter: AssistantState?, aiModels: [String] = [], aiCheck = 0, aiFind = 0, pluginPick = 0, pluginExport = (templates: false, styles: false, workspace: false), conditionProblem: (Set<UUID>, String)?, paramProblem: (String, String)?, updateCheck = 0, ollama = Ollama.State.checking, aiNote: (String, Bool)?, aiSteps: [String] = []
     private var subs = Set<AnyCancellable>()
     private var panels: [String: Panel] = [:]
     private var menu: [MenuEntry] = []
@@ -118,6 +119,7 @@ final class WebApp {
         editor.status.objectWillChange.sink { [weak self] _ in self?.uiDirty = true }.store(in: &subs)
         SettingsStore.shared.objectWillChange.sink(touch).store(in: &subs)
         ShortcutStore.shared.objectWillChange.sink(touch).store(in: &subs)
+        PluginStore.shared.objectWillChange.sink(touch).store(in: &subs)
         WorkspaceStore.shared.objectWillChange.sink(touch).store(in: &subs)
         Exporter.download = { [weak self] n, t, d in self?.download(n, t, d) }
         editor.refreshFollowing = { [weak self] in if self?.editor.hasFollowing == true { self?.followAsk += 1 } }
@@ -193,6 +195,8 @@ final class WebApp {
         /// 录 MP4 的请求（加一时网页开始录）
         var videoRequest = 0
         var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, pluginPick: Int, updateCheck: Int, toolbar: [String: Bool]
+        /// 装、停用插件后加一：网页重新取图标和工具名
+        var plugins = 0
         /// 外观：system / light / dark
         var appearance: String
         /// 是否处于三维画板模式，以及三维画板专属状态
@@ -242,6 +246,7 @@ final class WebApp {
         state.paused = !editor.pausedAnimations.isEmpty
         state.sections = w.layout.map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
         state.folded = SettingsStore.shared.value.toolbarFolded
+        state.plugins = PluginStore.shared.revision
         if gr != nil { state.settingsDirty = settingsSession.dirty }
         state.videoRequest = videoRequest
         state.openScene = openSceneRequest
@@ -668,6 +673,18 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     func at(_ r: Request) -> Vec2? { r.x.map { e.viewport.toWorld(CGPoint(x: $0, y: r.y ?? 0)) } }
     func done() -> Int32 { app.canvasDirty = true; app.uiDirty = true; return reply(true) }
     switch r.m {
+    case "mcp":     // 桌面程序以 --mcp 运行：一条 JSON-RPC 消息
+        installMCP()
+        return reply(MCPHost.handle(r.v ?? "") ?? "")
+    case "stored":  // 别的窗口（或 MCP）改了设置、快捷键、工作区、模板：k 是哪一项，v 是新内容
+        // 只更新，不写回去：两边互相写会把后来的修改冲掉
+        let write = UserDefaults.standard.onChange
+        UserDefaults.standard.onChange = nil
+        defer { UserDefaults.standard.onChange = write; UserDefaults.standard.storage[r.k ?? ""] = r.v }
+        UserDefaults.standard.storage[r.k ?? ""] = r.v
+        SettingsStore.shared.reload(); ShortcutStore.shared.reload(); WorkspaceStore.shared.reload()
+        if r.k == "templates" { app.templates.reload() }
+        return done()
     case "state":
         app.wantsTemplates = r.p?.first == 1; app.wantsSettings = r.p?.last == 1
         app.uiDirty = false
@@ -741,7 +758,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
     case "installPlugin":
-        do { let t = try e.installPlugin(Data((r.v ?? "").utf8)); e.status.message = t; _ = done(); return reply("") }
+        do { app.askInstall(try PluginPlan(Data((r.v ?? "").utf8))); _ = done(); return reply("") }
         catch { return reply((error as? LocalizedError)?.errorDescription ?? "读不了这个文件") }
     case "checksUpdates": return reply(SettingsStore.shared.value.checksUpdates)
     case "layers": return reply(e.figureLayers.map { [$0.layer.rawValue, $0.layer.title, $0.shown ? "1" : ""] })
@@ -977,7 +994,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "refont": LatexRenderer.shared.reset(); return done()
     case "icons":
         var out: [String: String] = [:]
-        for t in Tool.allCases {
+        for t in Tool.available {
             var g = GraphicsContext()
             t.drawIcon(&g, CGSize(width: 22, height: 22))
             out[t.rawValue] = g.svg
@@ -995,7 +1012,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         if app.space != nil {
             return reply(Dictionary(uniqueKeysWithValues: SpaceTool.allCases.map { ($0.rawValue, $0.title + ($0.defaultKey.map { "（\($0.uppercased())）" } ?? "")) }))
         }
-        return reply(Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title + (ShortcutStore.shared.combo($0).map { "（\($0.display)）" } ?? "")) }))
+        return reply(Dictionary(uniqueKeysWithValues: Tool.available.map { ($0.rawValue, $0.title + (ShortcutStore.shared.combo($0).map { "（\($0.display)）" } ?? "")) }))
     case "commands":
         return reply(EditorCommand.allCases.map { ["cmd:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? "", $0.group.rawValue] })
     case "help": return reply(app.help)

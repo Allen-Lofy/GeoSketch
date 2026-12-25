@@ -27,7 +27,7 @@ public struct MiniXMLNode: Sendable {
 }
 
 public enum MiniXML {
-    public struct Invalid: Error, CustomStringConvertible {
+    public struct Invalid: LocalizedError, CustomStringConvertible {
         public var description: String
     }
 

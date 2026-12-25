@@ -489,7 +489,8 @@ extension EditorModel {
         case .marquee(let start, let base, let toggle):
             let rect = CGRect(from: start, to: p)
             marquee = rect
-            selection = toggle ? base.symmetricDifference(objects(in: rect)) : base.union(objects(in: rect))
+            let found = objects(in: rect), now = toggle ? base.symmetricDifference(found) : base.union(found)
+            if now != selection { selection = now } else { canvasChanged.send() }
 
         case .inkDraw:
             guard var stroke = activeInk else { break }
@@ -736,7 +737,7 @@ extension EditorModel {
         updateFillPreview(at: p)
         updateTrimPreview(at: p)
         refreshSmart()
-        if !pending.isEmpty { objectWillChange.send() }   // 刷新构造预览
+        if !pending.isEmpty || tool.isCustom { canvasChanged.send() }   // 刷新构造预览
         if tool == .ink && prefs.inkMode == .eraser { canvasChanged.send() }
     }
 

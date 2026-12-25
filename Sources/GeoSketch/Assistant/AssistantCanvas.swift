@@ -29,7 +29,7 @@ final class AssistantCanvas: AssistantBoard {
     private struct Job {
         let group: String
         let start: [GeoObject]
-        let grid: Bool
+        var grid: Bool
         var axes: Set<UUID> = []
         var looked = false
         var rich = false
@@ -155,7 +155,9 @@ final class AssistantCanvas: AssistantBoard {
         s.ensureAxisLines()
         let fresh = Set(s.objects.map(\.id)).subtracting(before)
         if !fresh.isEmpty, let a = args["style"] as? String { job?.rich = a == "rich" }
-        TextbookStyle.apply(to: &s, created: fresh, rich: style == .auto ? job?.rich ?? false : style == .rich)
+        let keep = ConstructionScript.writtenAxisParts(args["set"] as? String ?? "")
+        if keep.contains("grid") { job?.grid = true }
+        TextbookStyle.apply(to: &s, created: fresh, rich: style == .auto ? job?.rich ?? false : style == .rich, keep: keep)
         job?.axes.formUnion(TextbookStyle.openAxes(s, fresh))
         let mine = Set(s.objects.map(\.id)).subtracting((job?.start ?? []).map(\.id))
         TextbookStyle.finish(&s, created: mine, axes: job?.axes ?? [], grid: job?.grid ?? false)

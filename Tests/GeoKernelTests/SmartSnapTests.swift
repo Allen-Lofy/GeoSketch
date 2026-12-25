@@ -215,3 +215,31 @@ private let split = "A = (-3.6, 1.2)\nB = (3.8, 1.7)\nC = (0.5, -1.8)\na = segme
     // 起点自己就在心附近时不吸（比如鼠标还没离开 A）
     #expect(SmartSnap.axisOrPerpendicular(s, g, start: a, mouse: Vec2(1.02, 3.95), radius: r).map { if case .center = $0.recipe { return true }; return false } != true)
 }
+
+/// 画竖直半径：终点靠近圆时要落在圆上，不只是对齐竖直方向
+@Test func directionMeetsCurve() throws {
+    var s = try sketch("A = (0, 0)\nB = (4, 0)\nc = circle(A, B)\ns = segment(A, B)")
+    let g = Solver.evaluate(s), a = id(s, "A"), c = id(s, "c")
+    let m = try #require(SmartSnap.axisOrPerpendicular(s, g, start: a, mouse: Vec2(0.1, 4.15), radius: r))
+    #expect(m.recipe == .vertical(through: a) && m.point == Vec2(0, 4.15))
+    let q = SmartSnap.meeting(m, [c], s, g, radius: r)
+    #expect(q.point.distance(to: Vec2(0, 4)) < 1e-12 && q.curve == c && q.hint == "竖直，在 c 上")
+    let p = SmartSnap.apply(q.recipe, at: q.point, curve: q.curve, to: &s)
+    #expect(pos(s, p).distance(to: Vec2(0, 4)) < 1e-12)
+    // 圆变大、圆心挪走：仍竖直，仍在圆上
+    s[id(s, "B")]!.definition = .freePoint(x: 7, y: 1)
+    s[a]!.definition = .freePoint(x: 1, y: 1)
+    #expect(pos(s, p).distance(to: Vec2(1, 7)) < 1e-9)
+    // 离圆远的时候只对齐方向
+    let far = try #require(SmartSnap.axisOrPerpendicular(s, Solver.evaluate(s), start: a, mouse: Vec2(1.1, 4), radius: r))
+    #expect(SmartSnap.meeting(far, [c], s, Solver.evaluate(s), radius: r) == far)
+}
+
+/// 方向和曲线的交点上已经有点：直接用那个点，不再叠一个
+@Test func directionMeetsExistingPoint() throws {
+    var s = try sketch("A = (0, 0)\nB = (4, 0)\nc = circle(A, B)")
+    let g = Solver.evaluate(s)
+    let m = try #require(SmartSnap.axisOrPerpendicular(s, g, start: id(s, "A"), mouse: Vec2(4.2, 0.1), radius: r))
+    let q = SmartSnap.meeting(m, [id(s, "c")], s, g, radius: r)
+    #expect(SmartSnap.apply(q.recipe, at: q.point, curve: q.curve, to: &s) == id(s, "B"))
+}

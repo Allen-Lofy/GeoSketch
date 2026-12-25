@@ -52,6 +52,24 @@ struct FigureBatchTests {
         #expect(s.objects.first { $0.name == "A" }?.label.auto == true && s.objects.first { $0.name == "E12" }?.label.auto == false)
     }
 
+    /// 配图样式默认不画网格和刻度，但脚本里明写了的要画
+    @Test func writtenGridAndTicksStay() throws {
+        func axes(_ t: String, _ style: String = "plain") throws -> AxesSpec? {
+            guard case .flat(let e) = FigureBatch.Figure(Sketch(objects: try ConstructionScript.parse(t)), size: CGSize(width: 640, height: 460), style: style,
+                                                         settings: prefs().settings, keep: ConstructionScript.writtenAxisParts(t)) else { return nil }
+            for o in e.sketch.objects { if case .axes(let a) = o.definition { return a } }
+            return nil
+        }
+        for style in ["plain", "rich"] {
+            let bare = try #require(try axes("ax = axes()\nA = (1,1)", style)), grid = try #require(try axes("ax = axes(grid=true)\nA = (1,1)", style))
+            #expect(!bare.showGrid && !bare.showTicks && grid.showGrid && !grid.showTicks)
+            let ticks = try #require(try axes("ax = axes(ticks=true, numbers=true)\nA = (1,1)", style))
+            #expect(!ticks.showGrid && ticks.showTicks && ticks.showNumbers)
+            #expect(try axes("ax = axes(xAxis=false, yAxis=false)", style)?.showGrid == true)          // 说明书里“只要网格”的写法
+            #expect(try axes("ax = axes(xAxis=false, yAxis=false, grid=false)", style)?.showGrid == false)
+        }
+    }
+
     /// 批量测试里模型真的犯过的错：都要报出来，正常的图不误报
     @Test func reportsLikelySlips() throws {
         func slips(_ t: String) throws -> [String] {

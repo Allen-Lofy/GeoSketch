@@ -56,34 +56,37 @@ extension EditorModel {
         activeInk = nil
     }
 
+    /// 在曲线 c 上离 w 最近的地方新建一个点
+    private func addPoint(on c: UUID, at w: Vec2) -> UUID? {
+        switch geometry[c] {
+        case .line(let l)?:
+            return document.sketch.add(.pointOnLine(line: c, t: l.clamp(l.parameter(of: w))))
+        case .circle(let center, _)?:
+            let d = w - center
+            return document.sketch.add(.pointOnCircle(circle: c, angle: atan2(d.y, d.x)))
+        case let geo?:
+            return closestOnCurve(geo, to: w, viewport).map { document.sketch.add(.pointOnCurve(curve: c, t: $0.t)) }
+        default: return nil
+        }
+    }
+
     /// 取得一个点：命中已有点，或在交点 / 线上 / 空白处新建
     private func resolvePoint(at p: CGPoint) -> UUID {
         if let id = hitTest(p, kinds: [.point]) { return id }
         if let m = smartResult(at: p) {
             // iPad 上吸附一直开着：方向只对齐位置，不然点会在不知情时被限制在一条线上
-            return prefs.smartRelations && !(Self.alwaysSmart && Self.isDirection(m)) ? SmartSnap.apply(m.recipe, at: m.point, to: &document.sketch)
-                                        : document.sketch.add(.freePoint(x: m.point.x, y: m.point.y))
+            if prefs.smartRelations, !(Self.alwaysSmart && Self.isDirection(m)) {
+                return SmartSnap.apply(m.recipe, at: m.point, curve: m.curve, to: &document.sketch)
+            }
+            if let c = m.curve, let id = addPoint(on: c, at: m.point) { return id }   // 和直接点在曲线上一样
+            return document.sketch.add(.freePoint(x: m.point.x, y: m.point.y))
         }
-        let vp = viewport, g = geometry
         let curves = curvesNear(p)
         if curves.count >= 2, let (a, b, br) = nearestIntersection(curves, to: p, tolerance: 10) {
             return document.sketch.add(.intersection(a: a, b: b, branch: br))
         }
-        let w = vp.toWorld(p)
-        if let c = curves.first {
-            switch g[c] {
-            case .line(let l)?:
-                return document.sketch.add(.pointOnLine(line: c, t: l.clamp(l.parameter(of: w))))
-            case .circle(let center, _)?:
-                let d = w - center
-                return document.sketch.add(.pointOnCircle(circle: c, angle: atan2(d.y, d.x)))
-            case let geo?:
-                if let best = closestOnCurve(geo, to: w, vp) {
-                    return document.sketch.add(.pointOnCurve(curve: c, t: best.t))
-                }
-            default: break
-            }
-        }
+        let w = viewport.toWorld(p)
+        if let c = curves.first, let id = addPoint(on: c, at: w) { return id }
         // 立体图形的棱上取点
         if let (sid, i, j, t) = solidEdgeNear(p) {
             return document.sketch.add(.solidEdgePoint(solid: sid, i: i, j: j, t: t))
@@ -732,7 +735,7 @@ extension EditorModel {
         case .function:
             sessionStart = nil   // 是面板的开关，不会成为当前工具
 
-        case .custom:
+        case .custom, .plugin:
             customToolClick(at: p, point: resolvePoint)
 
         case .grid, .frame:

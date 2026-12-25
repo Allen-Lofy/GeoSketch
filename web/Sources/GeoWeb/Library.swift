@@ -19,7 +19,17 @@ final class WebTemplates {
     private let builtinIDs = Set(BuiltinTemplates.all.map(\.id))
     /// 每次改动加一，缩略图据此重画
     private(set) var version = 0
-    init() { if let d = UserDefaults.standard.data(forKey: "templates"), let s = try? JSONDecoder().decode(State.self, from: d) { state = s } }
+    init() { reload() }
+    /// 重新读本地存储（别的窗口、MCP 改了模板）
+    func reload() { if let d = UserDefaults.standard.data(forKey: "templates"), let s = try? JSONDecoder().decode(State.self, from: d) { state = s; version += 1 } }
+    // MCP 读写模板（见 MCPBridge.swift）；删除的单独放着，可以恢复
+    var mcpUsers: [SketchTemplate] { get { state.users } set { state.users = newValue; store() } }
+    var mcpOverrides: [SketchTemplate] { get { state.overrides ?? [] } set { state.overrides = newValue; store() } }
+    var mcpFavorites: [UUID] { get { state.favorites } set { state.favorites = newValue; store() } }
+    var mcpTrash: [SketchTemplate] {
+        get { UserDefaults.standard.data(forKey: "templatesTrash").flatMap { try? JSONDecoder().decode([SketchTemplate].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "templatesTrash") }
+    }
     private func store() { version += 1; UserDefaults.standard.set(try? JSONEncoder().encode(state), forKey: "templates") }
 
     var builtins: [SketchTemplate] {
@@ -172,6 +182,28 @@ extension WebApp {
         sheet?.okTitle = ok
     }
 
+    /// 装插件之前：里面有什么，会改哪些设置
+    func askInstall(_ plan: PluginPlan) {
+        var preset = true
+        let m = SheetModel("plugin", plan.title, close: { self.sheet = nil }, build: { p in
+            if !plan.about.isEmpty { p.caption(plan.about) }
+            if let h = plan.plugin.help, !h.isEmpty { p.caption(h) }
+            for t in plan.plugin.tools { p.text(t.name, t.help ?? "") }
+            if !plan.changes.isEmpty {
+                p.toggle("同时改这些设置", preset) { preset = $0; self.uiDirty = true }
+                for c in plan.changes { p.caption("• " + c) }
+                p.caption("以后移除插件，这些设置不会自动改回来。")
+            }
+            p.caption(PluginPlan.safety)
+        }, ok: {
+            self.sheet = nil
+            do { self.editor.status.message = try plan.install(into: self.editor, preset: preset) }
+            catch { self.editor.status.message = (error as? LocalizedError)?.errorDescription ?? "没有装上" }
+        })
+        m.okTitle = plan.replacing == nil ? "安装" : "更新"
+        sheet = m
+    }
+
     // MARK: 设置
 
     /// 网页里做不了的命令
@@ -261,10 +293,10 @@ extension WebApp {
             p.number("每个数学单位", st.value.mmPerUnit, 0.1...100, step: 0.1, unit: "mm", decimals: 2) { st.value.mmPerUnit = $0 }
             p.caption("标尺不改变点的坐标。")
             if native {
-                t("EE 导入和导出使用固定比例", \.fixedEEScale)
+                p.toggle("读取旧版（0.4.2 及以前）导出的 EE 图形", !st.value.fixedEEScale) { st.value.fixedEEScale = !$0 }
                 p.number("导出到 EE 的线宽", st.value.wsdLineWidth, 0.1...1.5, step: 0.05, unit: "mm", decimals: 2) { st.value.wsdLineWidth = $0 }
-                p.number("导出到 EE 的标签字号", st.value.wsdLabelSize, 6...24, step: 0.5, unit: "磅", decimals: 1) { st.value.wsdLabelSize = $0 }
-                p.caption("固定比例下，EE 图形大小不随缩放改变。读取旧版 30 bp 图形时可关闭，导出恢复跟随 TikZ 比例。")
+                p.number("导出到 EE 的标签字号", st.value.eeLabelSize, 6...24, step: 0.5, unit: "磅", decimals: 1) { st.value.eeLabelSize = $0 }
+                p.caption("导出到 EE 时每个数学单位总是上面的毫米数，10 mm 正好是 EE 坐标轴的一格，和画板缩放无关。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
             }
             p.section("三维视角")
             t("限制下方视角（俯仰角不低于 0°）", \.limitLowerView)
@@ -374,7 +406,7 @@ extension WebApp {
         case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.labelSize); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite); r(\.newGrid); r(\.newFrame)
         case 3: r(\.polygonColor); r(\.polygonFill); r(\.polygonWidth); r(\.polygonDash); r(\.polygonPattern); r(\.polygonMarks); r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
-        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.wsdLineWidth); r(\.wsdLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
+        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.wsdLineWidth); r(\.eeLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
         case 5:
             r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
         default: break

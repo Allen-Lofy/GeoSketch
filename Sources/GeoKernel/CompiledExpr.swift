@@ -65,6 +65,16 @@ struct CompiledExpr: Sendable {
                 push(.mul, 0, &d, -1)
                 return true
             }
+            // ax^2 是 a·x^2，不是 (ax)^2
+            if op == "^", case .variable(let n) = a, let ls = Expr.productLetters(n, { $0 == name || $0 == second || vars[$0] != nil }) {
+                guard load(ls.last!, name, vars, &d), emit(b, name, vars, &d) else { return false }
+                push(.pow, 0, &d, -1)
+                for c in ls.dropLast() {
+                    guard load(c, name, vars, &d) else { return false }
+                    push(.mul, 0, &d, -1)
+                }
+                return true
+            }
             let ops: [Character: Op] = ["+": .add, "-": .sub, "*": .mul, "/": .div, "%": .mod, "^": .pow]
             guard let o = ops[op], emit(a, name, vars, &d), emit(b, name, vars, &d) else { return false }
             push(o, 0, &d, -1)

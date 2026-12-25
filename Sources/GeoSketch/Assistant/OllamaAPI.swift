@@ -69,7 +69,7 @@ extension Ollama {
         var body: [String: Any] = ["model": endpoint.model, "messages": converted, "stream": true, "options": endpoint.parameters.options(.ollama, provider: "ollama")]
         if !tools.isEmpty { body["tools"] = tools }
         switch endpoint.effort ?? "" {
-        case "low": body["think"] = false
+        case "low", AIEffort.off: body["think"] = false
         case "medium", "high": body["think"] = true
         default: break
         }

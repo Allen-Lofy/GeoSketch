@@ -115,7 +115,8 @@ namespace GeoSketch
             return "{\"visible\":" + (visible ? "true" : "false") + ",\"offset\":{\"x\":6,\"y\":6},\"fontSize\":16,\"auto\":false" + (text != null ? ",\"text\":\"" + Esc(text) + "\"" : "") + "}";
         }
 
-        public static string ToObjects(byte[] b, int scanFrom = 60, int scanTo = -1, double unit = LegacyUnit)
+        /// EduEditor 复制的图里没有文字时，头里没有字体，只有 33 字节：从 20 起找，不然会漏掉第一个图形
+        public static string ToObjects(byte[] b, int scanFrom = 20, int scanTo = -1, double unit = LegacyUnit)
         {
             if (!(unit >= 40 && unit <= 40000)) unit = LegacyUnit;
             if (b == null || b.Length < 120) return null;

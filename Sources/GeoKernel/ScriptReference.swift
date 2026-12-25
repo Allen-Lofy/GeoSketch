@@ -17,6 +17,7 @@ extension ConstructionScript {
 
     ## 点
     A = point(x, y)                      自由点
+    A = point("a+1", "2*y(B)")           坐标由式子决定的点（带引号；可用滑块和 x(B)、dist(A,B) 这类测量），跟着变，不能直接拖
     P = pointOnLine(l, t)                直线 / 线段上的点，t 为比例（线段上 0…1）
     P = pointOnCircle(c, angle)          圆上的点，angle 为弧度
     P = pointOnCurve(f, t)               函数图像（t 为 x）、参数曲线（t 为参数）、圆锥曲线上的点
@@ -62,6 +63,13 @@ extension ConstructionScript {
     a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形
     poly = polygon(A, B, C, …)           多边形（边要另外用 segment 画）
 
+    ## 网格、小坐标系
+    gr = grid(0, 0, 8, 6)                放在画板上的网格（方格纸）：左下角、列数、行数，也可以写 x y columns rows，不写就是这一行的值
+                                         可选 cell=1 cellY major=5（每 5 格一条粗线）；颜色、线宽、线型写在方括号里
+    fr = frame(3, 2, 10, 8)              放在画板上的坐标轴（原点、横向和纵向格数，原点默认在中间）；可选 left、down（原点左边、下边几格）
+                                         cell cellY lines=true（同时画网格）ticks numbers arrows origin xAxis yAxis xLabel yLabel originLabel
+                                         一张图要几个小坐标系时用 frame；函数图像只画在 axes 上
+
     ## 坐标轴、函数、圆锥曲线
     ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
                                          只要网格：axes(xAxis=false, yAxis=false)；极坐标系（同心圆网格 + 极轴）：axes(polar=true, radius=4)（radius 为网格半径，默认 5）
@@ -69,10 +77,6 @@ extension ConstructionScript {
                                          yTickStep=0.5 单独定纵轴刻度（0 为自动）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
-    gr = grid(0, 0, 8, 6)               放在画板上的网格：左下角、列数、行数；可选 cell=1 cellY major=5（每 5 格一条粗线）
-    fr = frame(3, 2, 10, 8)             放在画板上的坐标轴（原点、横向和纵向格数，原点默认在中间）；可选 left、down（原点左边、下边几格）
-                                         cell cellY lines=true（同时画网格）ticks numbers arrows origin xAxis yAxis xLabel yLabel originLabel
-                                         一张图要几个小坐标系时用 frame；函数图像只画在 axes 上
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
     f = piecewise("x^2", "", "0", "()", "2x+1", "0", "", "[)")
                                          分段函数：每段 4 个参数（表达式、左端点、右端点、开闭标记 "[]"/"[)"/"(]"/"()"），
@@ -193,6 +197,7 @@ extension ConstructionScript {
     right=false（角标记 90° 时不画直角符号；right=true 总画）  marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
     label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
     autoLabel  hidden  locked  name="真实名字"
+    showWhen="a > 1"                     条件成立时才显示；可写 0 < a <= 3、"a > 1 且 dist(A,B) < 2"、"a = 1 或 a = 2"，滑块、测量都能用
     动画（滑块、线上 / 圆上 / 曲线上 / 棱上的点；写了任何一个就加进运动控制台，只写 anim 为默认设置）：animDir=bounce|forward|backward（往返 / 正向 / 反向，圆上默认逆时针绕圈）
     animSpeed=1（1 为中速：点每秒在屏幕上走约 100 点，滑块 4 秒一趟）  animOnce（只播放一次）
     animFrom=0 animTo=2（滑块只在这一段里动）  autoplay（打开文件时自动播放）

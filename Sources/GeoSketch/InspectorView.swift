@@ -88,7 +88,7 @@ struct PropertiesView: View {
                 if editor.tool == .ink {
                     InkToolSection(editor: editor)
                 }
-                if editor.tool == .custom { CustomToolSection(editor: editor) }
+                if editor.tool.isCustom { CustomToolSection(editor: editor) }
                 if editor.tool == .polygon || editor.tool == .regularPolygon { PolygonToolSection() }
                 BackgroundSection(editor: editor)
                 if editor.hasLabels { LabelSizeSection(editor: editor) }
@@ -123,10 +123,11 @@ struct PropertiesView: View {
                 RelativesSection(editor: editor)
                 Section {
                     Toggle("隐藏", isOn: editor.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
-                    if objs.contains(where: { $0.hidden }) {
+                    if objs.contains(where: { $0.hidden && $0.showWhen?.off != true }) {
                         Text("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    ConditionRow(editor: editor).id(editor.selection)
                     if objs.contains(where: { $0.definition.isFree }) {
                         Toggle("锁定位置", isOn: editor.binding(\.locked, fallback: false, action: "锁定", coalesce: false))
                     }
@@ -183,9 +184,12 @@ private struct ObjectSection: View {
                 NameField(editor: editor, object: .init(id: obj.id, name: obj.name)).id("name-\(obj.id)")
             }
             switch obj.definition {
-            case .freePoint:
+            case .freePoint, .computedPoint:
                 CoordinateFields(editor: editor, id: obj.id)
-                PolarFields(editor: editor, id: obj.id)
+                if case .freePoint = obj.definition { PolarFields(editor: editor, id: obj.id) } else {
+                    Button("变为自由点") { editor.detach(obj.id) }
+                        .help("停在现在的位置，之后可以自由拖动")
+                }
             case .pointOnLine, .pointOnCircle, .pointOnCurve:
                 CoordinateFields(editor: editor, id: obj.id)
                 Button("变为自由点") { editor.detach(obj.id) }
@@ -227,31 +231,33 @@ private struct CoordinateFields: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
 
-    private func current(_ axis: Int) -> String {
-        guard let p = editor.geometry[id]?.asPoint else { return "" }
-        return AxesLayoutFormat.format(axis == 0 ? p.x : p.y, decimals: 4)
-    }
-
-    private func apply(_ axis: Int, _ text: String) {
-        guard editor.evaluates(text), let e = try? ExprParser.parse(text),
-              let v = try? e.evaluate(editor.evalContext) else { return }
-        if case .freePoint(let x, let y)? = editor.sketch[id]?.definition {
-            editor.edit([id], action: "修改坐标", coalesce: true) { o in
-                o.definition = axis == 0 ? .freePoint(x: v, y: y) : .freePoint(x: x, y: v)
-            }
-        } else {
-            editor.setPointCoordinate(id, axis: axis, value: v)
-        }
-    }
-
     var body: some View {
         HStack {
             MathText("$x$", dim: true)
-            LiveField(value: current(0)) { apply(0, $0) }
+            LiveField(value: editor.coordinateText(id, axis: 0)) { editor.setCoordinate(id, axis: 0, $0) }
             MathText("$y$", dim: true)
-            LiveField(value: current(1)) { apply(1, $0) }
+            LiveField(value: editor.coordinateText(id, axis: 1)) { editor.setCoordinate(id, axis: 1, $0) }
         }
+        .help("可以写式子。写了滑块或别的点的坐标，如 a+1、2*x(A)，这个点就跟着变")
         .id(id)
+    }
+}
+
+/// 按条件显示
+private struct ConditionRow: View {
+    @ObservedObject var editor: EditorModel
+    @State private var problem: String?
+
+    var body: some View {
+        LabeledContent("显示条件") {
+            LiveField(value: editor.conditionText, prompt: "一直显示") { problem = editor.setCondition($0) }
+                .multilineTextAlignment(.trailing)
+        }
+        .help(EditorModel.conditionHelp)
+        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+        else if editor.selectedObjects.contains(where: { $0.showWhen?.off == true }) {
+            Text("条件不成立，现在不显示。").font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

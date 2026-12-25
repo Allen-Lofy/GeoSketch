@@ -25,12 +25,23 @@ extension Tool {
     /// 按默认分栏、分组排好的工具栏（只放 tools 里有的；“选择”总在）
     static func defaultLayout(tools: Set<String>) -> [ToolSection] {
         let folds = defaultFolds
-        return groups.indices.map { i in
+        var out = groups.indices.map { i in
             let g = (i < folds.count ? folds[i] : groups[i].map { [$0] })
                 .map { $0.filter { $0 == .select || tools.contains($0.rawValue) }.map(\.rawValue) }
                 .filter { !$0.isEmpty }
             return ToolSection(id: "s\(i)", name: groupTitles[i], groups: g)
         }
+        for t in PluginRegistry.tools where tools.contains(t.rawValue) { placePlugin(t, into: &out) }
+        return out
+    }
+
+    /// 插件工具放进这个插件自己的一栏：前几个各占一格，再多的收进最后一格
+    static func placePlugin(_ t: Tool, into secs: inout [ToolSection]) {
+        guard case .plugin(let id) = t, let e = PluginRegistry.entry(id) else { return }
+        let sid = "plugin." + e.plugin.id
+        if !secs.contains(where: { $0.id == sid }) { secs.append(ToolSection(id: sid, name: e.plugin.name, groups: [])) }
+        let i = secs.firstIndex { $0.id == sid }!
+        if secs[i].groups.count < 4 { secs[i].groups.append([t.rawValue]) } else { secs[i].groups[secs[i].groups.count - 1].append(t.rawValue) }
     }
 
     /// 默认在第几栏
@@ -71,7 +82,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
 
     /// 拖动一个工具（设置里的分栏编辑，Mac 和网页共用）
     mutating func moveTool(_ raw: String, to t: LayoutTarget) {
-        guard Tool(rawValue: raw) != nil else { return }
+        guard Tool.isKnown(raw) else { return }
         if raw == Tool.select.rawValue, t == .pool { return }   // “选择”总在
         var secs = layout
         for i in secs.indices { secs[i].groups = secs[i].groups.map { $0.filter { $0 != raw } } }
@@ -110,6 +121,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         let have = Set(secs.flatMap(\.tools))
         for raw in tools where !have.contains(raw) {
             guard let t = Tool(rawValue: raw) else { continue }
+            if t.isPlugin { Tool.placePlugin(t, into: &secs); continue }
             let d = t.defaultSection
             var si = secs.firstIndex { $0.id == "s\(d)" } ?? secs.firstIndex { $0.name == Tool.groupTitles[d] } ?? (secs.count - 1)
             if si < 0 { secs.append(ToolSection(id: "s\(d)", name: Tool.groupTitles[d], groups: [])); si = secs.count - 1 }
@@ -275,11 +287,11 @@ struct WorkspaceState: Codable, Equatable {
     /// 读取外部数据后：去掉不认识的工具、重复的 id，保证至少有一个工作区
     mutating func sanitize() {
         adoptNewTools()
-        let known = Set(Tool.allCases.map(\.rawValue)), ids = Set(ToolWorkspace.builtins.map(\.id))
+        let ids = Set(ToolWorkspace.builtins.map(\.id))
         func clean(_ w: ToolWorkspace) -> ToolWorkspace {
             var w = w
-            w.tools = w.tools.filter(known.contains)
-            if let s = w.sections { w.setLayout(s.map { ToolSection(id: $0.id, name: $0.name, groups: $0.groups.map { $0.filter(known.contains) }) }) }
+            w.tools = w.tools.filter(Tool.isKnown)
+            if let s = w.sections { w.setLayout(s.map { ToolSection(id: $0.id, name: $0.name, groups: $0.groups.map { $0.filter(Tool.isKnown) }) }) }
             return w
         }
         var seen = Set<String>()
@@ -350,6 +362,35 @@ final class WorkspaceStore: ObservableObject {
     func replace(_ s: WorkspaceState, current: String) {
         change { $0 = s }
         if state[current] != nil, current != currentID { currentID = current }
+    }
+
+    // MARK: 插件工具
+
+    /// 把插件工具放上工具栏：现在用的工作区，和“全部工具”
+    func show(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        for w in Set([currentID, ToolWorkspace.allTools.id]) { setShown(ids, true, in: w) }
+    }
+    func setShown(_ ids: [String], _ on: Bool, in workspace: String? = nil) {
+        let raws = ids.map { Tool.plugin($0).rawValue }
+        change { $0.update(workspace ?? currentID) { w in
+            if on { w.tools += raws.filter { !w.tools.contains($0) } } else { w.tools.removeAll(where: raws.contains) }
+        } }
+    }
+    /// 工具删掉了：从所有工作区里拿走
+    func forget(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        for w in all { setShown(ids, false, in: w.id) }
+    }
+    /// 插件带的工作区：同一个插件再装时换掉上次的
+    func adopt(_ l: Plugin.Preset.Layout, plugin: String) {
+        let id = "custom.plugin." + plugin
+        change { st in
+            var w = ToolWorkspace(id: id, name: st.uniqueName(l.name, excluding: id), tools: [])
+            w.setLayout(l.sections)
+            if let i = st.custom.firstIndex(where: { $0.id == id }) { st.custom[i] = w } else { st.custom.append(w) }
+        }
+        if state[id] != nil { currentID = id }
     }
 
     /// 右键菜单“隐藏这个工具”

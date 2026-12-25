@@ -11,7 +11,7 @@ import Foundation
 /// - 另外几个点不能依赖它（否则成环）；锁定的点不改；
 /// - 自由点优先，其次是后一个端点。
 public enum FixedValue {
-    public enum Failure: Error, Equatable, CustomStringConvertible {
+    public enum Failure: LocalizedError, Equatable, CustomStringConvertible {
         /// 两个候选点都不能改
         case noMovablePoint(String)
         /// 改了以后找不到满足条件的位置（比如线上找不到这么长的点）

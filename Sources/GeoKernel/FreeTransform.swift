@@ -20,7 +20,7 @@ extension Definition {
     /// 按坐标或方程定下来的图形：位置由方程决定，不能整体变形
     public var isBoundToCoordinates: Bool {
         switch self {
-        case .axes, .axisLine, .function, .piecewise, .parametric, .polarCurve, .conicEquation, .sequence: return true
+        case .computedPoint, .axes, .axisLine, .function, .piecewise, .parametric, .polarCurve, .conicEquation, .sequence: return true
         default: return false
         }
     }

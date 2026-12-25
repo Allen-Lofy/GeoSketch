@@ -15,6 +15,8 @@ hooks.store = (k, v) => { try { v === null ? localStorage.removeItem(PRE + k) : 
 hooks.download = (n, t, b) => {
   if (native) return void native.exportFile({ name: n.replace(/^图形\./, docName() + '.'), data: b64(b) }).then(ok => ok && note('已导出')).catch(e => note('没有导出：' + e.message))
   const a = el('a'); a.href = URL.createObjectURL(new Blob([b], { type: t })); a.download = n === '图形.png' ? $('doc-name').value + '.png' : n === '图形.tex' ? $('doc-name').value + '.tex' : n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
+// 别的窗口、Windows 版的 MCP 改了设置、工作区或模板：跟着更新
+addEventListener('storage', e => { if (e.key?.startsWith(PRE) && window.geo) { call('stored', { k: e.key.slice(PRE.length), v: e.newValue }); ui.changed() } })
 let extraNote = '', noteAt = 0
 // 运动控制台的时间轴：每帧问内核现在的时间；拖动时跳到那一刻
 let tlLen = 0, tlDrag = false
@@ -115,9 +117,14 @@ function loop(now) {
 }
 
 // ---------- 界面 ----------
-const icons = call('icons')
-icons.select = '<path d="M5 2.5v15l4-3.8 2.6 6 2.4-1.1-2.6-5.8 5.4-.4z" fill="currentColor"/>'
-icons.text = '<text x="11" y="17" font-size="16" font-family="Georgia,serif" font-style="italic" font-weight="500" text-anchor="middle" fill="currentColor">Tx</text>'
+const icons = {}
+const loadIcons = () => {
+  Object.assign(icons, call('icons'))
+  icons.select = '<path d="M5 2.5v15l4-3.8 2.6 6 2.4-1.1-2.6-5.8 5.4-.4z" fill="currentColor"/>'
+  icons.text = '<text x="11" y="17" font-size="16" font-family="Georgia,serif" font-style="italic" font-weight="500" text-anchor="middle" fill="currentColor">Tx</text>'
+}
+let pluginsSeen = 0
+loadIcons()
 const spaceIcons = call('spaceIcons')
 spaceIcons.select = icons.select
 spaceIcons.text = icons.text
@@ -182,6 +189,7 @@ function refresh() {
   // 折叠时显示的工具跟着当前工具变（用快捷键换工具时，它所在的组显示它）
   if (state.folded) for (const sec of state.sections) for (const g of sec.groups) if (g.includes(state.tool)) shownMap[g[0]] = state.tool
   const sig = JSON.stringify([is3D, state.sections, state.folded, state.folded ? shownMap : 0, is3D ? 0 : localStorage.getItem(PRE + 'shortcuts')])
+  if ((state.plugins ?? pluginsSeen) !== pluginsSeen) { pluginsSeen = state.plugins; loadIcons(); paletteSig = '' }
   if (sig !== paletteSig) { paletteSig = sig; drawPalette() }
   for (const b of $('palette').querySelectorAll('button')) { const open = b.dataset.t === 'function' && !is3D && !!state.curve, on = b.dataset.t === state.tool; b.classList.toggle('on', on); b.classList.toggle('open', open); b.setAttribute('aria-pressed', on || open) }
   $('hint').textContent = keys(performance.now() - noteAt < 4000 && extraNote ? extraNote : state.hint); $('hint').classList.toggle('smart', state.smart); $('hint').title = $('hint').textContent
@@ -275,7 +283,7 @@ $('b-help').onclick = toggleHelp; $('b-axes').onclick = () => { call('toggleAxes
 const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
 call('platform', { v: (native ? 'Windows 版 ' + String(native.version || '') : '网页版') + '|' + navigator.userAgent })
-if (native) { call('native'); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
+if (native) { call('native', { v: native.exe }); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */
 function drawHelpNow() {
@@ -322,7 +330,8 @@ function drawHelp() {
 }
 $('help-q').oninput = drawHelp; $('help-clear').onclick = () => { $('help-q').value = ''; drawHelp(); $('help-q').focus() }
 
-$('sheet-ok').onclick = () => { call('sheetOK'); copyFigure(); const t = call('take'); if (t) (async () => navigator.clipboard.writeText(t))().catch(() => note('浏览器不让写剪贴板，请在代码框里手动复制')); resetThumbs(); ui.changed() }
+const copyTaken = () => { const t = call('take'); if (t) (async () => navigator.clipboard.writeText(t))().catch(() => note('浏览器不让写剪贴板，请在代码框里手动复制')) }
+$('sheet-ok').onclick = () => { call('sheetOK'); copyFigure(); copyTaken(); resetThumbs(); ui.changed() }
 $('sheet-cancel').onclick = () => { call('sheetCancel'); ui.changed() }
 /** 面板里写式子时，加入画板、保存后光标留在框里；面板关了才回到画布 */
 const curveDone = () => { ui.changed(); if (!state.curve) ui.focusCanvas() }
@@ -425,7 +434,7 @@ $('palette').oncontextmenu = e => {
   const g = btn?.dataset.group ? btn.dataset.group.split(',') : null, shownMap = state.is3D ? foldShown3D : foldShown
   popupMenu(e.clientX, e.clientY, [
     ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { shownMap[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
-    ...(!state.is3D && t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, { sep: 1 }] : []),
+    ...(!state.is3D && t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, ...(t.startsWith('plugin:') ? [{ t: '管理自定义工具和插件…', run: () => pickTool('custom') }] : []), { sep: 1 }] : []),
     { t: '折叠工具栏（双击或长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } },
     ...(state.is3D ? [] : [{ sep: 1 }, ...workspaceMenu()])])
 }
@@ -811,7 +820,7 @@ const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
 let copied = ''   // 没写成系统剪贴板时，至少能在这个页面里粘贴
 /** 三视图、平面展开图：窗口、属性栏里点了“拷贝”，Swift 那边准备好了就写剪贴板 */
 function copyFigure() { if (call('hasFigure')) copy(false, false, null, false, true) }
-ui.afterAct = copyFigure
+ui.afterAct = () => { copyFigure(); copyTaken() }
 async function copy(cut, svg = false, cd = null, scene = false, figure = false) {
   const r = call('copy', { f: cut, v: figure ? 'figure' : scene ? 'scene' : svg ? 'svg' : undefined }); ui.changed()
   if (r.text) {   // 三维画板里选中的对象：构造脚本

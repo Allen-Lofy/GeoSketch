@@ -17,6 +17,14 @@ public enum SmartSnap {
         case horizontal(through: UUID)
         case vertical(through: UUID)
         case center(TriangleCenterKind, UUID, UUID, UUID)
+
+        /// 吸到的是方向，不是一个确定的点
+        public var isDirection: Bool {
+            switch self {
+            case .parallel, .perpendicular, .horizontal, .vertical: return true
+            default: return false
+            }
+        }
     }
 
     /// 一条线：画出来的线，或多边形、立体图形的一条边（没有单独的线对象）
@@ -43,6 +51,8 @@ public enum SmartSnap {
         public var sources: Set<UUID>
         /// 可选的其他位置（三角形的各个心），预览时标出来
         public var markers: [Marker] = []
+        /// 方向（平行、垂直、水平、竖直）同时碰到的曲线：点落在它们的交点上
+        public var curve: UUID?
     }
 
     public struct Marker: Equatable, Sendable {
@@ -237,6 +247,30 @@ public enum SmartSnap {
         return best?.result
     }
 
+    // MARK: 方向和曲线的交点
+
+    /// 吸到的方向旁边正好有曲线（圆、线、函数图像……）时，改吸到方向线和它的交点：
+    /// 只对齐方向的话，点看着在圆上，放大了才发现差一点。curves 是鼠标附近的曲线
+    public static func meeting(_ m: Result, _ curves: [UUID], _ s: Sketch, _ g: [UUID: Geometry], radius r: Double) -> Result {
+        guard m.recipe.isDirection, let guide = m.guides.first else { return m }
+        var best: (d: Double, id: UUID, at: Vec2)?
+        for id in curves {
+            guard let c = g[id] else { continue }
+            for case let q? in GeoMath.intersections(c, .line(guide)) {
+                let d = q.distance(to: m.point)
+                // 起点自己也常在这些线上，不算
+                if d <= r, q.distance(to: guide.p) > r, best == nil || d < best!.d - 1e-12 { best = (d, id, q) }
+            }
+        }
+        guard let best, let o = s[best.id] else { return m }
+        var out = m
+        out.point = best.at
+        out.curve = best.id
+        out.hint += "，在 \(lineName(s, o)) 上"
+        out.sources.insert(best.id)
+        return out
+    }
+
     // MARK: 三角形的心
 
     /// 画面上围成的三角形。两个点之间有线相连就算一条边：线段的端点之间、线上的点把线段分成的小段之间都算，
@@ -354,18 +388,24 @@ public enum SmartSnap {
     // MARK: 建立构造
 
     /// 按吸附的意义新建一个点，返回它的 id。需要的辅助线都隐藏；已有同样的就直接用
-    public static func apply(_ r: Recipe, at p: Vec2, to s: inout Sketch) -> UUID {
+    /// curve：方向同时碰到的曲线，建成两者的交点
+    public static func apply(_ r: Recipe, at p: Vec2, curve: UUID? = nil, to s: inout Sketch) -> UUID {
         func find(_ d: Definition) -> UUID? { s.objects.first { $0.definition == d }?.id }
-        func helper(_ d: Definition, locked: Bool = false) -> UUID {
+        func helper(_ d: Definition) -> UUID {
             if let id = find(d) { return id }
-            let used = Set(s.objects.map(\.name))
-            var i = 1
-            while used.contains("\(helperPrefix)\(i)") { i += 1 }
-            return s.add(d, name: "\(helperPrefix)\(i)", label: LabelSpec(visible: false), hidden: true, locked: locked)
+            return addHelper(d, to: &s)
         }
         func onLine(_ line: UUID) -> UUID {
             let g = Solver.evaluate(s)
             guard case .line(let l)? = g[line] else { return s.add(.freePoint(x: p.x, y: p.y)) }
+            if let curve, let c = g[curve] {
+                // 那里已经有点（比如圆上的点正好和圆心一样高）：直接用
+                if let old = s.objects.first(where: { !$0.hidden && $0.kind == .point && (g[$0.id]?.asPoint?.distance(to: p) ?? .infinity) < 1e-9 * max(1, p.length) }) { return old.id }
+                let hits = GeoMath.intersections(c, .line(l)).enumerated().compactMap { i, q in q.map { (i, $0.distance(to: p)) } }
+                if let k = hits.min(by: { $0.1 < $1.1 })?.0 {
+                    return find(.intersection(a: curve, b: line, branch: k)) ?? s.add(.intersection(a: curve, b: line, branch: k))
+                }
+            }
             return s.add(.pointOnLine(line: line, t: l.parameter(of: p)))
         }
         /// x 轴（y 轴）方向的线：有坐标轴就用坐标轴，没有就用一条隐藏的基准线
@@ -373,9 +413,7 @@ public enum SmartSnap {
             for o in s.objects {
                 if case .axisLine(_, let i) = o.definition, i == axis { return o.id }
             }
-            let a = helper(.freePoint(x: 0, y: 0), locked: true)
-            let b = helper(axis == 0 ? .freePoint(x: 1, y: 0) : .freePoint(x: 0, y: 1), locked: true)
-            return helper(.lineThrough(a: a, b: b, kind: .line))
+            return fixedBaseline(axis, in: &s)
         }
         func line(_ r: LineRef) -> UUID {
             switch r {
@@ -408,6 +446,27 @@ public enum SmartSnap {
         case .center(let k, let a, let b, let c):
             return find(.triangleCenter(a: a, b: b, c: c, kind: k)) ?? s.add(.triangleCenter(a: a, b: b, c: c, kind: k))
         }
+    }
+
+    /// x 轴（y 轴）方向的隐藏基准线，由两个锁定的点确定。
+    /// 只认自己建的：用户的点碰巧也在 (0, 0) 时拿来用，一拖它水平、竖直就歪了
+    public static func fixedBaseline(_ axis: Int, in s: inout Sketch) -> UUID {
+        func own(_ d: Definition, locked: Bool) -> UUID {
+            s.objects.first { $0.definition == d && $0.locked == locked && isHelper($0) }?.id ?? addHelper(d, locked: locked, to: &s)
+        }
+        let a = own(.freePoint(x: 0, y: 0), locked: true)
+        let b = own(axis == 0 ? .freePoint(x: 1, y: 0) : .freePoint(x: 0, y: 1), locked: true)
+        return own(.lineThrough(a: a, b: b, kind: .line), locked: false)
+    }
+
+    public static func nextHelperName(_ s: Sketch) -> String {
+        let used = Set(s.objects.map(\.name))
+        var i = 1
+        while used.contains("\(helperPrefix)\(i)") { i += 1 }
+        return "\(helperPrefix)\(i)"
+    }
+    private static func addHelper(_ d: Definition, locked: Bool = false, to s: inout Sketch) -> UUID {
+        s.add(d, name: nextHelperName(s), label: LabelSpec(visible: false), hidden: true, locked: locked)
     }
 
     /// 自动生成的隐藏辅助对象的名字前缀

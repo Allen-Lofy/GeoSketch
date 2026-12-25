@@ -32,7 +32,7 @@ extension EditorModel {
             return .failure(.init(description: "只有 y = f(x) 的函数图像能求导"))
         }
         do {
-            return .success(try Symbolic.derivative(try ExprParser.parse(src)))
+            return .success(try Symbolic.derivative(try ExprParser.parse(src), known: Set(sketch.objects.map(\.name))))
         } catch let e as Symbolic.DerivativeError {
             return .failure(e)
         } catch {

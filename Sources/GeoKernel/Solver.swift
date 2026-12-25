@@ -463,7 +463,7 @@ public enum Solver {
     static func iteration(obj: GeoObject, spec: IterationSpec, subgraph: [GeoObject], base: SolverContext, draft: Bool) -> (Geometry, Bool) {
         guard spec.isValidStructure else { return (.undefined, false) }
         guard let rawDepth = base.number(spec.depth) else { return (.undefined, false) }
-        let requestedDepth = max(0, Int(floor(rawDepth + 1e-9)))
+        let requestedDepth = max(0, Int(limited: floor(rawDepth + 1e-9)))
         let targetDepth = min(requestedDepth, IterationSpec.maxDepth)
         var truncated = requestedDepth > IterationSpec.maxDepth
 
@@ -1142,6 +1142,10 @@ struct SolverContext {
             guard f.resolves("t", vars) else { return .undefined }
             return .function(FunctionGeom(form: .parametric(.binary("*", f, .call("cos", [t])), .binary("*", f, .call("sin", [t]))),
                                           tMin: tMin, tMax: tMax, variables: vars))
+
+        case .computedPoint(let xs, let ys):
+            guard let x = number(xs), let y = number(ys) else { return .undefined }
+            return .point(Vec2(x, y))
 
         case .polarPoint(let o, let rs, let angle):
             let base: Vec2

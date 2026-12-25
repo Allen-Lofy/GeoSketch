@@ -75,6 +75,28 @@ import GeoKernel
         }
     }
 
+    /// 缩小到 30% 画圆的竖直半径：放大后终点也在圆上（按键、只对齐位置、iPad 三种情况）
+    @Test func verticalRadiusEndsOnCircle() throws {
+        for mode in 0..<3 {
+            let e = try makeEditor("A = (0, 0)\nB = (14, 0)\nc = circle(A, B)")
+            e.document.sketch.view.scale = 15
+            if mode == 1 { e.settings.value.smartRelations = false }
+            EditorModel.alwaysSmart = mode == 2
+            defer { EditorModel.alwaysSmart = false }
+            e.tool = .segment
+            e.click(0, 0)
+            at(e, 0.1, 14.2, mode == 2 ? [] : .command)
+            let p = try #require(e.sketch.objects.last { $0.kind == .point && !$0.hidden })
+            let q = try #require(e.geometry[p.id]?.asPoint)
+            #expect(q.distance(to: Vec2(0, 14)) < 1e-9, "情况 \(mode)")
+            switch p.definition {
+            case .intersection: #expect(mode == 0)
+            case .pointOnCircle: #expect(mode != 0)
+            default: Issue.record("情况 \(mode)：点没有落在圆上")
+            }
+        }
+    }
+
     @Test func alignOnlySetting() throws {
         let e = try makeEditor("A = (0, 0)\nB = (4, 0)\na = segment(A, B)\nP = (1, 1)")
         e.settings.value.smartRelations = false

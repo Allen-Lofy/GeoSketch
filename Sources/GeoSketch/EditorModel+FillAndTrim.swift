@@ -263,7 +263,7 @@ extension EditorModel {
             let tc = angle(w)
             let base = arc?.start ?? 0
             func pts(_ a: Double, _ b: Double) -> [Vec2] {
-                let n = max(4, Int((b - a) / (.pi / 90)))
+                let n = max(4, Int(limited: (b - a) / (.pi / 90), 1e4))
                 return (0...n).map { o + Vec2(cos(base + a + (b - a) * Double($0) / Double(n)), sin(base + a + (b - a) * Double($0) / Double(n))) * r }
             }
             if let arc {

@@ -257,6 +257,10 @@ enum Exporter {
         return editor.settings.value.exportBackground && bg != .white ? bg : nil
     }
     static func record(_ editor: EditorModel, only: Set<UUID>? = nil, opaque: Bool = false) -> (CGContext, CGSize)? {
+        prepare(editor, only: only, opaque: opaque).map { let c = CGContext(); $0.draw(c); return (c, $0.size) }
+    }
+    /// 导出范围的大小，和把它画出来的办法（批量出图时直接画进总览图）
+    static func prepare(_ editor: EditorModel, only: Set<UUID>? = nil, opaque: Bool = false) -> (size: CGSize, draw: (CGContext) -> Void)? {
         var sketch = editor.sketch
         if let only { for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true } }
         var r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
@@ -265,14 +269,15 @@ enum Exporter {
         guard let content = r.contentBounds() else { return nil }
         let rect = content.insetBy(dx: -12, dy: -12).intersection(editor.viewport.bounds).integral
         guard !rect.isNull, rect.width > 1, rect.height > 1 else { return nil }
-        let ctx = CGContext()
-        if let bg = background(editor) ?? (opaque ? .white : nil) {
-            ctx.setFillColor(bg.cgColor)
-            ctx.fill(CGRect(origin: .zero, size: rect.size))
-        }
-        ctx.translateBy(x: -rect.minX, y: -rect.minY)
-        r.draw(in: ctx)
-        return (ctx, rect.size)
+        let bg = background(editor) ?? (opaque ? .white : nil)
+        return (rect.size, { ctx in
+            if let bg {
+                ctx.setFillColor(bg.cgColor)
+                ctx.fill(CGRect(origin: .zero, size: rect.size))
+            }
+            ctx.translateBy(x: -rect.minX, y: -rect.minY)
+            r.draw(in: ctx)
+        })
     }
     static func rasterize(_ ctx: CGContext, _ size: CGSize, scale: Double) -> Data? {
         let strings = (try? JSONEncoder().encode(ctx.strings)) ?? Data("[]".utf8), sb = Array(strings)
@@ -291,6 +296,7 @@ enum Exporter {
         let f = Clipboard.Fragment(objects: e.sketch.objects)
         download?("图形.png", "image/png", f.text.map { PNGMetadata.embed($0, keyword: Clipboard.keyword, in: png) } ?? png)
     }
+    static func pdfData(_ e: EditorModel) -> Data? { nil }
     static func exportPDF(_ e: EditorModel) { e.status.message = "网页版暂时不能导出 PDF，可以用 PNG 或 TikZ" }
     /// SVG：和画布上一样，每个对象一组；带着图形数据，拖回 GeoSketch 可以继续编辑
     static func svgData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {

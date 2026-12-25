@@ -21,8 +21,17 @@ final class SketchDocument: ReferenceFileDocument {
     static var readableContentTypes: [UTType] { [.geoSketch] + UTType.geoGebraTypes }
     static var writableContentTypes: [UTType] { [.geoSketch] }
 
-    @Published var sketch: Sketch {
+    @Published private var stored = Sketch() {
         didSet { revision &+= 1 }
+    }
+    /// 画板的内容。每次改完都按条件把图形显示或隐藏，别处不用另外管
+    var sketch: Sketch {
+        get { stored }
+        set {
+            var s = newValue
+            s.settleConditions()
+            stored = s
+        }
     }
     /// 每次修改递增，用于几何缓存失效
     private(set) var revision = 0

@@ -46,6 +46,9 @@ extension Expr {
         }
     }
 
+    /// 要靠画板上的滑块、图形才算得出来（不是一个固定的数）
+    public var dependsOnBoard: Bool { (try? evaluate(EvalContext())) == nil }
+
     /// 式子里的名字是不是都有值（自变量取什么都行）。含定积分的不试算，太慢
     func resolves(_ independent: String, _ vars: [String: Double]) -> Bool {
         if hasIntegral { return true }
@@ -72,7 +75,7 @@ struct ObjectRefs {
         var r = ObjectRefs()
         for part in source.replacingOccurrences(of: "θ", with: " theta ").split(separator: "=") {
             guard let e = try? DynamicText.cachedParse(String(part)) else { continue }
-            r.variables.formUnion(e.variableNames)
+            r.variables.formUnion(e.variableLetters)
             _ = e.mappingMeasures { key, f, names in
                 if !r.measures.contains(where: { $0.key == key }) { r.measures.append((key, f, names, .call(f, names.map { .variable($0) }))) }
                 return nil
@@ -226,9 +229,10 @@ enum MeasureText {
 
 extension Sketch {
     /// 式子里按名字用到的图形（点、线、圆、角……，不含滑块）
-    func namedParents(of def: Definition) -> [UUID] {
+    func namedParents(of def: Definition) -> [UUID] { namedParents(in: def.expressions) }
+    func namedParents(in expressions: [String]) -> [UUID] {
         var names = Set<String>(), angles = Set<String>()
-        for s in def.expressions {
+        for s in expressions {
             let r = ObjectRefs.of(s)
             for m in r.measures { names.formUnion(m.names) }
             for n in r.variables { if let c = ObjectRefs.subscripted(n) { names.insert(c.point) }; angles.insert(n) }
@@ -268,6 +272,7 @@ extension Sketch {
     mutating func renameReferences(_ map: [String: String], in ids: Set<UUID>? = nil) {
         guard !map.isEmpty else { return }
         for i in objects.indices where ids?.contains(objects[i].id) != false {
+            objects[i].mapCondition { MeasureText.renaming($0, map) }
             let d = objects[i].definition.renamingObjects(map)
             guard d != objects[i].definition else { continue }
             objects[i].definition = d

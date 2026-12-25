@@ -441,6 +441,7 @@ final class CurveModel {
     }
     var error: String? {
         if mode != .sequence, let msg = e.evalContext.referenceProblem(in: currentExpressions) { return msg }
+        if mode != .sequence, !missingParameters.isEmpty { return "还没有滑块 " + missingParameters.joined(separator: "、") + "，点“创建滑块”添加" }
         if let i = editing, let def = definitionDraft, let n = e.sketch.nameCycle(i, def) { return "\(n) 是由这条曲线作出来的，式子里不能再用它" }
         do {
             switch mode {

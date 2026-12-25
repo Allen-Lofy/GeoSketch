@@ -141,7 +141,7 @@ namespace GeoSketch
             core.WebMessageReceived += Received;
             core.ProcessFailed += (o, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) BeginInvoke((Action)core.Reload); };
             core.NavigationCompleted += (o, e) => { ready = e.IsSuccess; if (Visible) web.Focus(); };
-            var boot = new Args { ["slot"] = Slot, ["first"] = first, ["version"] = Application.ProductVersion };
+            var boot = new Args { ["slot"] = Slot, ["first"] = first, ["version"] = Application.ProductVersion, ["exe"] = Application.ExecutablePath };
             if (initial != null) boot["initial"] = initial.Json;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(Resource("bridge.js").Replace("__BOOT__", Json.Serialize(boot)));
             core.Navigate(Root + "index.html");

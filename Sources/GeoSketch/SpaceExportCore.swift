@@ -56,7 +56,7 @@ enum SpaceExportCore {
 
     static func number(_ v: Double) -> String {
         let r = (v * 1000).rounded() / 1000
-        return r == r.rounded() ? String(Int(r)) : String(r)
+        return r == r.rounded() && abs(r) < 1e15 ? String(Int64(r)) : String(r)
     }
 
     /// tikzpicture 里面的各行。prefix 加在点的名字前面（放进二维画板的图里时避免重名）

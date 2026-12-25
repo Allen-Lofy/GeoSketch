@@ -11,7 +11,7 @@ import Foundation
 // 用于 MCP（让模型读写模板，而不用碰带 UUID 的 JSON），也可以用来以文字描述图形。
 // export → parse 是无损的（颜色以外完全一致；颜色按 8 位精度或 rgba() 保存）。
 
-public struct ScriptError: Error, CustomStringConvertible, Equatable, Sendable {
+public struct ScriptError: LocalizedError, CustomStringConvertible, Equatable, Sendable {
     public var line: Int
     public var message: String
     public var description: String { line > 0 ? "第 \(line) 行：\(message)" : message }
@@ -85,7 +85,8 @@ public enum ConstructionScript {
             if case .axisLine(let a, _) = o.definition { axesStyle = byId[a]?.style }
             attrs += styleAttrs(o.style, default: defaultStyle(for: o.definition, axesStyle: axesStyle))
             attrs += labelAttrs(o.label, default: defaultLabel(for: o.definition))
-            if o.hidden { attrs.append("hidden") }
+            if let c = o.showWhen { attrs.append("showWhen=\(quote(c.text))") }
+            if o.hidden, o.showWhen?.off != true { attrs.append("hidden") }
             if o.locked { attrs.append("locked") }
             if let a = o.animation {
                 if a.isDefault { attrs.append("anim") }
@@ -105,6 +106,7 @@ public enum ConstructionScript {
     static func constructor(_ def: Definition, name: String = "a", ref r: (UUID) -> String) -> (String, [String]) {
         switch def {
         case .freePoint(let x, let y): return ("point", [num(x), num(y)])
+        case .computedPoint(let x, let y): return ("point", [quote(x), quote(y)])
         case .pointOnLine(let l, let t): return ("pointOnLine", [r(l), num(t)])
         case .pointOnCircle(let c, let a): return ("pointOnCircle", [r(c), num(a)])
         case .midpoint(let a, let b): return ("midpoint", [r(a), r(b)])
@@ -361,7 +363,7 @@ public enum ConstructionScript {
     }
 
     /// 加引号。为了让 LaTeX 好读，只有 \" 和 \\ 是转义：\frac 原样写出，不会被当成转义
-    static func quote(_ s: String) -> String {
+    public static func quote(_ s: String) -> String {
         var out = "\""
         let chars = Array(s.replacingOccurrences(of: "\n", with: " "))
         for (i, ch) in chars.enumerated() {
@@ -455,6 +457,15 @@ public enum ConstructionScript {
         }
         parts.append(cur)
         return parts
+    }
+
+    /// axes(…) 里明写了要画的部分（grid、ticks、numbers）：配图样式默认去掉这些，写了的要留着
+    public static func writtenAxisParts(_ text: String) -> Set<String> {
+        var out = Set<String>()
+        for s in (try? statements(text)) ?? [] where s.ctor == "axes" {
+            for a in s.args { if let k = a.key, ["grid", "ticks", "numbers"].contains(k), ["true", "yes"].contains(a.text) { out.insert(k) } }
+        }
+        return out
     }
 
     static func statements(_ text: String) throws -> [Statement] {
@@ -663,6 +674,9 @@ public enum ConstructionScript {
                                             hidden: hidden, locked: locked)
                     let anim = try animation(st, base: obj.animation)
                     sketch[old]?.animation = anim
+                    let when = try condition(st, base: obj.showWhen)
+                    sketch[old]?.showWhen = when
+                    if when == nil, obj.showWhen?.off == true, !st.attrs.contains(where: { ($0.key ?? $0.text) == "hidden" }) { sketch[old]?.hidden = false }
                     redefined = true
                     continue
                 }
@@ -671,12 +685,15 @@ public enum ConstructionScript {
                 let id = sketch.add(def, name: name, style: style, label: label, hidden: hidden, locked: locked)
                 let anim = try animation(st, base: nil)
                 sketch[id]?.animation = anim
+                let when = try condition(st, base: nil)
+                sketch[id]?.showWhen = when
                 names[auto] = id   // 脚本里用左边的名字引用（name= 属性只改显示名）
                 autoChildren(st, def, id)
             }
             if redefined { sketch.sortTopologically() }
             for o in sketch.objects where o.kind == .solid { sketch.syncSolidVertices(o.id) }
             guard sketch.isWellFormed else { throw ScriptError(line: 0, message: "对象之间的引用关系有误") }
+            sketch.settleConditions()
             return sketch.objects
         }
 
@@ -729,7 +746,10 @@ public enum ConstructionScript {
 
         func definition(_ ctor: String, _ a: inout Args, targetName: String? = nil) throws -> Definition {
             switch ctor {
-            case "point": return .freePoint(x: try a.number(0), y: try a.number(1))
+            case "point":
+                // 坐标带引号：由式子决定的点
+                if a.quoted(0) || a.quoted(1) { return .computedPoint(x: try a.expression(0), y: try a.expression(1)) }
+                return .freePoint(x: try a.number(0), y: try a.number(1))
             case "pointOnLine": return .pointOnLine(line: try a.ref(0, kinds: [.line]), t: try a.number(1))
             case "pointOnCircle": return .pointOnCircle(circle: try a.ref(0, kinds: [.circle]), angle: try a.number(1))
             case "pointOnCurve": return .pointOnCurve(curve: try a.ref(0, kinds: [.function, .conic, .arc, .locus]), t: try a.number(1))
@@ -874,17 +894,18 @@ public enum ConstructionScript {
                 }
                 return .axes(s)
             case "grid", "frame":
-                let o = Vec2(try a.number(0), try a.number(1))
-                let cols = a.positionalCount > 2 ? try a.int(2) : (ctor == "grid" ? 8 : 10), rows = a.positionalCount > 3 ? try a.int(3) : (ctor == "grid" ? 6 : 10)
+                // 四个参数都可以不写，也可以写名字：grid(columns=8, rows=6)
+                let o = Vec2(try a.number("x", default: try a.number(0, default: 0)), try a.number("y", default: try a.number(1, default: 0)))
+                let cols = try a.int("columns", default: try a.int(2, default: ctor == "grid" ? 8 : 10)), rows = try a.int("rows", default: try a.int(3, default: ctor == "grid" ? 6 : 10))
                 guard (1...GridSpec.maxCells).contains(cols), (1...GridSpec.maxCells).contains(rows) else { throw fail("\(ctor) 的列数、行数应为 1…\(GridSpec.maxCells)") }
                 var g = ctor == "grid" ? GridSpec(origin: o, columns: cols, rows: rows) : .frame(origin: o, columns: cols, rows: rows)
                 let w = try a.number("cell", default: 1), h = try a.number("cellY", default: w)
                 guard w > 0, h > 0 else { throw fail("cell 要大于 0") }
                 g.cell = Vec2(w, h)
-                if let l = try a.optionalNumber("left") { g.left = min(cols, max(0, Int(l))); g.right = cols - g.left }
-                if let d = try a.optionalNumber("down") { g.down = min(rows, max(0, Int(d))); g.up = rows - g.down }
+                if let l = try a.optionalNumber("left") { g.left = min(cols, max(0, Int(limited: l))); g.right = cols - g.left }
+                if let d = try a.optionalNumber("down") { g.down = min(rows, max(0, Int(limited: d))); g.up = rows - g.down }
                 g.showGrid = try a.bool("lines", default: g.showGrid)
-                g.major = Int(try a.number("major", default: 0))
+                g.major = Int(limited: try a.number("major", default: 0), 1e6)
                 for (key, kp) in ConstructionScript.gridAxisFlags { g.axes[keyPath: kp] = try a.bool(key, default: g.axes[keyPath: kp]) }
                 for (key, kp) in ConstructionScript.gridAxisNames { g.axes[keyPath: kp] = try a.string(key, default: g.axes[keyPath: kp]) }
                 for (t, name) in ConstructionScript.axisTextNames {
@@ -1274,6 +1295,7 @@ public enum ConstructionScript {
                     guard let d = AnimationSpec.Direction(rawValue: ConstructionScript.unquote(v) ?? v) else { throw fail("animDir 应为 bounce（往返）、forward（正向）或 backward（反向）") }
                     a.direction = d
                 case ("animSpeed"?, let v): a.speed = max(0, try number(v, "animSpeed"))
+                case ("anim"?, let v): if try !bool(v, "anim") { return nil }       // anim=false：不动
                 case ("animOnce"?, let v): a.once = try bool(v, "animOnce")
                 case ("animFrom"?, let v): a.from = try number(v, "animFrom")
                 case ("animTo"?, let v): a.to = try number(v, "animTo")
@@ -1337,9 +1359,9 @@ public enum ConstructionScript {
                 case "autoLabel": label.auto = try bool(v, key)
                 case "hidden": hidden = try bool(v, key)
                 case "locked": locked = try bool(v, key)
-                case "animDir", "animSpeed", "animOnce", "animFrom", "animTo", "autoplay": break   // 见 animation(_:base:)
+                case "anim", "animDir", "animSpeed", "animOnce", "animFrom", "animTo", "autoplay", "showWhen": break   // 见 animation(_:base:)、condition(_:base:)
                 default:
-                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill pattern marks dot arrow right label showLabel labelDx labelDy fontSize labelColor autoLabel hidden locked")
+                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill pattern marks dot arrow right label showLabel labelDx labelDy fontSize labelColor autoLabel hidden showWhen locked")
                 }
             }
             // 写了 label 却没说显示与否：默认显示
@@ -1347,6 +1369,15 @@ public enum ConstructionScript {
                 label.visible = true
             }
             return (name, style, label, hidden, locked)
+        }
+
+        /// 按条件显示：showWhen="a > 1"，空字符串去掉条件
+        func condition(_ st: Statement, base: ShowCondition?) throws -> ShowCondition? {
+            guard let v = st.attrs.last(where: { $0.key == "showWhen" })?.text else { return base }
+            let t = try str(v, "showWhen").trimmingCharacters(in: .whitespaces)
+            if t.isEmpty { return nil }
+            do { _ = try ShowCondition.parse(t) } catch { throw fail("showWhen 的条件有误：\((error as? ExprError)?.message ?? "写法不对")") }
+            return ShowCondition(t, off: base?.off ?? false)
         }
 
         func str(_ v: String, _ key: String) throws -> String {
@@ -1475,6 +1506,9 @@ public enum ConstructionScript {
             }
             return d
         }
+
+        /// 第 i 个参数带引号
+        mutating func quoted(_ i: Int) -> Bool { pos(i).flatMap(ConstructionScript.unquote) != nil }
 
         mutating func number(_ i: Int, default d: Double? = nil) throws -> Double {
             guard let t = pos(i) else {

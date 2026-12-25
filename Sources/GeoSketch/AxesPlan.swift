@@ -87,7 +87,7 @@ struct AxesPlan {
         let y0 = spec.yFinite ? max(lo.y, spec.yMin) : lo.y, y1 = spec.yFinite ? min(hi.y, spec.yMax) : hi.y
         func multiples(_ s: Double, _ a: Double, _ b: Double) -> [Int]? {
             guard b >= a else { return [] }
-            let i = Int(ceil(a / s - 1e-9)), j = Int(floor(b / s + 1e-9))
+            let i = Int(limited: ceil(a / s - 1e-9)), j = Int(limited: floor(b / s + 1e-9))
             guard j - i < 2000 else { return nil }
             return j >= i ? Array(i...j) : []
         }
@@ -210,7 +210,7 @@ struct AxesPlan {
             let r = polarRadius(spec)
             spacing = CGFloat(step * vp.scale)
             guard spacing >= 6, r / step < 3000 else { return nil }
-            count = Int((r / step + 1e-9).rounded(.down))
+            count = Int(limited: (r / step + 1e-9).rounded(.down))
             guard count < 3000 else { return nil }
             let o = vp.toScreen(.zero)
             origin = o

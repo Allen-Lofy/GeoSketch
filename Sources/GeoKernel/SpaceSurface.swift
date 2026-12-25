@@ -262,8 +262,8 @@ public struct SpaceSurface: Equatable, Sendable {
 
     /// 把小段首尾相连
     static func join(_ segments: [(Vec3, Vec3)]) -> [[Vec3]] {
-        struct Key: Hashable { let x, y, z: Int }
-        func key(_ p: Vec3) -> Key { Key(x: Int((p.x * 1e6).rounded()), y: Int((p.y * 1e6).rounded()), z: Int((p.z * 1e6).rounded())) }
+        struct Key: Hashable { let x, y, z: Int64 }
+        func key(_ p: Vec3) -> Key { Key(x: Int64(limited: (p.x * 1e6).rounded()), y: Int64(limited: (p.y * 1e6).rounded()), z: Int64(limited: (p.z * 1e6).rounded())) }
         var at: [Key: [Int]] = [:], used = [Bool](repeating: false, count: segments.count)
         var seen = Set<[Key]>()
         for (i, s) in segments.enumerated() {

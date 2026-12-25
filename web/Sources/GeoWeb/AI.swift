@@ -48,6 +48,8 @@ extension WebApp {
         /// 本机的 Ollama：上下文长度；别家为 0
         var ollama: Int
         /// 温度等参数，按三种接口各自的写法
+        /// 思考强度在 Chat Completions 请求里的写法（JSON）
+        var thinking: String
         var chatOptions, responsesOptions, ollamaOptions: [String: Double]
     }
     struct AIResult: Codable { var text: String, png: String?, failed: Bool, steps: [String] }
@@ -61,6 +63,7 @@ extension WebApp {
                                    provider: c.current.name, missing: c.missing ?? "", vision: c.entry.vision,
                                    steps: c.current.setupSteps, keyPage: c.current.keyPage ?? "", note: c.current.setupNote, needsKey: c.current.needsKey,
                                    showReasoning: c.showReasoning, ollama: c.provider == "ollama" ? Ollama.context : 0,
+                                   thinking: (try? JSONSerialization.data(withJSONObject: AIEffort.body(e.effort, provider: e.provider, model: e.model))).map { String(decoding: $0, as: UTF8.self) } ?? "{}",
                                    chatOptions: e.parameters.options(.completions, provider: e.provider), responsesOptions: e.parameters.options(.responses, provider: e.provider),
                                    ollamaOptions: e.parameters.options(.ollama, provider: e.provider))
         case "aiTools": return type(of: a).tools(vision: aiConfig.entry.vision, templates: true).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { String(decoding: $0, as: UTF8.self) }
@@ -110,7 +113,7 @@ extension WebApp {
             aiDraft.value.adopt(found.models)
             uiDirty = true
             return true
-        case "native": native = true; uiDirty = true; return true
+        case "native": native = true; nativeExe = r.v ?? ""; uiDirty = true; return true
         case "platform": platform = r.v ?? platform; return true
         default: return nil
         }
@@ -160,7 +163,7 @@ extension WebApp {
                 var n = self.aiDraft.value; n.entry.model = self.aiModels[i - 1]; self.aiDraft.value = n
             }
         }
-        let efforts = [("服务商默认", ""), ("少（快）", "low"), ("中", "medium"), ("多（难题更准）", "high")]
+        let efforts = AIEffort.choices(c.provider).map { ($0.title, $0.value) }
         p.picker("思考", efforts.map(\.0), efforts.firstIndex { $0.1 == (c.entry.effort ?? "") } ?? 0) { i in var n = self.aiDraft.value; n.entry.effort = efforts[i].1; self.aiDraft.value = n }
         p.toggle("在对话里显示思考过程", c.showReasoning) { v in var n = self.aiDraft.value; n.showReasoning = v; self.aiDraft.value = n }
         if !local { p.button("检查并取模型列表") { self.aiCheck += 1; self.aiNote = ("正在检查…", false) } }
@@ -175,10 +178,20 @@ extension WebApp {
                 if v.set(f, t) { n.entry.parameters = v == AIParameters() ? nil : v; self.aiDraft.value = n }
             }
         }
+        if let note = AIParameters.samplingNote(c.provider, effort: c.entry.effort) {
+            if params.temperature != nil || params.topP != nil { p.warn(note) } else { p.caption(note) }
+        }
         p.caption("空着就不发送，用服务商的默认值。" + AIParameters.fields(c.provider).map { $0.title + "：" + $0.help }.joined(separator: "；") + "。有的模型不让改温度，报错时清空这几项。")
         p.section("")
         p.picker("画图风格", FigureStyle.allCases.map(\.title), FigureStyle.allCases.firstIndex(of: c.style) ?? 0) { i in var n = self.aiDraft.value; n.style = FigureStyle.allCases[i]; self.aiDraft.value = n }
         p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
+        if !nativeExe.isEmpty {
+            p.section("让别的 AI 用 GeoSketch（MCP）")
+            p.caption("在 Claude、Cursor、Cherry Studio 这些支持 MCP 的程序里接上以后，可以让它批量画图、改 .geosketch 文件、整理模板。把配置贴进它的 MCP 设置，再重新打开它。更新后 GeoSketch 换了文件夹，要重新拷贝一次。")
+            func quoted(_ s: String) -> String { (try? JSONEncoder().encode(s)).map { String(decoding: $0, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/") } ?? "" }
+            p.buttons([("拷贝配置", { self.copyText = "{\n  \"mcpServers\": {\n    \"geosketch\": { \"command\": \(quoted(self.nativeExe)), \"args\": [\"--mcp\"] }\n  }\n}\n"; self.editor.status.message = "MCP 配置已拷贝" }),
+                       ("拷贝 Claude Code 命令", { self.copyText = "claude mcp add geosketch -s user -- \"\(self.nativeExe)\" --mcp"; self.editor.status.message = "命令已拷贝，粘贴到终端里运行" })])
+        }
         p.section("系统提示词")
         let custom = (c.customPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         p.area(custom.isEmpty ? AssistantCanvas.defaultPrompt : custom, lines: 14) { t in

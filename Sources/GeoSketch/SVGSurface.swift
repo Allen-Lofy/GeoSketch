@@ -474,7 +474,7 @@ final class SVGSurface: DrawingSurface {
     }
 
     static func f(_ v: CGFloat) -> String {
-        let r = (Double(v) * 100).rounded() / 100
+        let v = Double(v), r = v.isNaN ? 0 : (max(-1e9, min(1e9, v)) * 100).rounded() / 100
         if r == r.rounded() { return String(Int(r)) }
         var s = String(format: "%.2f", r)
         while s.hasSuffix("0") { s.removeLast() }

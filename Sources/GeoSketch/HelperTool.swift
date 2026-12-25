@@ -1,73 +1,27 @@
 import AppKit
 import GeoKernel
 
-/// 给 MCP 服务用的命令行模式：画图、导出、读写设置和工作区（这些要用到 App 的代码）。
-///
-///     GeoSketch --mcp-helper <请求.json> <结果.json>
+/// 给 MCP 服务用：画图、导出、读写设置和工作区（这些要用到 App 的代码）。
+/// Mac 版怎么调用见 HelperToolMac.swift，Windows 版见 web/Sources/GeoWeb/MCPBridge.swift
 @MainActor
 enum HelperTool {
     struct Failure: Error { let message: String }
 
-    static func runIfRequested() {
-        let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--mcp-helper"), i + 2 < args.count else { return }
-        var out: [String: Any]
-        do {
-            guard let req = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[i + 1]))) as? [String: Any] else { throw Failure(message: "请求格式不对") }
-            out = try handle(req, preferences: Preferences())
-            out["ok"] = true
-        } catch let e as Failure { out = ["ok": false, "error": e.message] } catch { out = ["ok": false, "error": "\(error)"] }
-        do {
-            try JSONSerialization.data(withJSONObject: out).write(to: URL(fileURLWithPath: args[i + 2]))
-            exit(0)
-        } catch { exit(1) }
-    }
-
-    /// 设置、快捷键、工作区
-    @MainActor
-    struct Preferences {
-        let defaults: UserDefaults
-        let settings: SettingsStore, shortcuts: ShortcutStore, workspaces: WorkspaceStore
-        /// 正在运行的 App 用的偏好域；改完通知它重新读取
-        let domain: String
-
-        init() {
-            let env = ProcessInfo.processInfo.environment["GEOSKETCH_DEFAULTS"] ?? ""
-            let bundle = Bundle.main.bundleIdentifier ?? ""
-            if !env.isEmpty, let d = UserDefaults(suiteName: env) { self.init(defaults: d, domain: env) }
-            else if bundle.hasPrefix("local.geosketch") { self.init(defaults: .standard, domain: bundle) }
-            else { self.init(defaults: UserDefaults(suiteName: "local.geosketch") ?? .standard, domain: "local.geosketch") }
-        }
-
-        init(defaults: UserDefaults, domain: String) {
-            self.defaults = defaults
-            self.domain = domain
-            settings = SettingsStore(defaults: defaults)
-            shortcuts = ShortcutStore(defaults: defaults)
-            workspaces = WorkspaceStore(defaults: defaults)
-        }
-
-        func publish() {
-            defaults.synchronize()
-            PreferencesSync.post(domain: domain)
-        }
-    }
-
     static func handle(_ req: [String: Any], preferences p: @autoclosure () -> Preferences) throws -> [String: Any] {
         switch req["op"] as? String ?? "" {
         case "render": return try render(req, p())
-        case "video": return try video(req, p())
         case "figures": return FigureBatch.draw(req, p())
-        case "images.read": return FigureBatch.read(req)
-        case "images.compare": return FigureBatch.compare(req, p())
         case "settings": return settingsDump(p())
         case "settings.set": return try setSettings(req, p())
         case "shortcut.set": return try setShortcut(req, p())
         case "workspaces": return workspaceDump(p())
         case "workspace.change": return try changeWorkspace(req, p())
-        case let op: throw Failure(message: "不认识的操作 \(op)")
+        case let op: return try platform(op, req, p())
         }
     }
+
+    /// JSON 里的数。大得离谱的收到 ±10 亿以内：换成整数时才不会出错
+    static func number(_ v: Any?) -> Double? { (v is String ? nil : (v as? Double) ?? (v as? Int).map(Double.init)).map { min(1e9, max(-1e9, $0)) } }
 
     // MARK: - 画图
 
@@ -75,15 +29,15 @@ enum HelperTool {
         guard let raw = req["sketch"], JSONSerialization.isValidJSONObject(raw),
               var s = try? JSONDecoder().decode(Sketch.self, from: JSONSerialization.data(withJSONObject: raw)) else { throw Failure(message: "图形数据读不出来") }
         let format = req["format"] as? String ?? "png"
-        let w = min(4000, max(100, (req["width"] as? NSNumber)?.doubleValue ?? 800)), h = min(4000, max(100, (req["height"] as? NSNumber)?.doubleValue ?? 560))
+        let w = min(4000, max(100, number(req["width"]) ?? 800)), h = min(4000, max(100, number(req["height"]) ?? 560))
         let keepScale = req["keepScale"] as? Bool ?? false
         if s.space != nil {
             let f = FigureBatch.Figure(s, size: CGSize(width: w, height: h), style: "none", settings: p.settings)
             if format == "png" {
-                guard let png = f.png(min(6, max(0.5, (req["scale"] as? NSNumber)?.doubleValue ?? 2)), opaque: true) else { throw Failure(message: "图是空的，没有可画的内容") }
+                guard let png = f.png(min(6, max(0.5, number(req["scale"]) ?? 2)), opaque: true) else { throw Failure(message: "图是空的，没有可画的内容") }
                 return ["data": png.base64EncodedString()]
             }
-            let d = try f.file(format, scale: 3, factor: (req["factor"] as? NSNumber)?.doubleValue ?? 0.6)
+            let d = try f.file(format, scale: 3, factor: number(req["factor"]) ?? 0.6)
             return format == "tikz" ? ["text": String(decoding: d, as: UTF8.self), "preamble": ["\\usepackage{tikz}"]] : ["data": d.base64EncodedString()]
         }
         s.ensureAxisLines()
@@ -111,84 +65,29 @@ enum HelperTool {
         if !clash.isEmpty { out["clashes"] = clash }
         switch format {
         case "png":
-            let scale = min(6, max(0.5, (req["scale"] as? NSNumber)?.doubleValue ?? 2))
+            let scale = min(6, max(0.5, number(req["scale"]) ?? 2))
             guard var data = Exporter.pngData(e, scale: scale, opaque: req["opaque"] as? Bool ?? false) else { throw Failure(message: "图是空的，没有可画的内容") }
             if req["embed"] as? Bool == true, let t = Clipboard.Fragment(objects: e.sketch.objects).text {
                 data = PNGMetadata.embed(t, keyword: Clipboard.keyword, in: data)
             }
             out["data"] = data.base64EncodedString()
-            if let rep = NSBitmapImageRep(data: data) { out["size"] = [rep.pixelsWide, rep.pixelsHigh] }
+            if let (w, h) = pixels(data) { out["size"] = [w, h] }
         case "svg":
             guard let data = Exporter.svgData(e) else { throw Failure(message: "图是空的，没有可画的内容") }
             out["data"] = data.base64EncodedString()
         case "pdf":
-            guard let data = Exporter.pdfData(e) else { throw Failure(message: "图是空的，没有可画的内容") }
+            guard let data = pdf(e) else { throw Failure(message: "图是空的，没有可画的内容") }
             out["data"] = data.base64EncodedString()
         case "tikz":
             guard let rect = TikZExporter.exportRect(r) else { throw Failure(message: "图是空的，没有可画的内容") }
             var o = TikZExporter.Options(settings: e.settings)
-            o.factor = min(5, max(0.1, (req["factor"] as? NSNumber)?.doubleValue ?? 0.6))
+            o.factor = min(5, max(0.1, number(req["factor"]) ?? 0.6))
             o.documentFontSize = req["documentFont"] as? Bool ?? false
             let t = TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o).export()
             out["text"] = t.code
             out["preamble"] = t.preamble
         default: throw Failure(message: "格式只能是 png、pdf、svg、tikz")
         }
-        return out
-    }
-
-    // MARK: - 录 MP4
-
-    static func video(_ req: [String: Any], _ p: Preferences) throws -> [String: Any] {
-        guard let raw = req["sketch"], JSONSerialization.isValidJSONObject(raw),
-              var s = try? JSONDecoder().decode(Sketch.self, from: JSONSerialization.data(withJSONObject: raw)) else { throw Failure(message: "图形数据读不出来") }
-        guard let path = req["output"] as? String else { throw Failure(message: "缺少输出路径") }
-        let w = min(3840, max(100, (req["width"] as? NSNumber)?.doubleValue ?? 800)), h = min(3840, max(100, (req["height"] as? NSNumber)?.doubleValue ?? 560))
-        let size = CGSize(width: w, height: h), url = URL(fileURLWithPath: path)
-        var o = AnimationRecorder.Options()
-        o.gif = req["gif"] as? Bool ?? false
-        o.fps = Int((req["fps"] as? NSNumber)?.doubleValue ?? (o.gif ? 20 : 30))
-        o.scale = (req["scale"] as? NSNumber).map { CGFloat($0.doubleValue) } ?? (o.gif ? 1 : 2)
-        o.seconds = (req["seconds"] as? NSNumber)?.doubleValue
-        /// 录完之前一直转着主循环
-        func wait(_ body: @escaping @MainActor () async throws -> (frames: Int, seconds: Double, pixels: CGSize)) throws -> (frames: Int, seconds: Double, pixels: CGSize) {
-            var result: Result<(frames: Int, seconds: Double, pixels: CGSize), Error>?
-            Task { @MainActor in do { result = .success(try await body()) } catch { result = .failure(error) } }
-            while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-            do { return try result!.get() } catch { throw Failure(message: "\(error)") }
-        }
-        if s.space != nil {
-            let e = SpaceEditorModel(document: SketchDocument(sketch: s))
-            e.viewSize = size
-            if e.tracks.isEmpty { e.addTrack(nil) }
-            if req["keepView"] as? Bool != true {
-                e.zoomToFit()
-                // 转起来占的地方比静止时大
-                if e.tracks.contains(where: { $0.target == nil }) { var v = e.scene.view; v.scale *= 0.8; e.setView(v) }
-            }
-            let clip = SpaceClip(e), opts = o
-            let r = try wait { try await AnimationRecorder.record(clip, to: url, options: opts) }
-            var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)], "objects": e.tracks.map { e.trackName($0) }]
-            if let d = AnimationRecorder.frameSheet(clip, seconds: r.seconds) { out["sheet"] = d.base64EncodedString() }
-            return out
-        }
-        s.ensureAxisLines()
-        if req["keepView"] as? Bool != true {
-            let g = Solver.evaluate(s)
-            if let fit = SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 50, including: FigureChecks.framing(s, g)) { s.view = fit }
-        }
-        func ids(_ key: String) -> Set<UUID>? {
-            guard let names = req[key] as? [String] else { return nil }
-            return Set(names.compactMap { n in s.objects.first { $0.name == n }?.id })
-        }
-        o.objects = ids("objects")
-        o.traced = ids("trace") ?? []
-        let objects = o.objects ?? AnimationRecorder.defaultObjects(s)
-        let sketch = s, opts = o
-        let r = try wait { try await AnimationRecorder.record(sketch, size: size, to: url, options: opts) }
-        var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
-                                  "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
-        if let sheet = AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) { out["sheet"] = sheet.base64EncodedString() }
         return out
     }
 
@@ -244,7 +143,11 @@ enum HelperTool {
         p.settings.value = now
         p.publish()
         let a = AppSettings.dictionary(before) ?? [:], b = AppSettings.dictionary(now) ?? [:]
-        let changed = AppSettings.catalog.filter { !NSDictionary(dictionary: ["v": a[$0.key] ?? 0]).isEqual(to: ["v": b[$0.key] ?? 0]) }
+        func same(_ x: Any?, _ y: Any?) -> Bool {
+            func json(_ v: Any?) -> Data? { try? JSONSerialization.data(withJSONObject: ["v": v ?? 0], options: .sortedKeys) }
+            return json(x) == json(y)
+        }
+        let changed = AppSettings.catalog.filter { !same(a[$0.key], b[$0.key]) }
         return ["changed": changed.map { ["key": $0.key, "from": plain(a[$0.key]), "to": plain(b[$0.key])] }]
     }
 
@@ -304,7 +207,10 @@ enum HelperTool {
         guard let v else { return nil }
         guard let list = v as? [String] else { throw Failure(message: "工具要写成列表") }
         return try list.map { t in
-            guard let tool = Tool.allCases.first(where: { $0.rawValue == t || $0.title == t }) else { throw Failure(message: "没有“\(t)”这个工具（用 list_workspaces 查看全部工具）") }
+            guard let tool = Tool.allCases.first(where: { $0.rawValue == t || $0.title == t }) else {
+                let near = t.isEmpty ? [] : Tool.allCases.filter { $0.title.contains(t) || $0.rawValue.lowercased().contains(t.lowercased()) }.prefix(6).map(\.title)
+                throw Failure(message: "没有“\(t)”这个工具" + (near.isEmpty ? "（用 list_workspaces 查看全部工具）" : "，相近的：" + near.joined(separator: "、")))
+            }
             return tool.rawValue
         }
     }
@@ -318,7 +224,10 @@ enum HelperTool {
             return w
         }
         /// 按工具栏里的顺序排
-        func ordered(_ ids: Set<String>) -> [String] { Tool.allCases.map(\.rawValue).filter { ids.contains($0) && $0 != Tool.select.rawValue } }
+        func ordered(_ ids: Set<String>) -> [String] {
+            // 插件工具这个程序不认识，原样留在后面
+            Tool.allCases.map(\.rawValue).filter { ids.contains($0) && $0 != Tool.select.rawValue } + ids.filter { $0.hasPrefix(Tool.pluginPrefix) }.sorted()
+        }
         var text = ""
         switch req["action"] as? String ?? "" {
         case "create":
@@ -356,30 +265,5 @@ enum HelperTool {
         var out = workspaceDump(p)
         out["text"] = text
         return out
-    }
-}
-
-/// 别的进程（MCP）改了设置之后，让正在运行的 App 重新读取
-@MainActor
-enum PreferencesSync {
-    nonisolated static let name = Notification.Name("local.geosketch.preferencesChanged")
-
-    nonisolated static func post(domain: String) {
-        DistributedNotificationCenter.default().postNotificationName(name, object: domain, userInfo: nil, deliverImmediately: true)
-    }
-
-    private static var token: NSObjectProtocol?
-
-    static func install() {
-        let domain = Bundle.main.bundleIdentifier ?? "local.geosketch"
-        DistributedNotificationCenter.default().suspended = false
-        token = DistributedNotificationCenter.default().addObserver(forName: name, object: domain, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                UserDefaults.standard.synchronize()
-                SettingsStore.shared.reload()
-                ShortcutStore.shared.reload()
-                WorkspaceStore.shared.reload()
-            }
-        }
     }
 }

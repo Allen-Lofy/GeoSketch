@@ -76,7 +76,7 @@ const measurer = document.createElement('canvas').getContext('2d')
 
 // ---------- 图片 ----------
 const images = []
-export const hooks = { redraw() {}, store() {}, download() {} }
+export const hooks = { redraw() {}, store() {}, download() {}, file: () => '{"error":"网页里不能读写文件"}' }
 
 // ---------- 回放 ----------
 const rgba = (o, i) => `rgba(${Math.round(o[i] * 255)},${Math.round(o[i + 1] * 255)},${Math.round(o[i + 2] * 255)},${o[i + 3]})`
@@ -163,8 +163,10 @@ export function rasterize(ops, strings, w, h, scale, dpiScale = scale) {
 // ---------- 载入 ----------
 const geo = {
   measure(p, n, size, style, o) {
-    measurer.font = font(100, style); const m = measurer.measureText(str(p, n)), k = size / 100
-    new Float64Array(mem.buffer, o, 3).set([m.width * k, (m.fontBoundingBoxAscent ?? 100) * k * 0.92, (m.fontBoundingBoxDescent ?? 25) * k * 0.92])
+    // 界面字体小字号时字距更宽（Mac 的系统字体），要按实际字号量
+    const px = style ? size : 100
+    measurer.font = font(px, style); const m = measurer.measureText(str(p, n)), k = size / px
+    new Float64Array(mem.buffer, o, 3).set([m.width * k, (m.fontBoundingBoxAscent ?? px) * k * 0.92, (m.fontBoundingBoxDescent ?? px / 4) * k * 0.92])
   },
   math(p, n, d, o) {
     const r = formula(str(p, n), !!d), f = new Float64Array(mem.buffer, o, 4)
@@ -179,6 +181,8 @@ const geo = {
   },
   raster(op, n, sp, sn, w, h, scale) { lastText = rasterize(new Float64Array(mem.buffer, op, n).slice(), JSON.parse(str(sp, sn)), w, h, scale); return lastText.length },
   image(p, n) { const b = u8(p, n).slice(), im = new Image(); im.onload = () => hooks.redraw(); im.src = URL.createObjectURL(new Blob([b])); images.push(im); return images.length - 1 },
+  // MCP 读写文件：请求、结果都是 JSON，同步返回（只有桌面版有）
+  file(p, n) { lastText = te.encode(hooks.file(str(p, n))); return lastText.length },
   store(kp, kn, vp, vn) { hooks.store(str(kp, kn), vn < 0 ? null : str(vp, vn)) },
   log(p, n) { console.log(str(p, n)) },
   download(np, nn, tp, tn, dp, dn) { hooks.download(str(np, nn), str(tp, tn), u8(dp, dn).slice()) },

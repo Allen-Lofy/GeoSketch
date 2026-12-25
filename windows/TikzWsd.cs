@@ -112,7 +112,7 @@ namespace GeoSketch
             public Dictionary<string, double[]> Coords = new Dictionary<string, double[]>();
             public double UnitBp = 28.4527;
             /// 图形的线宽（毫米）、标签的字号（磅）；写在 tikzpicture 的选项里
-            public double LineMm = 0.2, LabelPt = 10.5;
+            public double LineMm = 0.2, LabelPt = DefaultLabelPt;
             public List<Shape> Shapes = new List<Shape>();
             public List<TextItem> Texts = new List<TextItem>();
             public List<string> Warn = new List<string>();
@@ -784,33 +784,38 @@ namespace GeoSketch
             return p.ToArray();
         }
 
-        /// 文字用的字体样式（0x4a 号），文件头和剪贴板格式里各有一份；不写字号就是五号
-        const string HeaderLabelStyle = "4a0002003b0002000000", SdeLabelStyle = "4a000200910002000000";
+        /// 文字用的字体样式（0x4a 号），文件头和剪贴板格式里各有一份：Times New Roman 斜体加字号。
+        /// 正好 9 磅时 EduEditor 的“文字标注”认成它自带的“几何”样式，别的字体、字号认不出来。
+        /// （“数学”和“几何”的字体、字号完全相同，EduEditor 总是认成排在前面的“几何”。）
+        const string HeaderLabelStyle = "4a0002003b0002000000";
+        /// Times New Roman 在文件头里的编号；剪贴板格式自带字体名，编号是 0x91
+        const int HeaderLabelFont = 0x90, SdeLabelFont = 0x91;
+        /// 字体样式的长度，比模板里的多 6 字节字号
+        const int LabelStyleLength = 16;
+        const double DefaultLabelPt = 9;
 
-        static byte[] WithLabelSize(byte[] header, string style, double pt)
+        static byte[] LabelStyle(int font, double pt)
         {
-            if (pt == 10.5) return header;
-            int at = IndexOf(header, Hex(style));
-            if (at < 0) return header;
-            var h = new List<byte>(header);
-            h[at + 2] |= 0x20;
-            var size = new List<byte>();
-            AddI32(size, Rnd(pt * 100)); AddU16(size, 0);
-            h.InsertRange(at + 10, size);
+            var b = new List<byte>(Hex("4a002200"));
+            AddU16(b, font); AddU32(b, 2); AddI32(b, Rnd(pt * 100)); AddU16(b, 0);
+            return b.ToArray();
+        }
+
+        static byte[] FileHeader(double pt)
+        {
+            var h = new List<byte>(TikzWsdData.FileHeader);
+            int at = IndexOf(TikzWsdData.FileHeader, Hex(HeaderLabelStyle));
+            h.RemoveRange(at, 10);
+            h.InsertRange(at, LabelStyle(HeaderLabelFont, pt));
             return h.ToArray();
         }
 
-        /// 文件头里写的字号；没写是五号
+        /// 文件头里写的字号
         static double LabelSize(byte[] wsd)
         {
-            var style = Hex(HeaderLabelStyle);
-            style[2] |= 0x20;
-            int at = IndexOf(wsd, style);
-            return at < 0 || at > TikzWsdData.FileHeader.Length ? 10.5 : BitConverter.ToInt32(wsd, at + 10) / 100.0;
+            int at = IndexOf(wsd, Hex("4a0022009000" + "02000000"));
+            return at < 0 || at > TikzWsdData.FileHeader.Length ? DefaultLabelPt : BitConverter.ToInt32(wsd, at + 10) / 100.0;
         }
-
-        /// 写了字号的多 6 字节
-        static int SdeHeaderLength(byte[] sde) => 73 + (sde[57] == 0x22 ? 6 : 0);
 
         static int IndexOf(byte[] b, byte[] sub)
         {
@@ -826,7 +831,7 @@ namespace GeoSketch
         static byte[] BuildTextRecord(string text, double x, double y)
         {
             var rec = new List<byte>(Hex(TikzWsdData.TextNormalProtoHex));
-            rec[0x15] = 0x4a;                                        // FS Math Type 斜体
+            rec[0x15] = 0x4a;                                        // 字体样式，见 LabelStyle
             PutI32(rec, 0x0d, (int)x);                               // 坐标各 4 字节（和线段的一样）；只写低 16 位时，163 毫米以外的文字会绕回去
             PutI32(rec, 0x11, (int)y);
             byte[] textBytes = Encoding.Unicode.GetBytes(text);
@@ -860,7 +865,7 @@ namespace GeoSketch
         {
             readonly List<byte[]> records = new List<byte[]>();
             public int Width, Height;
-            public double LabelPt = 10.5;
+            public double LabelPt = DefaultLabelPt;
 
             public void AddPath(byte[] rec) { records.Add(Sanitize(rec)); }
             public void AddCircle(byte[] rec) { AddPath(rec); }
@@ -872,7 +877,7 @@ namespace GeoSketch
                 PutU32(tail, 0x08, (uint)Width);
                 PutU32(tail, 0x0C, (uint)Height);
                 var res = new List<byte>();
-                res.AddRange(WithLabelSize(TikzWsdData.FileHeader, HeaderLabelStyle, LabelPt));
+                res.AddRange(FileHeader(LabelPt));
                 // 块头 <IIHHH: 0x10000000, 0, 0, recordCount, 0（14 字节）
                 res.AddRange(new byte[] { 0x00, 0x00, 0x00, 0x10, 0, 0, 0, 0, 0, 0 });
                 res.Add((byte)(records.Count & 0xff)); res.Add((byte)((records.Count >> 8) & 0xff));
@@ -995,15 +1000,26 @@ namespace GeoSketch
         }
 
         // [改动] EduEditor 自己的剪贴板图形格式「SDE Graphics」：
-        //   73 字节固定头（字体等）+ 画布宽/高(u32×2) + 记录数(u32) + 记录区(与 WSD 记录相同) + 74 字节 0
+        //   85 字节头（字体名、字体样式等）+ 画布宽/高(u32×2) + 记录数(u32) + 记录区(与 WSD 记录相同) + 74 字节 0
         //   实测：把它放上剪贴板，EduEditor 里 Ctrl+V 直接粘出可编辑图形（不是文件图标）
-        const string SdeHeaderHex = "04370800020400000004000000010001002e019100fffeff0c4600530020004d0061007400680020005400790070006500fffeff004a004a0002009100020000000000000000000000";
+        const string SdeHeaderStart = "04370800020400000004000000010001002e019100", SdeHeaderEnd = "0000000000000000";
+        const int SdeHeaderLength = 85;
+
+        static byte[] SdeHeader(double pt)
+        {
+            const string font = "Times New Roman";
+            var b = new List<byte>(Hex(SdeHeaderStart + "fffeff" + font.Length.ToString("x2")));
+            b.AddRange(Encoding.Unicode.GetBytes(font));
+            b.AddRange(Hex("fffeff00" + "4a00"));               // 没有别名；最大的样式编号
+            b.AddRange(LabelStyle(SdeLabelFont, pt));
+            b.AddRange(Hex(SdeHeaderEnd));
+            return b.ToArray();
+        }
 
         public static byte[] SdeGraphics(byte[] wsd)
         {
             if (wsd == null) return null;
-            double label = LabelSize(wsd);
-            int hdrLen = TikzWsdData.FileHeader.Length + (label == 10.5 ? 0 : 6);
+            int hdrLen = TikzWsdData.FileHeader.Length + 6;
             int recStart = hdrLen + 14;
             int recEnd = wsd.Length - 128;
             if (wsd.Length < hdrLen + 14 + 120 + 8 || recEnd <= recStart) return null;
@@ -1011,7 +1027,7 @@ namespace GeoSketch
             uint W = (uint)(wsd[recEnd + 8] | (wsd[recEnd + 9] << 8) | (wsd[recEnd + 10] << 16) | (wsd[recEnd + 11] << 24));
             uint H = (uint)(wsd[recEnd + 12] | (wsd[recEnd + 13] << 8) | (wsd[recEnd + 14] << 16) | (wsd[recEnd + 15] << 24));
             var outb = new List<byte>();
-            outb.AddRange(WithLabelSize(Hex(SdeHeaderHex), SdeLabelStyle, label));
+            outb.AddRange(SdeHeader(LabelSize(wsd)));
             AddU32(outb, W); AddU32(outb, H); AddU32(outb, (uint)count);
             for (int i = recStart; i < recEnd; i++) outb.Add(wsd[i]);
             for (int i = 0; i < 74; i++) outb.Add(0);
@@ -1038,12 +1054,12 @@ namespace GeoSketch
         public static byte[] AppendOriginMark(byte[] sde, int x, int y)
         {
             if (sde == null || sde.Length < 200) return sde;
-            int hdr = SdeHeaderLength(sde);
+            int hdr = SdeHeaderLength;
             if (hdr + 12 >= sde.Length) return sde;
             uint count = BitConverter.ToUInt32(sde, hdr + 8);
             int recEnd = sde.Length - 74;
             if (recEnd <= hdr + 12) return sde;
-            var dot = BuildCirclePath(x, y, 70, 40, new byte[] { 0x00, 0x00, 0x00, 0xff }, new byte[] { 0x00, 0x00, 0x00, 0xff });   // 原点：小黑点
+            var dot = BuildPointRecord(x, y, 4, new byte[] { 0x00, 0x00, 0x00, 0xff });   // 原点：EduEditor 自己的点
             var rec = BuildTextRecord("O", x - 1600, y + 250);   // O 标签往左下方偏一点，别压在小黑点上
             var outb = new List<byte>(sde.Length + rec.Length + dot.Length + 8);
             for (int i = 0; i < hdr + 8; i++) outb.Add(sde[i]);
@@ -1061,7 +1077,7 @@ namespace GeoSketch
         public static byte[] AppendNativeAxes(byte[] sde, string axesBox = null, string tickUnit = null)
         {
             if (sde == null || sde.Length < 200) return sde;
-            int hdr = SdeHeaderLength(sde);
+            int hdr = SdeHeaderLength;
             if (hdr + 12 >= sde.Length) return sde;
             uint count = BitConverter.ToUInt32(sde, hdr + 8);
             int recEnd = sde.Length - 74;             // 末尾 74 个 0 之前

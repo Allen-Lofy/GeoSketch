@@ -117,7 +117,7 @@ export function ollamaBody(c, messages, tools) {
     return out
   }) }
   if (tools.length) body.tools = tools
-  if (c.effort === 'low') body.think = false
+  if (c.effort === 'low' || c.effort === 'off') body.think = false
   if (c.effort === 'high' || c.effort === 'medium') body.think = true
   return body
 }
@@ -138,7 +138,7 @@ async function ollama(c, messages, tools, onProgress, signal) {
 async function completions(c, messages, tools, onProgress, signal) {
   const body = { model: c.model, messages: messages.map(({ _output, ...m }) => m), stream: true }
   if (tools.length) body.tools = tools
-  if (c.effort) body.reasoning_effort = c.effort
+  Object.assign(body, JSON.parse(c.thinking || '{}'))
   Object.assign(body, c.chatOptions)
   const r = { text: '', reasoning: '', calls: [] }
   await streamLive(c, 'chat/completions', body, d => { const delta = d.choices?.[0]?.delta; if (!delta) return; const before = r.text, thinking = r.reasoning; merge(delta, r); if (r.text !== before || r.reasoning !== thinking) onProgress(r.text, r.reasoning) }, signal)
@@ -177,8 +177,8 @@ async function responses(c, messages, tools, onProgress, signal) {
     Object.assign(body, c.responsesOptions)
     if (c.effort || summary) {
       body.reasoning = {}
-      if (c.effort) body.reasoning.effort = c.effort
-      if (summary) body.reasoning.summary = 'auto'
+      if (c.effort) body.reasoning.effort = c.effort === 'off' ? 'none' : c.effort
+      if (summary && c.effort !== 'off') body.reasoning.summary = 'auto'
     }
     const r = { text: '', reasoning: '', calls: [], output: [] }
     let done = false, summaryText = '', thought = ''

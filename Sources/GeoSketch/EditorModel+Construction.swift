@@ -309,6 +309,50 @@ extension EditorModel {
         }
     }
 
+    /// 属性栏里点的坐标：由式子决定的点显示式子，其余显示现在的数
+    func coordinateText(_ id: UUID, axis: Int) -> String {
+        if case .computedPoint(let x, let y)? = sketch[id]?.definition { return axis == 0 ? x : y }
+        guard let p = geometry[id]?.asPoint else { return "" }
+        return AxesLayoutFormat.format(axis == 0 ? p.x : p.y, decimals: 4)
+    }
+
+    /// 在属性栏里改点的一个坐标。自由点写了滑块或 x(A) 这样的式子，就变成由式子决定的点；两个坐标都写回数字又变回自由点
+    func setCoordinate(_ id: UUID, axis: Int, _ text: String) {
+        guard evaluates(text), let e = try? ExprParser.parse(text), let v = try? e.evaluate(evalContext) else { return }
+        func fixed(_ s: String) -> Double? { (try? ExprParser.parse(s)).flatMap { try? $0.evaluate(EvalContext()) } }
+        switch sketch[id]?.definition {
+        case .freePoint(let x, let y)?:
+            edit([id], action: "修改坐标", coalesce: true) { o in
+                if e.dependsOnBoard {
+                    let other = AxesLayoutFormat.format(axis == 0 ? y : x, decimals: 6)
+                    o.definition = axis == 0 ? .computedPoint(x: text, y: other) : .computedPoint(x: other, y: text)
+                } else { o.definition = axis == 0 ? .freePoint(x: v, y: y) : .freePoint(x: x, y: v) }
+            }
+        case .computedPoint(let x, let y)?:
+            let (nx, ny) = axis == 0 ? (text, y) : (x, text)
+            edit([id], action: "修改坐标", coalesce: true) { o in
+                if let a = fixed(nx), let b = fixed(ny) { o.definition = .freePoint(x: a, y: b) } else { o.definition = .computedPoint(x: nx, y: ny) }
+            }
+        default: _ = setPointCoordinate(id, axis: axis, value: v)
+        }
+    }
+
+    /// 给所选图形设显示条件；写空去掉。用不了时返回原因，画板不变
+    func setCondition(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespaces), ids = selection
+        if !t.isEmpty, let why = ShowCondition.problem(t, in: evalContext) { return why }
+        perform("显示条件", group: "显示条件" + ids.map(\.uuidString).sorted().joined()) { s in
+            for id in ids where s[id]?.showWhen?.text != (t.isEmpty ? nil : t) { s.setCondition(t.isEmpty ? nil : t, for: id) }
+        }
+        return nil
+    }
+    /// 所选图形的显示条件（不一样时为空）
+    var conditionText: String {
+        let all = Set(selectedObjects.map { $0.showWhen?.text ?? "" })
+        return all.count == 1 ? all.first! : ""
+    }
+    static let conditionHelp = "条件成立时才显示，例如 a > 1、0 < k <= 3、dist(A,B) < 2。几个条件用“且”“或”连起来。"
+
     /// 自由点相对原点的极坐标 (r, θ°)
     func polarCoordinates(of id: UUID) -> (r: Double, degrees: Double)? {
         guard let p = geometry[id]?.asPoint else { return nil }

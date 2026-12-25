@@ -118,15 +118,19 @@ enum ShortcutAction: Hashable, Identifiable {
     case tool(Tool)
     case command(EditorCommand)
 
-    static let all: [ShortcutAction] = Tool.allCases.map(ShortcutAction.tool) + EditorCommand.allCases.map(ShortcutAction.command)
-    static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+    private static let builtin: [ShortcutAction] = Tool.allCases.map(ShortcutAction.tool) + EditorCommand.allCases.map(ShortcutAction.command)
+    /// 自带的在前：插件工具的默认快捷键和它们冲突时让开
+    static var all: [ShortcutAction] { builtin + PluginRegistry.tools.map(ShortcutAction.tool) }
+    static var byID: [String: ShortcutAction] { Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
 
     /// 设置页里的分组
-    static let groups: [(title: String, actions: [ShortcutAction])] =
+    static var groups: [(title: String, actions: [ShortcutAction])] {
         Tool.groups.enumerated().map { i, g in ("工具 · " + Tool.groupTitles[i], g.map(ShortcutAction.tool)) }
+        + PluginRegistry.groups.map { ("插件 · " + $0.title, $0.tools.map(ShortcutAction.tool)) }
         + EditorCommand.Group.allCases.map { g in
             ("菜单 · " + g.rawValue, EditorCommand.allCases.filter { $0.group == g }.map(ShortcutAction.command))
         }
+    }
 
     var id: String {
         switch self {
@@ -145,6 +149,10 @@ enum ShortcutAction: Hashable, Identifiable {
     var defaultCombo: KeyCombo? {
         switch self {
         case .tool(.freeTransform): return KeyCombo("t", .command)
+        case .tool(.plugin(let id)):
+            guard let c = PluginRegistry.entry(id)?.tool.shortcut.flatMap({ KeyCombo(stored: $0) }) else { return nil }
+            if case .forbidden = c.verdict { return nil }
+            return c
         case .tool(let t): return t.shortcut.map { KeyCombo(String($0)) }
         case .command(let c): return c.defaultCombo
         }
@@ -212,12 +220,17 @@ final class ShortcutStore: ObservableObject {
     }
 
     func restoreAll() { load([:], save: true) }
+    /// 装、停用、移除插件之后，重新算一遍有效的快捷键
+    func refresh() { objectWillChange.send(); load(overrides, save: false) }
 
     /// 导入或读取：不认识的动作、不合法或重复的组合都丢掉
     func load(_ raw: [String: String], save: Bool) {
         var clean: [String: String] = [:]
         var used = Set<KeyCombo>()
-        for a in ShortcutAction.all {
+        let actions = ShortcutAction.all, known = Set(actions.map(\.id))
+        // 停用的插件里的工具：设过的留着，启用后还能用
+        for (id, s) in raw where id.hasPrefix("tool:" + Tool.pluginPrefix) && !known.contains(id) { clean[id] = s }
+        for a in actions {
             guard let s = raw[a.id] else { continue }
             if s.isEmpty {
                 if a.defaultCombo != nil { clean[a.id] = "" }
@@ -229,13 +242,13 @@ final class ShortcutStore: ObservableObject {
         }
         // 自己设的优先；默认的被占用时让出来
         var eff: [String: KeyCombo] = [:]
-        for (id, s) in clean { eff[id] = KeyCombo(stored: s) }
-        for a in ShortcutAction.all where clean[a.id] == nil {
+        for (id, s) in clean where known.contains(id) { eff[id] = KeyCombo(stored: s) }
+        for a in actions where clean[a.id] == nil {
             if let c = a.defaultCombo, used.insert(c).inserted { eff[a.id] = c }
         }
         effective = eff
         lookup = [:]
-        for a in ShortcutAction.all { if let c = eff[a.id] { lookup[c] = a } }
+        for a in actions { if let c = eff[a.id] { lookup[c] = a } }
         overrides = clean
         if save { defaults.set(clean, forKey: Self.key) }
     }

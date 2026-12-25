@@ -15,6 +15,7 @@ C#，.NET Framework 4.8（Windows 10/11 自带），所以程序很小、不用�
 
 - `web/build.sh`，再 `windows/build.sh` → `build/GeoSketch-Windows.zip`
 - 需要 .NET SDK 8，默认在 `build/dotnet/` 里找
+- MCP：`GeoSketch.exe --mcp`（`Mcp.cs` 收发消息，`McpFiles.cs` 读写文件，工具在网页内核里）。`node web/tests/mcp.cjs` 用假的桌面程序接口在浏览器里把工具走一遍。
 - 格式的测试：`dotnet run --project windows/tests -- samples/png-with-metadata.png <输出文件夹>`
 - `GeoSketch.exe --dev`：可以用 F12
 

@@ -87,6 +87,8 @@ extension CurveInputPanel {
     }
 
     var propertiesKey: String {
+        // 拖动时先不算（要取上万个点），松手再算；这时显示的旧数值变淡
+        if editor.isDragging, cachedProps != nil { return cachedPropsKey }
         guard visual, mode == .graph, error == nil else { return "" }
         let r = visibleXRange
         let loStr = String(format: "%.2f", r.lowerBound)
@@ -137,7 +139,7 @@ extension CurveInputPanel {
         refreshProperties()
     }
 
-    private func createSliders(_ names: [String]) {
+    func createSliders(_ names: [String]) {
         let created = editor.insertParameterSliders(names, expressions: currentExpressions)
         if !created.isEmpty {
             push()
@@ -156,7 +158,7 @@ extension CurveInputPanel {
                     parametersSection(missingParams)
                 }
                 if mode == .graph, error == nil, let props = cachedProps {
-                    propertiesSection(props)
+                    propertiesSection(props).opacity(editor.isDragging ? 0.4 : 1)
                 }
             }
             .padding(.horizontal, 10)
@@ -259,7 +261,7 @@ extension CurveInputPanel {
                     }
                     .buttonStyle(MathKeypad.KeyStyle())
                     .focusable(false)
-                    .help("在画板左上角新建滑块 \(name)（范围 -5～5，初值 1）")
+                    .help("在画板左上角新建滑块 \(name)（范围 -5～5，初值 1；选中它可以在属性里改范围和步长）")
                 }
             }
         }

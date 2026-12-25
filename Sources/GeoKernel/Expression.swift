@@ -10,7 +10,7 @@ public indirect enum Expr: Equatable, Sendable {
     case integral(variable: String, lower: Expr, upper: Expr, body: Expr)
 }
 
-public struct ExprError: Error, CustomStringConvertible, Equatable {
+public struct ExprError: LocalizedError, CustomStringConvertible, Equatable {
     public let message: String
     public init(_ m: String) { message = m }
     public var description: String { message }
@@ -51,7 +51,9 @@ public enum ExprParser {
     }
 
     public static func parse(_ source: String) throws -> Expr {
+        guard source.utf8.count <= 20_000 else { throw ExprError("式子太长") }
         let tokens = try tokenize(source)
+        guard tokens.count <= 4000 else { throw ExprError("式子太长") }
         var p = Parser(tokens: tokens)
         let e = try p.expression()
         guard p.pos == tokens.count else { throw ExprError("无法识别：\(p.describeRest())") }
@@ -246,6 +248,15 @@ public enum ExprParser {
         let tokens: [Token]
         var pos = 0
         var absDepth = 0
+        var depth = 0
+
+        /// 括号、负号一层套一层太多时报错，不然会把程序的栈用完
+        mutating func deeper(_ body: (inout Parser) throws -> Expr) throws -> Expr {
+            guard depth < 50 else { throw ExprError("括号或负号套得太多了") }
+            depth += 1
+            defer { depth -= 1 }
+            return try body(&self)
+        }
 
         var peek: Token? { pos < tokens.count ? tokens[pos] : nil }
         mutating func next() -> Token? { defer { pos += 1 }; return peek }
@@ -271,18 +282,24 @@ public enum ExprParser {
             }.joined(separator: " ")
         }
 
-        mutating func expression() throws -> Expr {
-            var lhs = try term()
+        mutating func expression() throws -> Expr { try deeper { try $0.sum() } }
+
+        private mutating func sum() throws -> Expr {
+            var lhs = try term(), count = 0
             while case .op(let c)? = peek, c == "+" || c == "-" {
                 pos += 1
+                count += 1
+                guard count <= 500 else { throw ExprError("式子太长（最多 500 项相加）") }     // 求值时一项套一项，太多会把栈用完
                 lhs = .binary(c, lhs, try term())
             }
             return lhs
         }
 
         mutating func term() throws -> Expr {
-            var lhs = try unary()
+            var lhs = try unary(), count = 0
             while true {
+                count += 1
+                guard count <= 500 else { throw ExprError("式子太长（最多 500 项相乘）") }
                 if case .op(let c)? = peek, c == "*" || c == "/" || c == "%" {
                     pos += 1
                     lhs = .binary(c, lhs, try unary())
@@ -303,16 +320,19 @@ public enum ExprParser {
         }
 
         mutating func unary() throws -> Expr {
-            if case .op("-")? = peek { pos += 1; return .negate(try unary()) }
-            if case .op("+")? = peek { pos += 1; return try unary() }
+            if case .op("-")? = peek { pos += 1; return .negate(try deeper { try $0.unary() }) }
+            if case .op("+")? = peek { pos += 1; return try deeper { try $0.unary() } }
             return try power()
         }
 
         mutating func power() throws -> Expr {
-            let base = try primary()
+            let grouped = peek == .lparen
+            var base = try primary()
             if case .op("^")? = peek {
+                // (ax)^2 的括号要留住：写成 (ax)^1 的平方，和 ax^2（a·x²）区分开
+                if grouped, case .variable(let n) = base, n.count > 1, n.allSatisfy(\.isLetter), !ExprParser.greek.contains(n) { base = .binary("^", base, .number(1)) }
                 pos += 1
-                return .binary("^", base, try unary())   // 右结合，允许 2^-1
+                return .binary("^", base, try deeper { try $0.unary() })   // 右结合，允许 2^-1
             }
             return base
         }
@@ -453,6 +473,18 @@ public enum ExprParser {
     }
 }
 
+extension Int {
+    /// 小数换成整数。不是数的当 0，大得离谱的收到范围以内（直接 Int(…) 会让程序退出）
+    public init(limited v: Double, _ most: Double = 1e15) {
+        let top = Swift.min(most, Int.bitWidth == 32 ? 1e9 : 1e15)      // 网页内核的 Int 只有 32 位
+        self = v.isNaN ? 0 : Int(Swift.max(-top, Swift.min(top, v)))
+    }
+}
+
+extension Int64 {
+    public init(limited v: Double) { self = v.isNaN ? 0 : Int64(Swift.max(-1e15, Swift.min(1e15, v))) }
+}
+
 /// 不依赖 AppKit 的数字格式化
 public enum AxesLayoutFormat {
     public static func format(_ v: Double, decimals: Int = 4) -> String {
@@ -528,6 +560,8 @@ extension Expr {
             }, a, b, tol: 1e-9, maxEvaluations: 1024) ?? .nan
         case .negate(let e):
             return -(try e.evaluate(ctx))
+        case .binary(let op, let l, _) where op != "^" && l.isChain:
+            return try chain(ctx)
         case .binary(let op, let l, let r):
             // a(x-h)^2：当 a 是普通变量而非数列时，乘方优先级高于隐式乘法，按 a * (x-h)^2 求值
             if op == "^", case .call(let fn, let args) = l, args.count == 1,
@@ -538,19 +572,38 @@ extension Expr {
                 let exp = try r.evaluate(ctx)
                 return coeff * Self.power(base, exp)
             }
-            let a = try l.evaluate(ctx), b = try r.evaluate(ctx)
-            switch op {
-            case "+": return a + b
-            case "-": return a - b
-            case "*": return a * b
-            case "/": return a / b
-            case "%": return Self.mod(a, b)
-            case "^": return Self.power(a, b)
-            default: throw ExprError("未知运算")
+            // ax^2 是 a·x^2，不是 (ax)^2
+            if op == "^", case .variable(let n) = l, let ls = Self.productLetters(n, { ctx.variables[$0] != nil }) {
+                let exp = try r.evaluate(ctx)
+                return try ls.dropLast().reduce(Self.power(try Self.lookup(ls.last!, ctx), exp)) { $0 * (try Self.lookup($1, ctx)) }
             }
+            return try Self.apply(op, try l.evaluate(ctx), try r.evaluate(ctx))
         case .call(let name, let args):
             return try Self.call(name, args, ctx)
         }
+    }
+
+    private static func apply(_ op: Character, _ a: Double, _ b: Double) throws -> Double {
+        switch op {
+        case "+": return a + b
+        case "-": return a - b
+        case "*": return a * b
+        case "/": return a / b
+        case "%": return mod(a, b)
+        case "^": return power(a, b)
+        default: throw ExprError("未知运算")
+        }
+    }
+
+    private var isChain: Bool { if case .binary(let op, _, _) = self { return op != "^" }; return false }
+
+    /// a + b − c·d…：从左往右一项一项算。几百项连加时不会一层套一层，后台线程的栈小，套多了会用完
+    private func chain(_ ctx: EvalContext) throws -> Double {
+        var rest: [(Character, Expr)] = [], first = self
+        while case .binary(let op, let l, let r) = first, op != "^" { rest.append((op, r)); first = l }
+        var v = try first.evaluate(ctx)
+        for (op, r) in rest.reversed() { v = try Self.apply(op, v, try r.evaluate(ctx)) }
+        return v
     }
 
     /// 乘方；负数开奇数次方：(-8)^(1/3) = -2
@@ -746,7 +799,7 @@ extension Expr {
                 if let (seq, isSum) = resolveSequenceCall(name, ctx) {
                     let k = try num(0)
                     guard k.isFinite, abs(k - k.rounded()) < 1e-6 else { return .nan }
-                    let idx = Int(k.rounded())
+                    let idx = Int(limited: k.rounded(), 1e9)
                     return (isSum ? seq.partialSum(at: idx) : seq.term(at: idx)) ?? .nan
                 }
                 // 普通变量与括号的隐式乘法：a(x+1)、k(n-1)
@@ -783,6 +836,46 @@ extension Expr {
 }
 
 extension Expr {
+    /// ax → a、x：不是现成的名字，而每个字母都有值，就是连写的乘积。isName：整个是不是一个名字；isLetter：单个字母有没有值
+    static func productLetters(_ name: String, _ isName: (String) -> Bool, _ isLetter: ((String) -> Bool)? = nil) -> [String]? {
+        guard name.count > 1, !isName(name), !ExprParser.greek.contains(name), name.allSatisfy(\.isLetter) else { return nil }
+        let letters = name.map(String.init)
+        for c in letters where c != "e" {
+            guard isLetter?(c) ?? isName(c) else { return nil }
+        }
+        return letters
+    }
+
+    /// 把连写的乘积拆开写明：ax^2 → a·x^2（指数只管最后一个字母）。求导、推精确值之前用
+    public func splittingNames(_ isName: (String) -> Bool, _ isLetter: ((String) -> Bool)? = nil) -> Expr {
+        func go(_ e: Expr) -> Expr { e.splittingNames(isName, isLetter) }
+        func product(_ letters: [String], _ last: (Expr) -> Expr) -> Expr {
+            letters.dropLast().reversed().reduce(last(.variable(letters.last!))) { .binary("*", .variable($1), $0) }
+        }
+        switch self {
+        case .number: return self
+        case .variable(let n): return Self.productLetters(n, isName, isLetter).map { product($0) { $0 } } ?? self
+        case .negate(let a): return .negate(go(a))
+        case .binary("^", .variable(let n), let r):
+            guard let ls = Self.productLetters(n, isName, isLetter) else { return .binary("^", .variable(n), go(r)) }
+            let p = go(r)
+            return product(ls) { .binary("^", $0, p) }
+        case .binary(let op, let l, let r): return .binary(op, go(l), go(r))
+        case .call(let f, let args):
+            // len(A,B)、area(ABC) 里的是图形的名字
+            return ExprParser.otherFunctions.contains(f) && measure != nil ? self : .call(f, args.map(go))
+        case .integral(let v, let a, let b, let body):
+            let inner = body.splittingNames({ $0 == v || isName($0) }, isLetter.map { f in { $0 == v || f($0) } })
+            return .integral(variable: v, lower: go(a), upper: go(b), body: inner)
+        }
+    }
+
+    /// 出现的名字，连写的（ax）把每个字母也算上：找用到了哪些滑块
+    public var variableLetters: Set<String> {
+        let names = variableNames
+        return names.union(names.filter { $0.count > 1 && $0.allSatisfy(\.isLetter) && !ExprParser.greek.contains($0) }.flatMap { $0.map(String.init) })
+    }
+
     /// 表达式里出现的变量名（不含常数 pi、e）
     public var variableNames: Set<String> {
         switch self {
@@ -874,6 +967,7 @@ extension Expr {
             case "%":
                 s = l.latexString(parentPrec: 2) + "\\bmod " + r.latexString(parentPrec: 3)
             default: // ^
+                if case .variable(let n) = l, n.count > 1, r == .number(1) { s = "\\left(" + n + "\\right)"; break }
                 // \cos^{2}x：三角、双曲函数的正整数次幂按教材写法
                 if case .call(let f, let args) = l, args.count == 1,
                    ["sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh"].contains(f),

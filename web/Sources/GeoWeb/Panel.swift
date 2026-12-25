@@ -42,8 +42,8 @@ final class Panel {
         struct L: Codable { var sections: [Sec], pool: [String], titles: [String: String], custom: Bool }
         let secs = w.layout
         let shown = Set(secs.flatMap(\.tools))
-        let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: Tool.allCases.map(\.rawValue).filter { !shown.contains($0) },
-                  titles: Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0.rawValue, $0.title) }), custom: w.sections != nil)
+        let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: Tool.available.map(\.rawValue).filter { !shown.contains($0) },
+                  titles: Dictionary(uniqueKeysWithValues: Tool.available.map { ($0.rawValue, $0.title) }), custom: w.sections != nil)
         let enc = JSONEncoder(); enc.outputFormatting = .sortedKeys   // 顺序固定，内容没变就不重画
         let json = (try? enc.encode(l)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         rows.append(Row(t: "layout", k: key("layout", f), v: json))

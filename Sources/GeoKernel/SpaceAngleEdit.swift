@@ -6,7 +6,7 @@ import Foundation
 /// 转不了再试只改一个量：点在线上的位置、坐标里写成数的一项、立体的高。
 /// 每种改法都重新求一遍，角真的等于目标才算数。
 public enum SpaceAngleEdit {
-    public struct Failure: Error, CustomStringConvertible {
+    public struct Failure: LocalizedError, CustomStringConvertible {
         public let description: String
     }
 
@@ -47,7 +47,7 @@ public enum SpaceAngleEdit {
         throw Failure(description: "这个角是由作图方式定的（例如垂线、正方体的棱），改不成 \(shown(degrees))°")
     }
 
-    private static func shown(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String((v * 100).rounded() / 100) }
+    private static func shown(_ v: Double) -> String { v == v.rounded() && abs(v) < 1e15 ? String(Int64(v)) : String((v * 100).rounded() / 100) }
 
     private struct Side {
         /// 只影响这一侧的对象
@@ -266,7 +266,7 @@ public enum SpaceAngleEdit {
         /// 坐标写成数：接近整数的取整，其余保留全部精度，角的正弦、余弦才认得出根式
         private func number(_ v: Double) -> String {
             let r = v.rounded()
-            if abs(v - r) < 1e-12 { return String(Int(r)) }
+            if abs(v - r) < 1e-12, abs(r) < 1e15 { return String(Int64(r)) }
             return abs(v) < 1e-4 ? String(format: "%.17f", v) : String(v)
         }
     }

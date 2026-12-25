@@ -148,7 +148,7 @@ struct SectionEditor: View {
         if let w {
             let secs = w.layout
             let shown = Set(secs.flatMap(\.tools))
-            let pool = Tool.allCases.filter { !shown.contains($0.rawValue) }
+            let pool = Tool.available.filter { !shown.contains($0.rawValue) }
             HStack(alignment: .top, spacing: 10) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -260,8 +260,8 @@ struct SectionEditor: View {
         }
         .modifier(TapToName { hovered = t })
         .onDisappear { if hovered == t { hovered = nil } }
-        .help(t?.title ?? raw)
-        .accessibilityLabel(t?.title ?? raw)
+        .help(t?.title ?? "停用的插件里的工具")
+        .accessibilityLabel(t?.title ?? "停用的插件里的工具")
     }
 }
 

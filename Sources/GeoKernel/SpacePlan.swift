@@ -380,7 +380,7 @@ public struct SpacePlan: Sendable {
         // 曲面的小格很多：按屏幕上的位置分到格子里，每条线只和附近的比
         let bin = 24.0
         var bins: [Int: [Int]] = [:]
-        func slot(_ x: Double, _ y: Double) -> (Int, Int) { (Int((x / bin).rounded(.down)), Int((y / bin).rounded(.down))) }
+        func slot(_ x: Double, _ y: Double) -> (Int, Int) { (Int(limited: (x / bin).rounded(.down), 2e4), Int(limited: (y / bin).rounded(.down), 2e4)) }
         let indexed = !surfaces.isEmpty
         if indexed {
             for (i, m) in masks.enumerated() {

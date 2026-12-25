@@ -108,7 +108,7 @@ enum FigureChecks {
         for o in s.objects where !o.hidden {
             switch g[o.id] {
             case .axes?:
-                if case .axes(let a) = o.definition, a.showXAxis && !a.xFinite || a.showYAxis && !a.yFinite { wide = true }
+                if case .axes(let a) = o.definition, a.showXAxis && !a.xFinite || a.showYAxis && !a.yFinite || !a.showXAxis && !a.showYAxis && a.showGrid { wide = true }
             case .function(let f)?:
                 guard let a = f.tMin, let b = f.tMax, b > a else { wide = true; continue }
                 out += drawn(f)

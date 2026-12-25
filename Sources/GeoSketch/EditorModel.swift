@@ -128,7 +128,7 @@ final class EditorModel: ObservableObject {
                 if tool == .matrix { askMatrix() }
             }
             // 这几个工具在右侧属性栏里有自己的设置：取消对象选择，直接显示出来
-            if [.ink, .custom, .polygon, .regularPolygon].contains(tool) && !selection.isEmpty {
+            if tool.isCustom || [.ink, .polygon, .regularPolygon].contains(tool), !selection.isEmpty {
                 selection = []
             }
             if tool == .freeTransform { beginFreeTransform() }
@@ -174,7 +174,10 @@ final class EditorModel: ObservableObject {
     var traces: [UUID: [Vec2]] = [:]
     var animationTimer: Timer?
     var lastTick = Date()
-    @Published var selection: Set<UUID> = [] {
+    /// 不用 @Published：拖框选时每移动一下都会变，只重画画布，面板等松手再刷新
+    /// （属性栏跟着换内容一次要几十毫秒，会让选框一顿一顿的）
+    var selection: Set<UUID> = [] {
+        willSet { if case .marquee = drag { canvasChanged.send() } else { objectWillChange.send() } }
         didSet {
             syncSelectionOrder()
             if selection != oldValue, freeTransform != nil { finishFreeTransform() }   // 在别处换了选中的对象，变换就此结束
@@ -233,7 +236,7 @@ final class EditorModel: ObservableObject {
     @Published var curveDraft: CurveDraft? {
         didSet { if !curveDraftSeen, curveInput != nil { curveDraftSeen = true; curveSaved = curveDraft; curveApplied = curveDraft } }
     }
-    private var curveDraftSeen = false
+    private(set) var curveDraftSeen = false
     /// 打开面板时、或上次确定时的内容：和它不同就是改过了
     @Published var curveSaved: CurveDraft?
     /// 画板上这条曲线现在的内容（点画布时改动会先用上）
@@ -388,7 +391,7 @@ final class EditorModel: ObservableObject {
     var smart: SmartSnap.Result?
 
     static let smartTools: Set<Tool> = [.point, .segment, .line, .ray, .vector, .circle, .circleRadius, .circle3, .arc, .polygon,
-                                        .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize, .harmonic, .custom]
+                                        .regularPolygon, .fixedSegment, .ellipse, .hyperbola, .angleMark, .angleBisector, .angleWithSize, .harmonic]
     static let directionTools: Set<Tool> = [.segment, .line, .ray, .vector, .polygon]
 
     // MARK: - 构造与预览状态
@@ -409,6 +412,9 @@ final class EditorModel: ObservableObject {
     var fillPreview: [[Vec2]]?
     var fillCache: (revision: Int, view: ViewState, size: CGSize, arr: RegionArrangement)?
     var trimPreview: [Vec2]?
+
+    /// 自定义工具作到一半时已经放进画板的部分：工具里的对象 → 画板上的对象
+    var toolParts: [UUID: UUID] = [:]
 
     @Published var rotating: DragRotation?
     /// 正在自由变换（拖动时每帧都变，所以不用 @Published，画布跟着画板重画）
@@ -502,7 +508,7 @@ final class EditorModel: ObservableObject {
         document.sketch = s
         // 这一帧已经算好了（暂时没有交点的点是未定义，按序号重算会不一样），直接用
         cachedSolve = result
-        cachedSketch = s
+        cachedSketch = document.sketch
         cachedContext = EvalContext.of(s, result: result)
         cachedRevision = document.revision
     }
@@ -633,7 +639,7 @@ final class EditorModel: ObservableObject {
                 return spec.keepShape ? "拖顶点或小方块改大小（已保形，按住 ⇧ 可自由变形），拖棱平移" : "拖顶点或小方块改形状（按住 ⇧ 保形），拖棱平移"
             }
         }
-        if tool == .custom { return customToolHint }
+        if tool.isCustom { return customToolHint }
         return tool.hint(step: pending.count, hasSources: !transformSources.isEmpty)
     }
 

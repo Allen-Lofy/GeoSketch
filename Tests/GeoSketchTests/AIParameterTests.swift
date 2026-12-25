@@ -19,6 +19,22 @@ struct AIParameterTests {
         #expect(p.temperature == nil)
     }
 
+    /// 关闭思考：各家的写法不同；其余强度照旧
+    @Test func thinkingOffIsSentTheWayEachProviderWants() throws {
+        func json(_ e: String?, _ p: String, _ m: String = "") -> String {
+            String(decoding: try! JSONSerialization.data(withJSONObject: AIEffort.body(e, provider: p, model: m), options: .sortedKeys), as: UTF8.self)
+        }
+        #expect(json("off", "deepseek") == #"{"thinking":{"type":"disabled"}}"#)
+        #expect(json("off", "qwen") == #"{"enable_thinking":false}"#)
+        #expect(json("off", "openai") == #"{"reasoning_effort":"none"}"#)
+        #expect(json("off", "custom", "deepseek-ai/DeepSeek-V4") == json("off", "deepseek"))
+        #expect(json("off", "anthropic") == "{}" && !AIEffort.choices("anthropic").contains { $0.value == "off" })
+        #expect(json("low", "deepseek") == #"{"reasoning_effort":"low"}"#)
+        #expect(json(nil, "deepseek") == "{}" && json("", "openai") == "{}")
+        // DeepSeek 思考时温度不起作用：要提醒；关了思考就不用
+        #expect(AIParameters.samplingNote("deepseek", effort: "low") != nil && AIParameters.samplingNote("deepseek", effort: "off") == nil)
+    }
+
     @Test func savedPerProviderAndOldFilesStillLoad() throws {
         let old = Data(#"{"provider":"deepseek","confirms":true,"entries":{"deepseek":{"key":"k","model":"m","baseURL":"","vision":true}}}"#.utf8)
         var c = try JSONDecoder().decode(AIConfig.self, from: old)

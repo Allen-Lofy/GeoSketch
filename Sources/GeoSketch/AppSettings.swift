@@ -191,7 +191,7 @@ struct AppSettings: Codable, Equatable {
     var fixedEEScale = true
     /// 导出到 EduEditor 的线宽（毫米）和标签字号（磅）
     var wsdLineWidth = 0.2
-    var wsdLabelSize = 10.5
+    var eeLabelSize = 9.0
     var limitLowerView = false
 
     var pitchRange: ClosedRange<Double> { (limitLowerView ? 0.0 : -89.0)...89.0 }
@@ -259,9 +259,9 @@ struct AppSettings: Codable, Equatable {
         ("tikzPreamble", "TikZ 导言区附加内容"),
         ("rulerUnit", "二维标尺（关闭 / 数学单位 / mm / cm）"),
         ("mmPerUnit", "每个数学单位的毫米数（0.1…100）"),
-        ("fixedEEScale", "按标尺比例导入和导出 EE 图形（true / false）"),
+        ("fixedEEScale", "读取 EE 图形时按每个数学单位的毫米数换算；读 0.4.2 及以前导出的图时用 false（true / false，不影响导出）"),
         ("wsdLineWidth", "导出到 EduEditor 的图形线宽，毫米（0.1…1.5）"),
-        ("wsdLabelSize", "导出到 EduEditor 的标签字号，磅（6…24，五号是 10.5）"),
+        ("eeLabelSize", "导出到 EduEditor 的标签字号，磅（6…24；9 磅时 EduEditor 认成它自带的“几何”样式）"),
         ("limitLowerView", "三维视角不转到水平面下方（true / false）"),
         ("lineWidthUnit", "线宽单位（pt / mm / px）"),
         ("labelPoints", "新建的点显示标签（true / false）"),
@@ -310,6 +310,8 @@ struct AppSettings: Codable, Equatable {
     /// 在默认值上套用读到的内容：缺的、类型不对的、不认识的项都忽略（旧版本的设置、别人导出的文件都能读）
     init(merging raw: [String: Any]) {
         self.init()
+        // 0.5.0 的默认是 10.5，存下来的 10.5 不算用户改过
+        if let v = raw["wsdLabelSize"] as? Double, v != 10.5 { eeLabelSize = v }
         for (k, v) in raw {
             guard var d = Self.dictionary(self), d[k] != nil else { continue }
             d[k] = v
@@ -326,7 +328,7 @@ struct AppSettings: Codable, Equatable {
         polygonFill = min(1, max(0, polygonFill)); polygonWidth = min(20, max(0, polygonWidth)); polygonMarks = min(3, max(0, polygonMarks))
         newGrid.spec.normalize(); newFrame.spec.normalize()
         wsdLineWidth = min(1.5, max(0.1, wsdLineWidth))
-        wsdLabelSize = min(24, max(6, wsdLabelSize))
+        eeLabelSize = min(24, max(6, eeLabelSize))
         snapStrength = min(Self.strengthRange.upperBound, max(Self.strengthRange.lowerBound, snapStrength))
     }
 
