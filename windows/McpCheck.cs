@@ -12,7 +12,7 @@ namespace GeoSketch
 {
     using Args = Dictionary<string, object>;
 
-    /// GeoSketch.exe --mcp-check（测试包里的“检查 MCP.bat”）：像 AI 客户端那样连一次自己，画一张图，把经过写成一个文件
+    /// GeoSketch.exe --mcp-check（包里的“检查 MCP.bat”）：像 AI 客户端那样连一次自己，画一张图，把经过写成一个文件
     static class McpCheck
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };

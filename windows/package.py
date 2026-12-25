@@ -24,8 +24,8 @@ pkg = os.path.join(pkg, sorted(os.listdir(pkg))[-1])
 for n in ('LICENSE.txt', 'NOTICE.txt'):
     files['WebView2-' + n] = os.path.join(pkg, n)
 files['使用说明.txt'] = os.path.join(here, '使用说明.txt')
-if not (len(sys.argv) > 2 and sys.argv[2]):   # 测试包：带上双击就能用的 MCP 检查
-    files['检查 MCP.bat'] = os.path.join(here, '检查 MCP.bat')
+# 双击就能用的 MCP 检查
+files['检查 MCP.bat'] = os.path.join(here, '检查 MCP.bat')
 version = sys.argv[2] if len(sys.argv) > 2 else ''
 out = os.path.join(B, 'GeoSketch-Windows' + ('-' + version if version else '') + '.zip')
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
