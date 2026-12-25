@@ -1,6 +1,7 @@
 import { loadKernel, call, hooks } from './host.js'
 
-// GeoSketch.exe --mcp 的后台页面（没有界面）：桌面程序把每条 JSON-RPC 消息发过来，内核算好再发回去
+// GeoSketch.exe --mcp 是标准的 stdio MCP 服务：标准输入、标准输出每行一条 JSON-RPC 消息（windows/Mcp.cs）。
+// 这里是它内部的后台页面（没有界面）：桌面程序把收到的消息转过来，内核算好再交回去写到标准输出
 const PRE = 'geosketch.', view = window.chrome.webview, prefs = {}
 for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(PRE)) prefs[k.slice(PRE.length)] = localStorage.getItem(k) }
 hooks.store = (k, v) => v === null ? localStorage.removeItem(PRE + k) : localStorage.setItem(PRE + k, v)

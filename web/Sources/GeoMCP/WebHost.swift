@@ -37,6 +37,8 @@ func send(_ obj: [String: Any]) { outbox = (try? JSONSerialization.data(withJSON
 enum Host {
     static let system = "Windows"
     static let readsImages = false
+    /// 免安装的程序在系统里查不到，模型会以为没装：存好 .geosketch 后告诉它程序在哪
+    static var openHint: String { Files.app.map { "\n要给用户打开 .geosketch：运行 \"\($0)\" \"文件的绝对路径\"。GeoSketch 不用安装，系统的程序列表里查不到是正常的。" } ?? "" }
     static let formats = ["png", "svg", "tikz"]
     static func text(_ v: Any?) -> String {
         switch v {
@@ -85,6 +87,7 @@ enum Files {
         if let e = r.error { throw ToolError(message: e) }
         return r
     }
+    static var app: String? { (try? ask("app"))?.path }
     static var backups: FilePath { FilePath(path: (try? ask("backups").path) ?? "") }
     static func absolute(_ raw: String) -> FilePath? { (try? ask("absolute", raw))?.path.map(FilePath.init) }
     static func exists(_ u: FilePath) -> Bool { (try? ask("exists", u.path))?.yes ?? false }

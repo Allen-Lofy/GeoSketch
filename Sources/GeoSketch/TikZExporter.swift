@@ -10,9 +10,7 @@ struct TikZExporter {
     struct Options: Equatable {
         /// 相对画布实际大小的比例（1 = 和 PDF 导出一样大）
         var factor: Double = 0.6
-        /// Windows 的 SDE 剪贴板只保留原点，供在 EE 里另建坐标轴。
-        var originOnly = false
-        /// 给 EE 用：图形线宽（毫米）、标签字号（磅），点写成 EE 自己的点
+        /// 给 EE 用：图形线宽（毫米）、标签字号（磅），点和坐标轴写成 EE 自己的
         var ee: EE?
         struct EE: Equatable { var line: Double, label: Double }
         /// 标注字号跟随文档正文（不写字号命令）
@@ -83,17 +81,16 @@ struct TikZExporter {
         return rect.width > 1 && rect.height > 1 ? rect : nil
     }
 
-    /// EE 的比例独立于普通 TikZ。保留可见的数学范围，按标准缩放排版，避免缩放时点径和文字位置跟着变。
-    static func eeDrawing(_ editor: EditorModel, documentFont: Bool, originOnly: Bool = false) -> Result? {
+    /// EE 的比例独立于普通 TikZ。默认按标准缩放排版（保留可见的数学范围），大小和画板缩放无关；打开“跟随画板缩放”就按现在的缩放排版。两种的点径、文字偏移都不变。
+    static func eeDrawing(_ editor: EditorModel, documentFont: Bool) -> Result? {
         let prefs = editor.prefs
         var vp = editor.viewport
         var opt = Options(settings: editor.settings)
-        // 每个数学单位的毫米数固定，和画板缩放、TikZ 的比例无关：EE 的坐标轴默认 10 毫米一格，这样 (1,1) 才对得上刻度
-        let scale = ViewState().scale, ratio = scale / vp.scale
+        // 默认每个数学单位的毫米数固定，和画板缩放、TikZ 的比例无关：10 毫米正好是在 EE 里新画的坐标轴的一格
+        let standard = ViewState().scale, scale = prefs.eeFollowZoom ? vp.scale : standard, ratio = scale / vp.scale
         vp.size = CGSize(width: vp.size.width * ratio, height: vp.size.height * ratio)
         vp.scale = scale
-        opt.factor = prefs.mmPerUnit * 72 / (25.4 * scale)
-        opt.originOnly = originOnly
+        opt.factor = prefs.mmPerUnit * 72 / (25.4 * standard)
         opt.ee = .init(line: prefs.wsdLineWidth, label: prefs.eeLabelSize)
         opt.background = prefs.exportBackground
         opt.documentFontSize = documentFont
@@ -337,24 +334,17 @@ struct TikZExporter {
             out.add("% \(g.hasAxes ? "坐标轴" : "网格") \(obj.name)")
             let pens = AxesPlan.pens(g, st)
             for (lines, pen) in [(plan.minorGrid, pens.thin), (plan.majorGrid, pens.heavy)] where !lines.isEmpty && pen.lineWidth > 0 {
-                out.add("\\draw[\(strokeOptions(pen, out: out))]" + lines.map { "\n    \(pt(vp.toWorld($0.a))) -- \(pt(vp.toWorld($0.b)))" }.joined() + ";")
+                // EE 里整张网格是一个对象，线宽按倍数算
+                let group = options.ee == nil ? "" : ", ee group=\(num(st.lineWidth > 0 ? pen.lineWidth / st.lineWidth : 1))"
+                out.add("\\draw[\(strokeOptions(pen, out: out))\(group)]" + lines.map { "\n    \(pt(vp.toWorld($0.a))) -- \(pt(vp.toWorld($0.b)))" }.joined() + ";")
             }
             var rest = plan
             (rest.minorGrid, rest.majorGrid) = ([], [])
-            if g.hasAxes { drawAxes(rest, style: st, out: out) }
+            if g.hasAxes { drawAxes(rest, g.axesSpec, isFrame: true, style: st, out: out) }
 
         case .axes:
             guard case .axes(let spec) = obj.definition else { return }
-            if options.originOnly {
-                // 点、文字和其他图形一起计算包围盒，保留拖过的 O 的偏移，不改变画板状态。
-                guard let plan = AxesPlan.make(spec, style: st, viewport: viewport),
-                      let t = plan.texts.first(where: { $0.part == .origin }) else { return }
-                let dot = bp(0.875)
-                out.add("\\filldraw[fill=black, draw=black\(options.ee == nil ? "" : ", ee point=4")] (0,0) circle[radius=\(dot)];")
-                out.add(node(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out))
-            } else {
-                drawAxes(spec, style: st, out: out)
-            }
+            drawAxes(spec, style: st, out: out)
 
         case .fill(let f) where f.op == .region:
             guard st.fillOpacity > 0 else { break }
@@ -1034,21 +1024,90 @@ struct TikZExporter {
 
     // MARK: - 坐标轴（和画布共用 AxesPlan）
 
-    private func drawAxes(_ spec: AxesSpec, style st: Style, out: Out) {
-        guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
-        out.add("% 坐标轴")
-        drawAxes(plan, style: st, out: out)
+    /// 换成 EE 自带的坐标轴。一格多长写在里面，所以大小怎么变，点的坐标都对得上刻度。
+    /// EE 只会标整数，两端的刻度也会藏掉：它画不了的留在 plan 里照常画
+    private func eeAxes(_ plan: inout AxesPlan, _ spec: AxesSpec, isFrame: Bool, style st: Style, out: Out) {
+        guard let ee = options.ee, !spec.polar, plan.axes.count == 2 else { return }
+        let h = plan.axes[0], v = plan.axes[1], o = CGPoint(x: v.a.x, y: h.a.y)
+        guard h.a.x <= o.x, o.x <= h.b.x, v.a.y <= o.y, o.y <= v.b.y else { return }
+        /// 1 像素、1 个数学单位是多少毫米
+        let px = options.factor * 25.4 / 72, unit = viewport.scale * px
+        func fits(_ step: Double) -> Bool { (1...100).contains(step * unit) }
+        func vertical(_ l: AxesPlan.Line) -> Bool { l.a.x == l.b.x }
+        /// EE 不画离起点 2.5 毫米、离箭头 5 毫米以内的刻度
+        func hidden(_ l: AxesPlan.Line) -> Bool {
+            let (from, to) = vertical(l) ? (l.a.x - h.a.x, h.b.x - l.a.x) : (l.a.y - v.a.y, v.b.y - l.a.y)
+            return Double(from) * px < 2.501 || Double(to) * px < 5.001
+        }
+
+        var steps = [AxesLayout.xStep(spec, scale: viewport.scale), AxesLayout.yStep(spec, scale: viewport.scale)]
+        let numbers = plan.texts.filter { $0.part == nil }
+        /// EE 里的数字有多宽、多高（毫米）；太挤时照画板上的隔几个写一个
+        let digits = Double(numbers.map(\.latex.count).max() ?? 0), size = ee.label * 25.4 / 72
+        let exact = steps.allSatisfy { fits($0) && abs(($0 * 10000).rounded() - $0 * 10000) < 1e-6 && $0 <= 100000 }
+        let ticks = exact && !plan.ticks.isEmpty && (numbers.isEmpty || numbers.count == plan.ticks.count && numbers.allSatisfy { Int($0.latex) != nil }
+            && steps[0] * unit > (0.55 * digits + 0.4) * size && steps[1] * unit > 1.1 * size)
+        var opts = [color(st.color, out)]
+        if ticks {
+            opts.append("ticks=1")
+            if !numbers.isEmpty { opts.append("numbers=1") }
+            // 有限的网格画到边上，EE 的只到最外面的刻度：差一条就自己画
+            if !plan.majorGrid.isEmpty, !plan.majorGrid.contains(where: { (vertical($0) ? spec.xFinite : spec.yFinite) && hidden($0) }) {
+                func pale(_ a: Double) -> String {
+                    func mix(_ c: Double) -> Double { 1 + (c - 1) * a * st.color.a }
+                    return color(RGBA(mix(st.color.r), mix(st.color.g), mix(st.color.b)), out)
+                }
+                opts.append("grid=\(pale(0.2))")
+                if !plan.minorGrid.isEmpty { opts.append("minor=\(pale(0.07))") }
+                (plan.majorGrid, plan.minorGrid) = ([], [])
+            }
+            // 画到边上的轴少一个刻度没关系，有限的轴两端要有数字
+            let own = plan.ticks.indices.filter { (vertical(plan.ticks[$0]) ? spec.xFinite : spec.yFinite) && hidden(plan.ticks[$0]) }
+            plan.texts = plan.texts.filter { $0.part != nil } + (numbers.isEmpty ? [] : own.map { numbers[$0] })
+            plan.ticks = own.map { plan.ticks[$0] }
+        } else if !exact {
+            guard let one = [1.0, 10, 100, 1000, 0.1, 0.01, 0.001].first(where: fits) else { return }
+            steps = [one, one]
+        }
+        opts += ["xstep=\(num(steps[0]))", "ystep=\(num(steps[1]))"]
+        if isFrame { opts.append("frame=1") }
+        if plan.arrows.count == 2 { opts.append("arrows=1"); plan.arrows = [] }
+        // 没有拖动、没改字号的 O、x、y 也交给 EE
+        var names = ["", "", ""]
+        plan.texts.removeAll { t in
+            guard let part = t.part, spec[style: part] == AxisTextStyle(), !t.latex.contains(where: { "|;%".contains($0) }) else { return false }
+            names[part == .origin ? 0 : part == .x ? 1 : 2] = t.latex
+            return true
+        }
+        plan.axes = []
+        let at = [o, CGPoint(x: h.a.x, y: v.a.y), CGPoint(x: h.b.x, y: v.b.y)].map { pt(viewport.toWorld($0)) }.joined(separator: " ")
+        out.add("\\eeaxes[\(opts.joined(separator: ", "))] \(at) \(names.map { "{\($0)}" }.joined(separator: "|"));")
     }
 
-    private func drawAxes(_ plan: AxesPlan, style st: Style, out: Out) {
+    private func drawAxes(_ whole: AxesSpec, style st: Style, out: Out) {
+        var spec = whole
+        if options.ee != nil, !spec.polar, viewport.scale * options.factor * 25.4 / 72 <= 100 {
+            // 放大以后自动的刻度会到 0.5、0.2，EE 的小数很难看：没有指定间距的按整数标
+            if spec.tickStep <= 0, AxesLayout.xStep(spec, scale: viewport.scale) < 1 { spec.setStep(axis: 0, 1, "") }
+            if spec.yTickStep <= 0, AxesLayout.yStep(spec, scale: viewport.scale) < 1 { spec.setStep(axis: 1, 1, "") }
+        }
+        guard let plan = AxesPlan.make(spec, style: st, viewport: viewport) else { return }
+        out.add("% 坐标轴")
+        drawAxes(plan, spec, style: st, out: out)
+    }
+
+    private func drawAxes(_ whole: AxesPlan, _ spec: AxesSpec, isFrame: Bool = false, style st: Style, out: Out) {
+        var plan = whole
+        eeAxes(&plan, spec, isFrame: isFrame, style: st, out: out)
         let W = { (p: CGPoint) in self.pt(self.viewport.toWorld(p)) }
-        func draw(_ ls: [AxesPlan.Line], _ options: String, separator: String = " ") {
+        func draw(_ ls: [AxesPlan.Line], _ options: String, separator: String = " ", group: Double? = nil) {
             guard !ls.isEmpty else { return }
-            out.add("\\draw[\(options)]" + separator + ls.map { "\(W($0.a)) -- \(W($0.b))" }.joined(separator: separator) + ";")
+            let group = self.options.ee == nil ? "" : group.map { ", ee group=\(num($0))" } ?? ""
+            out.add("\\draw[\(options)\(group)]" + separator + ls.map { "\(W($0.a)) -- \(W($0.b))" }.joined(separator: separator) + ";")
         }
         let c = color(st.color, out)
-        draw(plan.minorGrid, "\(c), draw opacity=\(num(0.07 * st.color.a, 3)), line width=\(bp(0.5))", separator: "\n    ")
-        draw(plan.majorGrid, "\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))", separator: "\n    ")
+        draw(plan.minorGrid, "\(c), draw opacity=\(num(0.07 * st.color.a, 3)), line width=\(bp(0.5))", separator: "\n    ", group: 0.5)
+        draw(plan.majorGrid, "\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))", separator: "\n    ", group: 0.6)
         if !plan.circles.isEmpty {
             out.add("\\draw[\(c), draw opacity=\(num(0.2 * st.color.a, 3)), line width=\(bp(0.6))]" + plan.circles.map {
                 "\n    \(W($0.center)) circle[radius=\(num(Double($0.radius) / viewport.scale))]"
@@ -1059,7 +1118,7 @@ struct TikZExporter {
         for a in plan.arrows {
             out.add("\\fill[\(c)] \(AxesPlan.arrowShape(tip: a.tip, dir: a.dir).map(W).joined(separator: " -- ")) -- cycle;")
         }
-        draw(plan.ticks, axisStyle)
+        draw(plan.ticks, axisStyle, group: 1)
         for t in plan.texts { out.add(node(t.latex, at: t.origin, size: t.box, fontSize: t.size, color: t.color, out: out)) }
     }
 

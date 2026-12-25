@@ -174,6 +174,7 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
         else if !f.notes.isEmpty { text += "\n△ \(n) \(f.name)：\(f.notes.joined(separator: "；"))" }
     }
     if figures.allSatisfy({ $0.errors.isEmpty && $0.notes.isEmpty }) { text += "\n程序检查全部通过（能作出、check 成立、标签不重叠）\(sheets.isEmpty ? "" : "。看一眼附图，满意就完成了")\(dir == nil ? "" : "；文件已存好")，不用再测量或重画。" }
+    if good > 0, dir != nil, formats.contains("geosketch") { text += Host.openHint }
     lastDraw = (key, text)
     return ToolResult(text: text, images: sheets, failed: good == 0)
 }

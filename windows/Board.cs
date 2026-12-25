@@ -246,13 +246,13 @@ namespace GeoSketch
                     }
                 case "tikzBox":
                     {
-                        // [改动 2026-12-21] 给 JS 算原生坐标系的 bbox 用：TikZ → "x0,y0,x1,y1,U"
+                        // [改动 2026-12-21] 给 JS 算图的尺寸用：TikZ → "x0,y0,x1,y1,U"
                         return TikzWsd.BoxJson(s("tex"));
                     }
                 case "writeSde":
                     {
                         // [改动] ⌘C 拷贝为 SDE Graphics：EduEditor 图形剪贴板格式 + GeoSketch Objects（自己可粘回）
-                        return ClipboardBridge.WriteSde(Handle, Convert.FromBase64String(s("wsd")), s("objects"), s("axes") == "1", s("axesBox"), s("tickUnit"), s("originX"), s("originY"));
+                        return ClipboardBridge.WriteSde(Handle, Convert.FromBase64String(s("wsd")), s("objects"));
                     }
                 case "copyWsd":
                     {
@@ -281,6 +281,7 @@ namespace GeoSketch
                 case "close": BeginInvoke((Action)Finish); return true;
                 case "register": FileType.Register(); return true;
                 case "httpCancel": Http.Cancel(s("rid")); return true;
+                case "mcpHello": McpHello.Save(s("replies")); return true;
                 default: throw new InvalidOperationException("没有这个命令：" + cmd);
             }
         }

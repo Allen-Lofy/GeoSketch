@@ -376,11 +376,12 @@ struct SettingsView: View {
                     ForEach(RulerUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented)
                 NumberField(title: "每个数学单位", value: $settings.value.mmPerUnit, range: 0.1...100, step: 0.1, unit: "mm")
+                Toggle("导出和拷贝到 EE 时跟随画板缩放", isOn: $settings.value.eeFollowZoom)
                 Toggle("读取旧版（0.4.2 及以前）导出的 EE 图形", isOn: Binding(get: { !settings.value.fixedEEScale }, set: { settings.value.fixedEEScale = !$0 }))
                 NumberField(title: "导出到 EE 的线宽", value: $settings.value.wsdLineWidth, range: 0.1...1.5, step: 0.05, unit: "mm")
                 NumberField(title: "导出到 EE 的标签字号", value: $settings.value.eeLabelSize, range: 6...24, step: 0.5, unit: "磅")
             } footer: {
-                Text("标尺不改变点的坐标。导出到 EE 时每个数学单位总是上面的毫米数，10 mm 正好是 EE 坐标轴的一格，和画板缩放无关。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
+                Text("标尺不改变点的坐标。导出到 EE 时每个数学单位是上面的毫米数，10 mm 正好是在 EE 里新画的坐标轴的一格。打开“跟随画板缩放”后，100% 时还是这么大，200% 时大一倍。画板上有坐标轴时会换成 EE 自带的坐标轴，刻度跟着一起放大，点的坐标都对得上；没有坐标轴、要到 EE 里再画的，把 EE 坐标轴的单位长度改成一样。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("三维视角") {
@@ -466,7 +467,7 @@ struct SettingsView: View {
         case .transform:
             reset(\.polygonColor); reset(\.polygonFill); reset(\.polygonWidth); reset(\.polygonDash); reset(\.polygonPattern); reset(\.polygonMarks)
             reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
-        case .canvas: reset(\.rulerUnit); reset(\.mmPerUnit); reset(\.fixedEEScale); reset(\.wsdLineWidth); reset(\.eeLabelSize); reset(\.limitLowerView); reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
+        case .canvas: reset(\.rulerUnit); reset(\.mmPerUnit); reset(\.fixedEEScale); reset(\.eeFollowZoom); reset(\.wsdLineWidth); reset(\.eeLabelSize); reset(\.limitLowerView); reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
         case .snapping:
             reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)

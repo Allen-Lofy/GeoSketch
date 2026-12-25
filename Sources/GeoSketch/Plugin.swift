@@ -11,6 +11,8 @@ struct Plugin: Codable, Equatable, Identifiable {
         var help: String?
         /// 已知对象的名字，按单击的顺序
         var inputs: [String]
+        /// 辅助点：自由点，但不用单击，按示例里的相对位置自动摆好
+        var placed: [String]?
         /// 构造脚本（和“用脚本作图”的写法一样）；已知对象在这里的位置只当示例。参数写成 @名字
         var script: String
         /// 用之前可以在属性栏里改的参数
@@ -29,6 +31,7 @@ struct Plugin: Codable, Equatable, Identifiable {
             name = try c.decode(String.self, forKey: .name)
             help = try c.decodeIfPresent(String.self, forKey: .help)
             inputs = try c.decode([String].self, forKey: .inputs)
+            placed = try c.decodeIfPresent([String].self, forKey: .placed)
             script = try c.decode(String.self, forKey: .script)
             params = try c.decodeIfPresent([Param].self, forKey: .params)
             icon = try c.decodeIfPresent(String.self, forKey: .icon)
@@ -62,8 +65,9 @@ struct Plugin: Codable, Equatable, Identifiable {
                 throw Failure("工具“\(name)”的脚本有错：\((error as? LocalizedError)?.errorDescription ?? "\(error)")")
             }
             guard !inputs.isEmpty else { throw Failure("工具“\(name)”没有写 inputs（已知对象）") }
+            let aux = Set(placed ?? [])
             // 0.5.0 存的工具把吸附时自动建的隐藏点也当成了已知对象：改成按画的先后选能选的点
-            let inputs = inputs.contains { n in all.contains { $0.name == n && Self.isFixed($0) } } ? Self.pickable(all).map(\.name) : self.inputs
+            let inputs = inputs.contains { n in all.contains { $0.name == n && Self.isFixed($0) } } ? Self.pickable(all).map(\.name).filter { !aux.contains($0) } : self.inputs
             guard !inputs.isEmpty else { throw Failure("工具“\(name)”没有可以选的点") }
             let known = try inputs.map { n -> GeoObject in
                 guard let o = all.first(where: { $0.name == n }) else { throw Failure("工具“\(name)”的脚本里没有已知对象 \(n)") }
@@ -73,10 +77,27 @@ struct Plugin: Codable, Equatable, Identifiable {
             guard Set(inputs).count == inputs.count else { throw Failure("工具“\(name)”的已知对象有重复") }
             let made = all.filter { o in !known.contains { $0.id == o.id } }
             guard !made.isEmpty else { throw Failure("工具“\(name)”没有作出任何图形") }
-            if let free = made.first(where: { $0.definition.isFree && !Self.placedKinds.contains($0.kind) && !Self.isFixed($0) }) {
+            if let free = made.first(where: { $0.definition.isFree && !Self.placedKinds.contains($0.kind) && !Self.isFixed($0) && !($0.kind == .point && aux.contains($0.name)) }) {
                 throw Failure("工具“\(name)”里的 \(free.name) 不是由已知对象作出来的，把它也写进 inputs")
             }
             return (all, known)
+        }
+        /// 可以选作“要单击的点”的，和现在要单击的（自己做的工具在右侧勾选）
+        func choices() -> [(name: String, on: Bool)] {
+            guard let (all, known) = try? objects() else { return [] }
+            return Self.pickable(all).map { o in (o.name, known.contains { $0.id == o.id }) }
+        }
+        /// 要不要单击这个点。至少留一个
+        mutating func setInput(_ name: String, _ on: Bool) {
+            let list = choices()
+            guard list.contains(where: { $0.name == name }) else { return }
+            let points = list.filter { $0.name == name ? on : $0.on }.map(\.name)
+            // 点以外的已知对象（线、圆）不动，点按画的先后排
+            let others = inputs.filter { n in !list.contains { $0.name == n } && (try? objects().inputs.contains { $0.name == n }) == true }
+            guard !points.isEmpty || !others.isEmpty else { return }
+            let rest = list.map(\.name).filter { !points.contains($0) }
+            inputs = others + points
+            placed = rest.isEmpty ? nil : rest
         }
         /// 吸附水平、竖直时自动建的隐藏基准点：位置固定，不用选
         static func isFixed(_ o: GeoObject) -> Bool { o.kind == .point && o.definition.isFree && SmartSnap.isHelper(o) }
@@ -89,6 +110,7 @@ struct Plugin: Codable, Equatable, Identifiable {
         static func pickable(_ all: [GeoObject]) -> [GeoObject] {
             all.filter { $0.kind == .point && ($0.definition.isFree && !isFixed($0) || guide($0, in: all) != nil) }
         }
+        static let placedHelp = "没选的是辅助点：用工具时不用点，按做工具时的相对位置自动摆好，之后还能拖。"
         static let inputKinds: Set<ObjectKind> = [.point, .line, .circle, .polygon, .conic, .arc, .function]
         /// 不用由已知对象作出来的：相对第一个已知点摆放
         static let placedKinds: Set<ObjectKind> = [.text, .slider, .button, .grid]
@@ -211,8 +233,8 @@ struct Plugin: Codable, Equatable, Identifiable {
 
     static let fileExtension = "gsplugin"
     static let sizeLimit = 2_000_000
-    /// 这个版本认识的文件格式。2：参数、图标、快捷键、预设（2026-12）
-    static let currentFormat = 2
+    /// 这个版本认识的文件格式。2：参数、图标、快捷键、预设；3：辅助点（2026-12）
+    static let currentFormat = 3
 
     /// 读一个插件文件，并检查每个工具都能用
     static func read(_ data: Data) throws -> Plugin {
@@ -234,7 +256,7 @@ struct Plugin: Codable, Equatable, Identifiable {
     }
     func file() throws -> Data {
         var p = self
-        p.format = tools.contains { $0.params?.isEmpty == false || $0.icon != nil || $0.shortcut != nil } || preset?.isEmpty == false ? 2 : 1
+        p.format = tools.contains { $0.placed?.isEmpty == false } ? 3 : tools.contains { $0.params?.isEmpty == false || $0.icon != nil || $0.shortcut != nil } || preset?.isEmpty == false ? 2 : 1
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try e.encode(p)

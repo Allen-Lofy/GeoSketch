@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace GeoSketch
 {
-    /// 一个窗口：上面一条标签栏（只有一张画板时不显示），下面是当前的画板
+    /// 一个窗口：上面一条标签栏（只有一张画板时也显示，方便点 + 新建），下面是当前的画板
     sealed class MainWindow : Form
     {
         static string BoundsFile => Path.Combine(Program.Data, "window.txt");
@@ -109,7 +109,7 @@ namespace GeoSketch
         {
             if (current != null) Text = (current.Changed ? "● " : "") + current.Title + " - GeoSketch";
             strip.Fill(boards, current);
-            strip.Visible = boards.Count > 1;
+            strip.Visible = boards.Count > 0;
         }
 
         bool WindowKey(Keys k)

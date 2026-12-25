@@ -225,6 +225,12 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         }
         if store.isMine(t) {
             func change(_ f: @escaping (inout Plugin.Tool) -> Void) { store.changeMine { l in if let i = l.firstIndex(where: { $0.id == t.id }) { f(&l[i]) } } }
+            let points = t.choices()
+            if points.count > 1 {
+                p.section("要单击的点")
+                for q in points { p.toggle(q.name, q.on) { v in e.cancelSession(); change { $0.setInput(q.name, v) } } }
+                p.caption(Plugin.Tool.placedHelp)
+            }
             p.section("改这个工具")
             p.field("名字", t.name) { v in change { $0.name = v } }
             p.field("说明", t.help ?? "", placeholder: "可以不写") { v in change { $0.help = v.isEmpty ? nil : v } }

@@ -293,10 +293,11 @@ extension WebApp {
             p.number("每个数学单位", st.value.mmPerUnit, 0.1...100, step: 0.1, unit: "mm", decimals: 2) { st.value.mmPerUnit = $0 }
             p.caption("标尺不改变点的坐标。")
             if native {
+                p.toggle("导出和拷贝到 EE 时跟随画板缩放", st.value.eeFollowZoom) { st.value.eeFollowZoom = $0 }
                 p.toggle("读取旧版（0.4.2 及以前）导出的 EE 图形", !st.value.fixedEEScale) { st.value.fixedEEScale = !$0 }
                 p.number("导出到 EE 的线宽", st.value.wsdLineWidth, 0.1...1.5, step: 0.05, unit: "mm", decimals: 2) { st.value.wsdLineWidth = $0 }
                 p.number("导出到 EE 的标签字号", st.value.eeLabelSize, 6...24, step: 0.5, unit: "磅", decimals: 1) { st.value.eeLabelSize = $0 }
-                p.caption("导出到 EE 时每个数学单位总是上面的毫米数，10 mm 正好是 EE 坐标轴的一格，和画板缩放无关。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
+                p.caption("导出到 EE 时每个数学单位是上面的毫米数，10 mm 正好是在 EE 里新画的坐标轴的一格。打开“跟随画板缩放”后，100% 时还是这么大，200% 时大一倍。画板上有坐标轴时会换成 EE 自带的坐标轴，刻度跟着一起放大，点的坐标都对得上；没有坐标轴、要到 EE 里再画的，把 EE 坐标轴的单位长度改成一样。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
             }
             p.section("三维视角")
             t("限制下方视角（俯仰角不低于 0°）", \.limitLowerView)
@@ -406,7 +407,7 @@ extension WebApp {
         case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.labelSize); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite); r(\.newGrid); r(\.newFrame)
         case 3: r(\.polygonColor); r(\.polygonFill); r(\.polygonWidth); r(\.polygonDash); r(\.polygonPattern); r(\.polygonMarks); r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
-        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.wsdLineWidth); r(\.eeLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
+        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.eeFollowZoom); r(\.wsdLineWidth); r(\.eeLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
         case 5:
             r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
         default: break

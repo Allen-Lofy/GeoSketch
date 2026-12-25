@@ -76,18 +76,11 @@ namespace GeoSketch
         }
 
         /// [改动] ⌘C 拷贝为 SDE Graphics（EduEditor 图形）：SDE Graphics 剪贴板格式 + GeoSketch Objects（GeoSketch 里还能粘回来）
-        public static bool WriteSde(IntPtr owner, byte[] wsd, string objects, bool nativeAxes = false, string axesBox = null, string tickUnit = null, string originX = null, string originY = null)
+        public static bool WriteSde(IntPtr owner, byte[] wsd, string objects)
         {
             if (wsd == null || wsd.Length == 0) return false;
             var sde = TikzWsd.SdeGraphics(wsd);
             if (sde == null) return false;
-            // [改动 2026-12-21] 图里有坐标系：SDE 记录流末尾加一条 EE 原生「坐标轴和曲线」记录 → EE 粘出来是原生坐标系
-            if (nativeAxes) sde = TikzWsd.AppendNativeAxes(sde, axesBox, tickUnit);
-            else if (!string.IsNullOrEmpty(originX) && !string.IsNullOrEmpty(originY))
-            {
-                int ox, oy;
-                if (int.TryParse(originX, out ox) && int.TryParse(originY, out oy)) sde = TikzWsd.AppendOriginMark(sde, ox, oy);
-            }
             using (Session(owner))
             {
                 if (!Native.EmptyClipboard()) throw new Win32Exception();

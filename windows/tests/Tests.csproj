@@ -12,8 +12,8 @@
     <Compile Include="../SvgScene.cs" />
     <Compile Include="../TikzWsd.cs" />
     <Compile Include="../TikzWsdData.cs" />
-    <Compile Include="../EeAxesNative.cs" />
     <Compile Include="../SdeImport.cs" />
+    <Compile Include="../SdeRecords.cs" />
     <Compile Include="../McpFiles.cs" />
     <None Include="../wsd-header.bin" Link="wsd-header.bin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

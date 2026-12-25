@@ -9,20 +9,24 @@ import GeoKernel
     /// Tests/wsd/*.tex 经 windows/TikzWsd.cs、SdeImport.cs 转换的结果：.wsd 的 SHA-256，读回来的 JSON 的 SHA-256。
     /// 改了 C# 那边要重新算：TikzWsd.Convert(tex) 的字节；ToObjectsFromWsd 的 JSON 把 id 按出现顺序换成 #0、#1…，-0 写成 0（.NET Framework 就是这样写的）
     static let reference: [(name: String, wsd: String, json: String)] = [
-        ("各种写法", "8d60ab64ea19d964df222efb9e932623e1a7278190cba77c8bdd83abe786c439",
-         "8aff3902e09e43e24e9a47a15760e93f37d060c4d1e019dc0cd62a879db28d78"),
-        ("圆和弧", "93a484a45802c11f92c8f569c9f6119419a8d4ad644c38ebb5bd961ff24d444b",
-         "4572d681163ec9407ec878b2e9b6367b00f588354737e5361a25c3b488b96bf6"),
-        ("坐标轴和函数", "02f7faa769e65e0e73e95e2e947902a21b37e875003ff067be4fe58e4d42ae0e",
-         "2c97a36ad324504ec50e5a7a3a3b6c1d0f0d6add5d52222ed1ee7bb574d7438c"),
-        ("多边形和文字", "567139670df3b960ae14db2270db61e9ddf14fbdb1f83355a5369270804742ef",
-         "1b088bd3172895e428419ae89f776fa734ba4a83e778e002a69c95440697461e"),
-        ("标注", "769e5e4dc983a9d2c923627df57bfe8bca58f4329a6459ef961b1d02eed61aac",
-         "34a96581117918921a1068b9a53f13696108d009bd7e991b20446c6e6ec9e907"),
-        ("点和填充", "1639306b4a9b7204d79f9fd3a8b1c362c73f29d96bc5989fa333921994e20985",
-         "a54973f5dba7f2faed6ac8d5aaa108e80e155d82db8b9ac1efc0af2c7efaec84"),
-        ("点和线", "98708c8ae21912c95e7591ed55a697e5b08e2702963be1be919edc453eda2701",
+        ("各种写法", "657067d415d89a7e712a7fbc725195fabddb8fa238ffb4176668ec563545233e",
+         "99f2ddbdc45dc205c84646ced33820e0dfdf70651a5722a081f2ea19b16c91ea"),
+        ("圆和弧", "6ac56976130b6878eb573359486505473753fb7a34c1a1e239ce7f0950a33352",
+         "3c208674e007e1a075e382f0fe95d46544402a2853e5ce90abbcc4ad09968623"),
+        ("坐标轴和函数", "468ff89d3628fe1a38be9523ce06c8b72f312a41f42e306ff13ed592c1b8f53e",
+         "b208919d1cb9df6a4e52ca84dd23b5a5fe275f8cdeaccd4a0dc4688b6f3d598a"),
+        ("多边形和文字", "8781e83a036e9576f96e218b77693593bf8e6ed35a63746fd498efacfba0a41f",
+         "35425e929b588e64ca19aa31ca8137f861f363673ec4464ebcc1f1e91fbb5385"),
+        ("标注", "56f2e0e7fc6f40f07f7abc6100d511baed0627cde5e717622f190a06fef7ff97",
+         "e169dd7448ac8ff86aa5b29f769da5ea500501be8382b6daf23900b1654bedc8"),
+        ("点和填充", "3b3310470962499f4f5c4508110ee4328bb06d1a7e4fc8094fc6c1c2c85c54cb",
+         "785b9f9a8506664c8cf68ee75ad586b196d9e30a7b342a1eabed560cc7e2b09b"),
+        ("点和线", "cabee11f41a9906acacaf0407884e4be584d60d5e953dc9b232e8b98fa9aafd0",
          "a8aebacf45ebeeca678ce6da8aa50e7da211b67b2d8e7f2a0dc8f29e61919a23"),
+        ("网格", "ca04a1fdd3fcfc10a27f5d8ab099c4b78bbc59997b6ab4e34535e4833015a20b",
+         "eff65ad01675c48f87292e42c01bbbd1bf52ce931d158fbcf73a94a23a2717a3"),
+        ("自带坐标轴", "19ffa4b8f7e324944aa7fbe4f2834e42e270aba2cf2c6894105d63c56f18ad78",
+         "4899a2468a55fe113a82014ece5a85924a465789f237527b82b50b8bd1977e17"),
     ]
 
     private func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
@@ -69,6 +73,23 @@ import GeoKernel
         #expect(old.code.contains("x=56.6929bp") && e.prefs.eeImportUnit == 4233.4)
     }
 
+    /// 打开“跟随画板缩放”：100% 时和固定大小一模一样，放大一倍就大一倍；字号、线宽不变
+    @Test func eeFollowsZoom() throws {
+        let e = try makeEditor("A = (0,0)\nB = (1,1)\ns = segment(A,B)")
+        func out(_ zoom: Double, follow: Bool) throws -> (code: String, size: CGSize) {
+            e.document.sketch.view.scale = zoom; e.settings.value.eeFollowZoom = follow
+            let d = try #require(TikZExporter.eeDrawing(e, documentFont: false)), w = try #require(try Exporter.wsd(e, defaults: scratchDefaults()))
+            return (d.code, w.sizeMM)
+        }
+        let fixed = try out(50, follow: false), same = try out(50, follow: true)
+        #expect(!AppSettings().eeFollowZoom && fixed.code == same.code && fixed.size == same.size)
+        let double = try out(100, follow: true), half = try out(25, follow: true)
+        #expect(double.code.contains("x=56.6929bp") && half.code.contains("x=14.1732bp"))
+        #expect(double.size.width > fixed.size.width + 8 && half.size.width < fixed.size.width - 3)
+        func style(_ s: String) -> [String] { s.components(separatedBy: "ee l").dropFirst().map { String($0.prefix(14)) } }
+        #expect(style(double.code) == style(fixed.code) && !style(fixed.code).isEmpty)
+    }
+
     @Test func eePointAndCircleAtCustomScales() throws {
         let e = try makeEditor("A = (0,0)\nB = (1,1)\nk = circle(A,B)")
         for mm in [1.0, 10, 20, 100] {
@@ -81,25 +102,149 @@ import GeoKernel
         }
     }
 
-    @Test func eeOriginLabel() throws {
+    /// 坐标轴写成 EE 自带的：一格的长度跟着比例走，放大多少 (1,1) 都在刻度上；EE 不画的刻度、改过位置的字照常画
+    @Test func eeNativeAxes() throws {
         let e = try makeEditor("ax = axes()\nA = (1,1)")
-        var spec = AxesSpec()
-        spec.originLabel = "Q"
-        func copy() throws -> String {
+        func out(_ change: (inout AxesSpec) -> Void = { _ in }) throws -> (line: String, code: String) {
+            var spec = AxesSpec()
+            change(&spec)
             e.document.sketch.objects[0].definition = .axes(spec)
             let before = e.sketch
-            let drawing = try #require(TikZExporter.eeDrawing(e, documentFont: false, originOnly: true))
+            let code = try #require(TikZExporter.eeDrawing(e, documentFont: false)).code
             #expect(e.sketch == before)
-            return drawing.code
+            return (code.split(separator: "\n").first { $0.hasPrefix("\\eeaxes") }.map(String.init) ?? "", code)
         }
-        let original = try copy()
-        #expect(original.contains("circle[radius=0.496bp]") && original.contains("$Q$"))
-        spec.originStyle.offset = Vec2(-20, -15)
-        let moved = try copy()
-        #expect(original != moved && moved.contains("$Q$"))
-        spec.showOrigin = false
-        let hidden = try copy()
-        #expect(!hidden.contains("$Q$") && !hidden.contains("circle[radius=0.496bp]"))
+        let plain = try out()
+        for part in ["ticks=1", "numbers=1", "grid=", "minor=", "xstep=1", "ystep=1", "arrows=1", "(0,0)", "{O}|{x}|{y};"] { #expect(plain.line.contains(part), "\(part)：\(plain.line)") }
+        #expect(!plain.code.contains("{$O$}") && !plain.code.contains("{$1$}") && plain.code.components(separatedBy: "\\node").count == 2)
+        // 拖过的 O 留在原来的地方
+        let moved = try out { $0.originStyle.offset = Vec2(-20, -15) }
+        #expect(moved.line.contains("{}|{x}|{y}") && moved.code.contains("{$O$}"))
+        #expect(try out { $0.showOrigin = false }.line.contains("{}|{x}|{y}"))
+        #expect(try out { $0.showGrid = false; $0.showNumbers = false; $0.showArrows = false }.line.contains("[gsGray, ticks=1, xstep=1, ystep=1]"))
+        // 小数、分数的刻度 EE 写不好：照画，读回来还是坐标轴的刻度
+        let half = try out { $0.tickStep = 2.5 }
+        #expect(!half.line.contains("ticks") && half.line.contains("xstep=2.5, ystep=1") && half.code.contains("{$2.5$}"))
+        // 有限的轴两端的刻度，EE 不画，补上
+        let finite = try out { $0.showGrid = false; $0.xFinite = true; $0.yFinite = true; $0.xMin = -3; $0.xMax = 3.5; $0.yMin = -2; $0.yMax = 2.7 }
+        #expect(finite.line.contains("(-3,-2) (3.5,2.7)") && finite.code.contains("{$-3$}") && finite.code.contains("{$-2$}") && !finite.code.contains("{$-1$}"))
+        // 极坐标和只有一根轴的没有对应的写法
+        #expect(try out { $0.polar = true }.line.isEmpty && out { $0.showYAxis = false }.line.isEmpty)
+    }
+
+    /// 跟随缩放拷到 EE 再读回来，坐标不变，坐标轴还是坐标轴
+    @Test func axesRoundTrip() throws {
+        for (zoom, mm, decimal) in [(50.0, 10.0, false), (100, 10, false), (56.5, 10, false), (50, 7.5, false), (25, 20, false), (50, 10, true)] {
+            let e = try makeEditor("ax = axes()\nA = (1,1)\nB = (-2,0.5)\nk = circle(A,B)")
+            e.document.sketch.view.scale = zoom
+            if decimal, case .axes(var s) = e.sketch.objects[0].definition { s.tickStep = 2.5; e.document.sketch.objects[0].definition = .axes(s) }
+            e.settings.value.eeFollowZoom = true
+            e.settings.value.mmPerUnit = mm
+            let wsd = try #require(try Exporter.wsd(e, defaults: scratchDefaults()))
+            #expect(wsd.skipped.isEmpty)
+            let json = try #require(WsdImport.objects(wsd.data, unit: e.prefs.eeImportUnit)), f = try #require(Clipboard.Fragment(text: json))
+            #expect(f.fixed == true && f.objects.filter { $0.kind == .axes }.count == 1)
+            let t = try makeEditor("Z = (9, 9)")
+            #expect(Clipboard.insert(f, into: t, at: Vec2(3, 4)))
+            for (name, want) in [("A", Vec2(1, 1)), ("B", Vec2(-2, 0.5))] {
+                guard let o = t.sketch.objects.first(where: { $0.name == name }), case .point(let p)? = t.geometry[o.id] else { Issue.record("\(zoom) \(mm)：没有点 \(name)，有 \(t.sketch.objects.map(\.name))"); continue }
+                #expect((p - want).length < 2e-3, "\(zoom)：\(name) 成了 \(p)")
+            }
+            guard case .axes(let spec)? = t.sketch.objects.first(where: { $0.kind == .axes })?.definition else { Issue.record("没有坐标轴"); continue }
+            #expect(t.sketch.objects.allSatisfy { $0.kind != .text } && spec.showTicks && spec.tickStep == (decimal ? 2.5 : zoom == 25 ? 2 : 1), "\(zoom) \(mm) \(spec.tickStep)")
+            #expect(spec.xLabel == "x" && spec.originLabel == "O" && spec.showNumbers && spec.xFinite)
+        }
+    }
+
+    /// 网格、放在画板上的坐标轴：在 EE 里各是一个对象，读回来还是能编辑的网格
+    @Test func gridRoundTrip() throws {
+        let e = try makeEditor("A = (0,0)\ng = grid(-3, -2, 4, 3) [color=#d93333]\nh = grid(3, -3, 5, 6)\nk = frame(3, 4, 4, 4)")
+        func set(_ name: String, _ change: (inout GridSpec) -> Void) throws {
+            let i = try #require(e.document.sketch.objects.firstIndex { $0.name == name })
+            guard case .grid(var g) = e.document.sketch.objects[i].definition else { throw WsdExport.Failure(reason: name) }
+            change(&g)
+            e.document.sketch.objects[i].definition = .grid(g)
+        }
+        try set("h") { $0.cell = Vec2(0.5, 0.75); $0.major = 2; ($0.left, $0.right) = (1, 4) }
+        try set("k") { $0.showGrid = true }
+        func grids(_ s: Sketch) -> [GridSpec] { s.objects.compactMap { if case .grid(let g) = $0.definition { return g }; return nil } }
+        e.document.sketch.view = ViewState(center: Vec2(1, 1), scale: 40)
+        let wsd = try #require(try Exporter.wsd(e, defaults: scratchDefaults()))
+        let json = try #require(WsdImport.objects(wsd.data, unit: e.prefs.eeImportUnit)), f = try #require(Clipboard.Fragment(text: json))
+        let old = grids(e.sketch), new = grids(Sketch(objects: f.objects))
+        #expect(f.fixed == nil && new.count == 3 && !f.objects.contains { $0.kind == .line })
+        let a = try #require(f.objects.first { $0.name == "A" })
+        guard case .freePoint(let x, let y) = a.definition, new.count == 3 else { return }
+        for (o, n) in zip([old[2], old[0], old[1]], new) {
+            #expect((o.origin + Vec2(x, y) - n.origin).length < 2e-3 && (o.cell - n.cell).length < 2e-3, "\(n)")
+            let had: [Int] = [o.left, o.right, o.down, o.up, o.major], has: [Int] = [n.left, n.right, n.down, n.up, n.major]
+            #expect(had == has)
+            #expect(o.showGrid == n.showGrid && o.hasAxes == n.hasAxes && o.axes.xLabel == n.axes.xLabel)
+        }
+    }
+
+    /// EE 2.0.8 自己拷出来的“网格.tex”：路径换了省字节的写法
+    @Test func gridsWrittenByEduEditor() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("wsd/EE 拷出的网格.sde"))
+        let json = try #require(WsdImport.objects(data)), f = try #require(Clipboard.Fragment(text: json))
+        let grids = f.objects.compactMap { o -> GridSpec? in if case .grid(let g) = o.definition { return g }; return nil }
+        #expect(grids.map(\.major) == [0, 3] && grids.map(\.columns) == [2, 6] && grids.map(\.rows) == [2, 4] && grids.map(\.hasAxes) == [true, false])
+        #expect(grids.last?.cell == Vec2(0.5, 0.75) && f.objects.filter { $0.kind == .line }.count == 5)
+    }
+
+    /// EE 2.0.8 自己拷出来的各种图形：矩形、椭圆、正多边形、曲线、扇形、转过的、带箭头的、组合
+    @Test func shapesWrittenByEduEditor() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("wsd/EE 拷出的图形.sde"))
+        let json = try #require(WsdImport.objects(data, unit: 4000)), f = try #require(Clipboard.Fragment(text: json))
+        let s = Sketch(objects: f.objects), solved = Solver.solve(s)
+        #expect(s.isWellFormed && s.objects.allSatisfy { solved.geometry[$0.id]?.isDefined == true })
+        func count(_ test: (Definition) -> Bool) -> Int { f.objects.filter { test($0.definition) }.count }
+        #expect(count { if case .lineThrough(_, _, .vector) = $0 { return true }; return false } == 2)
+        #expect(count { if case .arc(_, _, _, true) = $0 { return true }; return false } == 1 && count { $0.kind == .arc } == 4)
+        #expect(count { $0.kind == .ink } == 2 && count { $0.kind == .conic } == 2 && count { $0.kind == .circle } == 3 && count { $0.kind == .line } == 45)
+        // 第一个矩形 8000 × 5000；转过 0.5 弧度的矩形四个角都在离中心一样远的地方
+        let points = f.objects.compactMap { o -> Vec2? in if case .freePoint(let x, let y) = o.definition { return Vec2(x, y) }; return nil }
+        #expect(points.prefix(3) == [Vec2(0.5, -0.5), Vec2(2.5, -0.5), Vec2(2.5, -1.75)])
+        #expect(points.filter { abs(($0 - Vec2(1.5, -5.625)).length - (1 + 0.625 * 0.625).squareRoot()) < 1e-3 }.count == 4)
+    }
+
+    /// 一组里的几段连成一条，后一段的起点不算数；标志说封闭的自动连上最后一条，开着的不连
+    @Test func joinsLikeEduEditor() throws {
+        func lines(closed: Bool) throws -> Int {
+            var b = [UInt8](repeating: 0, count: 101)
+            func put(_ v: Int, _ n: Int) { for i in 0..<n { b.append(UInt8(truncatingIfNeeded: v >> (8 * i))) } }
+            [(40000, 4), (30000, 4), (1, 4), (0x330f, 2), (closed ? 0x4_0710cf : 0x4_0700cf, 4), (0xffff, 2), (0xff00_0000, 4), (0, 4), (80, 4), (0, 1), (1, 2), (2, 4)].forEach { put($0.0, $0.1) }
+            for p in [[4000, 4000, 8000, 4000], [8000, 8000, 4000, 9000]] {
+                [(0x4701, 2), (0, 1), (2, 2)].forEach { put($0.0, $0.1) }
+                p.forEach { put($0, 4) }
+            }
+            put(0x64, 1)
+            b += [UInt8](repeating: 0, count: 60)
+            let json = try #require(WsdImport.objects(Data(b), unit: 4000)), f = try #require(Clipboard.Fragment(text: json))
+            #expect(f.objects.filter { $0.kind == .point }.count == 3)
+            return f.objects.filter { $0.kind == .line }.count
+        }
+        #expect(try lines(closed: true) == 3)
+        #expect(try lines(closed: false) == 2)
+    }
+
+    /// EE 的 π 刻度：一格 π/2 时间距另乘 π/2，读回来刻度仍是 π
+    @Test func piAxesFromEduEditor() throws {
+        var b = [UInt8](repeating: 0, count: 101)
+        func put(_ v: Int, _ n: Int) { for i in 0..<n { b.append(UInt8(truncatingIfNeeded: v >> (8 * i))) } }
+        [(40000, 4), (30000, 4), (1, 4), (0x320b, 2), (0x4_0700b7, 4), (0xffff, 2), (0x5006, 2), (0, 1), (3, 2)].forEach { put($0.0, $0.1) }
+        for v in [10000, 20000, 2000, 5000, 38000, 28000] { put(v, 4) }
+        for (flags, inc) in [(1 << 1 | 1 << 8, 0x8001_0002), (1 << 8, 10000)] { put(flags, 2); put(40, 2); put(10, 4); put(inc, 4) }
+        put(0, 1)
+        b += [UInt8](repeating: 0, count: 6 + 8 + 6 + 3 + 12 + 4 + 1 + 8 + 2 + 24 + 1)
+        [(0xff01, 4), (0, 4), (80, 4), (0x400, 2), (0x302, 2)].forEach { put($0.0, $0.1) }
+        b += [UInt8](repeating: 0, count: 60)
+        let json = try #require(WsdImport.objects(Data(b), unit: 4000)), f = try #require(Clipboard.Fragment(text: json))
+        guard case .axes(let spec)? = f.objects.first?.definition else { Issue.record("没有坐标轴"); return }
+        #expect(spec.xExact?.latex(1) == "\\frac{\\pi}{2}" && spec.yTickStep == 1 && spec.xMax == 7 && spec.yMin == -2)
+        #expect(f.objects[0].style.color == RGBA(0, 0, 0, 1))
     }
 
     @Test func sameBytesAsWindows() throws {

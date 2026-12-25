@@ -10,6 +10,8 @@ namespace GeoSketch
     {
         /// 覆盖画板之前的备份放在这里（测试时换到别处）
         public static string Backups = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GeoSketch", "Backups");
+        /// 程序自己的位置：告诉模型用它打开 .geosketch
+        public static string App;
         const long Limit = 200_000_000;
 
         public static Dictionary<string, object> Do(string op, string path, string to, string data)
@@ -37,6 +39,7 @@ namespace GeoSketch
                     case "list":
                         r["list"] = new DirectoryInfo(path).GetFiles("*." + to).OrderBy(f => f.LastWriteTimeUtc).ThenBy(f => f.Name, StringComparer.Ordinal).Select(f => f.FullName).ToArray();
                         break;
+                    case "app": r["path"] = App; break;
                     case "backups": r["path"] = Backups; break;
                     case "timestamp": r["path"] = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture); break;
                     default: throw new NotSupportedException("不认识的操作 " + op);

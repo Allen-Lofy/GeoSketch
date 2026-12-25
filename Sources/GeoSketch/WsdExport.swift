@@ -43,6 +43,24 @@ enum WsdExport {
             var stroke = bgra(rgb)
             if let a = s.style.opacity, !s.isCircle { stroke[3] = alpha(a) }
             switch s.kind {
+            case .axes(let a): records.append(axesRecord(a, place, unit: u, color: { tikz.colors[$0].map(bgra) }, lineWidth))
+            case .lines(let groups):
+                // 一条路径里放很多组线段：在 EduEditor 里是一个对象
+                let width = Int32(max(1, round((s.style.group ?? 1) * tikz.lineMM * mm)))
+                var b = Bytes(hex: "0f33cf100704ffff")
+                b.data += stroke
+                b.i32(s.style.dotted ? 1 : s.style.dashed ? 3 : 0)
+                b.i32(width)
+                b.data.append(0)
+                b.u16(groups.count)
+                for g in groups {
+                    b.i32(1)
+                    b.data += [0x01, 0x47, 0x00]
+                    b.u16(g.count)
+                    for p in g { b.point(place(p)) }
+                }
+                b.data.append(0x64)
+                records.append(b.data)
             case .line(let points) where s.style.isFill:
                 // \fill：带填充的闭合多边形（坐标轴箭头、多边形的填充）
                 var pts = points.map(place)
@@ -82,9 +100,9 @@ enum WsdExport {
                 }
             }
         }
-        for t in tikz.texts {
-            let p = place(t.at)
-            records.append(textRecord(t.text, at: p))
+        // 字数只占一个字节；空的 EE 读到会错位
+        for t in tikz.texts where !t.text.isEmpty {
+            records.append(textRecord(t.text.count > 255 ? Units(t.text.prefix(255)) : t.text, at: place(t.at)))
         }
         return Result(data: Data(file(records.map(sanitize), width: w, height: h, labelSize: tikz.labelPT)), sizeMM: CGSize(width: Double(w) / mm, height: Double(h) / mm), skipped: tikz.skipped)
     }
@@ -92,6 +110,18 @@ enum WsdExport {
     // MARK: - 数
 
     struct Point: Equatable { var x, y: Double }
+
+    /// EduEditor 自带的坐标轴
+    struct Axes {
+        var origin, lo, hi: Point
+        var color = "black"
+        /// 网格的颜色；没有就不画
+        var grid: String?, minor: String?
+        var ticks = false, numbers = false, arrows = false, isFrame = false
+        var xStep = 1.0, yStep = 1.0
+        /// 原点、x 轴、y 轴的字
+        var names: [Units] = []
+    }
 
     /// 四舍六入五成双；超出 Int32 时和 C#（x64）一样得到最小的整数
     static func round(_ v: Double) -> Int32 { truncate(v.rounded(.toNearestOrEven)) }
@@ -234,6 +264,45 @@ enum WsdExport {
         return b.data
     }
 
+    /// EduEditor 自带的“坐标轴和曲线”。每根轴写着一格多长（1/400 毫米）、一格是几
+    private static func axesRecord(_ a: Axes, _ place: (Point) -> Point, unit: Double, color: (String) -> [UInt8]?, _ lineWidth: Int32) -> [UInt8] {
+        var b = Bytes(hex: "0b32b7000704ffff065000")
+        b.u16(3)
+        for p in [a.origin, Point(x: a.lo.x, y: a.hi.y), Point(x: a.hi.x, y: a.lo.y)] { b.point(place(p)) }
+        let grid = a.grid.flatMap(color), minor = a.minor.flatMap(color)
+        for step in [a.xStep, a.yStep] {
+            // 刻度朝上、朝右；数字在下面、左面；网格一级或两级
+            b.u16((a.numbers ? 2 << 4 : 0) | (grid == nil ? 0 : minor == nil ? 1 : 2) << 6 | (a.ticks ? 1 << 8 : 0))
+            let length = Int(max(400, min(40000, round(step * unit))))
+            // 小于 400 的以 0.25 毫米为单位，在 EduEditor 的对话框里显示成整齐的毫米数
+            b.u16(length % 100 == 0 && length < 40000 ? length / 100 : length)
+            b.i32(10)
+            b.i32(round(step * 10000))
+        }
+        b.data.append(0)
+        // 刻度的高度。最小的一种用不到，借来记住这是画板上的一个对象，不是画板的坐标系
+        for v in [400, 80, a.isFrame ? 39 : 40] { b.u16(v) }
+        b.data += Bytes(hex: "01ff000001ff0000280028002800000000").data
+        b.data += (grid ?? [0x5b, 0xad, 0xff, 0xff]) + (minor ?? [0xff, 0xcc, 0x99, 0xff]) + [0xdc, 0xdc, 0xdc, 0xff]
+        b.data += [0, 0, 0, 0, 1]
+        for v: Float in [1, 1] { b.f32(v) }
+        b.u16(0x4b)                                        // 数字的字体样式，见 header
+        for v: Float in [-400, 400, 0, 100, -400, 0] { b.f32(v) }
+        b.data.append(a.names.enumerated().reduce(0) { $1.element.isEmpty ? $0 : $0 | 1 << UInt8($1.offset) })
+        for name in a.names where !name.isEmpty {
+            b.data += Bytes(hex: "0800010000000000").data
+            b.i32(Int32(name.count))
+            for c in name { b.u16(Int(c)) }
+            b.u16(name.count)
+            b.data += Bytes(hex: "4a000000ffff0000").data
+        }
+        b.data += color(a.color) ?? [0, 0, 0, 0xff]
+        b.data += Bytes(hex: "00110000").data
+        b.i32(lineWidth)
+        b.data += [0, 4] + (a.arrows ? [2, 3] : [0, 4])
+        return b.data
+    }
+
     /// 数据里碰巧出现记录开头的标记时改掉一个字节（坐标差 1/400 毫米）
     private static func sanitize(_ rec: [UInt8]) -> [UInt8] {
         var r = rec
@@ -245,14 +314,20 @@ enum WsdExport {
     }
 
     /// 文件头。文字用的字体样式（0x4a 号）是 Times New Roman 斜体加字号：
-    /// 正好 9 磅时 EduEditor 的“文字标注”认成它自带的“几何”样式，别的字体、字号认不出来
+    /// 正好 9 磅时 EduEditor 的“文字标注”认成它自带的“几何”样式，别的字体、字号认不出来。
+    /// 0x4b 号是正体，给坐标轴的数字用
     private static func header(labelSize: Double) -> [UInt8] {
         let style = Bytes(hex: "4a0002003b0002000000").data
         guard let at = WsdData.fileHeader.firstRange(of: style) else { return WsdData.fileHeader }
-        var b = Bytes(hex: "4a002200900002000000")
-        b.i32(round(labelSize * 100))
-        b.u16(0)
-        return Array(WsdData.fileHeader[..<at.lowerBound]) + b.data + Array(WsdData.fileHeader[at.upperBound...])
+        var b = Bytes(Array(WsdData.fileHeader[..<at.lowerBound]))
+        b.put(u16: 76, at: 415)                      // 字体表里样式的个数、最大的编号
+        b.put(u16: 0x4b, at: 1115)
+        for s in ["4a002200900002000000", "4b002200900000000000"] {
+            b.data += Bytes(hex: s).data
+            b.i32(round(labelSize * 100))
+            b.u16(0)
+        }
+        return b.data + Array(WsdData.fileHeader[at.upperBound...])
     }
 
     private static func file(_ records: [[UInt8]], width: Int32, height: Int32, labelSize: Double) -> [UInt8] {
@@ -287,12 +362,16 @@ private struct TikZReader {
         var isFill = false
         /// 画板上的点（ee point=半径）
         var point: Double?
+        /// 整条命令是一个对象（ee group=线宽的倍数）
+        var group: Double?
     }
     enum Kind {
         case line([Point])
+        case lines([[Point]])
         /// 起点、半径、起止角（度）
         case arc(Point, Double, Double, Double)
         case circle(Point, Double)
+        case axes(WsdExport.Axes)
     }
     struct Shape {
         var kind: Kind
@@ -336,6 +415,8 @@ private struct TikZReader {
                 try draw(Text.string(st))
             } else if st.starts(with: "\\node".utf16) {
                 try node(Text.string(st))
+            } else if st.starts(with: "\\eeaxes".utf16) {
+                try axes(Text.string(st))
             } else if st.starts(with: "\\foreach".utf16) {
                 skip("数列")
             } else if st.starts(with: "\\begin{scope}".utf16) {
@@ -399,6 +480,8 @@ private struct TikZReader {
                 continue   // 线宽一律用 ee line
             } else if k.hasPrefix("ee point=") {
                 st.point = try? Self.number(value)
+            } else if k.hasPrefix("ee group=") {
+                st.group = try? Self.number(value)
             } else if ["dashed", "dotted", "dashdotted", "loosely dashed"].contains(k) {
                 st.dashed = true
                 st.dotted = k == "dotted"
@@ -427,7 +510,13 @@ private struct TikZReader {
         guard let m = Rx.draw.first(in: statement) else { return }
         var st = try style(String((m[2] ?? "").dropFirst().dropLast()))
         st.isFill = m[1] == "fill"
+        let before = shapes.count
         try path(Units((m[3] ?? "").utf16), st)
+        if st.group != nil {
+            let groups = shapes[before...].compactMap { s -> [Point]? in if case .line(let p) = s.kind { return p }; return nil }
+            shapes.removeSubrange(before...)
+            if !groups.isEmpty { shapes.append(Shape(kind: .lines(groups), style: st)) }
+        }
     }
 
     private mutating func path(_ body: Units, _ style: Style) throws {
@@ -552,12 +641,37 @@ private struct TikZReader {
         return out
     }
 
+    // MARK: 坐标轴
+
+    private mutating func axes(_ statement: String) throws {
+        guard let m = Rx.axes.first(in: statement) else { return }
+        var a = try WsdExport.Axes(origin: point(m[2] ?? ""), lo: point(m[3] ?? ""), hi: point(m[4] ?? ""))
+        for option in Text.splitCommas(m[1] ?? "") {
+            let parts = option.split(separator: "=", omittingEmptySubsequences: false).map(String.init)
+            switch parts[0] {
+            case "ticks": a.ticks = true
+            case "numbers": a.numbers = true
+            case "arrows": a.arrows = true
+            case "frame": a.isFrame = true
+            case "grid": a.grid = parts[1]
+            case "minor": a.minor = parts[1]
+            case "xstep": a.xStep = try Self.number(parts[1])
+            case "ystep": a.yStep = try Self.number(parts[1])
+            default: a.color = option
+            }
+        }
+        a.names = (5...7).map { Self.plain(m[$0] ?? "") }
+        shapes.append(Shape(kind: .axes(a), style: Style()))
+    }
+
+    private static func plain(_ latex: String) -> Units { LatexPlainText.convert(Units(latex.utf16)).map { $0 == Text.apostrophe ? 0x2032 : $0 } }
+
     // MARK: \node
 
     private mutating func node(_ statement: String) throws {
         guard let m = Rx.node.first(in: statement) else { return skip("含分号的文字") }
         guard let at = try? point(m[3] ?? "") else { return }
-        let text = LatexPlainText.convert(Units((m[4] ?? "").utf16)).map { $0 == Text.apostrophe ? 0x2032 : $0 }
+        let text = Self.plain(m[4] ?? "")
         let size = try Rx.fontSize.first(in: m[1] ?? "")?[1].map(Self.number) ?? 10
         texts.append((text, at, size))
     }
@@ -571,6 +685,8 @@ private struct TikZReader {
             case .line(let pts):
                 xs += pts.map(\.x)
                 ys += pts.map(\.y)
+            case .lines(let groups):
+                for g in groups { xs += g.map(\.x); ys += g.map(\.y) }
             case .arc(let start, let r, let d0, let d1):
                 let c = WsdExport.arcCenter(start, r, d0)
                 var a0 = d0 * .pi / 180, a1 = d1 * .pi / 180
@@ -585,6 +701,11 @@ private struct TikZReader {
             case .circle(let c, let r):
                 xs += [c.x - r, c.x + r]
                 ys += [c.y - r, c.y + r]
+            case .axes(let a):
+                // 坐标轴下面、左面还有字：留 4.5 毫米
+                let room = 4.5 / (unitBp * 25.4 / 72.0)
+                xs += [a.lo.x, a.hi.x, a.origin.x - room]
+                ys += [a.lo.y, a.hi.y, a.origin.y - room]
             }
         }
         // 文字的大小是估计的
@@ -756,6 +877,7 @@ private struct Rx: @unchecked Sendable {
     static let dashOn = Rx(#"\bon\s+([0-9.]+)"#)
     static let draw = Rx(#"\\(draw|filldraw|fill|path)\s*(\[[^\]]*\])?\s*(.*)$"#, dotAll: true)
     static let node = Rx(#"\\node\s*(\[[^\]]*\])?\s*(\([^)]*\))?\s*at\s*\(([^)]*)\)\s*\{(.*)\}\s*$"#, dotAll: true)
+    static let axes = Rx(#"\\eeaxes\[([^\]]*)\]\s*\(([^)]*)\)\s*\(([^)]*)\)\s*\(([^)]*)\)\s*\{(.*?)\}\|\{(.*?)\}\|\{(.*)\}\s*$"#, dotAll: true)
     static let fontSize = Rx(#"fontsize\\?\{?([\d.]+)"#)
 
     private func groups(_ m: NSTextCheckingResult, _ s: NSString) -> [String?] {

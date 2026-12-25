@@ -77,6 +77,6 @@ struct PutOnBoardMenu: View {
 
     private func create() {
         guard let s = SpaceFigure.flatSketch(editor) else { return }
-        newDocument { SketchDocument(sketch: s) }
+        BoardTabs.openFilled { newDocument { SketchDocument(sketch: s) } }
     }
 }

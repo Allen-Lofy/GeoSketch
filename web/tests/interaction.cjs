@@ -71,8 +71,8 @@ async function checkEE(page) {
     return { after, tex: eeTex, data: eeCopy, unit: geo.call('eeImportUnit') }
   })
   assert.deepEqual(JSON.parse(copy.after), JSON.parse(result.before))
-  assert.ok(copy.tex.includes('x=56.6929bp') && copy.tex.includes('circle[radius=0.992bp]') && copy.tex.includes('$O$'))
-  assert.equal(copy.data.axes, '0')
+  assert.ok(copy.tex.includes('x=56.6929bp') && copy.tex.includes('\\eeaxes[') && copy.tex.includes('{O}|{x}|{y}'))
+  assert.equal(copy.data.wsd, 'test')
   assert.equal(copy.unit, 4000)
 }
 

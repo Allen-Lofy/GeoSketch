@@ -85,6 +85,8 @@ final class SpaceEditorModel: ObservableObject {
     private var undoGroup: String?
     /// ⌘K：打开 / 关闭 AI 助手
     @Published var assistantRequest = 0
+    /// 题目栏（ProblemBoard.swift）
+    @Published var problemOpen: Bool?
     var selectedObjects: [SpaceObject] { scene.objects.filter { selection.contains($0.id) } }
 
     /// 斜二测，原点在画布中间偏下：只画正半轴时图形大多在上方

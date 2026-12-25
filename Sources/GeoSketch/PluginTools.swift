@@ -73,11 +73,29 @@ extension EditorModel {
 
     private func finishTool(_ all: [GeoObject], _ known: [GeoObject], _ bound: inout [UUID: UUID], in s: inout Sketch) -> [UUID] {
         // 工具里的文字、滑块、按钮：相对第一个已知点摆放
-        var shift = Vec2.zero
-        if let a = Solver.evaluate(Sketch(objects: all))[known[0].id]?.asPoint, let id = bound[known[0].id], let b = Solver.evaluate(s)[id]?.asPoint { shift = b - a }
+        let sample = Solver.evaluate(Sketch(objects: all)), now = Solver.evaluate(s)
+        let pairs = known.compactMap { k -> (from: Vec2, to: Vec2)? in
+            func anchor(_ g: Geometry?) -> Vec2? { g?.asPoint ?? g?.asCircle?.center }
+            guard let a = anchor(sample[k.id]), let id = bound[k.id], let b = anchor(now[id]) else { return nil }
+            return (a, b)
+        }
+        let shift = pairs.first.map { $0.to - $0.from } ?? .zero
+        // 辅助点跟着已知点一起平移、旋转、缩放：头两个已知点在示例里和画板上的位置定出怎么变
+        var turn = Vec2(1, 0)
+        if let a = pairs.first, let b = pairs.dropFirst().first(where: { ($0.from - a.from).length > 1e-9 && ($0.to - a.to).length > 1e-9 }) {
+            let u = b.from - a.from, v = b.to - a.to, d = u.dot(u)
+            turn = Vec2(u.dot(v) / d, (u.x * v.y - u.y * v.x) / d)
+        }
         let placed = all.map { o in
             var o = o
             if Plugin.Tool.placedKinds.contains(o.kind) { o.definition = o.definition.translated(by: shift) }
+            guard bound[o.id] == nil, !Plugin.Tool.isFixed(o) else { return o }
+            if case .freePoint(let x, let y) = o.definition, let a = pairs.first {
+                let q = Vec2(x, y) - a.from
+                o.definition = .freePoint(x: a.to.x + turn.x * q.x - turn.y * q.y, y: a.to.y + turn.x * q.y + turn.y * q.x)
+            } else if case .pointOnLine(let l, let t) = o.definition, Plugin.Tool.guide(o, in: all) != nil {
+                o.definition = .pointOnLine(line: l, t: t * turn.length)   // 沿吸附方向取的：方向不变，远近跟着缩放
+            }
             return o
         }
         return put(placed, of: placed, &bound, in: &s)
@@ -167,7 +185,7 @@ extension EditorModel {
         WorkspaceStore.shared.show([t.id])
         selection = []
         tool = .plugin(t.id)
-        status.message = "做好了，按钮在工具栏的“我的工具”里：依次单击 \(inputs.joined(separator: "、")) 就会作出同样的图" + (params.isEmpty ? "" : "，\(params.map(\.shownTitle).joined(separator: "、")) 在右侧改") + "。名字也在右侧改"
+        status.message = "做好了，按钮在工具栏的“我的工具”里：依次单击 \(inputs.joined(separator: "、")) 就会作出同样的图" + (params.isEmpty ? "" : "，\(params.map(\.shownTitle).joined(separator: "、")) 在右侧改") + (inputs.count > 1 ? "。不想点的点在右侧关掉，会自动摆好" : "") + "。名字也在右侧改"
     }
 
     /// 停用、移除之后，正用着的工具没了就回到“自定义工具”

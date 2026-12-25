@@ -14,6 +14,8 @@ public struct Sketch: Codable, Equatable, Sendable {
     public var background: RGBA = .white
     /// 正在编辑的用户模板（用模板编辑窗口打开时设置）
     public var templateID: UUID?
+    /// 题目栏里的文字，公式写在 $…$ 里。没有题目是 nil
+    public var problem: String?
 
     public init(objects: [GeoObject] = [], view: ViewState = ViewState(), space: SpaceBoard? = nil) {
         self.space = space

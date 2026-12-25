@@ -15,6 +15,8 @@ enum Clipboard {
     /// 一组对象（带上它们依赖的）
     struct Fragment: Codable {
         var objects: [GeoObject]
+        /// 从 EE 读回来、带坐标轴的：坐标就是原来的，不挪到画面中间
+        var fixed: Bool?
 
         var text: String? { (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) } }
         init(objects: [GeoObject]) { self.objects = objects }
@@ -151,14 +153,25 @@ enum Clipboard {
         }
         #endif
         if url.pathExtension.lowercased() == "docx" {
+            #if os(macOS)
+            // 有题目的：弹窗选要哪些题，每道题一张画板
+            if ProblemFeature.on, let r = try? DocxText.read(d), r.problems.contains(where: { !$0.text.isEmpty }) {
+                e.wordImport = WordImport(name: url.lastPathComponent, result: r)
+                return true
+            }
+            #endif
             do {
-                let found = try Docx.images(d).compactMap(Fragment.init(png:))
-                guard !found.isEmpty else {
-                    e.status.message = "\(url.lastPathComponent) 里没有 GeoSketch 的图"
+                // GeoSketch 画的图还原成图形，普通图片照样放进来，从左到右排开
+                let all = try Docx.images(d)
+                let (board, lost) = ProblemBoard.sketch("", all)
+                guard !board.objects.isEmpty else {
+                    e.status.message = lost > 0 ? "\(url.lastPathComponent) 里的图是 WMF、EMF 格式，放不进来，可以截图后粘贴" : "\(url.lastPathComponent) 里没有图。文字暂时不能导入"
                     return false
                 }
-                for f in found { insert(f, into: e, at: w) }
-                e.status.message = "已从 \(url.lastPathComponent) 取回 \(found.count) 个图形"
+                let blank = e.sketch.objects.isEmpty
+                guard insert(Fragment(objects: board.objects), into: e, at: w) else { return false }
+                if blank { e.zoomToFitIfOffscreen() }
+                e.status.message = "已从 \(url.lastPathComponent) 放进 \(all.count - lost) 张图" + (lost > 0 ? "，还有 \(lost) 张是 WMF、EMF 格式，放不进来" : "")
                 return true
             } catch {
                 e.status.message = error.localizedDescription
@@ -201,7 +214,8 @@ enum Clipboard {
         let bounds = SketchRenderer.fittingView(for: frag, geometry: Solver.evaluate(frag), size: CGSize(width: 400, height: 400))
         let vp = e.viewport
         var delta = Vec2.zero
-        if let w, let b = bounds {
+        if f.fixed == true {
+        } else if let w, let b = bounds {
             delta = w - b.center
         } else if f.objects.contains(where: { e.sketch.contains($0.id) }) {
             e.pasteCount += 1

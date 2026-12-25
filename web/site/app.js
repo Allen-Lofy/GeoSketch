@@ -4,6 +4,7 @@ import { ui, keys, el, renderRows, popupMenu, closeMenus, resetThumbs, focusFirs
 import { syncKeypad, hideKeypad } from './keypad.js'
 import { setupAssistant, checkModels, findOllama } from './assistant.js'
 import { record } from './video.js'
+import { setupProblem, drawProblem, importWord } from './problem.js'
 
 const BUILD = document.documentElement.dataset.build || 'dev'   // BUILD-TAG
 const $ = id => document.getElementById(id)
@@ -99,9 +100,10 @@ async function openScene() {
   openBeside(text) || alert('浏览器拦住了新标签页。请允许这个网站弹出窗口，再试一次。')
 }
 /** 另开一张画板：Windows 版多一个标签页，浏览器里开一个新标签页 */
+let besideCount = 0
 function openBeside(text, name = '未命名') {
   if (native) { native.newWindow({ path: '', name, text }); return true }
-  const n = Date.now() % 1e9
+  const n = (Date.now() + besideCount++) % 1e9
   try { localStorage.setItem('geosketch-autosave.' + n, text); localStorage.setItem('geosketch-name.' + n, name) } catch { return false }
   return !!window.open(location.href.split('#')[0] + '#' + n)
 }
@@ -243,6 +245,7 @@ function refresh() {
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
   if (state.aiFind !== aiFindSeen) { aiFindSeen = state.aiFind; if (ai) findOllama() }
   const bar = state.toolbar; $('b-ai').hidden = !bar.ai; $('b-export').hidden = !bar.export; $('b-help').hidden = !bar.help; $('b-motion').hidden = !bar.motion; $('b-axes').hidden = is3D || !bar.axes; $('b-axes').classList.toggle('on', !!bar.axesOn); drawTransformBar(state.transform); $('b-motion').classList.toggle('on', !!state.motion); $('b-side').hidden = !bar.side
+  drawProblem(state)
   const s = state.sheet
   $('modal').hidden = !s
   if (s) {
@@ -284,6 +287,10 @@ const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
 call('platform', { v: (native ? 'Windows 版 ' + String(native.version || '') : '网页版') + '|' + navigator.userAgent })
 if (native) { call('native', { v: native.exe }); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
+// MCP 握手的回答先准备好，AI 客户端第一次连接就能马上得到（windows/Mcp.cs 的 McpHello）
+if (native?.mcpHello) setTimeout(() => {
+  try { native.mcpHello({ replies: JSON.stringify(Object.fromEntries(['initialize', 'tools/list', 'prompts/list'].map(m => [m, JSON.parse(call('mcp', { v: JSON.stringify({ jsonrpc: '2.0', id: 1, method: m, params: {} }) }))]))) }).catch(() => {}) } catch { }
+}, 1500)
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */
 function drawHelpNow() {
@@ -611,7 +618,7 @@ async function exportAny3() {
 // [改动] 转 WSD（EduEditor 文档里的可编辑图形）：GeoSketch 的 TikZ → 桌面端 TikzWsd.Convert 生成 .wsd
 async function wsdFromCurrent() {
   if (!native || !native.tikzToWsd) { note('这个版本不支持 WSD（需要桌面端）'); return '' }
-  const tex = call('tikzTex', { f: true }) || ''
+  const tex = call('tikzTex') || ''
   if (!tex) { note('画板是空的，没有可导出的内容'); return '' }
   const wsd = await native.tikzToWsd({ tikz: tex }).catch(() => '')
   if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
@@ -835,9 +842,8 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
   try {
     // [改动] 拷贝为 SDE Graphics（EduEditor 的图形剪贴板格式）：TikZ → WSD → SDE Graphics；失败退回图片
     if (r.sde) {
-      // 原点标记和图形由同一次导出定位，复制时无需切换画板上的坐标轴。
       const wsd = await wsdFromCurrent()
-      const ok = wsd ? await native.writeSde({ wsd, objects: r.objects, axes: '0' }).catch(() => false) : false
+      const ok = wsd ? await native.writeSde({ wsd, objects: r.objects }).catch(() => false) : false
       if (ok) return void (copied = '')
       note('没能生成 SDE Graphics，这次按图片拷贝了')
     }
@@ -905,7 +911,23 @@ async function insertImage(f, x, y) {
   if (/<svg[\s>]/i.test(head) || /\.svg$/i.test(f.name || '')) { note('这个 SVG 里没有 GeoSketch 的图形数据，插不进来（请用 GeoSketch 导出的 SVG）'); return }
   // [改动] EMF：同样只认带 GeoSketch 数据的
   if (b.length > 48 && b[0] === 1 && b[40] === 0x20 && b[41] === 0x45 && b[42] === 0x4D && b[43] === 0x46) { note('这个 EMF 里没有 GeoSketch 的图形数据，插不进来（请用 GeoSketch 导出的 EMF）'); return }
-  call('import', { v: b64(b), x, y }); note('图里没有图形数据，已作为图片插入。从 Word 来的图：存盘后把 .docx 拖进来可以取回')
+  const png = await plainImage(b)
+  if (!png || !call('import', { v: b64(png), x, y })) { note('打不开这张图片，插不进来。请换成 PNG 或 JPG 再试'); return false }
+  note('已插入图片：拖动四角缩放。图里没有 GeoSketch 的图形数据，不能当图形编辑')
+  return true
+}
+/** 内核只认 PNG 和 JPEG：别的格式（WebP、BMP、GIF……）转成 PNG；手机拍的大图缩小，不然存盘和自动备份会很慢。打不开返回 null */
+async function plainImage(b) {
+  const jpg = b[0] === 0xFF && b[1] === 0xD8, png = b[0] === 0x89 && b[1] === 0x50
+  const big = b.length > 3e6
+  if ((jpg || png) && !big) return b
+  let m; try { m = await createImageBitmap(new Blob([b])) } catch { return jpg || png ? b : null }
+  const k = Math.min(1, 2400 / Math.max(m.width, m.height)), c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(m.width * k)); c.height = Math.max(1, Math.round(m.height * k))
+  const g = c.getContext('2d'); if (jpg) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height) }
+  g.imageSmoothingQuality = 'high'; g.drawImage(m, 0, 0, c.width, c.height); m.close()
+  const out = await new Promise(f => c.toBlob(f, jpg ? 'image/jpeg' : 'image/png', 0.92))
+  return out ? new Uint8Array(await out.arrayBuffer()) : null
 }
 /** 文字和图一起拷贝时，RTF 里可能有原图。只拷一张图时 Word（Mac）不给 RTF，给的图按显示大小重画过，像素里的数据已经没了 */
 const rtfImages = t => (t.match(/89504e470d0a1a0a[0-9a-f\s]+/gi) || []).map(h => Uint8Array.from(h.replace(/\s+/g, '').match(/../g), x => parseInt(x, 16)))
@@ -982,7 +1004,7 @@ async function save(as = false) {
 }
 /** 缩放、平移、旋转视角不算改动 */
 const content = j => { try { const o = JSON.parse(j); delete o.view; if (o.space?.scenes) for (const s of o.space.scenes) delete s.view; return JSON.stringify(o) } catch { return j } }
-const hasContent = () => state.is3D ? (state.objects > 0 || (state.space?.scenes.length ?? 0) > 1) : state.objects > 0
+const hasContent = () => !!state.problem || (state.is3D ? (state.objects > 0 || (state.space?.scenes.length ?? 0) > 1) : state.objects > 0)
 const changed = () => hasContent() && content(call('save')) !== content(savedJSON)
 const fresh = () => !hasContent() && !path && !savedJSON
 let path = ''   // 桌面端：对应的文件
@@ -1034,7 +1056,13 @@ async function openFile() {
   if (changed() && !confirm('现在的画板还没有存成文件，打开别的会清空它。继续吗？')) return
   pick('.geosketch,.ggb,application/json', openDoc)
 }
-const insertFile = () => pick('image/png,image/jpeg,.docx,.svg,.emf,.wsd', f => importFile(f))   // [改动] 也收 .svg / .emf / .wsd（带 GeoSketch 数据 / EduEditor 文档的能还原成对象）
+setupProblem({
+  native, note, state: () => state, open: openBeside,
+  pickWord: () => pick('.docx', f => importFile(f)),
+  named: t => { if (!path && $('doc-name').value === '未命名') $('doc-name').value = t },
+  plainImage: async b => { const p = await plainImage(bytes(b)); return p && b64(p) },
+})
+const insertFile = () => pick('image/*,.docx,.svg,.emf,.wsd', f => importFile(f))   // [改动] 也收 .svg / .emf / .wsd（带 GeoSketch 数据 / EduEditor 文档的能还原成对象）
 async function importFile(f, x, y) {
   const n = f.name.toLowerCase()
   if (/\.(geosketch|json|ggb)$/.test(n)) return openDoc(f)
@@ -1045,11 +1073,22 @@ async function importFile(f, x, y) {
     if (objs) { call('objects', { v: objs, x, y }); note('已把 .wsd 里的图形还原成可编辑对象') }
     else note('这个 .wsd 里没有可识别的图形')
   } else if (n.endsWith('.docx')) {
-    const list = call('docx', { v: b64(new Uint8Array(await f.arrayBuffer())) }); let k = 0
-    for (const b of list || []) if (await restore(bytes(b), x, y)) k++
-    note(!list ? '这不是有效的 .docx 文件' : k ? `已从文档取回 ${k} 个图形` : '文档里没有 GeoSketch 的图')
+    const data = b64(new Uint8Array(await f.arrayBuffer()))
+    // 有题目的：选要哪些，每道题一张画板。只有图的（或点了“只要图”）把图放进来
+    if (state.problemOn && !state.is3D && await importWord(data, f.name, list => { putPictures(list, x, y).then(ui.changed) })) return
+    const list = call('docx', { v: data })
+    if (list) await putPictures(list, x, y); else note('这不是有效的 .docx 文件（老的 .doc 请先在 Word 里另存为 .docx）')
   } else await insertImage(f, x, y)
   ui.changed()
+}
+/** Word 文档里的图：GeoSketch 画的还原成图形，普通图片照样放，从左到右排开 */
+async function putPictures(list, x, y) {
+  const good = [], blank = !state.objects
+  for (const b of list) { const p = await plainImage(bytes(b)); if (p) good.push(b64(p)) }
+  const lost = list.length - good.length
+  const ok = good.length && call('objects', { v: call('problemBoard', { v: JSON.stringify({ text: '', pictures: good }) }), x, y })
+  if (ok && blank) call('run', { v: 'cmd:standardView' })
+  note(ok ? `已从文档放进 ${good.length} 张图。文字暂时不能导入` + (lost ? `；还有 ${lost} 张是 WMF、EMF 格式，放不进来` : '') : lost ? '文档里的图是 WMF、EMF 格式，放不进来，可以截图后粘贴' : '文档里没有图。文字暂时不能导入')
 }
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(geosketch|json|ggb)$/i.test(f.name) && changed() && !confirm('打开这个文件会清空现在的画板。继续吗？')) return; const [x, y] = pos(e); importFile(f, x, y) })
 // 自动备份。桌面端每个窗口一份，正常关闭就删掉，没正常关闭的下次打开时恢复

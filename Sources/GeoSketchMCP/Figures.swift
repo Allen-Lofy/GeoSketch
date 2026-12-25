@@ -318,7 +318,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         if s.space == nil { s.ensureAxisLines() }
         let saved = try backup(u)
         try write(s, to: u)
-        return ToolResult(text: "已\(exists ? "覆盖" : "新建") \(u.path)，\(objects.count + (s.space?.scenes.reduce(0) { $0 + $1.objects.count } ?? 0)) 个对象\(saved.map { "。原来的备份在 \($0.path)" } ?? "")\(problemsText(objects))\(exists ? openNote : "")")
+        return ToolResult(text: "已\(exists ? "覆盖" : "新建") \(u.path)，\(objects.count + (s.space?.scenes.reduce(0) { $0 + $1.objects.count } ?? 0)) 个对象\(saved.map { "。原来的备份在 \($0.path)" } ?? "")\(problemsText(objects))\(exists ? openNote : "")\(Host.openHint)")
 
     case "update_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")

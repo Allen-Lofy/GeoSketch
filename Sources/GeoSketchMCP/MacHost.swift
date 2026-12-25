@@ -6,6 +6,8 @@ import GeoKernel
 enum Host {
     static let system = "macOS"
     static let readsImages = true
+    /// 存好 .geosketch 后告诉模型怎么打开；Mac 双击就行，不用说
+    static let openHint = ""
     static let formats = ["png", "pdf", "svg", "tikz"]
 
     /// 设置的值写成文字

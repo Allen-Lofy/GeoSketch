@@ -78,6 +78,7 @@ final class AssistantCanvas: AssistantBoard {
         let e = editor, script = ConstructionScript.export(e.sketch.objects)
         let a = e.viewport.worldMin, b = e.viewport.worldMax
         var out = "[当前画板]\n"
+        if ProblemFeature.on, let p = e.sketch.problem { out += "题目栏里的题目：\n\(p.prefix(3000))\n" }
         if script == lastScript { out += "和你上次看到的一样" }
         else { out += script.isEmpty ? "空的" : "```\n\(script)\n```" }
         lastScript = script

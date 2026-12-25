@@ -25,6 +25,7 @@ namespace GeoSketch
         static void Main(string[] args)
         {
             if (args.Contains("--mcp")) { Mcp.Run(); return; }
+            if (args.Contains("--mcp-check")) { McpCheck.Run(args.Contains("--quiet")); return; }
             args = args.Where(a => a != "--dev").ToArray();
             if (!File.Exists(Path.Combine(Home, "site", "geo.wasm")) || !File.Exists(Path.Combine(Home, "Microsoft.Web.WebView2.WinForms.dll")))
             {

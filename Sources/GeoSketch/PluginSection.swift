@@ -59,6 +59,20 @@ struct CustomToolSection: View {
             }
         }
         if store.isMine(t) {
+            let points = t.choices()
+            if points.count > 1 {
+                Section {
+                    ForEach(points, id: \.name) { p in
+                        Toggle(p.name, isOn: Binding(get: { p.on }, set: { v in
+                            editor.cancelSession()
+                            store.changeMine { l in if let i = l.firstIndex(where: { $0.id == t.id }) { l[i].setInput(p.name, v) } }
+                        }))
+                        .disabled(p.on && store.inputNames(t).count == 1)
+                    }
+                } header: { Text("要单击的点") } footer: {
+                    Text(Plugin.Tool.placedHelp).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Section {
                 TextField("名字", text: change(t, get: { $0.name }, set: { $0.name = $1 }))
                 TextField("说明", text: change(t, get: { $0.help ?? "" }, set: { $0.help = $1.isEmpty ? nil : $1 }), prompt: Text("可以不写"))

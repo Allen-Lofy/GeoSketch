@@ -35,7 +35,11 @@ enum EditorCommand: String, CaseIterable {
 
     var title: String {
         switch self {
+        #if os(macOS)
+        case .insertImage: return "插入图片或 Word 文档…"
+        #else
         case .insertImage: return "插入图片…"
+        #endif
         case .exportPDF: return "导出 PDF…"
         case .exportPNG: return "导出 PNG…"
         case .exportSVG: return "导出 SVG…"

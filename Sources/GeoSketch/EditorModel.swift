@@ -144,6 +144,14 @@ final class EditorModel: ObservableObject {
     @Published var animationRate: Double = 1
     /// 画布底部的运动控制台（顶栏按钮、显示菜单、⌥⌘M 打开 / 收起）
     @Published var showMotionConsole = false
+    /// 题目栏（ProblemBoard.swift）
+    @Published var problemOpen: Bool?
+    #if os(macOS)
+    /// 插入的 Word 文档里有题目：弹窗让用户选哪些题
+    @Published var wordImport: WordImport?
+    /// 开一张新画板（标签页）
+    var openBoard: ((Sketch) -> Void)?
+    #endif
     /// 正在走动画的一帧：这时画板的变化不刷新面板
     var inAnimationFrame = false
     var animationStates: [UUID: Animator.State] = [:]
@@ -669,7 +677,7 @@ final class EditorModel: ObservableObject {
         coalesceKey = nil
         if freeTransform != nil, action != Self.freeTransformAction { finishFreeTransform() }
         applyCreationDefaults(since: old)
-        guard old.objects != document.sketch.objects || old.background != document.sketch.background else { return }
+        guard old.objects != document.sketch.objects || old.background != document.sketch.background || old.problem != document.sketch.problem else { return }
         undoManager?.registerUndo(withTarget: self) { m in MainActor.assumeIsolated { m.restore(old, action: action) } }
         undoManager?.setActionName(action)
     }
@@ -755,7 +763,7 @@ final class EditorModel: ObservableObject {
         panel.allowedContentTypes = [.image] + [UTType(filenameExtension: "docx")].compactMap { $0 }
         #if os(macOS)
         panel.allowedContentTypes += [UTType(filenameExtension: "wsd")].compactMap { $0 }
-        panel.message = "选择图片；也可以选 Word 文档，取回里面用 GeoSketch 画的图；或者选 EduEditor 文档（.wsd），里面的图形会变成可以编辑的对象"
+        panel.message = "选择图片；也可以选 Word 文档，把里面的图放进来；或者选 EduEditor 文档（.wsd），里面的图形会变成可以编辑的对象"
         #else
         panel.message = "选择图片；也可以选 Word 文档，取回里面用 GeoSketch 画的图"
         #endif

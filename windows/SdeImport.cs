@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace GeoSketch
 {
@@ -9,21 +11,11 @@ namespace GeoSketch
     /// 把 SDE Graphics 剪贴板数据（= 一段头 + WSD 记录区 + 尾巴）解析回 GeoSketch 对象片段 JSON
     /// （Clipboard.Fragment 的格式：{"objects":[…] }），再用 GeoSketch 自己的 call('objects') 粘回来。
     ///
-    /// 记录（和 TikzWsd.cs 里写出去的是同一套）：
-    ///   0f 33 ff 00 … 0x4701 线段：0x10 线宽、0x0c 线型、0x1f 段类型、0x21 mflag+变换矩阵、0x22+ 点数/点
-    ///   0f 33 ff 00 … 0x4307 圆弧：… 点之后 4 字节 0、r、angle1、angle2、cx、cy、0x64
-    ///   0f 33 cf 10 … 闭合形状：0x4284 圆（r,cx,cy）、0x4702 多边形（点串）；同样带 mflag
-    ///   09 31 文字标注：0x0d 的 i32 x、0x11 的 i32 y；0x26 起 UTF-16LE，到 01 ff 结束（后面 10 字节）
-    /// 每条记录里的 mflag 按位给 a,b,c,d,tx,ty（bit0..5；只读有值的 bit）。
+    /// 图形由 SdeRecords 读出来，这里把它们变成画板上的对象，结果和 Sources/GeoSketch/WsdImport.swift 相同。
     /// 世界坐标 = WSD / 每单位的刻度数（每毫米 400 刻度），再把 y 翻上来。旧比例为 30bp。
     static class SdeImport
     {
         internal const double LegacyUnit = 4233.4;
-
-        static int U16(byte[] b, int i) => b[i] | (b[i + 1] << 8);
-        static int I32(byte[] b, int i) => BitConverter.ToInt32(b, i);
-        static float F32(byte[] b, int i) => BitConverter.ToSingle(b, i);
-        static int Pop(int v) { int n = 0; while (v != 0) { n += v & 1; v >>= 1; } return n; }
 
         class Node
         {
@@ -35,48 +27,96 @@ namespace GeoSketch
             public bool Aux;   // 辅助点（弧的端心、直角符号的折点…）：没点名也没圆点 → 隐藏，不添乱
         }
 
-        class SegRec { public Node A, B; public byte[] Col; public int Lw, Lt; }
-        class CirRec { public Node C; public double R; public byte[] Col; public int Lw; }
-        class ArcRec { public Node C, S, E; public byte[] Col; public int Lw; }
+        class SegRec { public Node A, B; public byte[] Col; public int Lw, Lt; public bool IsVector; }
+        class CirRec { public Node C; public double R; public SdeRecords.Stroke Line; }
+        class EllRec { public Node F, G, P; public SdeRecords.Stroke Line; }
+        class ArcRec { public Node C, S, E; public bool IsSector; public SdeRecords.Stroke Line; }
         class TxtRec { public string Text; public double Wx, Wy; public byte[] Col; }
 
-        static long Key(int x, int y) => ((long)x << 32) | (uint)y;
+        /// 坐标轴和它的网格
+        class AxesRec { public SdeRecords.Axes A; public GridRec Lines; }
 
-        static double[] ReadMatrix(byte[] b, ref int p, int mflag)
-        {
-            // 只把 mflag 后面的 float 跳过去：EduEditor 改过属性后写的变换值（例如 mflag 0x30 → −90000, −11600）
-            // 不是可以直接加到坐标上的平移（原坐标没变、显示也没动），所以这里按「位置以记录里的原始点为准」处理。
-            int mask = mflag & 0x3f;
-            for (int bit = 0; bit < 6; bit++)
-                if ((mask & (1 << bit)) != 0) p += 4;
-            return new double[] { 1, 0, 0, 1, 0, 0 };
-        }
+        /// 一条路径里的许多线段，每条是 x0、y0、x1、y1
+        class Block { public List<double[]> Lines = new List<double[]>(); public byte[] Col; public int Lw, Lt; }
 
-        static double[] Apply(double[] m, double x, double y)
+        /// 画板上的网格。Xs、Ys 是各条线的位置，Ys 从上往下；Left、Down 是原点左边、下面的格数
+        class GridRec
         {
-            return new[] { m[0] * x + m[1] * y + m[4], m[2] * x + m[3] * y + m[5] };
-        }
+            public double[] X, Y;
+            public List<Block> Blocks = new List<Block>();
+            public List<double> Xs, Ys;
+            public int Left, Down, Major;
+            public bool Fits(GridRec o) => Near(X[0], o.X[0]) && Near(X[1], o.X[1]) && Near(Y[0], o.Y[0]) && Near(Y[1], o.Y[1]);
 
-        static bool IsIdentity(double[] m)
-        {
-            return m[0] == 1 && m[1] == 0 && m[2] == 0 && m[3] == 1 && m[4] == 0 && m[5] == 0;
-        }
-
-        static int FindStart(byte[] b, int from, int to)
-        {
-            int lim = Math.Min(to, b.Length - 6);
-            for (int k = Math.Max(0, from); k < lim; k++)
+            /// 全是横线、竖线，竖线一样长、横线一样长：占的范围
+            public static GridRec Outline(Block block)
             {
-                // 要连后面的固定字节一起看：WSD 的 60KB 文件头里也有 09 31 这种两字节巧合
-                if (b[k] == 0x0f && b[k + 1] == 0x33 && b[k + 4] == 0x07 && b[k + 5] == 0x04)
+                double[] x = null, y = null;
+                foreach (var l in block.Lines)
                 {
-                    if (b[k + 2] == 0xff && b[k + 3] == 0x00) return k;
-                    if (b[k + 2] == 0xcf && b[k + 3] == 0x10) return k;
+                    if (l[0] == l[2] && l[1] != l[3])
+                    {
+                        double a = Math.Min(l[1], l[3]), b = Math.Max(l[1], l[3]);
+                        if (y == null) y = new[] { a, b };
+                        else if (!Near(y[0], a) || !Near(y[1], b)) return null;
+                    }
+                    else if (l[1] == l[3] && l[0] != l[2])
+                    {
+                        double a = Math.Min(l[0], l[2]), b = Math.Max(l[0], l[2]);
+                        if (x == null) x = new[] { a, b };
+                        else if (!Near(x[0], a) || !Near(x[1], b)) return null;
+                    }
+                    else return null;
                 }
-                if (b[k] == 0x09 && b[k + 1] == 0x31 && (b[k + 2] == 0x07 && b[k + 3] == 0x10 || b[k + 2] == 0x05 && b[k + 3] == 0 && b[k + 5] == 0x04)) return k;
+                if (x == null || y == null) return null;
+                return new GridRec { X = x, Y = y, Blocks = { block } };
             }
-            return -1;
+
+            static List<double> Positions(IEnumerable<Block> blocks, bool vertical)
+            {
+                var all = new List<double>();
+                foreach (var b in blocks) foreach (var l in b.Lines) if ((l[0] == l[2]) == vertical) all.Add(vertical ? l[0] : l[1]);
+                all.Sort();
+                var r = new List<double>();
+                foreach (var v in all) if (r.Count == 0 || v - r[r.Count - 1] > 2) r.Add(v);
+                return r;
+            }
+
+            static bool IsEven(List<double> p, double[] span)
+            {
+                if (p.Count < 2 || p.Count > 201 || !Near(p[0], span[0]) || !Near(p[p.Count - 1], span[1])) return false;
+                double step = (p[p.Count - 1] - p[0]) / (p.Count - 1);
+                for (int i = 0; i < p.Count; i++) if (Math.Abs(p[i] - p[0] - step * i) > 2) return false;
+                return true;
+            }
+
+            /// 各条线间隔相等、到边为止时算出格数，否则返回 false
+            public bool Measure()
+            {
+                Xs = Positions(Blocks, true); Ys = Positions(Blocks, false);
+                if (!IsEven(Xs, X) || !IsEven(Ys, Y)) return false;
+                if (Blocks.Count > 1)
+                {
+                    // 粗线从原点数起，每隔几格一条
+                    var bold = new[] { Blocks[Blocks.Count - 1] };
+                    var i = new List<int>(); var j = new List<int>();
+                    foreach (var v in Positions(bold, true)) { int k = Xs.FindIndex(a => Near(a, v)); if (k >= 0) i.Add(k); }
+                    foreach (var v in Positions(bold, false)) { int k = Ys.FindIndex(a => Near(a, v)); if (k >= 0) j.Add(Ys.Count - 1 - k); }
+                    j.Sort();
+                    if (i.Count == 0 || j.Count == 0) return false;
+                    Left = i[0]; Down = j[0];
+                    Major = Math.Min(50, i.Count > 1 ? i[1] - i[0] : j.Count > 1 ? j[1] - j[0] : Math.Max(Xs.Count, Ys.Count));
+                }
+                return true;
+            }
         }
+
+        static bool Near(double a, double b) => Math.Abs(a - b) <= 2;
+
+        static string Plain(string s) => s.Replace("\\", "").Replace("{", "").Replace("}", "");
+        static string Bool(bool v) => v ? "true" : "false";
+
+        static long Key(int x, int y) => ((long)x << 32) | (uint)y;
 
         // ---------- 小 JSON 工具 ----------
         static string Num(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
@@ -110,6 +150,9 @@ namespace GeoSketch
             return "{\"color\":" + ColJson(col) + ",\"lineWidth\":" + Num(lwPt) + ",\"dash\":\"" + dash + "\",\"pointSize\":4,\"fillOpacity\":0,\"marks\":0,\"showDot\":" + (showDot ? "true" : "false") + ",\"arrowSize\":1,\"pattern\":\"solid\"}";
         }
 
+        /// 线型：1 点线，其余的都算虚线
+        static string LineJson(SdeRecords.Stroke s) => StyleJson(s.Col, s.Lw * 72.0 / 25.4 / 400.0, s.Lt == 0 ? "solid" : s.Lt == 1 ? "dotted" : "dashed");
+
         static string LabelJson(bool visible, string text = null)
         {
             return "{\"visible\":" + (visible ? "true" : "false") + ",\"offset\":{\"x\":6,\"y\":6},\"fontSize\":16,\"auto\":false" + (text != null ? ",\"text\":\"" + Esc(text) + "\"" : "") + "}";
@@ -121,15 +164,22 @@ namespace GeoSketch
             if (!(unit >= 40 && unit <= 40000)) unit = LegacyUnit;
             if (b == null || b.Length < 120) return null;
             if (scanTo < 0) scanTo = Math.Min(b.Length - 4, 500);
-            int p = FindStart(b, scanFrom, scanTo);
+            int p = SdeRecords.Start(b, scanFrom, scanTo);
             if (p < 0) return null;
 
             var nodes = new List<Node>();
             var index = new Dictionary<long, Node>();
             var segs = new List<SegRec>();
             var circles = new List<CirRec>();
+            var ellipses = new List<EllRec>();
+            var curves = new List<SdeRecords.Item>();
             var arcs = new List<ArcRec>();
             var texts = new List<TxtRec>();
+            AxesRec axes = null;
+            // 画板上的坐标轴对象、网格
+            var frames = new List<AxesRec>();
+            var grids = new List<GridRec>();
+            var blocks = new List<Block>();
 
             Node GetNode(double wx, double wy, byte[] col = null, bool dot = false)
             {
@@ -152,153 +202,96 @@ namespace GeoSketch
                 return nn;
             }
 
-            int guard = 0;
-            while (p >= 0 && p + 8 <= b.Length && guard++ < 20000)
+            var records = new SdeRecords(b, p);
+            records.Read();
+            foreach (var it in records.Items)
             {
-                if (b[p] == 0x0f && b[p + 1] == 0x33 && b[p + 2] == 0xff && b[p + 3] == 0x00)
+                var s = it.Line;
+                switch (it.Kind)
                 {
-                    if (p + 0x24 > b.Length) break;
-                    int rec = p;
-                    int tag = U16(b, rec + 0x1f);
-                    int mflag = b[rec + 0x21];
-                    int q = rec + 0x22;
-                    double[] mm = ReadMatrix(b, ref q, mflag);
-                    if (q + 2 > b.Length) break;
-                    int np = U16(b, q); q += 2;
-                    if (q + 8 * np > b.Length) break;
-                    var wpts = new List<double[]>(np);
-                    for (int k2 = 0; k2 < np; k2++)
-                    {
-                        double x = I32(b, q), y = I32(b, q + 4); q += 8;
-                        wpts.Add(Apply(mm, x, y));
-                    }
-                    byte[] col = { b[rec + 8], b[rec + 9], b[rec + 10], b[rec + 11] };
-                    int lw = I32(b, rec + 0x10);
-                    int lt = b[rec + 0x0c];
-
-                    if (tag == 0x4701)
-                    {
-                        if (q >= b.Length || b[q] != 0x64) break;
-                        p = q + 1;
-                        for (int k2 = 0; k2 + 1 < wpts.Count; k2++)
-                            segs.Add(new SegRec { A = GetNode(wpts[k2][0], wpts[k2][1]), B = GetNode(wpts[k2 + 1][0], wpts[k2 + 1][1]), Col = col, Lw = lw, Lt = lt });
-                    }
-                    else if (tag == 0x4307)
-                    {
-                        if (q + 25 > b.Length || b[q + 24] != 0x64) break;
-                        double r = F32(b, q + 4), a1 = F32(b, q + 8), a2 = F32(b, q + 12);
-                        double cx = I32(b, q + 16), cy = I32(b, q + 20);
-                        p = q + 25;
-                        // WSD 的弧从 a2 到 a1（a 增大方向）；换到 GeoSketch（逆时针从 start 到 end）→ start = a1 点、end = a2 点
-                        double sx = cx + r * Math.Sin(a1), sy = cy - r * Math.Cos(a1);
-                        double ex = cx + r * Math.Sin(a2), ey = cy - r * Math.Cos(a2);
-                        double[] cc = Apply(mm, cx, cy), ss = Apply(mm, sx, sy), ee = Apply(mm, ex, ey);
-                        arcs.Add(new ArcRec
+                    case "dot": GetNode(it.P[0][0], it.P[0][1], s.Col, true); break;
+                    case "lines":
+                        // 每组一条线段：可能是网格，也可能是刻度，读完再认
+                        if (it.Flag)
                         {
-                            C = GetNode(cc[0], cc[1]),
-                            S = GetNode(ss[0], ss[1]),
-                            E = GetNode(ee[0], ee[1]),
-                            Col = col, Lw = lw
-                        });
-                    }
-                    else break;
-                }
-                else if (b[p] == 0x0f && b[p + 1] == 0x33 && b[p + 2] == 0xcf && b[p + 3] == 0x10)
-                {
-                    int rec = p;
-                    int q = rec + 0x14;
-                    if (q + 3 > b.Length) break;
-                    int fill = b[q]; q += 1;
-                    int nsl = U16(b, q); q += 2;
-                    byte[] col = { b[rec + 8], b[rec + 9], b[rec + 10], b[rec + 11] };
-                    int lw = I32(b, rec + 0x10);
-                    bool ok = true;
-                    for (int sl = 0; sl < nsl && ok; sl++)
-                    {
-                        if (q + 4 > b.Length) { ok = false; break; }
-                        int sc = I32(b, q); q += 4;
-                        for (int s2 = 0; s2 < sc; s2++)
-                        {
-                            if (q + 5 > b.Length) { ok = false; break; }
-                            int tg = U16(b, q); q += 2;
-                            int mf = b[q]; q += 1;
-                            double[] mm2 = ReadMatrix(b, ref q, mf);
-                            if (tg == 0x4284)
-                            {
-                                if (q + 2 > b.Length) { ok = false; break; }
-                                int np2 = U16(b, q); q += 2;
-                                if (q + 16 > b.Length) { ok = false; break; }
-                                double r = F32(b, q), cx = F32(b, q + 4), cy = F32(b, q + 8);
-                                q += 16;
-                                double[] c2 = Apply(mm2, cx, cy);
-                                if (r < 1000 * (unit / LegacyUnit))
-                                {
-                                    // 点圆点（点的大小）→ GeoSketch 的点
-                                    GetNode(c2[0], c2[1], col, true);
-                                }
-                                else
-                                {
-                                    circles.Add(new CirRec { C = GetNode(c2[0], c2[1]), R = r, Col = col, Lw = lw });
-                                }
-                            }
-                            else if (tg == 0x4702)
-                            {
-                                if (q + 2 > b.Length) { ok = false; break; }
-                                int np2 = U16(b, q); q += 2;
-                                if (q + 8 * np2 > b.Length) { ok = false; break; }
-                                var wpts = new List<double[]>(np2);
-                                for (int k2 = 0; k2 < np2; k2++)
-                                {
-                                    double x = I32(b, q), y = I32(b, q + 4); q += 8;
-                                    wpts.Add(Apply(mm2, x, y));
-                                }
-                                // 多边形（闭合线）→ 连成首尾相接的线段（不建 GeoSketch 的多边形对象，免得丢填充/形状规则）
-                                for (int k2 = 0; k2 + 1 < wpts.Count; k2++)
-                                    segs.Add(new SegRec { A = GetNode(wpts[k2][0], wpts[k2][1]), B = GetNode(wpts[k2 + 1][0], wpts[k2 + 1][1]), Col = col, Lw = lw, Lt = b[rec + 0x0c] });
-                            }
-                            else { ok = false; break; }
+                            blocks.Add(new Block { Lines = it.Chains.Select(c => new[] { c[0][0], c[0][1], c[1][0], c[1][1] }).ToList(), Col = s.Col, Lw = s.Lw, Lt = s.Lt });
+                            break;
                         }
-                    }
-                    if (!ok) break;
-                    if (fill != 0)
-                    {
-                        if (q + 6 <= b.Length && b[q] == 0x01 && b[q + 1] == 0xff) q += 6;
-                    }
-                    if (q >= b.Length || b[q] != 0x64) break;
-                    p = q + 1;
+                        for (int n = 0; n < it.Chains.Count; n++)
+                        {
+                            var c = it.Chains[n];
+                            for (int i = 1; i < c.Count; i++)
+                            {
+                                double[] u = c[i - 1], v = c[i];
+                                bool isLast = n == it.Chains.Count - 1 && i == c.Count - 1, isFirst = n == 0 && i == 1;
+                                bool isVector = s.End && isLast || s.Start && isFirst;
+                                // 只有起点那头有箭头：反过来画
+                                if (isVector && !(s.End && isLast)) { var w = u; u = v; v = w; }
+                                segs.Add(new SegRec { A = GetNode(u[0], u[1]), B = GetNode(v[0], v[1]), Col = s.Col, Lw = s.Lw, Lt = s.Lt, IsVector = isVector });
+                            }
+                        }
+                        break;
+                    case "circle":
+                        // 很小的圆是点的圆点
+                        if (it.Flag && it.R < 1000 * (unit / LegacyUnit)) GetNode(it.P[0][0], it.P[0][1], s.Col, true);
+                        else circles.Add(new CirRec { C = GetNode(it.P[0][0], it.P[0][1]), R = it.R, Line = s });
+                        break;
+                    case "ellipse": ellipses.Add(new EllRec { F = GetNode(it.P[0][0], it.P[0][1]), G = GetNode(it.P[1][0], it.P[1][1]), P = GetNode(it.P[2][0], it.P[2][1]), Line = s }); break;
+                    case "arc": arcs.Add(new ArcRec { C = GetNode(it.P[0][0], it.P[0][1]), S = GetNode(it.P[1][0], it.P[1][1]), E = GetNode(it.P[2][0], it.P[2][1]), IsSector = it.Flag, Line = s }); break;
+                    case "curve": curves.Add(it); break;
+                    case "text": texts.Add(new TxtRec { Text = it.Text, Wx = it.P[0][0], Wy = it.P[0][1], Col = new byte[] { 0x29, 0x2e, 0x3d, 0xff } }); break;
+                    case "axes":
+                        if (it.Axes.IsFrame) frames.Add(new AxesRec { A = it.Axes });
+                        else axes = axes ?? new AxesRec { A = it.Axes };
+                        break;
                 }
-                else if (b[p] == 0x09 && b[p + 1] == 0x31 && p + 0x0b <= b.Length && U16(b, p + 8) == 0x6001)
-                {
-                    // EduEditor 的“点”：坐标，然后是颜色
-                    int q = p + 0x0b + 4 * Pop(b[p + 0x0a] & 0x3f);
-                    if (q + 2 > b.Length) break;
-                    int n = U16(b, q); q += 2;
-                    if (q + 8 * n + 12 > b.Length) break;
-                    var col = new byte[4];
-                    Array.Copy(b, q + 8 * n, col, 0, 4);
-                    for (int k2 = 0; k2 < n; k2++) GetNode(I32(b, q + 8 * k2), I32(b, q + 8 * k2 + 4), col, true);
-                    p = q + 8 * n + 12;
-                }
-                else if (b[p] == 0x09 && b[p + 1] == 0x31)
-                {
-                    if (p + 0x26 > b.Length) break;
-                    // [改动 2026-12-21] EduEditor 改过属性后，文字记录 0x0a 会变成 mflag 并插入几个 float（0x0d 起整体后移 delta）
-                    int tmf = b[p + 0x0a];
-                    int delta = 4 * Pop(tmf & 0x3f);
-                    if (p + 0x26 + delta > b.Length) break;
-                    int x = I32(b, p + 0x0d + delta), y = I32(b, p + 0x11 + delta);
-                    int j = -1;
-                    for (int k2 = p + 0x26 + delta; k2 + 1 < b.Length; k2++)
-                        if (b[k2] == 0x01 && b[k2 + 1] == 0xff) { j = k2; break; }
-                    if (j < 0) break;
-                    string txt = Encoding.Unicode.GetString(b, p + 0x26 + delta, j - (p + 0x26 + delta));
-                    texts.Add(new TxtRec { Text = txt, Wx = x, Wy = y, Col = new byte[] { 0x29, 0x2e, 0x3d, 0xff } });
-                    p = j + 12;
-                }
-                else break;
             }
 
-            if (nodes.Count == 0 && texts.Count == 0) return null;
+            // ---- 网格：横竖线排成一张网格的认作网格（粗线、细线各是一条路径），其余的当普通线段 ----
+            Action<Block> loosen = k =>
+            {
+                foreach (var l in k.Lines) segs.Add(new SegRec { A = GetNode(l[0], l[1]), B = GetNode(l[2], l[3]), Col = k.Col, Lw = k.Lw, Lt = k.Lt });
+            };
+            var found = new List<GridRec>();
+            var every = new List<AxesRec>(frames);
+            if (axes != null) every.Insert(0, axes);
+            foreach (var k in blocks)
+            {
+                // EE 画不了、由我们画的刻度和数字：位置都对得上时并回坐标轴
+                var ticks = every.Find(a => k.Lines.TrueForAll(l =>
+                {
+                    double upward = a.A.Y[0] - l[3], right = l[2] - a.A.X[0];
+                    return l[0] == l[2] && Near(l[1], a.A.Y[0]) && upward > 0 && upward <= 600 || l[1] == l[3] && Near(l[0], a.A.X[0]) && right > 0 && right <= 600;
+                }));
+                if (ticks != null) { ticks.A.Ticks = true; continue; }
+                var g = GridRec.Outline(k);
+                if (g == null) loosen(k);
+                else if (found.Count > 0 && found[found.Count - 1].Fits(g)) found[found.Count - 1].Blocks.Add(k);
+                else found.Add(g);
+            }
+            foreach (var g in found)
+            {
+                g.Blocks = g.Blocks.OrderBy(k => k.Lw).ToList();
+                if (!g.Measure()) { foreach (var k in g.Blocks) loosen(k); continue; }
+                // 和坐标轴对象的边对得上，就是它的网格
+                var f = frames.Find(a => a.Lines == null && Near(a.A.X[1], g.Xs[0]) && Near(a.A.Y[2], g.Ys[g.Ys.Count - 1])
+                    && g.Xs.Exists(v => Near(v, a.A.X[0])) && g.Ys.Exists(v => Near(v, a.A.Y[0])));
+                if (f != null) f.Lines = g; else grids.Add(g);
+            }
+            texts.RemoveAll(t =>
+            {
+                double v;
+                if (!Regex.IsMatch(t.Text, "^-?[0-9]{1,9}([.][0-9]{1,9})?\\z") || !double.TryParse(t.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return false;
+                var a = every.Select(k => k.A).FirstOrDefault(e =>
+                {
+                    double downward = t.Wy - e.Y[0], left = e.X[0] - t.Wx;
+                    return Math.Abs(t.Wx - e.X[0] - v * e.Unit) <= 600 && downward > 0 && downward <= 2400 || Math.Abs(e.Y[0] - t.Wy - v * e.Unit) <= 600 && left > 0 && left <= 2400;
+                });
+                if (a != null) a.Numbers = true;
+                return a != null;
+            });
+
+            if (nodes.Count == 0 && texts.Count == 0 && axes == null && frames.Count == 0 && grids.Count == 0 && curves.Count == 0) return null;
 
             // ---- 文字：靠近某个点的，当那个点的名字；否则做文字对象 ----
             var used = new HashSet<string>();
@@ -360,6 +353,18 @@ namespace GeoSketch
                 do { nm = "c" + (li++); } while (used.Contains(nm));
                 used.Add(nm); circNameList.Add(nm);
             }
+            Func<string, int, List<string>> names = (prefix, count) =>
+            {
+                var list = new List<string>();
+                for (int i = 0, n = 1; i < count; i++)
+                {
+                    string nm;
+                    do { nm = prefix + (n++); } while (used.Contains(nm));
+                    used.Add(nm); list.Add(nm);
+                }
+                return list;
+            };
+            var ellipseNameList = names("e", ellipses.Count);
             var arcNameList = new List<string>();
             li = 1;
             for (int k2 = 0; k2 < arcs.Count; k2++)
@@ -368,6 +373,7 @@ namespace GeoSketch
                 do { nm = "a" + (li++); } while (used.Contains(nm));
                 used.Add(nm); arcNameList.Add(nm);
             }
+            var curveNameList = names("k", curves.Count);
             var textNameList = new List<string>();
             li = 1;
             for (int k2 = 0; k2 < texts.Count; k2++)
@@ -380,15 +386,63 @@ namespace GeoSketch
 
             // ---- 输出 Clipboard.Fragment JSON ----
             var sb = new StringBuilder();
-            sb.Append("{\"objects\":[");
+            sb.Append(axes == null ? "{\"objects\":[" : "{\"fixed\":true,\"objects\":[");
             bool first = true;
             void Sep() { if (!first) sb.Append(','); first = false; }
+            double ox = 0, oy = 0;
+            // 坐标轴的刻度、名字；画板的坐标系再加上范围
+            // 间距是 π、分数时写够位数，和式子才对得上
+            Func<SdeRecords.Axes, int, string> step = (a, i) => a.Formulas[i] == "" ? Num(a.Steps[i]) : a.Steps[i].ToString("0.00000000000000e+00", CultureInfo.InvariantCulture);
+            Func<SdeRecords.Axes, string> spec = a => "\"showGrid\":" + Bool(a.Grid) + ",\"showTicks\":" + Bool(a.Ticks) + ",\"showNumbers\":" + Bool(a.Numbers) + ",\"showArrows\":" + Bool(a.Line.End)
+                + ",\"tickStep\":" + step(a, 0) + ",\"yTickStep\":" + step(a, 1) + ",\"tickText\":\"" + Esc(a.Formulas[0]) + "\",\"yTickText\":\"" + Esc(a.Formulas[1]) + "\",\"ownSteps\":true"
+                + ",\"originLabel\":\"" + Esc(Plain(a.Names[0])) + "\",\"xLabel\":\"" + Esc(Plain(a.Names[1])) + "\",\"yLabel\":\"" + Esc(Plain(a.Names[2]))
+                + "\",\"showOrigin\":" + Bool(a.Names[0] != "");
+            if (axes == null && frames.Count > 0) unit = frames[0].A.Unit;
+            if (axes != null)
+            {
+                var a = axes.A;
+                unit = a.Unit; ox = a.X[0]; oy = a.Y[0];
+                Sep();
+                sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"axes\",\"definition\":{\"axes\":{\"_0\":{").Append(spec(a));
+                sb.Append(",\"xFinite\":true,\"yFinite\":true");
+                sb.Append(",\"xMin\":").Append(Num((a.X[1] - ox) / unit)).Append(",\"xMax\":").Append(Num((a.X[2] - ox) / unit));
+                sb.Append(",\"yMin\":").Append(Num(-(a.Y[2] - oy) / unit)).Append(",\"yMax\":").Append(Num(-(a.Y[1] - oy) / unit)).Append("}}}");
+                sb.Append(",\"style\":").Append(LineJson(a.Line)).Append(",\"label\":").Append(LabelJson(false)).Append(",\"hidden\":false,\"locked\":false}");
+            }
+
+            int gi = 1;
+            Action<double, double, double, double, int[], int, bool, string, string> grid = (x, y, cx, cy, cells, major, shows, ax, style) =>
+            {
+                string nm;
+                do { nm = "grid" + (gi++); } while (used.Contains(nm));
+                used.Add(nm);
+                Sep();
+                sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(nm).Append("\",\"definition\":{\"grid\":{\"_0\":{");
+                sb.Append("\"origin\":{\"x\":").Append(Num((x - ox) / unit)).Append(",\"y\":").Append(Num(-(y - oy) / unit)).Append("},\"cell\":{\"x\":").Append(Num(cx)).Append(",\"y\":").Append(Num(cy));
+                sb.Append("},\"left\":").Append(cells[0]).Append(",\"right\":").Append(cells[1]).Append(",\"down\":").Append(cells[2]).Append(",\"up\":").Append(cells[3]);
+                sb.Append(",\"showGrid\":").Append(Bool(shows)).Append(",\"major\":").Append(major).Append(",\"axes\":{").Append(ax).Append("}}}}");
+                sb.Append(",\"style\":").Append(style).Append(",\"label\":").Append(LabelJson(false)).Append(",\"hidden\":false,\"locked\":false}");
+            };
+            foreach (var frame in frames)
+            {
+                var a = frame.A;
+                Func<double, double, int> cells = (length, cell) => (int)Math.Max(0, Math.Min(200, Math.Floor(length / cell + 0.2)));
+                double cx = a.Steps[0] * unit, cy = a.Steps[1] * unit;
+                grid(a.X[0], a.Y[0], a.Steps[0], a.Steps[1], new[] { cells(a.X[0] - a.X[1], cx), cells(a.X[2] - a.X[0], cx), cells(a.Y[2] - a.Y[0], cy), cells(a.Y[0] - a.Y[1], cy) },
+                    frame.Lines?.Major ?? 0, frame.Lines != null, spec(a), LineJson(a.Line));
+            }
+            foreach (var g in grids)
+            {
+                int nx = g.Xs.Count - 1, ny = g.Ys.Count - 1; var thin = g.Blocks[0];
+                grid(g.Xs[g.Left], g.Ys[ny - g.Down], (g.Xs[nx] - g.Xs[0]) / nx / unit, (g.Ys[ny] - g.Ys[0]) / ny / unit, new[] { g.Left, nx - g.Left, g.Down, ny - g.Down },
+                    g.Major, true, "\"showXAxis\":false,\"showYAxis\":false,\"ownSteps\":true", StyleJson(thin.Col, thin.Lw * 72.0 / 25.4 / 400.0, thin.Lt == 0 ? "solid" : thin.Lt == 1 ? "dotted" : "dashed"));
+            }
 
             foreach (var n in nodes)
             {
                 Sep();
                 sb.Append("{\"id\":\"").Append(n.Id).Append("\",\"name\":\"").Append(Esc(n.Name)).Append("\"");
-                sb.Append(",\"definition\":{\"freePoint\":{\"x\":").Append(Num(n.Wx / unit)).Append(",\"y\":").Append(Num(-n.Wy / unit)).Append("}}");
+                sb.Append(",\"definition\":{\"freePoint\":{\"x\":").Append(Num((n.Wx - ox) / unit)).Append(",\"y\":").Append(Num(-(n.Wy - oy) / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(n.Color, 1.5, "solid", n.Dot));
                 sb.Append(",\"label\":").Append(LabelJson(!n.Aux));
                 sb.Append(",\"hidden\":").Append(n.Aux ? "true" : "false").Append(",\"locked\":false}");
@@ -401,7 +455,7 @@ namespace GeoSketch
                 string dash = s.Lt == 0 ? "solid" : s.Lt == 1 ? "dotted" : "dashed";   // EE 线型：1 点线，3 虚线
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(segNameList[k2]).Append("\"");
-                sb.Append(",\"definition\":{\"lineThrough\":{\"a\":\"").Append(s.A.Id).Append("\",\"b\":\"").Append(s.B.Id).Append("\",\"kind\":\"segment\"}}");
+                sb.Append(",\"definition\":{\"lineThrough\":{\"a\":\"").Append(s.A.Id).Append("\",\"b\":\"").Append(s.B.Id).Append("\",\"kind\":\"").Append(s.IsVector ? "vector" : "segment").Append("\"}}");
                 sb.Append(",\"style\":").Append(StyleJson(s.Col, lwPt, dash, true));
                 sb.Append(",\"label\":").Append(LabelJson(false));
                 sb.Append(",\"hidden\":false,\"locked\":false}");
@@ -410,26 +464,40 @@ namespace GeoSketch
             for (int k2 = 0; k2 < circles.Count; k2++)
             {
                 var c = circles[k2];
-                double lwPt = c.Lw * 72.0 / 25.4 / 400.0;
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(circNameList[k2]).Append("\"");
                 sb.Append(",\"definition\":{\"circleRadius\":{\"center\":\"").Append(c.C.Id).Append("\",\"radius\":\"").Append(Num(c.R / unit)).Append("\"}}");
-                sb.Append(",\"style\":").Append(StyleJson(c.Col, lwPt, "solid", true));
+                sb.Append(",\"style\":").Append(LineJson(c.Line));
                 sb.Append(",\"label\":").Append(LabelJson(false));
                 sb.Append(",\"hidden\":false,\"locked\":false}");
+            }
+
+            Action<string, string, SdeRecords.Stroke> put = (name, definition, line) =>
+            {
+                Sep();
+                sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(name).Append("\",\"definition\":{").Append(definition);
+                sb.Append("},\"style\":").Append(LineJson(line)).Append(",\"label\":").Append(LabelJson(false)).Append(",\"hidden\":false,\"locked\":false}");
+            };
+            for (int k2 = 0; k2 < ellipses.Count; k2++)
+            {
+                var e = ellipses[k2];
+                put(ellipseNameList[k2], "\"ellipse\":{\"f1\":\"" + e.F.Id + "\",\"f2\":\"" + e.G.Id + "\",\"through\":\"" + e.P.Id + "\"}", e.Line);
             }
 
             for (int k2 = 0; k2 < arcs.Count; k2++)
             {
                 var a = arcs[k2];
-                double lwPt = a.Lw * 72.0 / 25.4 / 400.0;
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(arcNameList[k2]).Append("\"");
-                sb.Append(",\"definition\":{\"arc\":{\"center\":\"").Append(a.C.Id).Append("\",\"start\":\"").Append(a.S.Id).Append("\",\"end\":\"").Append(a.E.Id).Append("\",\"sector\":false}}");
-                sb.Append(",\"style\":").Append(StyleJson(a.Col, lwPt, "solid", true));
+                sb.Append(",\"definition\":{\"arc\":{\"center\":\"").Append(a.C.Id).Append("\",\"start\":\"").Append(a.S.Id).Append("\",\"end\":\"").Append(a.E.Id).Append("\",\"sector\":").Append(Bool(a.IsSector)).Append("}}");
+                sb.Append(",\"style\":").Append(LineJson(a.Line));
                 sb.Append(",\"label\":").Append(LabelJson(false));
                 sb.Append(",\"hidden\":false,\"locked\":false}");
             }
+
+            // 曲线照原样子写成一笔批注，能拖动、改颜色和粗细
+            for (int k2 = 0; k2 < curves.Count; k2++)
+                put(curveNameList[k2], "\"ink\":{\"_0\":{\"points\":[" + string.Join(",", curves[k2].P.Select(q => "{\"x\":" + Num((q[0] - ox) / unit) + ",\"y\":" + Num(-(q[1] - oy) / unit) + "}")) + "],\"highlighter\":false}}", curves[k2].Line);
 
             for (int k2 = 0; k2 < texts.Count; k2++)
             {
@@ -438,7 +506,7 @@ namespace GeoSketch
                 string latex = "\\text{" + t.Text.Replace("\\", "").Replace("{", "").Replace("}", "") + "}";
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(textNameList[k2]).Append("\"");
-                sb.Append(",\"definition\":{\"text\":{\"x\":").Append(Num(t.Wx / unit)).Append(",\"y\":").Append(Num(-t.Wy / unit)).Append("}}");
+                sb.Append(",\"definition\":{\"text\":{\"x\":").Append(Num((t.Wx - ox) / unit)).Append(",\"y\":").Append(Num(-(t.Wy - oy) / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(t.Col, 1.5, "solid", true));
                 sb.Append(",\"label\":{\"visible\":true,\"offset\":{\"x\":0,\"y\":0},\"fontSize\":16,\"auto\":false,\"text\":\"").Append(Esc(latex)).Append("\"}");
                 sb.Append(",\"hidden\":false,\"locked\":false}");
@@ -456,7 +524,7 @@ namespace GeoSketch
             int from = 0;
             for (int tries = 0; tries < 20; tries++)
             {
-                int start = FindStart(wsd, from, wsd.Length - 4);
+                int start = SdeRecords.Start(wsd, from, wsd.Length - 4);
                 if (start < 0) return null;
                 var r = ToObjects(wsd, start, start + 4, unit);
                 if (r != null) return r;

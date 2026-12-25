@@ -260,7 +260,7 @@ extension Tool {
             let t = PluginRegistry.entry(id)?.tool
             return ToolHelp(steps: ["依次单击 " + (t.map { ((try? $0.objects().inputs.map(\.name)) ?? $0.inputs).joined(separator: "、") } ?? "已知对象")], tips: [t?.help].compactMap { $0 })
         case .custom:
-            return ToolHelp(steps: ["先作好一个图，选中要的部分，右键“把所选做成自定义工具”", "工具栏上多出一个按钮：选它，依次单击已知的点，就会作出同样的图"],
+            return ToolHelp(steps: ["先作好一个图，选中要的部分，右键“把所选做成自定义工具”", "工具栏上多出一个按钮：选它，依次单击已知的点，就会作出同样的图", "不想每次都点的点，在右侧“要单击的点”里关掉：它就是辅助点，会按原来的相对位置自动摆好"],
                             tips: ["作出来的图形和手工作的一样：拖动已知的点会跟着动",
                                    "图里用了滑块（比如半径写成 r），滑块就变成这个工具的参数，用之前在右侧填",
                                    "右侧可以改名、删除、导出成插件文件（.gsplugin）发给别人，也可以导入、停用别人的插件",

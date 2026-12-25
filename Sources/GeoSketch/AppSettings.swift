@@ -189,6 +189,8 @@ struct AppSettings: Codable, Equatable {
     var rulerUnit = RulerUnit.off
     var mmPerUnit = 10.0
     var fixedEEScale = true
+    /// 导出、拷贝到 EE 的大小跟着画板缩放：100% 时每个数学单位是 mmPerUnit 毫米，200% 时大一倍
+    var eeFollowZoom = false
     /// 导出到 EduEditor 的线宽（毫米）和标签字号（磅）
     var wsdLineWidth = 0.2
     var eeLabelSize = 9.0
@@ -259,6 +261,7 @@ struct AppSettings: Codable, Equatable {
         ("tikzPreamble", "TikZ 导言区附加内容"),
         ("rulerUnit", "二维标尺（关闭 / 数学单位 / mm / cm）"),
         ("mmPerUnit", "每个数学单位的毫米数（0.1…100）"),
+        ("eeFollowZoom", "导出和拷贝到 EduEditor 时大小跟随画板缩放：100% 时每个数学单位是上面的毫米数，200% 时大一倍（true / false，默认关）"),
         ("fixedEEScale", "读取 EE 图形时按每个数学单位的毫米数换算；读 0.4.2 及以前导出的图时用 false（true / false，不影响导出）"),
         ("wsdLineWidth", "导出到 EduEditor 的图形线宽，毫米（0.1…1.5）"),
         ("eeLabelSize", "导出到 EduEditor 的标签字号，磅（6…24；9 磅时 EduEditor 认成它自带的“几何”样式）"),

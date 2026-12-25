@@ -159,7 +159,7 @@ private func png(_ w: Int, _ h: Int) -> Data {
             try p.run(); p.waitUntilExit()
             #expect(try Docx.images(Data(contentsOf: z)).count == 2)
             let t = try makeEditor("")
-            #expect(Clipboard.importFile(z, into: t) && t.sketch.objects.count == 5)
+            #expect(Clipboard.importFile(z, into: t) && t.sketch.objects.count == 6 && t.sketch.objects.filter { $0.kind == .image }.count == 1)   // 普通图片也放进来
             let d = try Data(contentsOf: z)
             // Office 复制图片时的剪贴板数据：同样结构；旁边的 PNG 是重新压缩过的，不能先用它
             let pb = board()

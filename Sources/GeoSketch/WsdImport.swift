@@ -3,11 +3,8 @@ import Foundation
 /// EduEditor 文档（.wsd）→ GeoSketch 对象片段的 JSON（Clipboard.Fragment 的格式）。
 /// 和 windows/SdeImport.cs 的结果相同（对象的 id 除外）：改一边要同时改另一边。
 ///
-/// 文件里依次排着这些记录：
-///   0f 33 ff 00 … 0x4701 线段（0x0c 线型、0x10 线宽、0x21 起是变换矩阵和点）；0x4307 圆弧
-///   0f 33 cf 10 … 闭合形状：0x4284 圆、0x4702 多边形
-///   09 31 … 01 60 点：0x0d 起是坐标，然后是颜色
-///   09 31 … 0d 60 文字标注：0x0d、0x11 是中心，0x26 起是 UTF-16LE 文字，到 01 ff 为止
+/// 图形由 WsdRecords 读出来，这里把它们变成画板上的对象：
+/// 端点重合的线段共用一个点；旁边的短文字当作点的名字；横竖线排成网格的认作网格；有坐标轴就按它的原点和刻度换算坐标。
 enum WsdImport {
     /// 1 个坐标单位 = 30bp = 4233.4 个 WSD 单位
     private static let legacyUnit = 4233.4
@@ -19,25 +16,16 @@ enum WsdImport {
         // 文件头很大（约 60 KB），EduEditor 存过以后长度还会变：从头找第一条记录
         var from = 0
         for _ in 0..<20 {
-            guard let start = firstRecord(b, from: from, to: b.count - 4) else { return nil }
-            var r = Reader(b: b, p: start, unit: unit)
-            r.read()
-            if !r.nodes.isEmpty || !r.texts.isEmpty { return r.json(newID) }
+            guard let start = WsdRecords.start(b, from: from, to: b.count - 4) else { return nil }
+            var records = WsdRecords(b, at: start)
+            records.read()
+            var r = Reader(unit: unit)
+            records.items.forEach { r.add($0.kind, $0.stroke) }
+            r.findGrids()
+            if !r.isEmpty { return r.json(newID) }
             from = start + 1
         }
         return nil
-    }
-
-    private static func firstRecord(_ b: [UInt8], from: Int, to: Int) -> Int? {
-        let end = min(to, b.count - 6)
-        guard from < end else { return nil }
-        // 连后面的固定字节一起看：文件头里也有 09 31 这样的巧合
-        return (from..<end).first { k in
-            if b[k] == 0x0f, b[k + 1] == 0x33, b[k + 4] == 0x07, b[k + 5] == 0x04 {
-                return b[k + 2] == 0xff && b[k + 3] == 0x00 || b[k + 2] == 0xcf && b[k + 3] == 0x10
-            }
-            return b[k] == 0x09 && b[k + 1] == 0x31 && (b[k + 2] == 0x07 && b[k + 3] == 0x10 || b[k + 2] == 0x05 && b[k + 3] == 0 && b[k + 5] == 0x04)
-        }
     }
 
     private struct Node {
@@ -48,32 +36,39 @@ enum WsdImport {
         var dot = false
         var hidden = false
     }
-    /// 描边：颜色（B、G、R、A）、线宽、线型
-    private struct Stroke {
-        var color: [UInt8]
-        var width: Int32
-        var dash: UInt8 = 0
+    private typealias Stroke = WsdRecords.Stroke
+    private typealias Axes = WsdRecords.Axes
+    private typealias Point = WsdRecords.Point
+    /// 一条路径里的许多线段
+    private struct Block { var lines: [(x0: Double, y0: Double, x1: Double, y1: Double)], stroke: Stroke }
+    /// 画板上的网格。xs、ys 是各条线的位置，ys 从上往下；left、down 是原点左边、下面的格数
+    private struct Grid {
+        var x: [Double], y: [Double], blocks: [Block]
+        var xs: [Double] = [], ys: [Double] = []
+        var left = 0, down = 0, major = 0
+        var stroke: Stroke { blocks[0].stroke }
+        func fits(_ o: Grid) -> Bool {
+            let a: [Double] = x + y, b: [Double] = o.x + o.y
+            return a.indices.allSatisfy { abs(a[$0] - b[$0]) <= 2 }
+        }
     }
 
     private struct Reader {
-        let b: [UInt8]
-        var p: Int
         var nodes: [Node] = []
         var texts: [(text: String, x: Double, y: Double)] = []
+        var axes: Axes?
+        /// 画板上的坐标轴对象、网格
+        private var frames: [(axes: Axes, grid: Grid?)] = [], grids: [Grid] = [], blocks: [Block] = []
+        var isEmpty: Bool { nodes.isEmpty && texts.isEmpty && axes == nil && frames.isEmpty && grids.isEmpty && curves.isEmpty }
         private var index: [Int64: Int] = [:]
-        private var segments: [(a: Int, b: Int, stroke: Stroke)] = []
+        private var segments: [(a: Int, b: Int, stroke: Stroke, isVector: Bool)] = []
         private var circles: [(center: Int, radius: Double, stroke: Stroke)] = []
-        private var arcs: [(center: Int, start: Int, end: Int, stroke: Stroke)] = []
+        private var ellipses: [(f1: Int, f2: Int, through: Int, stroke: Stroke)] = []
+        private var arcs: [(center: Int, start: Int, end: Int, isSector: Bool, stroke: Stroke)] = []
+        private var curves: [(points: [Point], stroke: Stroke)] = []
 
         let unit: Double
-        init(b: [UInt8], p: Int, unit: Double) { self.b = b; self.p = p; self.unit = unit }
-
-        private func u16(_ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 }
-        private func i32(_ i: Int) -> Int32 { Int32(bitPattern: UInt32(b[i]) | UInt32(b[i + 1]) << 8 | UInt32(b[i + 2]) << 16 | UInt32(b[i + 3]) << 24) }
-        private func f32(_ i: Int) -> Double { Double(Float(bitPattern: UInt32(bitPattern: i32(i)))) }
-        /// 变换矩阵占的字节数（mflag 的每一位对应一个 float）。
-        /// EduEditor 改过属性后写的变换不能直接加到坐标上（坐标和显示都没有变），所以只跳过，位置以记录里的点为准
-        private func matrixSize(_ flags: UInt8) -> Int { 4 * (flags & 0x3f).nonzeroBitCount }
+        init(unit: Double) { self.unit = unit }
 
         /// 这个位置的点；差一个单位以内的算同一个
         private mutating func node(_ x: Double, _ y: Double, dot color: [UInt8]? = nil) -> Int {
@@ -91,123 +86,135 @@ enum WsdImport {
             return nodes.count - 1
         }
 
-        private mutating func polyline(_ q: Int, _ count: Int, _ stroke: Stroke) {
-            let pts = (0..<count).map { (Double(i32(q + 8 * $0)), Double(i32(q + 8 * $0 + 4))) }
-            for (s, e) in zip(pts, pts.dropFirst()) {
-                let a = node(s.0, s.1)
-                segments.append((a, node(e.0, e.1), stroke))
-            }
-        }
-
-        /// 从 p 起一条接一条地读，遇到不认识的记录为止
-        mutating func read() {
-            var count = 0
-            while p + 8 <= b.count, count < 20000 {
-                count += 1
-                let ok: Bool
-                switch (b[p], b[p + 1], b[p + 2], b[p + 3]) {
-                case (0x0f, 0x33, 0xff, 0x00): ok = readOpen()
-                case (0x0f, 0x33, 0xcf, 0x10): ok = readShape()
-                case (0x09, 0x31, _, _): ok = p + 0x0b <= b.count && u16(p + 8) == 0x6001 ? readPoint() : readText()
-                default: ok = false
-                }
-                if !ok { return }
-            }
-        }
-
-        /// 线段、折线、圆弧
-        private mutating func readOpen() -> Bool {
-            guard p + 0x24 <= b.count else { return false }
-            let tag = u16(p + 0x1f)
-            var q = p + 0x22 + matrixSize(b[p + 0x21])
-            guard q + 2 <= b.count else { return false }
-            let count = u16(q), points = q + 2
-            q = points + 8 * count
-            guard q <= b.count else { return false }
-            var stroke = Stroke(color: Array(b[p + 8..<p + 12]), width: i32(p + 0x10))
-            switch tag {
-            case 0x4701:
-                guard q < b.count, b[q] == 0x64 else { return false }
-                stroke.dash = b[p + 0x0c]
-                polyline(points, count, stroke)
-                p = q + 1
-            case 0x4307:
-                guard q + 25 <= b.count, b[q + 24] == 0x64 else { return false }
-                // EduEditor 的弧顺时针从 a2 到 a1；GeoSketch 逆时针从起点到终点，起点是 a1
-                let r = f32(q + 4), a1 = f32(q + 8), a2 = f32(q + 12), cx = Double(i32(q + 16)), cy = Double(i32(q + 20))
-                let c = node(cx, cy), s = node(cx + r * sin(a1), cy - r * cos(a1)), e = node(cx + r * sin(a2), cy - r * cos(a2))
-                arcs.append((c, s, e, stroke))
-                p = q + 25
-            default: return false
-            }
-            return true
-        }
-
-        /// 圆、多边形；多边形连成首尾相接的线段
-        private mutating func readShape() -> Bool {
-            var q = p + 0x14
-            guard q + 3 <= b.count else { return false }
-            let filled = b[q] != 0, groups = u16(q + 1)
-            q += 3
-            let color = Array(b[p + 8..<p + 12]), width = i32(p + 0x10)
-            for _ in 0..<groups {
-                guard q + 4 <= b.count else { return false }
-                let count = i32(q)
-                q += 4
-                for _ in 0..<max(0, count) {
-                    guard q + 5 <= b.count else { return false }
-                    let tag = u16(q)
-                    q += 3 + matrixSize(b[q + 2])
-                    guard q + 2 <= b.count else { return false }
-                    let n = u16(q)
-                    q += 2
-                    switch tag {
-                    case 0x4284:
-                        guard q + 16 <= b.count else { return false }
-                        let r = f32(q), x = f32(q + 4), y = f32(q + 8)
-                        q += 16
-                        // 很小的圆是点的圆点
-                        if r < 1000 * (unit / legacyUnit) {
-                            _ = node(x, y, dot: color)
-                        } else {
-                            circles.append((node(x, y), r, Stroke(color: color, width: width)))
-                        }
-                    case 0x4702:
-                        guard q + 8 * n <= b.count else { return false }
-                        polyline(q, n, Stroke(color: color, width: width, dash: b[p + 0x0c]))
-                        q += 8 * n
-                    default: return false
+        mutating func add(_ kind: WsdRecords.Kind, _ s: Stroke) {
+            switch kind {
+            case .dot(let p): _ = node(p.x, p.y, dot: s.color)
+            case .lines(let chains, _, let isGrid):
+                // 每组一条线段：可能是网格，也可能是刻度，读完再认
+                if isGrid { return blocks.append(Block(lines: chains.map { ($0[0].x, $0[0].y, $0[1].x, $0[1].y) }, stroke: s)) }
+                for (n, chain) in chains.enumerated() {
+                    for i in 1..<chain.count {
+                        var (p, q) = (chain[i - 1], chain[i])
+                        let isLast = n == chains.count - 1 && i == chain.count - 1, isFirst = n == 0 && i == 1
+                        let isVector = s.endArrow && isLast || s.startArrow && isFirst
+                        // 只有起点那头有箭头：反过来画
+                        if isVector, !(s.endArrow && isLast) { swap(&p, &q) }
+                        let a = node(p.x, p.y)
+                        segments.append((a, node(q.x, q.y), s, isVector))
                     }
                 }
+            // 很小的圆是点的圆点
+            case .circle(let c, let r, true) where r < 1000 * (unit / legacyUnit): _ = node(c.x, c.y, dot: s.color)
+            case .circle(let c, let r, _): circles.append((node(c.x, c.y), r, s))
+            case .ellipse(let f, let g, let p):
+                let a = node(f.x, f.y), b = node(g.x, g.y)
+                ellipses.append((a, b, node(p.x, p.y), s))
+            case .arc(let c, let p, let q, let isSector):
+                let o = node(c.x, c.y), a = node(p.x, p.y)
+                arcs.append((o, a, node(q.x, q.y), isSector, s))
+            case .curve(let points): curves.append((points, s))
+            case .text(let t, let p): texts.append((t, p.x, p.y))
+            case .axes(let a): if a.isFrame { frames.append((a, nil)) } else if axes == nil { axes = a }
             }
-            if filled, q + 6 <= b.count, b[q] == 0x01, b[q + 1] == 0xff { q += 6 }
-            guard q < b.count, b[q] == 0x64 else { return false }
-            p = q + 1
+        }
+
+        // MARK: 网格
+
+        /// 横竖线排成一张网格的认作网格（粗线、细线各是一条路径），其余的当普通线段
+        mutating func findGrids() {
+            var found: [Grid] = []
+            for block in blocks {
+                if isTicks(block) { continue }
+                guard let g = Self.outline(block) else { loosen(block); continue }
+                if let last = found.last, last.fits(g) { found[found.count - 1].blocks.append(block) } else { found.append(g) }
+            }
+            blocks = []
+            for var g in found {
+                g.blocks = g.blocks.enumerated().sorted { ($0.element.stroke.width, $0.offset) < ($1.element.stroke.width, $1.offset) }.map(\.element)
+                guard Self.measure(&g) else { g.blocks.forEach { loosen($0) }; continue }
+                // 和坐标轴对象的边对得上，就是它的网格
+                let at = frames.firstIndex { f in
+                    let p = f.axes.points
+                    return f.grid == nil && abs(p[1].x - g.xs[0]) <= 2 && abs(p[2].y - g.ys[g.ys.count - 1]) <= 2
+                        && g.xs.contains { abs($0 - p[0].x) <= 2 } && g.ys.contains { abs($0 - p[0].y) <= 2 }
+                }
+                if let at { frames[at].grid = g } else { grids.append(g) }
+            }
+            texts = texts.filter { !isNumber($0) }
+        }
+
+        /// EE 画不了、由我们画的刻度和数字：位置都对得上时并回坐标轴
+        private mutating func isTicks(_ block: Block) -> Bool {
+            func fits(_ a: Axes) -> Bool {
+                let o = a.points[0]
+                return block.lines.allSatisfy { l in
+                    let up = o.y - l.y1, right = l.x1 - o.x
+                    return l.x0 == l.x1 && abs(l.y0 - o.y) <= 2 && up > 0 && up <= 600 || l.y0 == l.y1 && abs(l.x0 - o.x) <= 2 && right > 0 && right <= 600
+                }
+            }
+            if let a = axes, fits(a) { axes?.ticks = true; return true }
+            guard let i = frames.firstIndex(where: { fits($0.axes) }) else { return false }
+            frames[i].axes.ticks = true
             return true
         }
 
-        /// EduEditor 的“点”
-        private mutating func readPoint() -> Bool {
-            var q = p + 0x0b + matrixSize(b[p + 0x0a])
-            guard q + 2 <= b.count else { return false }
-            let n = u16(q)
-            q += 2
-            guard q + 8 * n + 12 <= b.count else { return false }
-            let color = Array(b[q + 8 * n..<q + 8 * n + 4])
-            for i in 0..<n { _ = node(Double(i32(q + 8 * i)), Double(i32(q + 8 * i + 4)), dot: color) }
-            p = q + 8 * n + 12
+        private mutating func isNumber(_ t: (text: String, x: Double, y: Double)) -> Bool {
+            guard t.text.range(of: "^-?[0-9]{1,9}([.][0-9]{1,9})?$", options: .regularExpression) != nil, let v = Double(t.text) else { return false }
+            func fits(_ a: Axes) -> Bool {
+                let o = a.points[0], down = t.y - o.y, left = o.x - t.x
+                return abs(t.x - o.x - v * a.unit) <= 600 && down > 0 && down <= 2400 || abs(o.y - t.y - v * a.unit) <= 600 && left > 0 && left <= 2400
+            }
+            if let a = axes, fits(a) { axes?.numbers = true; return true }
+            guard let i = frames.firstIndex(where: { fits($0.axes) }) else { return false }
+            frames[i].axes.numbers = true
             return true
         }
 
-        private mutating func readText() -> Bool {
-            guard p + 0x26 <= b.count else { return false }
-            // EduEditor 改过属性后 0x0a 会插进变换矩阵，后面的内容跟着后移
-            let shift = matrixSize(b[p + 0x0a]), start = p + 0x26 + shift
-            guard start <= b.count, let end = (start..<max(start, b.count - 1)).first(where: { b[$0] == 0x01 && b[$0 + 1] == 0xff }) else { return false }
-            var units = stride(from: start, to: end - 1, by: 2).map { UInt16(u16($0)) }
-            if (end - start) % 2 == 1 { units.append(0xfffd) }
-            texts.append((String(decoding: units, as: UTF16.self), Double(i32(p + 0x0d + shift)), Double(i32(p + 0x11 + shift))))
-            p = end + 12
+        private mutating func loosen(_ block: Block) {
+            for l in block.lines {
+                let a = node(l.x0, l.y0)
+                segments.append((a, node(l.x1, l.y1), block.stroke, false))
+            }
+        }
+
+        /// 全是横线、竖线，竖线一样长、横线一样长：占的范围
+        private static func outline(_ block: Block) -> Grid? {
+            var x: [Double] = [], y: [Double] = []
+            for l in block.lines {
+                if l.x0 == l.x1, l.y0 != l.y1 {
+                    let span = [min(l.y0, l.y1), max(l.y0, l.y1)]
+                    if y.isEmpty { y = span } else if abs(y[0] - span[0]) > 2 || abs(y[1] - span[1]) > 2 { return nil }
+                } else if l.y0 == l.y1, l.x0 != l.x1 {
+                    let span = [min(l.x0, l.x1), max(l.x0, l.x1)]
+                    if x.isEmpty { x = span } else if abs(x[0] - span[0]) > 2 || abs(x[1] - span[1]) > 2 { return nil }
+                } else { return nil }
+            }
+            return x.isEmpty || y.isEmpty ? nil : Grid(x: x, y: y, blocks: [block])
+        }
+
+        /// 各条线间隔相等、到边为止时算出格数，否则返回 false
+        private static func measure(_ g: inout Grid) -> Bool {
+            func positions(_ blocks: ArraySlice<Block>, vertical: Bool) -> [Double] {
+                var out: [Double] = []
+                for v in blocks.flatMap({ $0.lines.filter { ($0.x0 == $0.x1) == vertical }.map { vertical ? $0.x0 : $0.y0 } }).sorted() where out.last.map({ v - $0 > 2 }) ?? true { out.append(v) }
+                return out
+            }
+            func isEven(_ p: [Double], _ span: [Double]) -> Bool {
+                guard p.count > 1, p.count <= 201, abs(p[0] - span[0]) <= 2, abs(p[p.count - 1] - span[1]) <= 2 else { return false }
+                let step = (p[p.count - 1] - p[0]) / Double(p.count - 1)
+                return p.indices.allSatisfy { abs(p[$0] - p[0] - step * Double($0)) <= 2 }
+            }
+            (g.xs, g.ys) = (positions(g.blocks[...], vertical: true), positions(g.blocks[...], vertical: false))
+            guard isEven(g.xs, g.x), isEven(g.ys, g.y) else { return false }
+            if g.blocks.count > 1 {
+                // 粗线从原点数起，每隔几格一条
+                let bold = g.blocks[(g.blocks.count - 1)...], xs = g.xs, ys = g.ys
+                let i = positions(bold, vertical: true).compactMap { v in xs.firstIndex { abs($0 - v) <= 2 } }
+                let j = positions(bold, vertical: false).compactMap { v in ys.firstIndex { abs($0 - v) <= 2 } }.map { ys.count - 1 - $0 }.sorted()
+                guard !i.isEmpty, !j.isEmpty else { return false }
+                (g.left, g.down) = (i[0], j[0])
+                g.major = min(50, i.count > 1 ? i[1] - i[0] : j.count > 1 ? j[1] - j[0] : max(xs.count, ys.count))
+            }
             return true
         }
 
@@ -263,32 +270,75 @@ enum WsdImport {
             }
             func label(_ visible: Bool) -> String { "{\"visible\":\(visible),\"offset\":{\"x\":6,\"y\":6},\"fontSize\":16,\"auto\":false}" }
 
-            // 先画点，再依次是线段、圆、圆弧、文字
+            // 先是坐标轴、点，再依次是线段、圆、圆弧、文字
             var out: [String] = []
+            let unit = axes?.unit ?? frames.first?.axes.unit ?? self.unit, ox = axes?.points[0].x ?? 0, oy = axes?.points[0].y ?? 0
+            func plain(_ s: String) -> String { String(String.UnicodeScalarView(s.unicodeScalars.filter { !"\\{}".unicodeScalars.contains($0) })) }
+            /// 间距是 π、分数时写够位数，和式子才对得上
+            func step(_ a: Axes, _ i: Int) -> String { a.formulas[i].isEmpty ? number(a.steps[i]) : String(format: "%.14e", a.steps[i]) }
+            /// 坐标轴的刻度、名字；画板的坐标系再加上范围
+            func spec(_ a: Axes) -> String {
+                "\"showGrid\":\(a.grid),\"showTicks\":\(a.ticks),\"showNumbers\":\(a.numbers),\"showArrows\":\(a.stroke.endArrow),"
+                    + "\"tickStep\":\(step(a, 0)),\"yTickStep\":\(step(a, 1)),\"tickText\":\"\(escaped(a.formulas[0]))\",\"yTickText\":\"\(escaped(a.formulas[1]))\",\"ownSteps\":true,"
+                    + "\"originLabel\":\"\(escaped(plain(a.names[0])))\",\"xLabel\":\"\(escaped(plain(a.names[1])))\",\"yLabel\":\"\(escaped(plain(a.names[2])))\","
+                    + "\"showOrigin\":\(!a.names[0].isEmpty)"
+            }
+            if let a = axes {
+                let spec = spec(a) + ",\"xFinite\":true,\"yFinite\":true,"
+                    + "\"xMin\":\(number((a.points[1].x - ox) / unit)),\"xMax\":\(number((a.points[2].x - ox) / unit)),"
+                    + "\"yMin\":\(number(-(a.points[2].y - oy) / unit)),\"yMax\":\(number(-(a.points[1].y - oy) / unit))"
+                out.append(object(newID().uuidString, "axes", "\"axes\":{\"_0\":{\(spec)}}", style(a.stroke), label(false)))
+            }
+            let gridNames = names("grid", frames.count + grids.count)
+            func grid(_ name: String, x: Double, y: Double, cell: (Double, Double), _ left: Int, _ right: Int, _ down: Int, _ up: Int, major: Int, shows: Bool, axes: String, _ stroke: Stroke) {
+                let body = "\"origin\":{\"x\":\(number((x - ox) / unit)),\"y\":\(number(-(y - oy) / unit))},\"cell\":{\"x\":\(number(cell.0)),\"y\":\(number(cell.1))},"
+                    + "\"left\":\(left),\"right\":\(right),\"down\":\(down),\"up\":\(up),\"showGrid\":\(shows),\"major\":\(major),\"axes\":{\(axes)}"
+                out.append(object(newID().uuidString, name, "\"grid\":{\"_0\":{\(body)}}", style(stroke), label(false)))
+            }
+            for (f, name) in zip(frames, gridNames) {
+                let a = f.axes, p = a.points, cx = a.steps[0] * unit, cy = a.steps[1] * unit
+                func cells(_ length: Double, _ cell: Double) -> Int { Int(max(0, min(200, (length / cell + 0.2).rounded(.down)))) }
+                grid(name, x: p[0].x, y: p[0].y, cell: (a.steps[0], a.steps[1]), cells(p[0].x - p[1].x, cx), cells(p[2].x - p[0].x, cx), cells(p[2].y - p[0].y, cy), cells(p[0].y - p[1].y, cy),
+                     major: f.grid?.major ?? 0, shows: f.grid != nil, axes: spec(a), a.stroke)
+            }
+            for (g, name) in zip(grids, gridNames.dropFirst(frames.count)) {
+                let nx = g.xs.count - 1, ny = g.ys.count - 1
+                grid(name, x: g.xs[g.left], y: g.ys[ny - g.down], cell: ((g.xs[nx] - g.xs[0]) / Double(nx) / unit, (g.ys[ny] - g.ys[0]) / Double(ny) / unit),
+                     g.left, nx - g.left, g.down, ny - g.down, major: g.major, shows: true, axes: "\"showXAxis\":false,\"showYAxis\":false,\"ownSteps\":true", g.stroke)
+            }
             for (n, id) in zip(nodes, ids) {
-                out.append(object(id, n.name ?? "", "\"freePoint\":{\"x\":\(number(n.x / unit)),\"y\":\(number(-n.y / unit))}",
+                out.append(object(id, n.name ?? "", "\"freePoint\":{\"x\":\(number((n.x - ox) / unit)),\"y\":\(number(-(n.y - oy) / unit))}",
                                   style(n.color, 1.5, showDot: n.dot), label(!n.hidden), hidden: n.hidden))
             }
-            let lineNames = names("s", segments.count), circleNames = names("c", circles.count), arcNames = names("a", arcs.count)
+            let lineNames = names("s", segments.count), circleNames = names("c", circles.count), ellipseNames = names("e", ellipses.count)
+            let arcNames = names("a", arcs.count), curveNames = names("k", curves.count)
             let others = texts.indices.filter { !isName[$0] }
             let textNames = names("t", others.count)
             for (s, name) in zip(segments, lineNames) {
-                out.append(object(newID().uuidString, name, "\"lineThrough\":{\"a\":\"\(ids[s.a])\",\"b\":\"\(ids[s.b])\",\"kind\":\"segment\"}", style(s.stroke), label(false)))
+                out.append(object(newID().uuidString, name, "\"lineThrough\":{\"a\":\"\(ids[s.a])\",\"b\":\"\(ids[s.b])\",\"kind\":\"\(s.isVector ? "vector" : "segment")\"}", style(s.stroke), label(false)))
             }
             for (c, name) in zip(circles, circleNames) {
                 out.append(object(newID().uuidString, name, "\"circleRadius\":{\"center\":\"\(ids[c.center])\",\"radius\":\"\(number(c.radius / unit))\"}", style(c.stroke), label(false)))
             }
+            for (e, name) in zip(ellipses, ellipseNames) {
+                out.append(object(newID().uuidString, name, "\"ellipse\":{\"f1\":\"\(ids[e.f1])\",\"f2\":\"\(ids[e.f2])\",\"through\":\"\(ids[e.through])\"}", style(e.stroke), label(false)))
+            }
             for (a, name) in zip(arcs, arcNames) {
-                out.append(object(newID().uuidString, name, "\"arc\":{\"center\":\"\(ids[a.center])\",\"start\":\"\(ids[a.start])\",\"end\":\"\(ids[a.end])\",\"sector\":false}",
+                out.append(object(newID().uuidString, name, "\"arc\":{\"center\":\"\(ids[a.center])\",\"start\":\"\(ids[a.start])\",\"end\":\"\(ids[a.end])\",\"sector\":\(a.isSector)}",
                                   style(a.stroke), label(false)))
+            }
+            // 曲线照原样子写成一笔批注，能拖动、改颜色和粗细
+            for (c, name) in zip(curves, curveNames) {
+                let points = c.points.map { "{\"x\":\(number(($0.x - ox) / unit)),\"y\":\(number(-($0.y - oy) / unit))}" }.joined(separator: ",")
+                out.append(object(newID().uuidString, name, "\"ink\":{\"_0\":{\"points\":[\(points)],\"highlighter\":false}}", style(c.stroke), label(false)))
             }
             for (i, name) in zip(others, textNames) {
                 let t = texts[i]
-                let latex = "\\text{" + String(String.UnicodeScalarView(t.text.unicodeScalars.filter { !"\\{}".unicodeScalars.contains($0) })) + "}"
-                out.append(object(newID().uuidString, name, "\"text\":{\"x\":\(number(t.x / unit)),\"y\":\(number(-t.y / unit))}", style([0x29, 0x2e, 0x3d, 0xff], 1.5),
+                let latex = "\\text{" + plain(t.text) + "}"
+                out.append(object(newID().uuidString, name, "\"text\":{\"x\":\(number((t.x - ox) / unit)),\"y\":\(number(-(t.y - oy) / unit))}", style([0x29, 0x2e, 0x3d, 0xff], 1.5),
                                   "{\"visible\":true,\"offset\":{\"x\":0,\"y\":0},\"fontSize\":16,\"auto\":false,\"text\":\"\(escaped(latex))\"}"))
             }
-            return "{\"objects\":[" + out.joined(separator: ",") + "]}"
+            return "{" + (axes == nil ? "" : "\"fixed\":true,") + "\"objects\":[" + out.joined(separator: ",") + "]}"
         }
     }
 

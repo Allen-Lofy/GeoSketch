@@ -30,6 +30,7 @@
       <button id="b-undo" title="撤销" aria-label="撤销"><svg viewBox="0 0 22 22"><path d="M7 5 3.5 8.5 7 12M3.8 8.5H13a5 5 0 0 1 0 10H8"/></svg></button>
       <button id="b-redo" title="重做" aria-label="重做"><svg viewBox="0 0 22 22"><path d="m15 5 3.5 3.5L15 12M18.2 8.5H9a5 5 0 0 0 0 10h5"/></svg></button>
       <button id="b-ai" title="AI 助手" aria-label="AI 助手" hidden><svg viewBox="0 0 22 22"><path d="M9 3.5 10.4 7.6 14.5 9 10.4 10.4 9 14.5 7.6 10.4 3.5 9 7.6 7.6zM16 12.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg></button>
+      <button id="b-problem" hidden title="题目栏：把题目放在图旁边" aria-label="题目栏"><svg viewBox="0 0 22 22"><path d="M5 3.5h12v15H5zM8 7.5h6M8 11h6M8 14.5h3.5"/></svg></button>
       <button id="b-axes" title="坐标系：插入、显示或隐藏" aria-label="坐标系"><svg viewBox="0 0 22 22"><path class="shown" d="M3 15.5h16M16.4 12.9l2.6 2.6-2.6 2.6M6.5 19V3M3.9 5.6 6.5 3l2.6 2.6M10.3 14v3M13.8 14v3M5 11.7h3M5 8.6h3"/><path class="off" d="M3 15.5h16M16.4 12.9l2.6 2.6-2.6 2.6M6.5 19V3M3.9 5.6 6.5 3l2.6 2.6M12.6 4.6l5 5M17.6 4.6l-5 5"/></svg></button>
       <button id="b-3d-axes" title="隐藏坐标轴" aria-label="坐标轴" hidden><svg viewBox="0 0 22 22"><path class="shown" d="M9 12.5V2.5M6.6 4.9 9 2.5l2.4 2.4M9 12.5h10.5M17.1 10.1l2.4 2.4-2.4 2.4M9 12.5l-6 6M3 15.1v3.4h3.4"/><path class="off" d="M9 12.5V2.5M6.6 4.9 9 2.5l2.4 2.4M9 12.5h10.5M17.1 10.1l2.4 2.4-2.4 2.4M9 12.5l-6 6M3 15.1v3.4h3.4M14.2 3l4.6 4.6M18.8 3l-4.6 4.6"/></svg></button>
       <button id="b-3d-grid" title="隐藏 xOy 平面上的网格" aria-label="网格" hidden><svg viewBox="0 0 22 22"><path class="shown" d="M7.5 6H20l-5.5 10H2zM11.7 6 6.2 16M15.8 6l-5.5 10M5.7 9.3h12.5M3.8 12.7h12.5"/><path class="off" d="M7.5 6H20l-5.5 10H2zM8.8 8.8l4.4 4.4M13.2 8.8l-4.4 4.4"/></svg></button>
@@ -42,6 +43,12 @@
   </header>
   <main>
     <div id="palette" role="toolbar" aria-label="工具"></div>
+    <aside id="problem" hidden aria-label="题目">
+      <div class="phead"><b>题目</b><span class="sp"></span><button id="problem-less" class="icon" title="字小一点" aria-label="字小一点"><small>A</small>−</button><button id="problem-more" class="icon" title="字大一点" aria-label="字大一点">A＋</button><button id="problem-edit" class="icon" title="改题目（也可以双击题目）" aria-label="改题目"><svg viewBox="0 0 22 22"><path d="M4 18l1-4L15 4l3 3L8 17zM13 6l3 3"/></svg></button><button id="problem-close" class="icon" title="收起题目栏，题目还在" aria-label="收起题目栏">✕</button><button id="problem-done" class="primary">完成</button></div>
+      <div id="problem-body"></div>
+      <div id="problem-edit-box"><textarea id="problem-text" spellcheck="false" aria-label="题目文字"></textarea><p class="cap">公式写在两个 $ 中间，例如 $\frac{1}{2}$</p></div>
+      <div id="problem-grip" title="拖动改宽度"></div>
+    </aside>
     <section id="stage">
       <div id="banner" hidden><span id="banner-text"></span><span class="sp"></span><button id="banner-ok" class="primary"></button><button id="banner-end" title="不再编辑模板">返回原来的画板</button></div>
       <div id="wrap"><div id="update" role="status" hidden></div><canvas id="canvas" tabindex="0" aria-label="画布"></canvas><div id="xform" hidden><label>宽<input id="xf-w" type="text" inputmode="decimal" spellcheck="false" autocomplete="off">%</label><button id="xf-link" class="icon" aria-label="宽高一起改"><svg viewBox="0 0 22 22"><path d="M9 13l4-4M10 6.5l2-2a3.9 3.9 0 0 1 5.5 5.5l-2 2M12 15.5l-2 2A3.9 3.9 0 0 1 4.5 12l2-2"/></svg></button><label>高<input id="xf-h" type="text" inputmode="decimal" spellcheck="false" autocomplete="off">%</label><label id="xf-rot">角度<input id="xf-a" type="text" inputmode="decimal" spellcheck="false" autocomplete="off">°</label><button id="xf-cancel" title="回到变换之前（Esc）">取消</button><button id="xf-ok" class="primary" title="保留结果（回车）">完成</button></div><div id="motion" hidden><div id="timeline"><button id="tl-start" title="回到开头">⏮</button><input id="tl-bar" type="range" min="0" max="1000" step="1" aria-label="时间轴"><span id="tl-time"></span><button id="tl-origin" title="把现在的位置当作开头：⏮ 回到这里，录视频从这里开始">设为开头</button></div><div id="motion-rows"></div></div></div>

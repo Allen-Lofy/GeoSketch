@@ -102,7 +102,16 @@ namespace GeoSketch
         }
 
         // ---------------- TikZ 解析（对应 tikz2wsd.py 的 TikZ 类） ----------------
-        class Shape { public string Kind; public List<double[]> Pts; public double[] P; public double R; public double A0, A1; public Dictionary<string, object> Style; }
+        class Shape { public string Kind; public List<double[]> Pts; public double[] P; public double R; public double A0, A1; public Dictionary<string, object> Style; public Axes Axes; public List<List<double[]>> Groups; }
+        /// EduEditor 自带的坐标轴。Grid、Minor 是网格的颜色，没有就不画；Names 是原点、x 轴、y 轴的字
+        class Axes
+        {
+            public double[] Origin, Lo, Hi;
+            public string Color = "black", Grid, Minor;
+            public bool Ticks, Numbers, Arrows, IsFrame;
+            public double XStep = 1, YStep = 1;
+            public string[] Names;
+        }
         class TextItem { public string Text; public double X, Y, Fs; }
 
         class TikZ
@@ -151,6 +160,7 @@ namespace GeoSketch
                 {
                     if (st.StartsWith("\\draw") || st.StartsWith("\\fill") || st.StartsWith("\\path")) Draw(st);
                     else if (st.StartsWith("\\node")) Node(st);
+                    else if (st.StartsWith("\\eeaxes")) AddAxes(st);
                 }
                 return this;
             }
@@ -202,6 +212,7 @@ namespace GeoSketch
                     string kv = kv0;
                     string k = kv.ToLowerInvariant();
                     if (k.StartsWith("ee point=")) st["point"] = Num(kv.Split('=')[1]);
+                    else if (k.StartsWith("ee group=")) st["group"] = Num(kv.Split('=')[1]);
                     else if (k.StartsWith("line width"))
                     {
                         try
@@ -248,7 +259,14 @@ namespace GeoSketch
                     for (int si = before; si < Shapes.Count; si++) Shapes[si].Style["fillShape"] = true;
                     return;
                 }
+                int first = Shapes.Count;
                 Path(m.Groups[3].Value, style, false);
+                if (style.ContainsKey("group"))
+                {
+                    var groups = Shapes.Skip(first).Where(s => s.Kind == "line").Select(s => s.Pts).ToList();
+                    Shapes.RemoveRange(first, Shapes.Count - first);
+                    if (groups.Count > 0) Shapes.Add(new Shape { Kind = "lines", Groups = groups, Style = style });
+                }
             }
 
             void Path(string body, Dictionary<string, object> style, bool fill)
@@ -420,6 +438,31 @@ namespace GeoSketch
                 return toks;
             }
 
+            void AddAxes(string st)
+            {
+                var m = Regex.Match(st, @"\\eeaxes\[([^\]]*)\]\s*\(([^)]*)\)\s*\(([^)]*)\)\s*\(([^)]*)\)\s*\{(.*?)\}\|\{(.*?)\}\|\{(.*)\}\s*$", RegexOptions.Singleline);
+                if (!m.Success) return;
+                var a = new Axes { Origin = Pt(m.Groups[2].Value), Lo = Pt(m.Groups[3].Value), Hi = Pt(m.Groups[4].Value) };
+                foreach (var kv in SplitCommas(m.Groups[1].Value))
+                {
+                    var parts = kv.Split('=');
+                    switch (parts[0])
+                    {
+                        case "ticks": a.Ticks = true; break;
+                        case "numbers": a.Numbers = true; break;
+                        case "arrows": a.Arrows = true; break;
+                        case "frame": a.IsFrame = true; break;
+                        case "grid": a.Grid = parts[1]; break;
+                        case "minor": a.Minor = parts[1]; break;
+                        case "xstep": a.XStep = Num(parts[1]); break;
+                        case "ystep": a.YStep = Num(parts[1]); break;
+                        default: a.Color = kv; break;
+                    }
+                }
+                a.Names = new[] { 5, 6, 7 }.Select(i => LatexText(m.Groups[i].Value).Replace("'", "\u2032")).ToArray();
+                Shapes.Add(new Shape { Kind = "axes", Axes = a });
+            }
+
             void Node(string st)
             {
                 var m = Regex.Match(st, @"\\node\s*(\[[^\]]*\])?\s*(\([^)]*\))?\s*at\s*\(([^)]*)\)\s*\{(.*)\}\s*$", RegexOptions.Singleline);
@@ -589,6 +632,18 @@ namespace GeoSketch
                     {
                         xs.Add(sh.P[0] - sh.R); xs.Add(sh.P[0] + sh.R);
                         ys.Add(sh.P[1] - sh.R); ys.Add(sh.P[1] + sh.R);
+                    }
+                    else if (sh.Kind == "lines")
+                    {
+                        foreach (var p in sh.Groups.SelectMany(g => g)) { xs.Add(p[0]); ys.Add(p[1]); }
+                    }
+                    else if (sh.Kind == "axes")
+                    {
+                        // 坐标轴下面、左面还有字：留 4.5 毫米
+                        var a = sh.Axes;
+                        double room = 4.5 / (UnitBp * 25.4 / 72.0);
+                        xs.Add(a.Lo[0]); xs.Add(a.Hi[0]); xs.Add(a.Origin[0] - room);
+                        ys.Add(a.Lo[1]); ys.Add(a.Hi[1]); ys.Add(a.Origin[1] - room);
                     }
                 }
                 double unitMm = UnitBp * BP_MM;
@@ -790,14 +845,19 @@ namespace GeoSketch
         const string HeaderLabelStyle = "4a0002003b0002000000";
         /// Times New Roman 在文件头里的编号；剪贴板格式自带字体名，编号是 0x91
         const int HeaderLabelFont = 0x90, SdeLabelFont = 0x91;
-        /// 字体样式的长度，比模板里的多 6 字节字号
-        const int LabelStyleLength = 16;
         const double DefaultLabelPt = 9;
+        /// 文件头里的字体表：样式的个数、最大的样式编号
+        const int StyleCountAt = 415, StyleMaxAt = 1115;
 
-        static byte[] LabelStyle(int font, double pt)
+        /// 两种字体样式，各 16 字节：0x4a 斜体给标签，0x4b 正体给坐标轴的数字
+        static byte[] LabelStyles(int font, double pt)
         {
-            var b = new List<byte>(Hex("4a002200"));
-            AddU16(b, font); AddU32(b, 2); AddI32(b, Rnd(pt * 100)); AddU16(b, 0);
+            var b = new List<byte>();
+            foreach (int id in new[] { 0x4a, 0x4b })
+            {
+                AddU16(b, id); AddU16(b, 0x22); AddU16(b, font);
+                AddU32(b, id == 0x4a ? 2u : 0u); AddI32(b, Rnd(pt * 100)); AddU16(b, 0);
+            }
             return b.ToArray();
         }
 
@@ -806,7 +866,8 @@ namespace GeoSketch
             var h = new List<byte>(TikzWsdData.FileHeader);
             int at = IndexOf(TikzWsdData.FileHeader, Hex(HeaderLabelStyle));
             h.RemoveRange(at, 10);
-            h.InsertRange(at, LabelStyle(HeaderLabelFont, pt));
+            h.InsertRange(at, LabelStyles(HeaderLabelFont, pt));
+            PutU16(h, StyleCountAt, 76); PutU16(h, StyleMaxAt, 0x4b);
             return h.ToArray();
         }
 
@@ -831,7 +892,7 @@ namespace GeoSketch
         static byte[] BuildTextRecord(string text, double x, double y)
         {
             var rec = new List<byte>(Hex(TikzWsdData.TextNormalProtoHex));
-            rec[0x15] = 0x4a;                                        // 字体样式，见 LabelStyle
+            rec[0x15] = 0x4a;                                        // 字体样式，见 LabelStyles
             PutI32(rec, 0x0d, (int)x);                               // 坐标各 4 字节（和线段的一样）；只写低 16 位时，163 毫米以外的文字会绕回去
             PutI32(rec, 0x11, (int)y);
             byte[] textBytes = Encoding.Unicode.GetBytes(text);
@@ -859,6 +920,50 @@ namespace GeoSketch
             PutF32(rec, 0x1e, 0.5f);
             PutF32(rec, 0x22, 0.5f);
             return rec.ToArray();
+        }
+
+        /// EduEditor 自带的“坐标轴和曲线”。每根轴写着一格多长（1/400 毫米）、一格是几
+        static byte[] BuildAxesRecord(TikZ tk, Axes a, Func<double, double, double[]> place, double unit, int lineWidth)
+        {
+            Func<string, byte[]> color = n => n != null && tk.Colors.ContainsKey(n) ? Bgra(tk.Colors[n]) : null;
+            var p = new List<byte>(Hex("0b32b7000704ffff065000"));
+            AddU16(p, 3);
+            foreach (var w in new[] { place(a.Origin[0], a.Origin[1]), place(a.Lo[0], a.Hi[1]), place(a.Hi[0], a.Lo[1]) }) { AddI32(p, Rnd(w[0])); AddI32(p, Rnd(w[1])); }
+            byte[] grid = color(a.Grid), minor = color(a.Minor);
+            foreach (double step in new[] { a.XStep, a.YStep })
+            {
+                // 刻度朝上、朝右；数字在下面、左面；网格一级或两级
+                AddU16(p, (a.Numbers ? 2 << 4 : 0) | (grid == null ? 0 : minor == null ? 1 : 2) << 6 | (a.Ticks ? 1 << 8 : 0));
+                int length = Math.Max(400, Math.Min(40000, Rnd(step * unit)));
+                // 小于 400 的以 0.25 毫米为单位，在 EduEditor 的对话框里显示成整齐的毫米数
+                AddU16(p, length % 100 == 0 && length < 40000 ? length / 100 : length);
+                AddI32(p, 10);
+                AddI32(p, Rnd(step * 10000));
+            }
+            p.Add(0);
+            // 刻度的高度。最小的一种用不到，借来记住这是画板上的一个对象，不是画板的坐标系
+            foreach (int v in new[] { 400, 80, a.IsFrame ? 39 : 40 }) AddU16(p, v);
+            p.AddRange(Hex("01ff000001ff0000280028002800000000"));
+            p.AddRange(grid ?? new byte[] { 0x5b, 0xad, 0xff, 0xff });
+            p.AddRange(minor ?? new byte[] { 0xff, 0xcc, 0x99, 0xff });
+            p.AddRange(new byte[] { 0xdc, 0xdc, 0xdc, 0xff, 0, 0, 0, 0, 1 });
+            AddF32(p, 1); AddF32(p, 1);
+            AddU16(p, 0x4b);                                                    // 数字的字体样式，见 LabelStyles
+            foreach (float v in new float[] { -400, 400, 0, 100, -400, 0 }) AddF32(p, v);
+            p.Add((byte)((a.Names[0] == "" ? 0 : 1) | (a.Names[1] == "" ? 0 : 2) | (a.Names[2] == "" ? 0 : 4)));
+            foreach (var name in a.Names.Where(n => n != ""))
+            {
+                p.AddRange(Hex("0800010000000000"));
+                AddI32(p, name.Length);
+                foreach (char c in name) AddU16(p, c);
+                AddU16(p, name.Length);
+                p.AddRange(Hex("4a000000ffff0000"));
+            }
+            p.AddRange(color(a.Color) ?? new byte[] { 0, 0, 0, 0xff });
+            p.AddRange(Hex("00110000"));
+            AddI32(p, lineWidth);
+            p.AddRange(a.Arrows ? new byte[] { 0, 4, 2, 3 } : new byte[] { 0, 4, 0, 4 });
+            return p.ToArray();
         }
 
         class WsdBuilder
@@ -911,7 +1016,24 @@ namespace GeoSketch
             int lw = Rnd(tk.LineMm * MM);
             foreach (var sh in tk.Shapes)
             {
-                if (sh.Kind == "line" && sh.Style.ContainsKey("fillShape"))
+                if (sh.Kind == "axes") b.AddPath(BuildAxesRecord(tk, sh.Axes, P, U, lw));
+                else if (sh.Kind == "lines")
+                {
+                    // 一条路径里放很多组线段：在 EduEditor 里是一个对象
+                    var col = Bgra(ColOf(tk, sh.Style));
+                    if (sh.Style.ContainsKey("alpha")) col[3] = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(255 * System.Convert.ToDouble(sh.Style["alpha"]))));
+                    int width = Math.Max(1, Rnd((double)sh.Style["group"] * tk.LineMm * MM));
+                    var groups = new List<List<byte[]>>();
+                    foreach (var g in sh.Groups)
+                    {
+                        var seg = new List<byte> { 0x01, 0x47, 0x00 };
+                        AddU16(seg, g.Count);
+                        foreach (var pt in g) { var w = P(pt[0], pt[1]); AddI32(seg, Rnd(w[0])); AddI32(seg, Rnd(w[1])); }
+                        groups.Add(new List<byte[]> { seg.ToArray() });
+                    }
+                    b.AddPath(BuildEsPath(groups, col, width, null, 0xff, (bool)sh.Style["dot"] ? 1 : (bool)sh.Style["dash"] ? 3 : 0));
+                }
+                else if (sh.Kind == "line" && sh.Style.ContainsKey("fillShape"))
                 {
                     // [改动 2026-12-21] \fill → 带填充的闭合多边形（坐标轴箭头）
                     var fpts = sh.Pts.Select(p => P(p[0], p[1])).ToList();
@@ -983,10 +1105,11 @@ namespace GeoSketch
                     else b.AddCircle(BuildCirclePath(w[0], w[1], sh.R * U, lw, col, FillOf(tk, sh.Style)));
                 }
             }
-            foreach (var t in tk.Texts)
+            // 字数只占一个字节；空的 EE 读到会错位
+            foreach (var t in tk.Texts.Where(t => t.Text.Length > 0))
             {
                 var w = P(t.X, t.Y);
-                b.AddText(BuildTextRecord(t.Text, w[0], w[1]));
+                b.AddText(BuildTextRecord(t.Text.Length > 255 ? t.Text.Substring(0, 255) : t.Text, w[0], w[1]));
             }
             return b.Build();
         }
@@ -1000,18 +1123,17 @@ namespace GeoSketch
         }
 
         // [改动] EduEditor 自己的剪贴板图形格式「SDE Graphics」：
-        //   85 字节头（字体名、字体样式等）+ 画布宽/高(u32×2) + 记录数(u32) + 记录区(与 WSD 记录相同) + 74 字节 0
+        //   101 字节头（字体名、字体样式等）+ 画布宽/高(u32×2) + 记录数(u32) + 记录区(与 WSD 记录相同) + 74 字节 0
         //   实测：把它放上剪贴板，EduEditor 里 Ctrl+V 直接粘出可编辑图形（不是文件图标）
-        const string SdeHeaderStart = "04370800020400000004000000010001002e019100", SdeHeaderEnd = "0000000000000000";
-        const int SdeHeaderLength = 85;
+        const string SdeHeaderStart = "04370800020400000004000000020001002e019100", SdeHeaderEnd = "0000000000000000";
 
         static byte[] SdeHeader(double pt)
         {
             const string font = "Times New Roman";
             var b = new List<byte>(Hex(SdeHeaderStart + "fffeff" + font.Length.ToString("x2")));
             b.AddRange(Encoding.Unicode.GetBytes(font));
-            b.AddRange(Hex("fffeff00" + "4a00"));               // 没有别名；最大的样式编号
-            b.AddRange(LabelStyle(SdeLabelFont, pt));
+            b.AddRange(Hex("fffeff00" + "4b00"));               // 没有别名；最大的样式编号
+            b.AddRange(LabelStyles(SdeLabelFont, pt));
             b.AddRange(Hex(SdeHeaderEnd));
             return b.ToArray();
         }
@@ -1019,7 +1141,7 @@ namespace GeoSketch
         public static byte[] SdeGraphics(byte[] wsd)
         {
             if (wsd == null) return null;
-            int hdrLen = TikzWsdData.FileHeader.Length + 6;
+            int hdrLen = TikzWsdData.FileHeader.Length + 22;
             int recStart = hdrLen + 14;
             int recEnd = wsd.Length - 128;
             if (wsd.Length < hdrLen + 14 + 120 + 8 || recEnd <= recStart) return null;
@@ -1047,73 +1169,6 @@ namespace GeoSketch
                 return bb[0].ToString("R", ci) + "," + bb[1].ToString("R", ci) + "," + bb[2].ToString("R", ci) + "," + bb[3].ToString("R", ci) + "," + U.ToString("R", ci);
             }
             catch { return ""; }
-        }
-
-        /// [改动 2026-12-21] 有坐标系时：不追加原生坐标系，只在画板 world (0,0) 对应位置加一个「O」文字标注（原点），
-        /// 用户照它在 EE 里手动画原生坐标系（或自行对齐）。
-        public static byte[] AppendOriginMark(byte[] sde, int x, int y)
-        {
-            if (sde == null || sde.Length < 200) return sde;
-            int hdr = SdeHeaderLength;
-            if (hdr + 12 >= sde.Length) return sde;
-            uint count = BitConverter.ToUInt32(sde, hdr + 8);
-            int recEnd = sde.Length - 74;
-            if (recEnd <= hdr + 12) return sde;
-            var dot = BuildPointRecord(x, y, 4, new byte[] { 0x00, 0x00, 0x00, 0xff });   // 原点：EduEditor 自己的点
-            var rec = BuildTextRecord("O", x - 1600, y + 250);   // O 标签往左下方偏一点，别压在小黑点上
-            var outb = new List<byte>(sde.Length + rec.Length + dot.Length + 8);
-            for (int i = 0; i < hdr + 8; i++) outb.Add(sde[i]);
-            AddU32(outb, count + 2);
-            for (int i = hdr + 12; i < recEnd; i++) outb.Add(sde[i]);
-            outb.AddRange(dot);
-            outb.AddRange(rec);
-            for (int i = recEnd; i < sde.Length; i++) outb.Add(sde[i]);
-            return outb.ToArray();
-        }
-
-        /// [改动 2026-12-21] 往 SDE Graphics 的记录区末尾追加一条 EE 原生「坐标轴和曲线」记录（count+1）。
-        /// axesBox = "x0,y0,x1,y1"：改这条记录里的范围框（原生块偏移 0x1d/0x21/0x25/0x29 四个 i32），
-        /// 让原生坐标系的大小/位置跟 GeoSketch 的坐标系一致（原点也对齐）。空 = 用块里的默认值。
-        public static byte[] AppendNativeAxes(byte[] sde, string axesBox = null, string tickUnit = null)
-        {
-            if (sde == null || sde.Length < 200) return sde;
-            int hdr = SdeHeaderLength;
-            if (hdr + 12 >= sde.Length) return sde;
-            uint count = BitConverter.ToUInt32(sde, hdr + 8);
-            int recEnd = sde.Length - 74;             // 末尾 74 个 0 之前
-            if (recEnd <= hdr + 12) return sde;
-            var rec = (byte[])EeAxesNative.AxesRecord.Clone();
-            if (!string.IsNullOrEmpty(axesBox))
-            {
-                var parts = axesBox.Split(',');
-                if (parts.Length == 4)
-                {
-                    var offs = new[] { 0x1d, 0x21, 0x25, 0x29 };
-                    for (int k = 0; k < 4; k++)
-                    {
-                        int v;
-                        if (int.TryParse(parts[k], out v)) { var vb = BitConverter.GetBytes(v); for (int j = 0; j < 4; j++) rec[offs[k] + j] = vb[j]; }
-                    }
-                }
-            }
-            if (!string.IsNullOrEmpty(tickUnit))
-            {
-                double tv;
-                if (double.TryParse(tickUnit, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out tv))
-                {
-                    int val = (int)Math.Round(tv * 10000);
-                    var vb = BitConverter.GetBytes(val);
-                    foreach (var off in new[] { 0x35, 0x41 })
-                        for (int j = 0; j < 4; j++) rec[off + j] = vb[j];   // 刻度单位（与画板「刻度间距」一致；0=自动）
-                }
-            }
-            var outb = new List<byte>(sde.Length + rec.Length + 4);
-            for (int i = 0; i < hdr + 8; i++) outb.Add(sde[i]);
-            AddU32(outb, count + 1);
-            for (int i = hdr + 12; i < recEnd; i++) outb.Add(sde[i]);
-            outb.AddRange(rec);
-            for (int i = recEnd; i < sde.Length; i++) outb.Add(sde[i]);
-            return outb.ToArray();
         }
 
         static double[] ColOf(TikZ tk, Dictionary<string, object> style)

@@ -108,7 +108,7 @@ import GeoKernel
         func fails(_ f: (inout Plugin) -> Void) -> Bool { var q = p; f(&q); return (try? Plugin.read(q.file())) == nil }
         #expect(fails { $0.tools[0].icon = "<script>" } && fails { $0.tools[0].icon = "L4 4" } && fails { $0.tools[0].params![0].name = "a b" } && fails { $0.tools[0].params![1].name = "r" })
         #expect(fails { $0.tools[0].params![2].options!.append(.init(title: "坏的", value: "oops")) })
-        do { _ = try Plugin.read(Data(#"{"format":3,"name":"x","tools":"新写法"}"#.utf8)); Issue.record("应该读不了") } catch { #expect(error.localizedDescription.contains("更新的 GeoSketch")) }
+        do { _ = try Plugin.read(Data(#"{"format":9,"name":"x","tools":"新写法"}"#.utf8)); Issue.record("应该读不了") } catch { #expect(error.localizedDescription.contains("更新的 GeoSketch")) }
         // 手写的：不写编号，装两次还是同一个；默认值写成数字；有选项就是选择
         let hand = Data(#"{"name":"手写","author":"群友","tools":[{"name":"圆，1","inputs":["A"],"script":"A=(0,0)\nc=circleRadius(A,\"@r\")","params":[{"name":"r","value":2.5}]}]}"#.utf8)
         let a = try Plugin.read(hand), b = try Plugin.read(hand)

@@ -189,6 +189,8 @@ final class WebApp {
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
         /// 是否显示手写批注、画板上是否有手写批注
         var showInk = true, hasInk = false
+        /// 题目栏
+        var problem: String? = nil, showProblem = false, problemOn = ProblemFeature.on
         /// 迭代工具选完原象点后，状态栏显示“下一步”按钮
         var iterNext = false
         var sheet: SheetState?, curve: CurveState?, help: Int
@@ -254,6 +256,7 @@ final class WebApp {
         if editor.showMotionConsole { let p = buildMotion(); panels["m"] = p; state.motion = p.rows } else { panels["m"] = nil }
         state.rate = editor.animationRate
         state.showInk = editor.showInk
+        state.problem = editor.sketch.problem; state.showProblem = editor.showsProblem
         state.hasInk = editor.hasInk
         state.iterNext = editor.canAdvanceIteration
         state.transform = editor.freeTransform.map {
@@ -346,6 +349,7 @@ final class WebApp {
             ],
             appearance: settings.appearance.rawValue
         )
+        st.problem = sp.sketch.problem; st.showProblem = sp.showsProblem
         st.sections = SpaceTool.defaultLayout.map { sec in
             PaletteSection(name: sec.name, groups: sec.groups.map { $0.map(\.rawValue) })
         }
@@ -700,7 +704,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "hasFigure": return reply(app.figure != nil)
     case "sheetPick": e.sheetPick(at: CGPoint(x: r.x ?? 0, y: r.y ?? 0)); return done()
     case "eeImportUnit": return reply(e.prefs.eeImportUnit)
-    case "tikzTex": return reply(tikzTeXForExport(e, originOnly: r.f == true) ?? "")   // [改动] 给转 WSD 用
+    case "tikzTex": return reply(tikzTeXForExport(e) ?? "")   // [改动] 给转 WSD 用
     case "sheetCancel": app.sheetCancel(); return done()
     case "curveOK": app.commitCurve(enter: false); return done()
     case "curveEnter": app.commitCurve(enter: true); return done()
@@ -960,6 +964,23 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "objects": let ok = Clipboard.Fragment(text: r.v ?? "").map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
     case "restore": let ok = Clipboard.Fragment(png: Data(base64Encoded: r.v ?? "") ?? Data()).map { Clipboard.insert($0, into: e, at: at(r)) } ?? false; _ = done(); return reply(ok)
     case "import": let ok = Clipboard.importImage(Data(base64Encoded: r.v ?? "") ?? Data(), into: e, at: at(r)); _ = done(); return reply(ok)
+    case "problem":   // 题目栏改了字
+        if let sp = app.space { sp.setProblem(r.v) } else { e.setProblem(r.v) }
+        return done()
+    case "problemToggle":
+        if let sp = app.space { sp.toggleProblem() } else { e.toggleProblem() }
+        return done()
+    case "wordProblems":   // Word 文档里的题目。图片原样给网页，由它转成 PNG
+        struct Item: Codable { var title, text: String, pictures: [String] }
+        struct Found: Codable { var problems: [Item], lost: Int }
+        guard let w = try? DocxText.read(Data(base64Encoded: r.v ?? "") ?? Data()) else { return reply(Found?.none) }
+        return reply(Found(problems: w.problems.map { Item(title: $0.title, text: $0.text, pictures: $0.pictures.map { $0.base64EncodedString() }) }, lost: w.lostFormulas))
+    case "problemBoard":   // 一道题 → 一张画板；f：直接放进现在这张空画板
+        struct Item: Codable { var text: String, pictures: [String] }
+        guard let i = try? JSONDecoder().decode(Item.self, from: Data((r.v ?? "").utf8)) else { return reply("") }
+        let s = ProblemBoard.sketch(i.text, i.pictures.compactMap { Data(base64Encoded: $0) }).sketch
+        if r.f == true, app.space == nil, e.isBlankBoard { e.fillBoard(with: s); _ = done(); return reply("") }
+        return reply(String(decoding: (try? JSONEncoder().encode(s)) ?? Data(), as: UTF8.self))
     case "docx": return reply((try? Docx.images(Data(base64Encoded: r.v ?? "") ?? Data()))?.map { $0.base64EncodedString() })
     case "take": let t = app.copyText; app.copyText = nil; return reply(t ?? "")
     case "videoBegin": return reply(app.videoBegin())

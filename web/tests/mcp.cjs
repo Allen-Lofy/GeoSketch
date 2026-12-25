@@ -17,6 +17,7 @@ function file({ op, path: p, to, data }) {   // 和 windows/McpFiles.cs 一样
       case 'copy': fs.copyFileSync(p, to, fs.constants.COPYFILE_EXCL); return {}
       case 'remove': assert(path.dirname(p) === backups); fs.unlinkSync(p); return {}
       case 'list': return { list: fs.readdirSync(p).filter(n => n.endsWith('.' + to)).map(n => path.join(p, n)) }
+      case 'app': return { path: 'C:\\GS\\GeoSketch.exe' }
       case 'backups': return { path: backups }
       case 'timestamp': return { path: '20261224-210000' }
     }
@@ -61,6 +62,12 @@ function file({ op, path: p, to, data }) {   // 和 windows/McpFiles.cs 一样
   assert(tools.includes('draw_figures') && !tools.some(t => ['read_images', 'compare_images', 'export_animation'].includes(t)))
   assert.deepEqual((await rpc('prompts/list')).result.prompts.map(p => p.name), ['draw', 'explain'])
   assert((await rpc('prompts/get', { name: 'draw', arguments: { task: '画圆' } })).result.messages[0].content.text.includes('画圆'))
+
+  // 存了 .geosketch 就告诉模型程序在哪；只存图片不说
+  const where = 'C:\\GS\\GeoSketch.exe', tri = [{ name: '开', script: cases.tri }]
+  assert((await call('create_sketch', { path: path.join(dir, '开.geosketch'), script: cases.tri })).includes(where))
+  assert((await call('draw_figures', { figures: tri, output_dir: path.join(dir, '开一'), formats: ['png', 'geosketch'] })).includes(where))
+  assert(!(await call('draw_figures', { figures: tri, output_dir: path.join(dir, '开二') })).includes(where))
 
   // 开着的窗口：MCP 改的设置、模板、工作区马上看到，而且不会写回旧的
   const win = await ctx.newPage(); await win.goto(url + 'index.html'); await win.waitForFunction(() => window.geo && geo.call('save'))

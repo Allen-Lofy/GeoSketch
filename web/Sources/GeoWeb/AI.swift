@@ -187,9 +187,9 @@ extension WebApp {
         p.caption("自动：习题配图用黑白，讲定理、概念用彩色（按含义配色，带标题和图例）。你说了颜色、线型的按你说的。\n密钥只存在这台电脑上，不会随“导出设置”带走。提问时，当前画板的内容、你加的图片会发给所选的服务商，按它的标准收费。")
         if !nativeExe.isEmpty {
             p.section("让别的 AI 用 GeoSketch（MCP）")
-            p.caption("在 Claude、Cursor、Cherry Studio 这些支持 MCP 的程序里接上以后，可以让它批量画图、改 .geosketch 文件、整理模板。把配置贴进它的 MCP 设置，再重新打开它。更新后 GeoSketch 换了文件夹，要重新拷贝一次。")
+            p.caption("在 Claude、Cursor、Cherry Studio 这些支持 MCP 的程序里接上以后，可以让它批量画图、改 .geosketch 文件、整理模板。类型选 stdio（不是 HTTP）。把配置贴进它的 MCP 设置，再重新打开它。更新后 GeoSketch 换了文件夹，要重新拷贝一次。")
             func quoted(_ s: String) -> String { (try? JSONEncoder().encode(s)).map { String(decoding: $0, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/") } ?? "" }
-            p.buttons([("拷贝配置", { self.copyText = "{\n  \"mcpServers\": {\n    \"geosketch\": { \"command\": \(quoted(self.nativeExe)), \"args\": [\"--mcp\"] }\n  }\n}\n"; self.editor.status.message = "MCP 配置已拷贝" }),
+            p.buttons([("拷贝配置", { self.copyText = "{\n  \"mcpServers\": {\n    \"geosketch\": { \"command\": \(quoted(self.nativeExe)), \"args\": [\"--mcp\"], \"type\": \"stdio\" }\n  }\n}\n"; self.editor.status.message = "MCP 配置已拷贝" }),
                        ("拷贝 Claude Code 命令", { self.copyText = "claude mcp add geosketch -s user -- \"\(self.nativeExe)\" --mcp"; self.editor.status.message = "命令已拷贝，粘贴到终端里运行" })])
         }
         p.section("系统提示词")

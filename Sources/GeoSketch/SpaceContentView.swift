@@ -34,6 +34,7 @@ struct SpaceContentView: View {
         HStack(spacing: 0) {
             SpaceToolPalette(editor: editor)
             Divider()
+            if editor.showsProblem { ProblemPanel(host: editor) }
             VStack(spacing: 0) {
                 if let tid = editor.sketch.templateID { TemplateEditBanner(editor: editor, document: document, templateID: tid) }
                 SpaceCanvasRepresentable(editor: editor)
@@ -62,6 +63,9 @@ struct SpaceContentView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { SpaceViewControls(editor: editor) }
             ToolbarItemGroup {
+                if ProblemFeature.on {
+                    Button { editor.toggleProblem() } label: { Label("题目", systemImage: "doc.plaintext") }.help("题目栏：把题目放在图旁边")
+                }
                 if settings.value.toolbarAssistant {
                     Button(action: toggleAssistant) { Label("AI 助手", systemImage: "sparkles") }
                         .help("AI 助手：用一句话作图、改图" + (ShortcutStore.shared.combo(.assistant).map { "（\($0.display)）" } ?? ""))

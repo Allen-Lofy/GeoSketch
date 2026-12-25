@@ -28,6 +28,8 @@ static class Tests
             Check((string)McpFiles.Do("read", a, null, null)["data"] == Convert.ToBase64String(two) && !yes("isDirectory", a), "MCP：读文件");
             Check(Directory.GetFiles(dir).Length == 1, "MCP：没有留下临时文件");
             Check(error("remove", a) != null && File.Exists(a), "MCP：备份文件夹以外的文件不删");
+            McpFiles.App = @"C:\GS\GeoSketch.exe";
+            Check((string)McpFiles.Do("app", "", null, null)["path"] == McpFiles.App, "MCP：程序的位置");
             Check(error("makeDirectory", McpFiles.Backups) == null, "MCP：备份文件夹");
             var b = Path.Combine(McpFiles.Backups, "b.geosketch"); var c = Path.Combine(McpFiles.Backups, "a.geosketch");
             Check(error("copy", a, b) == null && error("copy", a, c) == null && error("copy", a, c) != null, "MCP：备份，不覆盖已有的");
@@ -44,6 +46,7 @@ static class Tests
     {
         SvgTests(args.Length > 2 ? args[2] : null);
         WsdDashTests();
+        WsdAxesTests();
         WsdScaleTests();
         McpFileTests();
         var png = File.ReadAllBytes(args[0]);
@@ -132,17 +135,35 @@ static class Tests
             SdeImport.ToObjects(System.Convert.FromHexString(hex.PadRight(514, '0')), unit: 4000) ?? "", "\"" + key + "\"").Count;
         Check(Count("04370800020000000000000000660900006d070000a62800004d36000003000000093105000004ffff01603000c0a0440040434401006004000040330000d96621ff00220000a0000000093105000004ffff01603000c0a044004043440100a0230000a0230000d96621ff00220000a0000000093105000004ffff01603000c0a0440040434401000014000060040000d96621ff00220000a0000000", "freePoint") == 3, "从 EduEditor 复制 3 个没有标签的点");
         Check(Count("04370800020000000000000000260800002d06000006370000cd150000010000000f33ff000704ffff000000ff0022000050000000000400040001000100000001473000c0a04400404344020020030000c01200000032000020030000640000", "lineThrough") == 1, "从 EduEditor 复制 1 条线段");
-        // 剪贴板格式的头差一个字节，EduEditor 粘贴时就会闪退：头 85 字节、宽、高、记录数，然后紧跟第一条记录
+        // 剪贴板格式的头差一个字节，EduEditor 粘贴时就会闪退：头 101 字节、宽、高、记录数，然后紧跟第一条记录
         foreach (var pt in new[] { "", ", ee label=14" })
         {
             var sde = TikzWsd.SdeGraphics(TikzWsd.Convert("\\begin{tikzpicture}[x=28.3465bp, y=28.3465bp" + pt + "]\n\\draw (0,0) -- (1,1);\n"
                 + "\\filldraw[fill=black, draw=black, ee point=4] (0,0) circle[radius=2bp];\n\\filldraw[fill=black, draw=black, ee point=4] (1,1) circle[radius=2bp];\n\\node at (2,1) {$A_{1}$};\n\\end{tikzpicture}"));
-            Check(BitConverter.ToInt32(sde, 85 + 8) == 4 && sde[85 + 12] == 0x0f && sde[85 + 13] == 0x33, "SDE 的头和记录数" + pt);
+            Check(BitConverter.ToInt32(sde, 101 + 8) == 4 && sde[101 + 12] == 0x0f && sde[101 + 13] == 0x33, "SDE 的头和记录数" + pt);
             Check(System.Text.Encoding.Unicode.GetString(sde, 25, 30) == "Times New Roman" && BitConverter.ToInt32(sde, 71) == (pt == "" ? 900 : 1400), "SDE 的标签字体和字号" + pt);
         }
     }
 
     /// 线型写进 EduEditor 图形再读回来：实线、虚线、点线各是各的
+    /// EE 自带的坐标轴：200% 拷过去，读回来还是原来的坐标
+    static void WsdAxesTests()
+    {
+        var tex = "\\begin{tikzpicture}[x=56.6929bp, y=56.6929bp]\n\\coordinate (A) at (1,1);\n"
+            + "\\eeaxes[black, ticks=1, numbers=1, xstep=1, ystep=1, arrows=1] (0,0) (-2.6,-2) (2.59,1.99) {O}|{x}|{y};\n"
+            + "\\filldraw[fill=black, draw=black, ee point=4] (A) circle[radius=2bp];\n\\node at (1.1,1.1) {$A$};\n\\end{tikzpicture}";
+        var wsd = TikzWsd.Convert(tex);
+        foreach (var json in new[] { SdeImport.ToObjectsFromWsd(wsd, 4000), SdeImport.ToObjects(TikzWsd.SdeGraphics(wsd), unit: 4000) })
+            Check(json != null && json.StartsWith("{\"fixed\":true,") && json.Contains("\"tickStep\":1,") && json.Contains("\"xLabel\":\"x\"") && json.Contains("\"xMin\":-2.6,")
+                && json.Contains("\"name\":\"A\",\"definition\":{\"freePoint\":{\"x\":1,\"y\":1}}"), "EE 自带的坐标轴");
+        // EE 2.0.8 自己拷出来的，路径换了省字节的写法
+        var grid = SdeImport.ToObjects(System.IO.File.ReadAllBytes("Tests/wsd/EE 拷出的网格.sde"), unit: 4000) ?? "";
+        Check(grid.Contains("\"left\":0,\"right\":6,\"down\":2,\"up\":2,\"showGrid\":true,\"major\":3") && grid.Contains("\"left\":1,\"right\":1,"), "EE 写出的网格");
+        var shapes = SdeImport.ToObjects(System.IO.File.ReadAllBytes("Tests/wsd/EE 拷出的图形.sde"), unit: 4000) ?? "";
+        int Count(string key) => System.Text.RegularExpressions.Regex.Matches(shapes, System.Text.RegularExpressions.Regex.Escape(key)).Count;
+        Check(Count("\"lineThrough\"") == 45 && Count("\"vector\"") == 2 && Count("\"ellipse\"") == 2 && Count("\"arc\"") == 4 && Count("\"ink\"") == 2 && Count("\"circleRadius\"") == 3, "EE 写出的各种图形");
+    }
+
     static void WsdDashTests()
     {
         Check(TikzWsdData.FileHeader.Length == 59984 && System.Text.Encoding.ASCII.GetString(TikzWsdData.FileHeader, 1, 7) == "WSTUDIO", "EduEditor 文件头");

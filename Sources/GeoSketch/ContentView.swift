@@ -63,6 +63,7 @@ struct ContentView: View {
         HStack(spacing: 0) {
             ToolPalette(editor: editor)
             Divider()
+            if editor.showsProblem { ProblemPanel(host: editor, importWord: { editor.importWord() }) }
             VStack(spacing: 0) {
                 if let tid = document.sketch.templateID {
                     TemplateEditBanner(editor: editor, document: document, templateID: tid)
@@ -119,6 +120,9 @@ struct ContentView: View {
         .toolbar {
             // 显示哪些在 设置 → 常规 里选；藏起来的功能菜单里都有
             ToolbarItemGroup {
+                if ProblemFeature.on {
+                    Button { editor.toggleProblem() } label: { Label("题目", systemImage: "doc.plaintext") }.help("题目栏：把题目放在图旁边")
+                }
                 if settings.value.toolbarAssistant {
                     Button { toggle(.assistant) } label: { Label("AI 助手", systemImage: "sparkles") }
                         .help("AI 助手：用一句话作图、改图" + hint(.assistant))
@@ -169,12 +173,14 @@ struct ContentView: View {
         .sheet(item: $editor.editRequest) { req in
             LabelEditorSheet(editor: editor, request: req)
         }
+        .sheet(item: $editor.wordImport) { WordImportSheet(editor: editor, word: $0) }
         .focusedSceneObject(editor)
         .onAppear {
             editor.undoManager = undoManager
+            editor.openBoard = { s in newDocument { SketchDocument(sketch: s) } }
             EditorModel.current = editor
             editor.refreshFollowing = { [weak editor] in if let editor { SceneLinks.shared.refresh(editor) } }
-            editor.openSpaceScene = { s in newDocument { SketchDocument.space([s]) } }
+            editor.openSpaceScene = { s in BoardTabs.openFilled { newDocument { SketchDocument.space([s]) } } }
             editor.openSpaceFigure = { [weak editor] id in
                 guard let editor, case .image(let spec)? = editor.sketch[id]?.definition, let scene = spec.space else { return }
                 if spec.follow != nil, SceneLinks.shared.reveal(scene.id) { return }
