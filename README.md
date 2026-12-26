@@ -83,6 +83,14 @@ xattr -dr com.apple.quarantine /Applications/GeoSketch.app
 
 有问题或建议，到 [Issues](https://github.com/Allen-Lofy/GeoSketch/issues) 里提，或者加 QQ 群 **972442239**。想看代码或自己编译，见[开发说明](docs/开发.md)。
 
+## 请作者喝杯咖啡
+
+GeoSketch 免费，所有功能都不收费。觉得好用，可以用微信扫码请作者喝杯咖啡，完全自愿。
+
+<p align="center">
+  <img src="docs/images/sponsor-wechat.png" width="360" alt="微信赞赏码">
+</p>
+
 ## 许可证
 
 [AGPL-3.0](LICENSE)，另有[补充说明](LICENSE-ADDITIONAL.md)和[第三方声明](THIRD-PARTY-NOTICES.md)。
