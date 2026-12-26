@@ -288,7 +288,7 @@ struct DivideSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("n 等分点").font(.headline)
+            MathText("$n$ 等分点").font(.headline)
             HStack {
                 Text("份数")
                 TextField("", value: $n, format: .number).frame(width: 60)

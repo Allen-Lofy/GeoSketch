@@ -14,6 +14,34 @@ public enum MathFieldLatex {
         return out + rest
     }
 
+    /// 曲线方程 → 输入框：脚本写法（sqrt(2+x)、x^(1/2)）先换成 LaTeX，不然框里是一串字母
+    public static func toField(_ s: String, expression: Bool) -> String { toField(expression ? fromScript(s, always: false) : s) }
+
+    /// 脚本写法的式子 → LaTeX。已经是 LaTeX 的、读不懂的、换了以后意思会变的（例如小数位太多）原样返回。
+    /// always 为 false 时只换框里显示不对的（函数名、带括号的指数），别的照原样，好接着改
+    public static func fromScript(_ s: String, always: Bool = true) -> String {
+        guard !s.isEmpty, !s.contains("\\") else { return s }
+        // 扫一遍：有没有“函数名(”“^(”，有没有排版时会四舍五入的长小数、科学计数法
+        var word = "", digits = 0, afterPoint = false, last: Character = " ", wrong = false, longNumber = false
+        for c in s where c != " " {
+            if c == "(", last == "^" || ExprParser.mathFunctions.contains(word) { wrong = true }
+            if c.isASCII, c.isLetter { if last.isNumber, c == "e" || c == "E" { longNumber = true }; word.append(c) } else { word = "" }
+            if c == "." { afterPoint = true; digits = 0 } else if c.isNumber { digits += 1 } else { afterPoint = false; digits = 0 }
+            if afterPoint, digits > 4 { longNumber = true }
+            last = c
+        }
+        guard always || wrong else { return s }
+        var sides: [String] = []
+        for part in s.split(separator: "=", omittingEmptySubsequences: false) {
+            guard let e = try? ExprParser.parse(String(part)) else { return s }
+            let t = e.latex
+            // x^(1/2) 排成根号，树不同但意思一样：再排一次不变就行；小数位多的排版会四舍五入，不换
+            guard let back = try? ExprParser.parse(t), back == e || (back.latex == t && !longNumber) else { return s }
+            sides.append(t)
+        }
+        return sides.joined(separator: "=")
+    }
+
     /// 输入框 → 存的 LaTeX。expression 为 true 时（曲线方程）再换掉解析器不认识的写法
     public static func fromField(_ s: String, expression: Bool = false) -> String {
         var t = replacingCommand("dyn", in: s) { "{{" + $0 + "}}" }

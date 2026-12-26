@@ -218,7 +218,7 @@ extension EditorModel {
             }.filter { !$0.groups.isEmpty })
         }
         if !preset.isEmpty { p.preset = preset }
-        guard !p.tools.isEmpty || p.templates?.isEmpty == false || p.preset != nil else { throw Plugin.Failure("还没有可以导出的内容") }
+        guard !p.tools.isEmpty || !p.programs.isEmpty || p.templates?.isEmpty == false || p.preset != nil else { throw Plugin.Failure("还没有可以导出的内容") }
         return try p.file()
     }
 }

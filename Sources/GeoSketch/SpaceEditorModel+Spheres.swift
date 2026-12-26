@@ -135,10 +135,10 @@ extension SpaceEditorModel {
         switch SpaceBall.route(body) {
         case .box(let e): rows.append(.init(title: "体对角线是直径", latex: "2R=" + Self.diagonal(e)))
         case .prism(let r, let h):
-            rows.append(.init(title: "底面外接圆半径 r、高 h", latex: "r" + Self.equals(r) + ",\\ h" + Self.equals(h)))
+            rows.append(.init(title: "底面外接圆半径 $r$、高 $h$", latex: "r" + Self.equals(r) + ",\\ h" + Self.equals(h)))
             rows.append(.init(title: "球心在两底外心连线的中点", latex: "R^2=r^2+\\left(\\frac{h}{2}\\right)^2" + Self.equals(b.radius * b.radius)))
         case .cone(let r, let h):
-            rows.append(.init(title: "底面外接圆半径 r、高 h", latex: "r" + Self.equals(r) + ",\\ h" + Self.equals(h)))
+            rows.append(.init(title: "底面外接圆半径 $r$、高 $h$", latex: "r" + Self.equals(r) + ",\\ h" + Self.equals(h)))
             rows.append(.init(title: "球心在高上", latex: "R^2=(h-R)^2+r^2"))
         case nil: break
         }

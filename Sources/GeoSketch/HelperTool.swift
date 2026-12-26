@@ -196,74 +196,171 @@ enum HelperTool {
     // MARK: - 工作区
 
     static func workspaceDump(_ p: Preferences) -> [String: Any] {
-        ["current": p.workspaces.currentID,
-         "workspaces": p.workspaces.all.map { w -> [String: Any] in
-             ["id": w.id, "name": w.name, "builtin": w.builtin, "modified": p.workspaces.state.isModified(w.id), "tools": w.tools]
-         },
+        func dump(_ w: ToolWorkspace) -> [String: Any] {
+            ["id": w.id, "name": w.name, "builtin": w.builtin || w.isSpace, "modified": p.workspaces.state.isModified(w.id), "tools": w.tools,
+             "sections": keepingPlugins(w.layout, of: w).filter { !$0.groups.isEmpty }.map { ["name": $0.name, "groups": $0.groups] as [String: Any] }]
+        }
+        return ["current": p.workspaces.currentID,
+         "folded": p.settings.value.toolbarFolded,
+         "workspaces": p.workspaces.all.map(dump),
+         "space": dump(p.workspaces.state.spaceBar),
+         "allSpaceTools": SpaceTool.allCases.filter { $0 != .select }.map { ["id": $0.rawValue, "title": $0.title] },
          "allTools": Tool.allCases.filter { $0 != .select }.map { ["id": $0.rawValue, "title": $0.title] }]
     }
 
-    static func tools(_ v: Any?) throws -> [String]? {
+    /// 工具的 id 或中文名 → id；工作区里已有的插件工具用 id 写
+    static func tools(_ v: Any?, for w: ToolWorkspace) throws -> [String]? {
         guard let v else { return nil }
         guard let list = v as? [String] else { throw Failure(message: "工具要写成列表") }
+        let all = w.catalog
         return try list.map { t in
-            guard let tool = Tool.allCases.first(where: { $0.rawValue == t || $0.title == t }) else {
-                let near = t.isEmpty ? [] : Tool.allCases.filter { $0.title.contains(t) || $0.rawValue.lowercased().contains(t.lowercased()) }.prefix(6).map(\.title)
-                throw Failure(message: "没有“\(t)”这个工具" + (near.isEmpty ? "（用 list_workspaces 查看全部工具）" : "，相近的：" + near.joined(separator: "、")))
+            if t.hasPrefix(Tool.pluginPrefix), w.tools.contains(t) { return t }
+            if t == "选择" { return Tool.select.rawValue }          // 列表里这么写
+            guard let tool = all.first(where: { $0.id == t }) ?? all.first(where: { $0.title == t }) else {
+                let near = t.isEmpty ? [] : all.filter { $0.title.contains(t) || $0.id.lowercased().contains(t.lowercased()) }.prefix(6).map(\.title)
+                throw Failure(message: (w.isSpace ? "三维工具里" : "") + "没有“\(t)”这个工具" + (near.isEmpty ? "（用 list_workspaces 查看全部工具）" : "，相近的：" + near.joined(separator: "、")))
             }
-            return tool.rawValue
+            return tool.id
         }
+    }
+
+    /// 这个程序不认识插件，默认排列里没有它们：没排进去的插件工具放在最后一栏，不弄丢
+    static func keepingPlugins(_ s: [ToolSection], of w: ToolWorkspace) -> [ToolSection] {
+        let have = Set(s.flatMap(\.tools)), rest = w.tools.filter { $0.hasPrefix(Tool.pluginPrefix) && !have.contains($0) }
+        return rest.isEmpty ? s : s + [ToolSection(id: "plugins", name: "插件工具", groups: rest.map { [$0] })]
+    }
+
+    /// 分栏和分组：sections 整份换；group 把几个工具收成一格，ungroup 拆开。没有写这些时返回 nil
+    static func arranged(_ w: ToolWorkspace, _ req: [String: Any]) throws -> [ToolSection]? {
+        let select = Tool.select.rawValue
+        func title(_ raw: String) -> String { w.catalog.first { $0.id == raw }?.title ?? raw }
+        var out: [ToolSection]?
+        if let raw = req["sections"] {
+            guard let list = raw as? [[String: Any]], !list.isEmpty else { throw Failure(message: "sections 写成 [{\"name\": \"栏名\", \"groups\": [[\"circle\", \"circle3\"], [\"segment\"]]}]") }
+            let old = w.layout
+            var used = Set<String>(), seen = Set<String>()
+            let secs = try list.map { s -> ToolSection in
+                let name = (s["name"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty else { throw Failure(message: "每一栏都要有 name") }
+                guard let groups = s["groups"] as? [Any] else { throw Failure(message: "“\(name)”没有写 groups：一格一个列表，例如 [[\"circle\", \"circle3\"], [\"segment\"]]") }
+                let g = try groups.map { try tools(($0 as? String).map { [$0] } ?? $0, for: w) ?? [] }
+                for t in g.flatMap({ $0 }) where !seen.insert(t).inserted { throw Failure(message: "“\(title(t))”写了两遍，一个工具只能放一处") }
+                // 编号沿用同名的栏：以后往工作区里加工具，还会放回它原来的那一栏
+                let id = old.first { $0.name == name && !used.contains($0.id) }?.id ?? w.defaultTitles.firstIndex(of: name).map { "s\($0)" } ?? ""
+                let free = id.isEmpty || used.contains(id) ? "c" + String(UUID().uuidString.prefix(8)) : id
+                used.insert(free)
+                return ToolSection(id: free, name: name, groups: g)
+            }
+            guard !seen.subtracting([select]).isEmpty else { throw Failure(message: "工具栏里至少要有一个工具") }
+            out = secs
+        }
+        if let list = try tools(req["group"], for: w) {
+            guard Set(list).count == list.count, list.count > 1 else { throw Failure(message: "group 要写两个以上不同的工具") }
+            guard !list.contains(select) else { throw Failure(message: "“选择”总是单独一格") }
+            var s = out ?? keepingPlugins(w.layout, of: w)
+            // 放在第一个工具现在的位置；还没显示的工具跟着加进来
+            guard let at = list.lazy.compactMap({ t in s.firstIndex { $0.tools.contains(t) } }).first else { throw Failure(message: "这几个工具都不在工具栏里，先用 add 加进来") }
+            let anchor = list.first { s[at].tools.contains($0) }!
+            for i in s.indices {
+                s[i].groups = s[i].groups.map { g in i == at && g.contains(anchor) ? list + g.filter { !list.contains($0) } : g.filter { !list.contains($0) } }.filter { !$0.isEmpty }
+            }
+            out = s
+        }
+        if let list = try tools(req["ungroup"], for: w) {
+            guard !list.isEmpty else { throw Failure(message: "ungroup 要写至少一个工具") }
+            var s = out ?? keepingPlugins(w.layout, of: w)
+            for t in list where !s.contains(where: { $0.tools.contains(t) }) { throw Failure(message: "“\(title(t))”不在工具栏里") }
+            for i in s.indices {
+                s[i].groups = s[i].groups.flatMap { g -> [[String]] in
+                    let alone = g.filter(list.contains), rest = g.filter { !list.contains($0) }
+                    return (rest.isEmpty ? [] : [rest]) + alone.map { [$0] }
+                }
+            }
+            out = s
+        }
+        return out.map { keepingPlugins($0, of: w) }
     }
 
     static func changeWorkspace(_ req: [String: Any], _ p: Preferences) throws -> [String: Any] {
         func find() throws -> ToolWorkspace {
             let k = req["workspace"] as? String ?? ""
-            guard let w = p.workspaces.all.first(where: { $0.id == k || $0.name == k }) else {
-                throw Failure(message: "没有“\(k)”这个工作区。现有：" + p.workspaces.all.map(\.name).joined(separator: "、"))
+            if let w = p.workspaces.all.first(where: { $0.id == k || $0.name == k }) { return w }
+            guard k == ToolWorkspace.space.id || k == ToolWorkspace.space.name else {
+                throw Failure(message: "没有“\(k)”这个工作区。现有：" + (p.workspaces.all.map(\.name) + [ToolWorkspace.space.name]).joined(separator: "、"))
             }
-            return w
+            return p.workspaces.state.spaceBar
         }
         /// 按工具栏里的顺序排
-        func ordered(_ ids: Set<String>) -> [String] {
+        func ordered(_ ids: Set<String>, _ w: ToolWorkspace) -> [String] {
             // 插件工具这个程序不认识，原样留在后面
-            Tool.allCases.map(\.rawValue).filter { ids.contains($0) && $0 != Tool.select.rawValue } + ids.filter { $0.hasPrefix(Tool.pluginPrefix) }.sorted()
+            w.catalog.map(\.id).filter { ids.contains($0) && $0 != Tool.select.rawValue } + ids.filter { $0.hasPrefix(Tool.pluginPrefix) }.sorted()
         }
-        var text = ""
+        var text = "", touched = ""
+        guard req["folded"] == nil || req["folded"] is Bool else { throw Failure(message: "folded 写 true 或 false") }
+        if req["sections"] != nil, ["tools", "add", "remove"].contains(where: { req[$0] != nil }) {
+            throw Failure(message: "sections 里已经写明了有哪些工具，不要再写 tools、add、remove")
+        }
         switch req["action"] as? String ?? "" {
         case "create":
-            guard let t = try tools(req["tools"]), !t.isEmpty else { throw Failure(message: "新工作区里至少要有一个工具") }
+            var w = ToolWorkspace(id: "", name: "", tools: [])
+            w.tools = ordered(Set(try tools(req["tools"], for: w) ?? []), w)
+            if let s = try arranged(w, req) { w.setLayout(s) }
+            guard w.tools.contains(where: { $0 != Tool.select.rawValue }) else { throw Failure(message: "新工作区里至少要有一个工具") }
             var id = ""
-            p.workspaces.change { id = $0.create(name: req["name"] as? String ?? "", tools: ordered(Set(t))) }
+            p.workspaces.change { id = $0.create(name: req["name"] as? String ?? "", tools: w.tools, sections: w.sections) }
             if req["use"] as? Bool == true { p.workspaces.currentID = id }
             text = "已新建工作区“\(p.workspaces.state[id]?.name ?? "")”"
         case "update":
             let w = try find()
+            if w.isSpace, req["name"] != nil || req["use"] as? Bool == true { throw Failure(message: "三维工具栏只有一份，所有三维画板都用它：不能改名，也不用切换") }
             var t = Set(w.tools)
-            if let all = try tools(req["tools"]) { t = Set(all) }
-            t.formUnion(try tools(req["add"]) ?? [])
-            t.subtract(try tools(req["remove"]) ?? [])
-            let list = ordered(t)
-            guard !list.isEmpty else { throw Failure(message: "工作区里至少要有一个工具") }
+            if let all = try tools(req["tools"], for: w) { t = Set(all) }
+            t.formUnion(try tools(req["add"], for: w) ?? [])
+            t.subtract(try tools(req["remove"], for: w) ?? [])
+            let list = ordered(t, w)
+            guard !list.isEmpty else { throw Failure(message: "工具栏里至少要有一个工具") }
+            var next = w
+            if req["reset_layout"] as? Bool == true { next.sections = nil }
+            if Set(next.tools) != t { next.tools = list; next.syncSections() }
+            if let s = try arranged(next, req) { next.setLayout(s) }
             p.workspaces.change { $0.update(w.id) { x in
-                if Set(x.tools) != t { x.tools = list }
+                x.tools = next.tools
+                x.sections = next.sections
                 if let n = req["name"] as? String, !n.trimmingCharacters(in: .whitespaces).isEmpty { x.name = n }
             } }
             if req["use"] as? Bool == true { p.workspaces.currentID = w.id }
-            text = "已修改工作区“\(p.workspaces.state[w.id]?.name ?? "")”"
+            touched = w.id
+            text = w.isSpace ? "已修改三维工具栏" : "已修改工作区“\(p.workspaces.state[w.id]?.name ?? "")”"
         case "delete":
             let w = try find()
+            guard !w.isSpace else { throw Failure(message: "三维工具栏不能删除；想恢复原样用 restore") }
             var ok = false
             p.workspaces.change { ok = $0.delete(w.id) }
             guard ok else { throw Failure(message: "至少要留一个工作区") }
             text = "已删除工作区“\(w.name)”" + (w.builtin ? "（自带的，可以用 restore 恢复）" : "")
         case "restore":
-            p.workspaces.change { $0.restoreBuiltins() }
-            text = "自带的工作区已恢复，自己建的不变"
+            if let k = req["workspace"] as? String, !k.isEmpty {
+                // 删掉的自带工作区按原来的名字找
+                let w = try ToolWorkspace.builtins.first { b in (b.id == k || b.name == k) && p.workspaces.state[b.id] == nil } ?? find()
+                guard w.builtin || w.isSpace else { throw Failure(message: "“\(w.name)”是自己建的，没有原样可以恢复") }
+                p.workspaces.change { $0.restore(w.id) }
+                touched = w.id
+                text = "已恢复“\(p.workspaces.state[w.id]?.name ?? w.name)”"
+            } else {
+                p.workspaces.change { $0.restoreBuiltins() }
+                text = "自带的工作区和三维工具栏已恢复，自己建的不变"
+            }
         default: throw Failure(message: "action 只能是 create、update、delete、restore")
+        }
+        if let f = req["folded"] as? Bool, f != p.settings.value.toolbarFolded {
+            p.settings.value.toolbarFolded = f
+            text += f ? "，工具栏已折叠" : "，工具栏已展开"
         }
         p.publish()
         var out = workspaceDump(p)
         out["text"] = text
+        // 只动了三维工具栏：别的工作区不用再列一遍
+        if ToolWorkspace.space.id == touched { out["only"] = "space" }
         return out
     }
 }

@@ -135,13 +135,15 @@ static class Tests
             SdeImport.ToObjects(System.Convert.FromHexString(hex.PadRight(514, '0')), unit: 4000) ?? "", "\"" + key + "\"").Count;
         Check(Count("04370800020000000000000000660900006d070000a62800004d36000003000000093105000004ffff01603000c0a0440040434401006004000040330000d96621ff00220000a0000000093105000004ffff01603000c0a044004043440100a0230000a0230000d96621ff00220000a0000000093105000004ffff01603000c0a0440040434401000014000060040000d96621ff00220000a0000000", "freePoint") == 3, "从 EduEditor 复制 3 个没有标签的点");
         Check(Count("04370800020000000000000000260800002d06000006370000cd150000010000000f33ff000704ffff000000ff0022000050000000000400040001000100000001473000c0a04400404344020020030000c01200000032000020030000640000", "lineThrough") == 1, "从 EduEditor 复制 1 条线段");
-        // 剪贴板格式的头差一个字节，EduEditor 粘贴时就会闪退：头 101 字节、宽、高、记录数，然后紧跟第一条记录
+        // 剪贴板格式的头差一个字节，EduEditor 粘贴时就会闪退：头 117 字节、宽、高、记录数，然后紧跟第一条记录
         foreach (var pt in new[] { "", ", ee label=14" })
         {
             var sde = TikzWsd.SdeGraphics(TikzWsd.Convert("\\begin{tikzpicture}[x=28.3465bp, y=28.3465bp" + pt + "]\n\\draw (0,0) -- (1,1);\n"
                 + "\\filldraw[fill=black, draw=black, ee point=4] (0,0) circle[radius=2bp];\n\\filldraw[fill=black, draw=black, ee point=4] (1,1) circle[radius=2bp];\n\\node at (2,1) {$A_{1}$};\n\\end{tikzpicture}"));
-            Check(BitConverter.ToInt32(sde, 101 + 8) == 4 && sde[101 + 12] == 0x0f && sde[101 + 13] == 0x33, "SDE 的头和记录数" + pt);
+            Check(BitConverter.ToInt32(sde, 117 + 8) == 4 && sde[117 + 12] == 0x0f && sde[117 + 13] == 0x33, "SDE 的头和记录数" + pt);
             Check(System.Text.Encoding.Unicode.GetString(sde, 25, 30) == "Times New Roman" && BitConverter.ToInt32(sde, 71) == (pt == "" ? 900 : 1400), "SDE 的标签字体和字号" + pt);
+            // 样式的个数、最大的编号、每个样式的字号都要对上，不然粘出来是空的
+            Check(BitConverter.ToInt16(sde, 13) == 3 && sde[59] == 0x4c && sde[93] == 0x4c && BitConverter.ToInt32(sde, 103) == (pt == "" ? 1050 : 1400), "SDE 里坐标轴名字的字号" + pt);
         }
     }
 
@@ -161,7 +163,11 @@ static class Tests
         Check(grid.Contains("\"left\":0,\"right\":6,\"down\":2,\"up\":2,\"showGrid\":true,\"major\":3") && grid.Contains("\"left\":1,\"right\":1,"), "EE 写出的网格");
         var shapes = SdeImport.ToObjects(System.IO.File.ReadAllBytes("Tests/wsd/EE 拷出的图形.sde"), unit: 4000) ?? "";
         int Count(string key) => System.Text.RegularExpressions.Regex.Matches(shapes, System.Text.RegularExpressions.Regex.Escape(key)).Count;
-        Check(Count("\"lineThrough\"") == 45 && Count("\"vector\"") == 2 && Count("\"ellipse\"") == 2 && Count("\"arc\"") == 4 && Count("\"ink\"") == 2 && Count("\"circleRadius\"") == 3, "EE 写出的各种图形");
+        Check(Count("\"lineThrough\"") == 46 && Count("\"vector\"") == 3 && Count("\"ellipse\"") == 2 && Count("\"arc\"") == 4 && Count("\"ink\"") == 2 && Count("\"circleRadius\"") == 3, "EE 写出的各种图形");
+        shapes = SdeImport.ToObjects(System.IO.File.ReadAllBytes("Tests/wsd/EE 数轴和弹簧.sde"), unit: 4000) ?? "";
+        Check(Count("\"lineThrough\"") == 85 && Count("\"vector\"") == 7 && Count("\"circleRadius\"") == 7 && Count("\"arc\"") == 1 && Count("\"ink\"") == 2 && Count("\"parametric\"") == 4 && Count("\\\\text{−") == 5, "EE 的数轴、刻度文字、弹簧");
+        shapes = SdeImport.ToObjects(System.IO.File.ReadAllBytes("Tests/wsd/EE 标注和导管.sde"), unit: 4000) ?? "";
+        Check(Count("\"definition\":{\"text\"") == 31 && Count("\"arc\"") == 9 && Count("\"circleRadius\"") == 7 && Count("\\\\text{8.88888}") == 1, "EE 的标注、导管、墙、火柴人");
     }
 
     static void WsdDashTests()

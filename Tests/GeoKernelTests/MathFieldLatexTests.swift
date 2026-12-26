@@ -61,6 +61,25 @@ import Testing
         }
     }
 
+    /// 脚本写法进可视化框先换成 LaTeX；换不了、换了意思会变的原样
+    @Test func scriptBecomesLatex() throws {
+        let f = { MathFieldLatex.toField($0, expression: true) }
+        #expect(f("sqrt(2+a_n)").hasPrefix(#"\sqrt{2+a"#))
+        #expect(f("x^(1/2)") == #"\sqrt{x}"#)
+        #expect(f("sin(2x)+1").contains(#"\sin"#))
+        #expect(f("(x^2-y^2)/2") == "(x^2-y^2)/2", "框里本来就对的不动")
+        for s in ["", "sqrt(", "sqrt(0.123456789x)", #"\sqrt{x}"#, "x^2+1"] { #expect(f(s) == s) }
+        #expect(MathFieldLatex.fromScript("x^2+y^2=2x").contains("="))
+        #expect(MathFieldLatex.toField("sqrt(x)") == "sqrt(x)", "标注里的文字不动")
+        for s in ["sqrt(2+x)", "x^(1/3)", "abs(x-1)/2", "exp(-x)", "root(3,x)", "log(2,x)", "floor(x/2)", "x sin(x)^2", "2^(x+1)-ln(x)"] {
+            let a = try ExprParser.parse(s), b = try ExprParser.parse(MathFieldLatex.fromField(f(s), expression: true)), c = EvalContext(variables: ["x": 1.7])
+            #expect(abs(try a.evaluate(c) - b.evaluate(c)) < 1e-9, "\(s) → \(f(s))")
+        }
+        let s = Sketch(objects: try ConstructionScript.parse("f = function(\"sqrt(x)\")\na = sequence(recursive=\"sqrt(2+a_n)\", first=\"1\", N=5)"))
+        #expect(s.objects.map(s.describeMath).contains(#"函数 $y=\sqrt{x}$"#))
+        #expect(s.objects.map(s.describeMath).contains { $0.hasPrefix(#"递推数列 $a_{n+1}=\sqrt{2+a"#) })
+    }
+
     @Test func dynamicRoundTrip() {
         let s = #"AB={{len(A,B):3}},\ \angle A={{angle(B,A,C)}}^\circ"#
         let f = MathFieldLatex.toField(s)

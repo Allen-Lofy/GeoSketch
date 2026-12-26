@@ -38,7 +38,7 @@ extension CurveInputPanel {
             set: { if seqMode == .explicit { seqExplicitExpr = $0 } else { seqRecursiveExpr = $0 } }
         )
         let startIdx = parsedSeqStart ?? 1
-        let limitNote = "ε–N 演示：带子宽 2ε，从第 N₀ 项起全部落在带内；把 ε 拖小，N₀ 变大"
+        let limitNote = "$\\varepsilon$–$N$ 演示：带子宽 $2\\varepsilon$，从第 $N_0$ 项起全部落在带内；把 $\\varepsilon$ 拖小，$N_0$ 变大"
 
         return VStack(alignment: .leading, spacing: 7) {
             // 第一行：[通项 | 递推]、项数 N、起点
@@ -51,7 +51,7 @@ extension CurveInputPanel {
                 .frame(width: 112)
 
                 HStack(spacing: 4) {
-                    Text("项数 N =").font(.callout).fixedSize()
+                    MathText("项数 $N=$", size: 12).font(.callout).fixedSize()
                     MathField(text: $seqCount, placeholder: "20", focus: focus, fontSize: 13, onSubmit: commit, onCancel: cancel)
                         .frame(width: 64, height: 24)
                 }
@@ -76,7 +76,7 @@ extension CurveInputPanel {
             // 第三行（仅递推）：首项与阶数提示
             if seqMode == .recursive {
                 HStack(spacing: 8) {
-                    Text(SequenceSpec.initialTermsLabel(symbol: sym, start: startIdx, order: order))
+                    MathText(SequenceSpec.initialTermsLabel(symbol: sym, start: startIdx, order: order), size: 12)
                         .font(.callout)
                         .fixedSize()
                     MathField(
@@ -117,9 +117,8 @@ extension CurveInputPanel {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         limitParameterFields
-                        Text(limitNote)
+                        MathText(limitNote, size: 10, dim: true)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                             .fixedSize()
                         Spacer(minLength: 0)
                     }
@@ -128,9 +127,8 @@ extension CurveInputPanel {
                             limitParameterFields
                             Spacer(minLength: 0)
                         }
-                        Text(limitNote)
+                        MathText(limitNote, size: 10, dim: true)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -164,14 +162,14 @@ extension CurveInputPanel {
         }
         VStack(alignment: .leading, spacing: 4) {
             Text("\(style.title)怎么看").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            Text(style.about).font(.caption).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+            MathText(style.about, size: 10).font(.caption).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     @ViewBuilder
     private func sequenceOverlayToggles(effectiveStyle: SequenceSpec.PlotStyle) -> some View {
         if effectiveStyle != .cobweb {
-            Toggle("前 n 项和 Sₙ", isOn: $seqShowSums)
+            Toggle(isOn: $seqShowSums) { MathText("前 $n$ 项和 $S_n$", size: 12) }
                 .toggleStyle(.checkbox)
                 .font(.callout)
                 .fixedSize()
@@ -197,12 +195,12 @@ extension CurveInputPanel {
     @ViewBuilder
     private var limitParameterFields: some View {
         HStack(spacing: 4) {
-            Text("L =").font(.callout).fixedSize()
+            MathText("$L=$", size: 12).font(.callout).fixedSize()
             MathField(text: $seqLimit, placeholder: "0", focus: focus, fontSize: 13, onSubmit: commit, onCancel: cancel)
                 .frame(width: 64, height: 24)
         }
         HStack(spacing: 4) {
-            Text("ε =").font(.callout).fixedSize()
+            MathText("$\\varepsilon=$", size: 12).font(.callout).fixedSize()
             MathField(text: $seqEps, placeholder: "0.1", focus: focus, fontSize: 13, onSubmit: commit, onCancel: cancel)
                 .frame(width: 64, height: 24)
         }

@@ -294,7 +294,7 @@ enum WsdExport {
             b.i32(Int32(name.count))
             for c in name { b.u16(Int(c)) }
             b.u16(name.count)
-            b.data += Bytes(hex: "4a000000ffff0000").data
+            b.data += Bytes(hex: "4c000000ffff0000").data   // 名字的字体样式，见 header
         }
         b.data += color(a.color) ?? [0, 0, 0, 0xff]
         b.data += Bytes(hex: "00110000").data
@@ -315,16 +315,16 @@ enum WsdExport {
 
     /// 文件头。文字用的字体样式（0x4a 号）是 Times New Roman 斜体加字号：
     /// 正好 9 磅时 EduEditor 的“文字标注”认成它自带的“几何”样式，别的字体、字号认不出来。
-    /// 0x4b 号是正体，给坐标轴的数字用
+    /// 0x4b 号是正体，给坐标轴的数字用；0x4c 号是坐标轴的名字，和 EduEditor 自己画的一样是五号，标签设得更大时跟着标签
     private static func header(labelSize: Double) -> [UInt8] {
         let style = Bytes(hex: "4a0002003b0002000000").data
         guard let at = WsdData.fileHeader.firstRange(of: style) else { return WsdData.fileHeader }
         var b = Bytes(Array(WsdData.fileHeader[..<at.lowerBound]))
-        b.put(u16: 76, at: 415)                      // 字体表里样式的个数、最大的编号
-        b.put(u16: 0x4b, at: 1115)
-        for s in ["4a002200900002000000", "4b002200900000000000"] {
+        b.put(u16: 77, at: 415)                      // 字体表里样式的个数、最大的编号
+        b.put(u16: 0x4c, at: 1115)
+        for (s, size) in [("4a002200900002000000", labelSize), ("4b002200900000000000", labelSize), ("4c002200900002000000", max(10.5, labelSize))] {
             b.data += Bytes(hex: s).data
-            b.i32(round(labelSize * 100))
+            b.i32(round(size * 100))
             b.u16(0)
         }
         return b.data + Array(WsdData.fileHeader[at.upperBound...])

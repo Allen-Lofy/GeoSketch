@@ -300,9 +300,7 @@ enum Exporter {
     static func exportPDF(_ e: EditorModel) { e.status.message = "网页版暂时不能导出 PDF，可以用 PNG 或 TikZ" }
     /// SVG：和画布上一样，每个对象一组；带着图形数据，拖回 GeoSketch 可以继续编辑
     static func svgData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {
-        var sketch = editor.sketch
-        if let only { for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true } }
-        var r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
+        var r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
                                showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         r.traces = editor.shownTraces(only: only)
         guard let content = r.contentBounds() else { return nil }
@@ -325,6 +323,8 @@ enum Exporter {
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
         // Windows 普通拷贝也给 Office 一份矢量图。网页 SVG 暂不能画导入的位图，遇到它就只用高清 PNG。
         let format = editor.settings.value.copyFormat
+        // EduEditer 的图形由这段 TikZ 转
+        if format == .sde, let tex = tikzTeXForExport(editor, only: ids) { pb.setString(tex, forType: Clipboard.eeType) }
         let office = app.native && format == .png && !editor.sketch.objects.contains {
             guard ids.contains($0.id), !$0.hidden, case .image(let image) = $0.definition else { return false }
             return image.space == nil

@@ -237,3 +237,26 @@ struct FigureBatchTests {
         #expect(try await m.run("create_template", ["name": "x", "script": "scene(\"一\")\nA = point3(0,0,0)\nscene(\"二\")\nB = point3(0,0,0)"]).text.contains("一个模板只能存一个场景"))
     }
 }
+
+/// AI 画的函数图：没写范围的坐标轴盖住整段曲线；有渐近线的不跟着拉长
+@MainActor @Test func axesCoverTheCurve() throws {
+    func axes(_ t: String) throws -> AxesSpec {
+        guard case .flat(let e) = FigureBatch.Figure(Sketch(objects: try ConstructionScript.parse("ax = axes()\n" + t)), size: CGSize(width: 640, height: 460), style: "plain", settings: SettingsStore.shared),
+              case .axes(let a)? = e.sketch.objects.first(where: { $0.kind == .axes })?.definition else { throw CancellationError() }
+        return a
+    }
+    let line = try axes("f = function(\"0.5x\", xMin=0, xMax=100)")
+    #expect(line.xMax > 100 && line.xMax < 125 && line.yMax > 50 && line.xMin > -20)
+    let two = try axes("f = function(\"0.5x\", xMin=0, xMax=100)\ng = function(\"60-0.4x\", xMin=0, xMax=100)")
+    #expect(two.xMax > 100 && two.yMax > 60)
+    let growth = try axes("f = function(\"exp(x)\", xMin=-3, xMax=4)")
+    #expect(growth.yMax > 54 && growth.xMax > 4)
+    let small = try axes("f = function(\"x^2\", xMin=-2, xMax=2)")
+    #expect(small.yMax < 6 && small.xMax < 4)
+    for t in ["tan(x)", "1/x"] {
+        let a = try axes("f = function(\"\(t)\", xMin=\(t == "1/x" ? 0.05 : -1.5), xMax=\(t == "1/x" ? 4 : 1.5))")
+        #expect(a.yMax < 12 && a.yMin > -12, "\(t) 的坐标轴被渐近线拉长了")
+    }
+    let far = try axes("f = function(\"100/x\", xMin=0.5, xMax=50)")
+    #expect(far.xMax > 50 && far.yMax > 20 && far.yMax < 100)
+}

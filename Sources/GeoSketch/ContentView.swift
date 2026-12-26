@@ -110,6 +110,8 @@ struct ContentView: View {
                 case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
                 case .feedback: FeedbackSheet(sketch: editor.sketch)
                 case .recordVideo: RecordVideoSheet(editor: editor)
+                case .plugin(let c, let f): PluginRunSheet(editor: editor, command: c, file: f)
+                case .pluginCode(let c): PluginCodeSheet(editor: editor, command: c)
                 }
             }
         }
@@ -138,13 +140,14 @@ struct ContentView: View {
                         Button("导出 PDF…") { Exporter.exportPDF(editor) }
                         Button("导出 PNG…") { Exporter.exportPNG(editor) }
                         Button("导出 SVG…") { Exporter.exportSVG(editor) }
-                        Button("导出 WSD（EduEditor）…") { Exporter.exportWSD(editor) }
+                        Button("导出 WSD（EduEditer）…") { Exporter.exportWSD(editor) }
                         Divider()
                         Button("拷贝为 PDF") { Exporter.copyToPasteboard(editor) }
                         Button("拷贝为 SVG") { Exporter.copySVG(editor) }
                         Divider()
                         Button("导出 TikZ…") { editor.activeSheet = .tikz }
                         Button("导出动画（MP4 / GIF）…") { editor.activeSheet = .recordVideo }
+                        PluginMenuItems(editor: editor, exportsOnly: true)
                     } label: {
                         Label("导出", systemImage: "square.and.arrow.up")
                     }
@@ -440,9 +443,17 @@ struct EditorCommands: Commands {
             Divider()
             Button("设置快捷键…") { SettingsWindow.show(.shortcuts) }
         }
-        CommandGroup(after: .windowArrangement) {
-            Divider()
-            WorkspaceMenu()
+        Group {   // 一处最多写十组菜单
+            CommandMenu("插件") {
+                PluginMenuItems(editor: editor)
+                Divider()
+                Button("新建命令…") { editor?.activeSheet = .pluginCode(nil) }.disabled(editor == nil)
+                Button("管理插件…") { editor?.tool = .custom }.disabled(editor == nil)
+            }
+            CommandGroup(after: .windowArrangement) {
+                Divider()
+                WorkspaceMenu()
+            }
         }
         CommandGroup(replacing: .help) {
             Button("入门") { editor?.introRequest += 1 }

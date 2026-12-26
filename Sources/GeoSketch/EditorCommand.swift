@@ -44,7 +44,7 @@ enum EditorCommand: String, CaseIterable {
         case .exportPNG: return "导出 PNG…"
         case .exportSVG: return "导出 SVG…"
         #if os(macOS)
-        case .exportWSD: return "导出 WSD（EduEditor）…"
+        case .exportWSD: return "导出 WSD（EduEditer）…"
         #endif
         case .copyPDF: return "拷贝为 PDF"
         case .copySVG: return "拷贝为 SVG"

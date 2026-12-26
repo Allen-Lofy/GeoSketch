@@ -34,6 +34,8 @@ namespace GeoSketch
             if (emf && !string.IsNullOrEmpty(svg))
             {
                 try { hemf = EmfRenderer.Create(svg); } catch { hemf = IntPtr.Zero; }   // 画不出来就只给图片
+                // 有的环境（Wine）给的句柄是空的：放不进剪贴板，也按画不出来算
+                if (hemf != IntPtr.Zero && EmfNative.GetEnhMetaFileBits(hemf, 0, null) == 0) hemf = IntPtr.Zero;
             }
             var items = new List<KeyValuePair<uint, byte[]>> { new KeyValuePair<uint, byte[]>(Objects, Encoding.UTF8.GetBytes(objects + "\0")) };
             if (png.Length == 0 && !string.IsNullOrEmpty(svg) && !emf) items.Add(new KeyValuePair<uint, byte[]>(Svg, Encoding.UTF8.GetBytes(svg)));

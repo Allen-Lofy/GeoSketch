@@ -195,9 +195,9 @@ import Testing
         #expect(abs(quad.extrema[0].point.x - 1) < 1e-6)
         #expect(abs(quad.extrema[0].point.y - (-1)) < 1e-6)
         #expect(quad.yIntercept != nil && abs(quad.yIntercept!.y) < 1e-9)
-        #expect(quad.zerosText == "x = 0, 2")
-        #expect(quad.extremaText == "极小 (1, -1)")
-        #expect(quad.yInterceptText == "(0, 0)")
+        #expect(quad.zerosText == "$x=0$，$2$")
+        #expect(quad.extremaText == #"极小 $(1,\,-1)$"#)
+        #expect(quad.yInterceptText == #"$(0,\,0)$"#)
 
         // 极大值尖点与绝对值
         let peak = try #require(CurveAssistant.properties(

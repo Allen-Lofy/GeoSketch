@@ -5,6 +5,7 @@ import Foundation
 /// 格式对照 EduEditor-mac-research 的 WsdContent.swift，画法用 EE 2.0.8 逐种试过。每条记录开头是种类 u16、标志 u32、ffff：
 ///   330f 路径：线条样子，然后是几组线段   3109、320b、3a03 单独一条线段，线条样子在后面
 ///   3908 文字框、图片                       3008 组合：外框线段，里面的记录
+///   3e00 尺寸标注：一条线段，后面没有线条样子（在样式表里）
 /// 线段开头是种类 u16 和变形矩阵（一个字节说明后面有哪几个数）。
 struct WsdRecords {
     typealias Point = (x: Double, y: Double)
@@ -43,24 +44,39 @@ struct WsdRecords {
         case ellipse(Point, Point, through: Point)
         case arc(Point, start: Point, end: Point, isSector: Bool)
         case curve([Point])
-        case text(String, Point)
+        /// isNumber：刻度上的数字，不会是旁边点的名字
+        case text(String, Point, isNumber: Bool = false)
+        /// 椭圆的一半：中心、t = 0 和 t = π/2 时离中心多远，t 从 0 到 π
+        case half(Point, Point, Point)
         case axes(Axes)
     }
     private struct Segment {
-        var kind = 0, matrix = Matrix(), points: [Point] = [], numbers: [Double] = [], flag = 0, text = "", axes = Axes()
+        var kind = 0, matrix = Matrix(), points: [Point] = [], numbers: [Double] = [], flag = 0, text = "", axes = Axes(), dimension: WsdDimensions.Content?
     }
 
     private let b: [UInt8]
     private var p: Int
+    /// 2.0.0.46 以前的文件，光线的标志少一位
+    private let isOld: Bool
     /// 读到了文件外面
     private var isBad = false
     private(set) var items: [(kind: Kind, stroke: Stroke)] = []
 
-    init(_ b: [UInt8], at p: Int) { (self.b, self.p) = (b, p) }
+    init(_ b: [UInt8], at p: Int) {
+        (self.b, self.p) = (b, p)
+        // 版本：文件里在 WSTUDIO 后面，剪贴板里在第一个字节后面
+        let at = b.count > 12 && b[1] == 0x57 && b[2] == 0x53 ? 8 : b.count > 12 && b[0] == 4 ? 1 : nil
+        isOld = at.map { b[$0 + 3] < 2 || b[$0 + 3] == 2 && b[$0 + 2] == 0 && b[$0 + 1] == 0 && b[$0] < 0x2e } ?? false
+    }
 
     /// 这里是不是一条记录的开头
     private static func isStart(_ b: [UInt8], _ k: Int) -> Bool {
-        guard k + 10 <= b.count, b[k + 5] == 4, b[k + 6] == 0xff, b[k + 7] == 0xff else { return false }
+        guard k + 10 <= b.count, b[k + 6] == 0xff, b[k + 7] == 0xff else { return false }
+        // 刻度文字、火柴人和尺寸标注的标志短，最高的字节是 0
+        if b[k + 5] == 0 {
+            return b[k] == 0x09 && b[k + 1] == 0x31 && b[k + 9] == 0x60 && [0x0a, 0x0b, 0x0e].contains(b[k + 8]) || b[k] == 0 && b[k + 1] == 0x3e && b[k + 9] & 0xfe == 0x80
+        }
+        guard b[k + 5] == 4 else { return false }
         switch (b[k + 1], b[k]) {
         case (0x33, 0x0f), (0x31, 0x09), (0x32, 0x0b), (0x3a, 0x03), (0x39, 0x08), (0x30, 0x08): return true
         default: return false
@@ -128,7 +144,7 @@ struct WsdRecords {
             var s = stroke()
             if flags & 0x30 != 0 { s.startArrow = u16() & 0xff != 0; s.endArrow = u16() & 0xff != 0 }
             guard let groups = path() else { return false }
-            draw(groups, isClosed: flags & 0x1000 != 0, s, t)
+            draw(groups, isClosed: flags & 0x1000 != 0, isPath: true, s, t)
         case 0x3109, 0x320b, 0x3a03, 0x3908:
             guard let g = segment(isShared: false) else { return false }
             var s = stroke()
@@ -140,6 +156,9 @@ struct WsdRecords {
             }
             guard !isBad else { return false }
             draw([[g]], isClosed: false, s, t)
+        case 0x3e00:
+            guard let g = segment(isShared: false) else { return false }
+            draw([[g]], isClosed: false, Stroke(color: [0, 0, 0, 0xff], width: WsdDimensions.lineWidth), t)
         case 0x3008:
             guard u16() == 0xb001 else { return false }
             // 移动、旋转记在外框上；最后的矩阵 EE 不用
@@ -206,22 +225,58 @@ struct WsdRecords {
             s.points = (0..<n).map { _ in r.point() }
         }
         switch s.kind {
-        case 0x4285, 0x4701...0x4704, 0x4708, 0x6001, 0x7001, 0x7002: points(&self)
+        case 0x4285, 0x4701...0x4704, 0x4708, 0x4a8a, 0x6001, 0x7001, 0x7002: points(&self)
         case 0x4281: points(&self); skip(5)
         case 0x4283: points(&self); skip(16)
-        case 0x4488, 0x4705: points(&self); skip(4)
-        case 0x4489: points(&self); skip(8)
+        // 墙的厚、圆角的半径、分段线的高；导管是圆角的半径和粗
+        case 0x4488, 0x4705, 0x6004: points(&self); s.numbers = [Double(i32())]
+        case 0x4489: points(&self); s.numbers = [Double(i32()), Double(i32())]
         case 0x4284: points(&self); s.numbers = (0..<4).map { _ in f32() }
-        case 0x4282, 0x42c1, 0x4306, 0x4307:
+        case 0x4282, 0x42c1, 0x4306, 0x4307, 0x5005, 0x6003:
             points(&self)
             s.flag = i32()
             s.numbers = (0..<3).map { _ in f32() }
             s.points.append(point())
-        case 0x4286:
+            // 条数或间隔，里圈的半径
+            if s.kind == 0x5005 { s.numbers += [Double(u8()), f32()] }
+            if s.kind == 0x6003 { s.numbers += [Double(i32()), f32()] }
+        case 0x5001...0x5003, 0x6007, 0x6009, 0x600a, 0x600b:
+            // 刻度的高（文字刻度是字体）、一小格、标志；文字刻度再加原点处的数、一大格增加多少
+            points(&self)
+            s.numbers = [Double(u16()), Double(u16())]
+            s.flag = u8()
+            if s.kind == 0x600a || s.kind == 0x600b { s.numbers += [Double(i32()), Double(i32())] }
+        case 0x5004: points(&self); s.flag = u8() | (isOld ? 0x80 : 0)
+        case 0x410b, 0x410c: points(&self); s.numbers = [Double(i32()), Double(i32()), Double(u8())]
+        case 0x410d: points(&self); s.numbers = [Double(i32()), Double(i32())]
+        case 0x4c0e, 0x480f: points(&self); s.numbers = [Double(u16())]; s.flag = u8()
+        case 0x6005: points(&self); s.numbers = [Double(u16())]
+        // 四肢直的还是弯的、身高，13 个关节的角度和长度
+        case 0x600e: points(&self); s.numbers = [Double(u32()), Double(i32())]; for _ in 0..<13 { s.numbers.append(f32()) }; for _ in 0..<13 { s.numbers.append(Double(u16())) }
+        case 0x8001...0x8004, 0x8006...0x800d, 0x800f, 0x8103:
+            points(&self)
+            skip(2)
+            guard let d = dimension(s.kind) else { return nil }
+            s.dimension = d
+            switch s.kind {
+            case 0x8003, 0x8103: s.numbers = [Double(u16())]
+            case 0x800f: skip(2)
+            case 0x8004: s.numbers = [Double(u8())]
+            case 0x8006, 0x8007: for _ in 0..<4 { s.numbers.append(Double(i32())) }; s.numbers.append(f32())
+            case 0x8008: skip(4)
+            case 0x800a, 0x800d: s.numbers = [f32(), Double(i32()), Double(i32())]
+            case 0x800b: s.numbers = [Double(i32()), f32()]
+            case 0x800c: skip(6)
+            default: break
+            }
+        case 0x6010: points(&self); s.flag = u8(); s.numbers = [Double(u16())]
+        case 0x6002: points(&self); skip(5); s.flag = u16()
+        case 0x4286, 0x4087:
             if !isShared { s.matrix = matrix() }
             s.flag = u8()
             s.points = [point()]
             s.numbers = [f32(), Double(i32())]
+            if s.kind == 0x4087 { s.numbers += [f32(), Double(i32())] }
         case 0x600d:
             // 正文、上标、下标的字数
             points(&self)
@@ -249,6 +304,34 @@ struct WsdRecords {
         default: return nil
         }
         return isBad ? nil : s
+    }
+
+    /// 标注的文字：横竖标注和角度标注是一棵树，其余的只有几段文字
+    private mutating func dimension(_ kind: Int) -> WsdDimensions.Content? {
+        var d = WsdDimensions.Content()
+        let isArc = kind == 0x8002
+        if kind == 0x8001 || isArc {
+            d.angle = f32()
+            if isArc { d.radius = Double(i32()) }
+            for _ in 0..<u8() { guard let item = item(isArc, isMain: true, 0) else { return nil }; d.items.append(item) }
+        } else {
+            for _ in 0..<u8() { guard let text = box() else { return nil }; d.texts.append(text) }
+        }
+        return isBad ? nil : d
+    }
+
+    /// 一项标注。各层的第一项（isMain）后面还有层高和接着往后标的几项
+    private mutating func item(_ isArc: Bool, isMain: Bool, _ depth: Int) -> WsdDimensions.Item? {
+        guard depth < 20, let text = box() else { return nil }
+        var one = WsdDimensions.Item(text: text, place: point(), end: isArc ? (f32(), Double(i32())) : point())
+        let count = u8()
+        if isArc { one.isForward = u8() & 1 != 0 }
+        for _ in 0..<count { guard let child = item(isArc, isMain: true, depth + 1) else { return nil }; one.children.append(child) }
+        if isMain {
+            one.level = Double(i32())
+            for _ in 0..<u8() { guard let next = item(isArc, isMain: false, depth + 1) else { return nil }; one.next.append(next) }
+        }
+        return isBad ? nil : one
     }
 
     private mutating func axes() -> Axes? {
@@ -314,7 +397,7 @@ struct WsdRecords {
 
     private static func isNear(_ a: Point, _ b: Point) -> Bool { abs(a.x - b.x) <= 2 && abs(a.y - b.y) <= 2 }
 
-    private mutating func draw(_ groups: [[Segment]], isClosed: Bool, _ s: Stroke, _ outer: Matrix) {
+    private mutating func draw(_ groups: [[Segment]], isClosed: Bool, isPath: Bool = false, _ s: Stroke, _ outer: Matrix) {
         var chains: [[Point]] = [], isGrid = isClosed
         for group in groups {
             var chain: [Point] = [], first: Point?, last: Point?, count = 0
@@ -322,13 +405,28 @@ struct WsdRecords {
             func flush() { if chain.count > 1 { chains.append(chain) }; chain = [] }
             for g in group {
                 let t = outer.after(g.matrix)
+                if let d = g.dimension { if let d = WsdDimensions(g.kind, g.points, g.numbers, d) { dimension(d, t, s) }; continue }
+                if g.kind == 0x4705 {
+                    // 圆角线和别的线段一样接在前一段后面
+                    var q = g.points.map { t($0) }
+                    if let last, !q.isEmpty { q[0] = last }
+                    guard let m = WsdMarks(g.kind, q, [g.numbers[0] * t.scale], 0) else { continue }
+                    flush()
+                    marks(m, Matrix(), s, isLine: true)
+                    count += q.count
+                    first = first ?? q[0]
+                    last = q[q.count - 1]
+                    continue
+                }
+                // 光线放在路径里时就是一条折线，箭头归整条路径管
+                if !isPath || g.kind != 0x5004, let m = WsdMarks(g.kind, g.points, g.numbers, g.flag) { marks(m, t, s, isGrid: g.kind == 0x6002); continue }
                 let line = straight(g, t)
                 // 曲线、弧另外记下，这里只管它们的两端
                 guard let points = line ?? bent(g, t, s, from: last), !points.isEmpty else { continue }
                 count += points.count
                 if line == nil {
                     flush()
-                } else if let last, g.kind != 0x4281, g.kind != 0x4283, g.kind != 0x4286 {
+                } else if let last, g.kind != 0x4281, g.kind != 0x4283, g.kind != 0x4286, g.kind != 0x4087 {
                     // 后一段的起点不算数，EE 直接从前一段的终点画过去
                     if chain.isEmpty { chain = [last] }
                     chain += points.dropFirst()
@@ -349,10 +447,69 @@ struct WsdRecords {
         if !chains.isEmpty { items.append((.lines(chains, isClosed: isClosed, isGrid: isGrid), s)) }
     }
 
+    /// 从 a 到 b 的圆弧，a、b、c 是变形以前的位置。画板上的弧逆时针从起点到终点，翻过面的再反过来
+    private mutating func arc(_ c: Point, _ a: Point, _ b: Point, isClockwise: Bool, isSector: Bool = false, _ t: Matrix, _ s: Stroke) {
+        let isSwapped = isClockwise != (t.area < 0)
+        items.append((.arc(t(c), start: t(isSwapped ? b : a), end: t(isSwapped ? a : b), isSector: isSector), s))
+    }
+
+    /// 尺寸标注：线、弧、圆圈和文字
+    private mutating func dimension(_ d: WsdDimensions, _ t: Matrix, _ s: Stroke) {
+        for l in d.strokes {
+            var one = s
+            (one.startArrow, one.endArrow) = (l.start, l.end)
+            items.append((.lines([l.points.map { t($0) }], isClosed: false, isGrid: false), one))
+        }
+        for a in d.arcs {
+            func at(_ v: Double) -> Point { (a.center.x + a.radius * sin(a.from + v), a.center.y - a.radius * cos(a.from + v)) }
+            if a.sweep > 2 * .pi - 1e-4 { ellipse(a.center, a.radius, a.radius, t, s, isRound: false) } else { arc(a.center, at(0), at(a.sweep), isClockwise: true, t, s) }
+        }
+        for r in d.rounds { ellipse(r.center, r.rx, r.ry, t, s, isRound: false) }
+        for c in d.curves { items.append((.curve(Self.sampled(c.map { t($0) })), s)) }
+        for p in d.dots { items.append((.dot(t(p)), s)) }
+        for l in d.bars { var bold = s; bold.width *= 3; items.append((.lines([l.map { t($0) }], isClosed: false, isGrid: false), bold)) }
+        for l in d.labels {
+            // 画板上的字总是横着写：离斜的、竖的线按字的宽度让开
+            var p = t(l.at)
+            let x = t.a * l.side.x + t.c * l.side.y, y = t.b * l.side.x + t.d * l.side.y, k = (x * x + y * y).squareRoot()
+            if k > 0 { let d = abs(x) / k * (WsdDimensions.width(l.text) / 2 + 200) + abs(y) / k * WsdDimensions.away; p = (p.x + x / k * d, p.y + y / k * d) }
+            items.append((.text(l.text, p, isNumber: true), s))
+        }
+    }
+
+    /// 数轴、刻度、弹簧这类由许多线组成的。isLine：连成一条，两头的箭头要留着
+    private mutating func marks(_ m: WsdMarks, _ t: Matrix, _ s: Stroke, isGrid: Bool = false, isLine: Bool = false) {
+        var plain = s
+        (plain.startArrow, plain.endArrow) = (false, false)
+        for a in m.arrows { items.append((.lines([a.map { t($0) }], isClosed: false, isGrid: false), s)) }
+        if !m.lines.isEmpty { items.append((.lines(m.lines.map { l in l.map { t($0) } }, isClosed: false, isGrid: isGrid), isLine ? s : plain)) }
+        for a in m.arcs { arc(a.center, a.start, a.end, isClockwise: true, t, plain) }
+        for c in m.circles { ellipse(c.center, c.radius, c.radius, t, plain, isRound: false) }
+        for c in m.curves { items.append((.curve(Self.sampled(c.map { t($0) })), plain)) }
+        // 字的正中比对着的点偏右、偏下一点，靠边对齐的按小五号估宽度
+        for l in m.labels {
+            let p = t(l.at), half = 300 * Double(l.text.utf16.count)
+            items.append((.text(l.text, (p.x + [150, half, 300 - half][min(l.align, 2)], p.y + 300), isNumber: true), plain))
+        }
+    }
+
+    /// 三次曲线上取点
+    private static func sampled(_ q: [Point]) -> [Point] {
+        guard q.count > 3, q.count % 3 == 1 else { return q }
+        var out = [q[0]]
+        for i in stride(from: 0, to: q.count - 1, by: 3) {
+            for k in 1...12 {
+                let v = Double(k) / 12, u = 1 - v, w = [u * u * u, 3 * u * u * v, 3 * u * v * v, v * v * v]
+                out.append((w[0] * q[i].x + w[1] * q[i + 1].x + w[2] * q[i + 2].x + w[3] * q[i + 3].x, w[0] * q[i].y + w[1] * q[i + 1].y + w[2] * q[i + 2].y + w[3] * q[i + 3].y))
+            }
+        }
+        return out
+    }
+
     /// 由直线组成的线段经过的点
     private func straight(_ g: Segment, _ t: Matrix) -> [Point]? {
         switch g.kind {
-        case 0x4701, 0x4702, 0x4704, 0x4488, 0x4489: return g.points.map { t($0) }
+        case 0x4701, 0x4702, 0x4704, 0x5004: return g.points.map { t($0) }
         case 0x4281, 0x4283:
             guard g.points.count > 1 else { return [] }
             let (a, c) = (g.points[0], g.points[1])
@@ -364,6 +521,14 @@ struct WsdRecords {
             return (0...n).map { i in
                 let a = g.numbers[0] + Double(i % n) * 2 * .pi / Double(n)
                 return t((c.x + g.numbers[1] * sin(a), c.y - g.numbers[1] * cos(a)))
+            }
+        case 0x4087:
+            // 角的个数是（记的数 − 1）÷ 2，里外交替
+            let n = (g.flag - 1) / 2, c = g.points[0]
+            guard n > 1 else { return [] }
+            return (0...2 * n).map { i in
+                let k = i % (2 * n), a = g.numbers[k % 2 * 2] + Double(k / 2) * 2 * .pi / Double(n), r = g.numbers[k % 2 * 2 + 1]
+                return t((c.x + r * sin(a), c.y - r * cos(a)))
             }
         case 0x4282, 0x42c1, 0x4306, 0x4307: return g.numbers[0] > 0 ? nil : g.points.dropLast().map { t($0) }
         default: return nil
@@ -381,22 +546,40 @@ struct WsdRecords {
             ellipse(((p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2), abs(p[1].x - p[0].x) / 2, abs(p[1].y - p[0].y) / 2, t, s, isRound: false)
         case 0x4282, 0x42c1, 0x4306, 0x4307:
             let c = p[p.count - 1], r = g.numbers[0]
-            func at(_ a: Double) -> Point { t((c.x + r * sin(a), c.y - r * cos(a))) }
-            // 角度从正上方顺时针算；标志为 1 时从第一个画到第二个。画板上的弧逆时针从起点到终点，翻过面的再反过来
-            let isSwapped = (g.flag & 1 != 0) != (t.area < 0)
-            items.append((.arc(t(c), start: at(g.numbers[isSwapped ? 2 : 1]), end: at(g.numbers[isSwapped ? 1 : 2]), isSector: g.kind == 0x4282), s))
-            return g.kind == 0x4282 ? nil : [at(g.numbers[1]), at((g.numbers[1] + g.numbers[2]) / 2), at(g.numbers[2])]
-        case 0x4703, 0x4705, 0x4708:
+            func at(_ a: Double) -> Point { (c.x + r * sin(a), c.y - r * cos(a)) }
+            // 角度从正上方顺时针算；标志为 1 时从第一个顺时针画到第二个
+            arc(c, at(g.numbers[1]), at(g.numbers[2]), isClockwise: g.flag & 1 != 0, isSector: g.kind == 0x4282, t, s)
+            return g.kind == 0x4282 ? nil : [at(g.numbers[1]), at((g.numbers[1] + g.numbers[2]) / 2), at(g.numbers[2])].map { t($0) }
+        case 0x6003:
+            // 同心圆：从外向里，每隔一段一个，画到里圈为止；没画满一格的也补一个。两头的半径哪个大都行
+            let c = p[p.count - 1], n = g.numbers, isFull = abs(n[2] - n[1]) < 1e-4 || abs(n[2] - n[1]) > 2 * .pi - 1e-4
+            let big = max(n[0], n[4]), small = max(min(n[0], n[4]), 0), step = max(n[3], big / 200), gap = big - small
+            guard big > 0, big < 1e9, n[3] > 1 else { return nil }
+            for i in 0..<(Int(gap / step) + 1 + (gap.truncatingRemainder(dividingBy: step) > 10 && small > step ? 1 : 0)) {
+                let r = big - Double(i) * step
+                guard r > 0 else { break }
+                if isFull { ellipse(c, r, r, t, s, isRound: false); continue }
+                func at(_ a: Double) -> Point { (c.x + r * sin(a), c.y - r * cos(a)) }
+                arc(c, at(n[1]), at(n[2]), isClockwise: g.flag & 1 != 0, t, s)
+            }
+        case 0x480f:
+            // 物体表面：经过三点的弧，旁边填充的带子不要
+            guard p.count > 2 else { return nil }
+            guard let c = WsdMarks.center(p[0], p[1], p[2]) else { items.append((.lines([[t(p[0]), t(p[2])]], isClosed: false, isGrid: false), s)); return nil }
+            arc(c, p[0], p[2], isClockwise: (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x) > 0, t, s)
+        case 0x4a8a:
+            // 半虚椭圆：上半边按图形的线型，下半边总是实线
+            guard p.count > 1 else { return nil }
+            let c: Point = ((p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2), rx = abs(p[1].x - p[0].x) / 2, ry = abs(p[1].y - p[0].y) / 2
+            var solid = s
+            solid.dash = 0
+            items.append((.half(t(c), (t.a * rx, t.b * rx), (-t.c * ry, -t.d * ry)), s))
+            items.append((.half(t(c), (t.a * rx, t.b * rx), (t.c * ry, t.d * ry)), solid))
+        case 0x4703, 0x4708:
             var q = (g.kind == 0x4708 ? Self.smooth(p) : p).map { t($0) }
             if let from, !q.isEmpty { q[0] = from }
             guard q.count > 3, q.count % 3 == 1 else { return q }
-            var out = [q[0]]
-            for i in stride(from: 0, to: q.count - 1, by: 3) {
-                for k in 1...12 {
-                    let v = Double(k) / 12, u = 1 - v, w = [u * u * u, 3 * u * u * v, 3 * u * v * v, v * v * v]
-                    out.append((w[0] * q[i].x + w[1] * q[i + 1].x + w[2] * q[i + 2].x + w[3] * q[i + 3].x, w[0] * q[i].y + w[1] * q[i + 1].y + w[2] * q[i + 2].y + w[3] * q[i + 3].y))
-                }
-            }
+            let out = Self.sampled(q)
             items.append((.curve(out), s))
             return out
         case 0x600d: if let c = p.first, !g.text.isEmpty { items.append((.text(g.text, t(c)), s)) }

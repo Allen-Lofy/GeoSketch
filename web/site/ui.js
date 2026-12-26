@@ -43,7 +43,7 @@ export function texNode(tex, block = false) {
 /** 界面文字：公式排好，其余原样 */
 export const mathText = s => { const f = document.createDocumentFragment(); for (const p of splitMath(s)) f.append(p.t ?? texNode(p.tex, p.block)); return f }
 /** 不能放公式的地方（提示、旁白、下拉菜单）：去掉记号 */
-export const plainMath = s => splitMath(s).map(p => p.t ?? p.tex.replace(/\\theta/g, 'θ').replace(/\\rho/g, 'ρ')).join('')
+export const plainMath = s => splitMath(s).map(p => p.t ?? p.tex.replace(/\\theta/g, 'θ').replace(/\\rho/g, 'ρ').replace(/\\varepsilon/g, 'ε').replace(/\\,/g, ' ')).join('')
 const say = (tag, cls, s) => { const e = el(tag, cls); if (s?.includes('$')) e.append(mathText(s)); else e.textContent = s ?? ''; return e }
 export const keys = s => isMac ? s : s.replace(/[⌃⌥⇧⌘](?=[\s，、。；）)+]|$)/g, k => pcNames[k]).replace(/⌃/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌫/g, 'Backspace').replace(/⎋/g, 'Esc')
 export const el = (tag, cls = '', text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
@@ -153,14 +153,14 @@ const makers = {
     return h
   },
   check(r) { const d = el('label', 'chk-tool'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = r.s; d.append(i); d.insertAdjacentHTML('beforeend', ui.icon(r.u)); d.append(el('span', '', r.s)); return d },
-  text(r) { const d = el('div', 'row'); d.append(say('span', 'lab', keys(r.s)), el('span', 'val', r.v)); return d },
+  text(r) { const d = el('div', 'row'); d.append(say('span', 'lab', keys(r.s)), say('span', 'val', r.v)); return d },
   // 工作区的分栏、分组：拖动工具换组、换栏、隐藏（HTML 拖放，iPad 上也能拖）
   layout(r) {
     // 左边是分栏（一个虚线框一组，只显示图标），右边单独一栏放没用到的工具
     const L = JSON.parse(r.v), box = el('div', 'layout'), main = el('div', 'lmain'), side = el('div', 'lpool'), send = o => act(r.k, JSON.stringify(o))
     const hint = el('div', 'lhint', '悬停查看工具名称')
     const chip = (t, onDrop) => {
-      const c = el('span', 'lchip'); c.draggable = true; c.title = L.titles[t] ?? t; c.setAttribute('aria-label', c.title); c.insertAdjacentHTML('beforeend', ui.icon(t))
+      const c = el('span', 'lchip'); c.draggable = true; c.title = L.titles[t] ?? t; c.setAttribute('aria-label', c.title); c.insertAdjacentHTML('beforeend', ui.icon(t, L.space))
       c.onpointerenter = () => { hint.textContent = c.title }
       c.onpointerleave = () => { hint.textContent = '悬停查看工具名称' }
       c.ondragstart = e => { e.dataTransfer.setData('text/plain', t); e.dataTransfer.effectAllowed = 'move' }
@@ -254,7 +254,7 @@ const makers = {
   },
   item(r) {
     const d = el('button', r.on ? 'item on' : 'item')
-    d.append(el('b', '', r.s), el('span', '', r.v))
+    d.append(el('b', '', r.s), say('span', '', r.v))
     if (r.u) {
       d.dataset.hover = r.u; d.dataset.k = r.k
       d.onmouseenter = () => hoverItem(d)
@@ -303,7 +303,7 @@ const makers = {
     return d
   },
   shortcut(r) {
-    const d = el('div', 'row sc'), b = el('button', 'kbd', keys(r.v)); d.insertAdjacentHTML('beforeend', r.u ? ui.icon(r.u) : '<svg></svg>'); d.append(say('span', 'lab', r.s), el('span', 'sp'))
+    const d = el('div', 'row sc'), b = el('button', 'kbd', keys(r.v)); d.insertAdjacentHTML('beforeend', r.u ? ui.icon(r.u, false) : '<svg></svg>'); d.append(say('span', 'lab', r.s), el('span', 'sp'))
     if (r.on) { const u = el('button', 'icon', '↩'); u.title = keys(r.tip); u.setAttribute('aria-label', u.title); u.onclick = () => ui.assign(r.k); d.append(u) }
     b.setAttribute('aria-label', r.s + ' 的快捷键'); b.onclick = () => ui.record(r.k, b); d.append(b)
     const x = el('button', 'icon clr', '✕'); x.title = '清除快捷键'; x.setAttribute('aria-label', x.title); x.style.visibility = r.d ? 'hidden' : ''; x.onclick = () => ui.assign(r.k, ''); d.append(x); return d

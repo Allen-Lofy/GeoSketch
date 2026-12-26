@@ -76,7 +76,7 @@ enum TextbookStyle {
 
     /// 每改一次之后：重定坐标轴的范围、立体里的虚线。
     /// axes：这次提问里新建的、没写范围的坐标轴；grid：用户或脚本说了要网格
-    static func finish(_ s: inout Sketch, created: Set<UUID>, axes: Set<UUID>, grid: Bool = false) {
+    @MainActor static func finish(_ s: inout Sketch, created: Set<UUID>, axes: Set<UUID>, grid: Bool = false) {
         dashHidden(&s, created: created)
         turnAngles(&s, created: created)
         for i in s.objects.indices where created.contains(s.objects[i].id) {
@@ -109,7 +109,7 @@ enum TextbookStyle {
     }
 
     /// 没写范围的坐标轴缩到刚好够用
-    private static func fitAxes(_ s: inout Sketch, axes: Set<UUID>) {
+    @MainActor private static func fitAxes(_ s: inout Sketch, axes: Set<UUID>) {
         guard let i = s.objects.firstIndex(where: { axes.contains($0.id) }), case .axes(var a) = s.objects[i].definition else { return }
         let geo = Solver.solve(s).geometry
         var lo = Vec2(-0.5, -0.5), hi = Vec2(0.5, 0.5)
@@ -139,7 +139,7 @@ enum TextbookStyle {
             case .conic?: return        // 抛物线、双曲线一直画到画面边缘，坐标轴也一样
             case .function(let f)?:
                 guard let x0 = f.tMin, let x1 = f.tMax, x1 > x0 else { return }
-                for j in 0...160 { if let p = f.point(at: x0 + (x1 - x0) * Double(j) / 160), abs(p.y) < 8 { add(p) } }
+                FigureChecks.covered(f).forEach(add)
             case .sequence(let seq)?:
                 switch seq.plotStyle {
                 case .points, .polyline, .bars:

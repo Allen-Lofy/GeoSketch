@@ -49,6 +49,82 @@ import GeoKernel
         #expect(w.current.name != "我的" && w.all.contains { $0.id == w.currentID })
     }
 
+    /// MCP 整理分栏、分组：收成一格、拆开、整份重排、回到默认；写错了什么都不改
+    @Test func workspaceLayout() throws {
+        func change(_ r: [String: Any]) throws { _ = try call(["op": "workspace.change", "action": "update", "workspace": "常用"].merging(r) { $1 }) }
+        func why(_ r: [String: Any]) -> String { message(["op": "workspace.change", "action": "update", "workspace": "常用"].merging(r) { $1 }) }
+        var w: ToolWorkspace { p.workspaces.state["builtin.common"]! }
+        func cell(_ t: String) -> [String] { w.layout.flatMap(\.groups).first { $0.contains(t) } ?? [] }
+        try change(["group": ["线段", "直线", "射线"], "folded": true])
+        #expect(cell("line") == ["segment", "line", "ray", "fixedSegment"] && w.tools.contains("ray") && p.settings.value.toolbarFolded)
+        #expect(w.layout.map(\.name) == ToolWorkspace.common.layout.map(\.name))
+        try change(["ungroup": ["直线"]])
+        #expect(cell("line") == ["line"] && cell("segment") == ["segment", "ray", "fixedSegment"])
+        try change(["reset_layout": true, "remove": ["射线"], "folded": false])
+        #expect(w == .common && !p.settings.value.toolbarFolded)
+        try change(["sections": [["name": "圆和线", "groups": [["circle", "circle3"], "线段", ["直线"]]], ["name": "曲线", "groups": [["function", "tangent"]]]]])
+        #expect(w.sections?.map(\.name) == ["圆和线", "曲线"] && w.sections?[1].id == "s2")
+        #expect(w.sections?[0].groups == [["select"], ["circle", "circle3"], ["segment"], ["line"]] && w.sections?[1].groups == [["function", "tangent"]])
+        #expect(Set(w.tools) == ["select", "circle", "circle3", "segment", "line", "function", "tangent"])
+        try change(["add": ["ellipse", "点"]])                                       // 加进来的回到默认的那一栏
+        #expect(w.sections?[1].tools.contains("ellipse") == true && w.tools.contains("point"))
+        let before = w
+        #expect(why(["group": ["circle"]]).contains("两个以上") && why(["group": ["circle", "circle"]]).contains("两个以上") && why(["group": ["选择", "circle"]]).contains("单独"))
+        #expect(why(["group": ["solid", "section"]]).contains("都不在") && why(["ungroup": ["section"]]).contains("不在"))
+        #expect(why(["sections": [["name": "甲", "groups": [["circle"], ["circle"]]]]]).contains("两遍") && why(["sections": [["name": "甲"]]]).contains("groups"))
+        #expect(why(["sections": [["groups": [["circle"]]]]]).contains("name") && why(["sections": "x"]).contains("sections") && why(["sections": [["name": "甲", "groups": [["选择"]]]]]).contains("至少"))
+        #expect(why(["sections": [["name": "甲", "groups": [["circle"]]]], "add": ["点"]]).contains("不要再写") && why(["folded": "是"]).contains("folded"))
+        #expect(w == before)
+        // 新建时直接排好；插件工具不会丢
+        _ = try call(["op": "workspace.change", "action": "create", "name": "上课", "sections": [["name": "常用", "groups": [["点", "线段"]]]]])
+        #expect(p.workspaces.all.last?.sections?[0].groups == [["select"], ["point", "segment"]])
+        p.workspaces.change { $0.update("builtin.common") { $0.tools.append("plugin:a.b"); $0.sections![0].groups.append(["plugin:a.b"]) } }
+        try change(["sections": [["name": "circle", "groups": [["circle"]]]]])
+        #expect(w.tools.contains("plugin:a.b") && w.tools.contains("circle") && !w.tools.contains("line"))
+        let dump = try call(["op": "workspaces"])
+        let one = (dump["workspaces"] as! [[String: Any]]).first { $0["id"] as? String == "builtin.common" }!
+        #expect(((one["sections"] as! [[String: Any]])[0]["groups"] as! [[String]]) == [["select"], ["circle"]])
+    }
+
+    /// 三维工具栏：和工作区同样的写法，只有一份，不能改名、删除、切换
+    @Test func spaceToolbarLayout() throws {
+        func change(_ r: [String: Any], _ who: String = "三维工具栏") throws -> [String: Any] { try call(["op": "workspace.change", "action": "update", "workspace": who].merging(r) { $1 }) }
+        func why(_ r: [String: Any]) -> String { message(["op": "workspace.change", "action": "update", "workspace": "三维工具栏"].merging(r) { $1 }) }
+        var w: ToolWorkspace { p.workspaces.state.spaceBar }
+        func cell(_ t: String) -> [String] { w.layout.flatMap(\.groups).first { $0.contains(t) } ?? [] }
+        let plain = p.workspaces.all
+        let out = try change(["group": ["外接球", "内切球", "completion"]])
+        #expect(cell("insphere") == ["circumsphere", "insphere", "completion"] && out["only"] as? String == "space" && (out["text"] as! String).contains("三维工具栏"))
+        _ = try change(["ungroup": ["平面（过三点）"], "remove": ["net", "三视图"]], "space")
+        #expect(cell("plane") == ["plane"] && cell("planePatch") == ["planePatch"] && !w.tools.contains("net") && !w.tools.contains("threeViews"))
+        _ = try change(["add": ["net"]])                                        // 放回原来那一栏
+        #expect(w.layout.first { $0.name == "球和视图" }?.tools.contains("net") == true)
+        _ = try change(["sections": [["name": "点线面", "groups": [["点"], ["线段", "直线"]]], ["name": "立体", "groups": ["solid", ["截面"]]]]])
+        #expect(w.sections?.map(\.name) == ["点线面", "立体"] && w.sections?[0].groups == [["select"], ["point"], ["segment", "line"]])
+        #expect(w.spaceLayout.map(\.groups) == [[[.select], [.point], [.segment, .line]], [[.solid], [.section]]])
+        let before = w
+        #expect(why(["add": ["圆"]]).contains("三维工具里没有“圆”") && why(["add": ["circle"]]).contains("三维工具里没有"))
+        #expect(why(["name": "x"]).contains("不能改名") && why(["use": true]).contains("只有一份") && why(["tools": [String]()]).contains("至少"))
+        #expect(message(["op": "workspace.change", "action": "delete", "workspace": "三维工具栏"]).contains("不能删除"))
+        #expect(message(["op": "workspace.change", "action": "update", "workspace": "常用", "add": ["planePatch"]]).contains("没有“planePatch”"))
+        #expect(w == before && p.workspaces.all == plain)                        // 平面的工作区不受影响
+        // 正在运行的 App 重新读得到；只恢复这一个，别的不动
+        let live = WorkspaceStore(defaults: p.defaults)
+        #expect(live.state.spaceBar == before)
+        _ = try change(["remove": ["点"]], "常用")
+        _ = try call(["op": "workspace.change", "action": "restore", "workspace": "三维工具栏"])
+        #expect(p.workspaces.state.space == nil && !p.workspaces.state["builtin.common"]!.tools.contains("point"))
+        _ = try call(["op": "workspace.change", "action": "restore", "workspace": "常用"])
+        #expect(p.workspaces.all == plain)
+        _ = try call(["op": "workspace.change", "action": "delete", "workspace": "简洁"])
+        _ = try call(["op": "workspace.change", "action": "restore", "workspace": "简洁"])
+        #expect(p.workspaces.all == plain)
+        _ = try call(["op": "workspace.change", "action": "create", "name": "我的", "tools": ["点"]])
+        #expect(message(["op": "workspace.change", "action": "restore", "workspace": "我的"]).contains("自己建的"))
+        // 每个三维工具都写得出来
+        for t in SpaceTool.allCases where t != .select { #expect(try HelperTool.tools([t.title], for: .space) == [t.rawValue]) }
+    }
+
     @Test func workspaces() throws {
         _ = try call(["op": "workspace.change", "action": "update", "workspace": "常用", "add": ["locus"], "remove": ["点"], "name": "日常"])
         let w = p.workspaces.state["builtin.common"]!

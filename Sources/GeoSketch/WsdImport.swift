@@ -34,7 +34,8 @@ enum WsdImport {
         var color: [UInt8] = [0, 0, 0, 255]
         /// 有圆点的点；其余的（线段端点、弧的端点等）没有名字时隐藏
         var dot = false
-        var hidden = false
+        /// 文件里有名字，不是编号的
+        var isNamed = false
     }
     private typealias Stroke = WsdRecords.Stroke
     private typealias Axes = WsdRecords.Axes
@@ -55,17 +56,18 @@ enum WsdImport {
 
     private struct Reader {
         var nodes: [Node] = []
-        var texts: [(text: String, x: Double, y: Double)] = []
+        var texts: [(text: String, x: Double, y: Double, isNumber: Bool)] = []
         var axes: Axes?
         /// 画板上的坐标轴对象、网格
         private var frames: [(axes: Axes, grid: Grid?)] = [], grids: [Grid] = [], blocks: [Block] = []
-        var isEmpty: Bool { nodes.isEmpty && texts.isEmpty && axes == nil && frames.isEmpty && grids.isEmpty && curves.isEmpty }
+        var isEmpty: Bool { nodes.isEmpty && texts.isEmpty && axes == nil && frames.isEmpty && grids.isEmpty && curves.isEmpty && halves.isEmpty }
         private var index: [Int64: Int] = [:]
         private var segments: [(a: Int, b: Int, stroke: Stroke, isVector: Bool)] = []
         private var circles: [(center: Int, radius: Double, stroke: Stroke)] = []
         private var ellipses: [(f1: Int, f2: Int, through: Int, stroke: Stroke)] = []
         private var arcs: [(center: Int, start: Int, end: Int, isSector: Bool, stroke: Stroke)] = []
         private var curves: [(points: [Point], stroke: Stroke)] = []
+        private var halves: [(center: Point, right: Point, side: Point, stroke: Stroke)] = []
 
         let unit: Double
         init(unit: Double) { self.unit = unit }
@@ -97,6 +99,13 @@ enum WsdImport {
                         var (p, q) = (chain[i - 1], chain[i])
                         let isLast = n == chains.count - 1 && i == chain.count - 1, isFirst = n == 0 && i == 1
                         let isVector = s.endArrow && isLast || s.startArrow && isFirst
+                        // 一条线两头都有箭头：画板上的向量只有一头，从中间分成两条
+                        if isFirst, isLast, s.startArrow, s.endArrow {
+                            let mid = node((p.x + q.x) / 2, (p.y + q.y) / 2)
+                            segments.append((mid, node(p.x, p.y), s, true))
+                            segments.append((mid, node(q.x, q.y), s, true))
+                            continue
+                        }
                         // 只有起点那头有箭头：反过来画
                         if isVector, !(s.endArrow && isLast) { swap(&p, &q) }
                         let a = node(p.x, p.y)
@@ -113,7 +122,8 @@ enum WsdImport {
                 let o = node(c.x, c.y), a = node(p.x, p.y)
                 arcs.append((o, a, node(q.x, q.y), isSector, s))
             case .curve(let points): curves.append((points, s))
-            case .text(let t, let p): texts.append((t, p.x, p.y))
+            case .half(let c, let u, let v): halves.append((c, u, v, s))
+            case .text(let t, let p, let isNumber): texts.append((t, p.x, p.y, isNumber))
             case .axes(let a): if a.isFrame { frames.append((a, nil)) } else if axes == nil { axes = a }
             }
         }
@@ -158,7 +168,7 @@ enum WsdImport {
             return true
         }
 
-        private mutating func isNumber(_ t: (text: String, x: Double, y: Double)) -> Bool {
+        private mutating func isNumber(_ t: (text: String, x: Double, y: Double, isNumber: Bool)) -> Bool {
             guard t.text.range(of: "^-?[0-9]{1,9}([.][0-9]{1,9})?$", options: .regularExpression) != nil, let v = Double(t.text) else { return false }
             func fits(_ a: Axes) -> Bool {
                 let o = a.points[0], down = t.y - o.y, left = o.x - t.x
@@ -224,7 +234,7 @@ enum WsdImport {
             var used = Set<String>()
             // 点旁边的短文字当作点的名字：先在有圆点的点里找，再找其他的点
             var isName = [Bool](repeating: false, count: texts.count)
-            for (i, t) in texts.enumerated() {
+            for (i, t) in texts.enumerated() where !t.isNumber {
                 let units = t.text.utf16
                 guard (1...12).contains(units.count), units.allSatisfy({ $0 > 0x20 && $0 < 0x2e80 }) else { continue }
                 var best: Int?
@@ -236,7 +246,7 @@ enum WsdImport {
                     }
                 }
                 guard let best, nodes[best].name == nil, !used.contains(t.text) else { continue }
-                nodes[best].name = t.text
+                (nodes[best].name, nodes[best].isNamed) = (t.text, true)
                 used.insert(t.text)
                 isName[i] = true
             }
@@ -252,7 +262,6 @@ enum WsdImport {
             let unnamed = nodes.indices.filter { nodes[$0].name == nil }
             for (i, name) in zip(unnamed, names("P", unnamed.count)) {
                 nodes[i].name = name
-                nodes[i].hidden = true
             }
 
             let ids = nodes.map { _ in newID().uuidString }
@@ -308,10 +317,10 @@ enum WsdImport {
             }
             for (n, id) in zip(nodes, ids) {
                 out.append(object(id, n.name ?? "", "\"freePoint\":{\"x\":\(number((n.x - ox) / unit)),\"y\":\(number(-(n.y - oy) / unit))}",
-                                  style(n.color, 1.5, showDot: n.dot), label(!n.hidden), hidden: n.hidden))
+                                  style(n.color, 1.5, showDot: n.dot), label(n.isNamed), hidden: !n.isNamed && !n.dot))
             }
             let lineNames = names("s", segments.count), circleNames = names("c", circles.count), ellipseNames = names("e", ellipses.count)
-            let arcNames = names("a", arcs.count), curveNames = names("k", curves.count)
+            let arcNames = names("a", arcs.count), curveNames = names("k", curves.count), halfNames = names("h", halves.count)
             let others = texts.indices.filter { !isName[$0] }
             let textNames = names("t", others.count)
             for (s, name) in zip(segments, lineNames) {
@@ -332,11 +341,18 @@ enum WsdImport {
                 let points = c.points.map { "{\"x\":\(number(($0.x - ox) / unit)),\"y\":\(number(-($0.y - oy) / unit))}" }.joined(separator: ",")
                 out.append(object(newID().uuidString, name, "\"ink\":{\"_0\":{\"points\":[\(points)],\"highlighter\":false}}", style(c.stroke), label(false)))
             }
+            for (h, name) in zip(halves, halfNames) {
+                func term(_ c: Double, _ a: Double, _ b: Double) -> String { "(\(number(c)))+(\(number(a)))*cos(t)+(\(number(b)))*sin(t)" }
+                let x = term((h.center.x - ox) / unit, h.right.x / unit, h.side.x / unit), y = term(-(h.center.y - oy) / unit, -h.right.y / unit, -h.side.y / unit)
+                out.append(object(newID().uuidString, name, "\"parametric\":{\"x\":\"\(x)\",\"y\":\"\(y)\",\"tMin\":0,\"tMax\":3.141593}", style(h.stroke), label(false)))
+            }
             for (i, name) in zip(others, textNames) {
                 let t = texts[i]
                 let latex = "\\text{" + plain(t.text) + "}"
+                // 位置是字的正中，画板从左下角放起：按 16 号字往左、往下挪半个字框
+                let left = number(-WsdDimensions.width(t.text) * 8 / 1481.7)
                 out.append(object(newID().uuidString, name, "\"text\":{\"x\":\(number((t.x - ox) / unit)),\"y\":\(number(-(t.y - oy) / unit))}", style([0x29, 0x2e, 0x3d, 0xff], 1.5),
-                                  "{\"visible\":true,\"offset\":{\"x\":0,\"y\":0},\"fontSize\":16,\"auto\":false,\"text\":\"\(escaped(latex))\"}"))
+                                  "{\"visible\":true,\"offset\":{\"x\":\(left),\"y\":-6},\"fontSize\":16,\"auto\":false,\"text\":\"\(escaped(latex))\"}"))
             }
             return "{" + (axes == nil ? "" : "\"fixed\":true,") + "\"objects\":[" + out.joined(separator: ",") + "]}"
         }

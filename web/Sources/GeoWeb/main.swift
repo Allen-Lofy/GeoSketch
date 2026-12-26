@@ -199,6 +199,8 @@ final class WebApp {
         var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, pluginPick: Int, updateCheck: Int, toolbar: [String: Bool]
         /// 装、停用插件后加一：网页重新取图标和工具名
         var plugins = 0
+        /// 插件程序要运行或要选文件时加一（见 PluginWeb.swift）
+        var pluginAsk = 0
         /// 外观：system / light / dark
         var appearance: String
         /// 是否处于三维画板模式，以及三维画板专属状态
@@ -249,6 +251,7 @@ final class WebApp {
         state.sections = w.layout.map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
         state.folded = SettingsStore.shared.value.toolbarFolded
         state.plugins = PluginStore.shared.revision
+        state.pluginAsk = PluginHost.askCount
         if gr != nil { state.settingsDirty = settingsSession.dirty }
         state.videoRequest = videoRequest
         state.openScene = openSceneRequest
@@ -350,7 +353,7 @@ final class WebApp {
             appearance: settings.appearance.rawValue
         )
         st.problem = sp.sketch.problem; st.showProblem = sp.showsProblem
-        st.sections = SpaceTool.defaultLayout.map { sec in
+        st.sections = WorkspaceStore.shared.state.spaceBar.spaceLayout.map { sec in
             PaletteSection(name: sec.name, groups: sec.groups.map { $0.map(\.rawValue) })
         }
         st.folded = settings.toolbarFolded
@@ -743,6 +746,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "assign": app.assign(r.k ?? "", r.v); return done()
     case "settingsPage": app.settingsPage = Int(r.x ?? 0); app.shortcutNotice = nil; return done()
     case "resetPage": app.resetSettingsPage(); return done()
+    case "editSpaceBar": app.workspaceID = ToolWorkspace.space.id; return done()
     case "openSettings": if !app.settingsSession.dirty { app.settingsSession.reload() }; return done()
     case "saveSettings": app.settingsSession.save(); app.uiDirty = true; return done()
     case "revertSettings": app.settingsSession.reload(); app.uiDirty = true; return done()
@@ -758,12 +762,19 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "bannerEnd": app.endTemplateEditing(); return done()
     case "input": let ok = e.runInput(r.v ?? ""); _ = done(); return reply(ok)
     case "inputHistory": return reply(e.inputHistory)
-    case "hideTool": if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
+    case "hideTool": if app.space != nil { if let t = SpaceTool(rawValue: r.v ?? "") { WorkspaceStore.shared.hideSpace(t) } } else if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
     case "installPlugin":
         do { app.askInstall(try PluginPlan(Data((r.v ?? "").utf8))); _ = done(); return reply("") }
         catch { return reply((error as? LocalizedError)?.errorDescription ?? "读不了这个文件") }
+    case "pluginPage": return reply(PluginRuntime.page)
+    case "pluginAsk": let a = PluginHost.asks; PluginHost.asks = []; return reply(a)
+    case "pluginResult": PluginHost.finish(Int(limited: r.x ?? 0), r.v ?? ""); return done()
+    case "pluginFile": if let d = Data(base64Encoded: r.v ?? "") { PluginHost.picked?(r.k ?? "", d) }; return done()
+    case "pluginMenu": return reply(PluginStore.shared.commands.map { [$0.id, $0.title, $0.isExport ? "1" : ""] })
+    case "runPlugin": if let c = PluginStore.shared.commands.first(where: { $0.id == r.v }) { e.runPlugin(c) }; return done()
+    case "newPlugin": e.activeSheet = .pluginCode(nil); return done()
     case "checksUpdates": return reply(SettingsStore.shared.value.checksUpdates)
     case "layers": return reply(e.figureLayers.map { [$0.layer.rawValue, $0.layer.title, $0.shown ? "1" : ""] })
     case "toggleLayer":
@@ -917,43 +928,36 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "script":
         do { e.perform("脚本") { _ in }; app.load(Sketch(objects: try ConstructionScript.parse(r.v ?? ""))); e.zoomToFit(); _ = done(); return reply("") } catch { return reply("\(error)") }
     case "copy":
+        let pb = NSPasteboard.general, format = SettingsStore.shared.value.copyFormat
+        func written(svgOnly: Bool = false) -> Int32 {
+            // 拷贝成 SVG 时不给 PNG：Affinity 等只要有图片就粘成图片
+            reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": svgOnly || format == .svg ? "" : pb.data(forType: .png)?.base64EncodedString() ?? "",
+                   "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? "",
+                   "emf": !svgOnly && format == .emf ? "1" : "",
+                   "sde": svgOnly ? "" : pb.string(forType: Clipboard.eeType) ?? ""])
+        }
         if let sp = app.space {
             // 三视图、平面展开图（窗口里点了“拷贝”）
             if r.v == "figure" {
                 guard let (s, what) = app.figure else { return reply([String: String]()) }
                 app.figure = nil
-                let pb = NSPasteboard.general
                 let ok = SpaceFlatFigure.copy(s, what: what, from: sp, to: pb)
                 _ = done()
-                guard ok else { return reply([String: String]()) }
-                return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": pb.data(forType: .png)?.base64EncodedString() ?? "",
-                              "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? ""])
+                return ok ? written() : reply([String: String]())
             }
-            // 选中了对象：拷贝脚本；什么都没选或者 v == "scene"：拷贝整个场景（二维画板的对象 + 图片）
-            if r.v != "scene", !sp.selection.isEmpty {
-                let text = sp.copySelection()
-                if r.f == true, !text.isEmpty { sp.deleteSelection() }
-                _ = done()
-                return reply(["text": text])
-            }
-            let pb = NSPasteboard.general
-            let ok = r.f != true && SpaceFigure.copy(sp, to: pb)
+            // 选中了就是所选的，什么都没选或者 v == "scene" 是整个场景
+            let part = r.v != "scene" && !sp.selection.isEmpty
+            guard part || r.f != true, SpaceFigure.copy(sp, whole: r.v == "scene", to: pb) else { _ = done(); return reply([String: String]()) }
+            if r.f == true { sp.deleteSelection() }
             _ = done()
-            guard ok else { return reply([String: String]()) }
-            return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": pb.data(forType: .png)?.base64EncodedString() ?? "",
-                          "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? ""])
+            // 画不出来的（只选了滑块）只有构造脚本
+            return pb.string(forType: Clipboard.objectsType) == nil ? reply(["text": pb.string(forType: .string) ?? ""]) : written()
         }
-        Clipboard.copy(e)
-        let pb = NSPasteboard.general
+        guard Clipboard.copy(e, to: pb) else { _ = done(); return reply([String: String]()) }
         if r.v == "svg" { Exporter.addSVG(e, to: pb) }           // 菜单里的“拷贝为 SVG”
-        if r.f == true { e.deleteSelection() }
+        if r.f == true { e.deleteSelection() }                   // 剪切：上面都写好了才删
         _ = done()
-        // 拷贝成 SVG 时不给 PNG：Affinity 等只要有图片就粘成图片
-        let svgOnly = r.v == "svg" || e.settings.value.copyFormat == .svg
-        return reply(["objects": pb.string(forType: Clipboard.objectsType) ?? "", "png": svgOnly ? "" : pb.data(forType: .png)?.base64EncodedString() ?? "",
-                      "svg": pb.data(forType: Clipboard.svgType).map { String(decoding: $0, as: UTF8.self) } ?? "",
-                      "emf": r.v != "svg" && e.settings.value.copyFormat == .emf ? "1" : "",
-                      "sde": r.v != "svg" && e.settings.value.copyFormat == .sde ? "1" : ""])
+        return written(svgOnly: r.v == "svg")
     case "pasteSpace":
         guard let sp = app.space else { return reply(false) }
         let ok = sp.paste(r.v ?? "")

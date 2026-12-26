@@ -9,6 +9,79 @@ const site = path.resolve(__dirname, '../../build/web-dist')
 // 可把 Windows 包解压后的 site 目录作为参数，直接检查随包发布的脚本和内核。
 const windowsSite = process.argv[2] ? path.resolve(process.argv[2]) : site
 
+// 插件里的程序：装的时候要允许，填参数，作图，导出，读文件；死循环停得下来，出不去
+async function checkPluginCommands(page) {
+  const side = page.locator('#side'), modal = page.locator('#modal'), names = () => page.evaluate(() => JSON.parse(geo.call('save')).objects.map(o => o.name))
+  const install = async (code, ok = '安装') => {
+    assert.equal(await page.evaluate(v => { const r = geo.call('installPlugin', { v }); geo.call('state', { p: [0, 0] }); return r }, code), '')
+    await modal.getByText('看程序').waitFor()
+    assert.ok(await page.locator('#sheet-ok').isDisabled(), '没勾允许不能装')
+    await modal.locator('.tog', { hasText: '允许运行' }).locator('input').click()
+    await modal.getByRole('button', { name: ok, exact: true }).click()
+    await modal.waitFor({ state: 'hidden' })
+  }
+  const menu = async t => { await page.locator('#menus button', { hasText: '插件' }).click(); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-menu.png' }); await page.getByText(t, { exact: true }).last().click() }
+  await page.evaluate(() => { geo.call('new'); geo.call('input', { v: 'A = (0, 0)' }) })
+  await install(`// @name 一圈点
+// @help 围着选中的点放一圈
+// @param n:int 6 1..50 个数
+function run(geo) {
+  const [a] = geo.selected('point')
+  if (!a) throw new Error('先选中一个点')
+  return Array.from({ length: geo.params.n }, (_, i) => geo.unique('A') + ' = (' + geo.num(a.x + Math.cos(i)) + ', ' + geo.num(a.y + Math.sin(i)) + ')').join('\\n')
+}`)
+  await menu('一圈点…')
+  await modal.locator('input').first().fill('0')
+  await modal.getByText('不能小于 1').waitFor()
+  assert.ok(await page.locator('#sheet-ok').isDisabled())
+  await modal.locator('input').first().fill('5')
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-run.png' })
+  await page.locator('#sheet-ok').click()
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 6)
+  assert.deepEqual(await names(), ['A', 'A1', 'A2', 'A3', 'A4', 'A5'])
+  await page.evaluate(() => geo.call('undo'))
+  assert.deepEqual(await names(), ['A'], '一次运行是一步撤销')
+  // 出不去、停得下来，之后还能用
+  await install(`// @name 试试外面
+async function run() {
+  const open = []
+  const t = async (n, f) => { try { await f(); open.push(n) } catch {} }
+  await t('fetch', () => fetch('https://example.com/', { mode: 'no-cors' }))
+  await t('自己', () => fetch(location.href))
+  await t('import', () => importScripts('https://example.com/a.js'))
+  await t('socket', () => new Promise((ok, no) => { const s = new WebSocket('wss://example.com/'); s.onopen = ok; s.onerror = no }))
+  await t('db', () => new Promise((ok, no) => { const d = indexedDB.open('x'); d.onsuccess = ok; d.onerror = no }))
+  for (const n of ['window', 'document', 'localStorage', 'geoNative', 'chrome']) if (typeof globalThis[n] !== 'undefined') open.push(n)
+  throw new Error('通的有' + open.length + '个' + open)
+}`)
+  await menu('试试外面')
+  await page.evaluate(() => geo.call('tool', { v: 'custom' }))
+  await side.getByText('通的有0个', { exact: true }).waitFor()
+  await install('// @name 死循环\nfunction run() { for (;;) {} }')
+  await menu('死循环')
+  await side.getByText('还没算完').waitFor({ timeout: 9000 })
+  // 自己写一个：写错了说明原因，存下来就能用
+  await page.evaluate(() => geo.call('newPlugin'))
+  await modal.locator('textarea').fill('function run() {}')
+  await modal.locator('.warn', { hasText: '@name' }).waitFor()
+  assert.ok(await page.locator('#sheet-ok').isDisabled())
+  await modal.locator('textarea').fill("// @name 读表格\n// @kind import csv\nfunction run(geo) { return geo.file.text.trim().split('\\n').map(l => { const [n, x, y] = l.split(','); return n + ' = (' + x + ', ' + y + ')' }).join('\\n') }")
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-code.png' })
+  const chooser = page.waitForEvent('filechooser')
+  await page.locator('#sheet-ok').click()
+  await (await chooser).setFiles({ name: 'a.csv', mimeType: 'text/csv', buffer: Buffer.from('A,1,2\nQ,3,4\n') })
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 3)
+  const now = await names()
+  assert.ok(now.includes('Q') && new Set(now).size === 3, String(now))
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-side.png' })
+  // 导出的命令也在导出菜单里
+  await install("// @name 存成文字\n// @kind export txt\nfunction run(geo) { return geo.shapes.length + ' 个图形' }")
+  await page.locator('#b-export').click()
+  await page.getByText('存成文字…', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => { for (const k of ['plugins', 'pluginValues']) localStorage.removeItem('geosketch.' + k) })
+}
+
 // 画出 45° 的 ang1，保持角标记选中，像录屏里那样点旋转、点顶点。
 async function checkRotationInput(page) {
   const canvas = page.locator('#canvas')
@@ -61,6 +134,26 @@ async function checkEE(page) {
   assert.equal(result.unit, 4000)
   assert.ok(result.full.includes('x=28.3465bp'))
   assert.equal(result.custom, 8000)
+  await page.waitForFunction(() => window.eeCopy)
+  // 选中了就只拷所选；剪切拷的也是剪掉的那些，不是剩下的
+  const whole = await page.evaluate(() => eeTex); assert.ok(whole.includes('eeaxes'))
+  for (const kind of ['copy', 'cut']) {
+    const [x, y, before] = await page.evaluate(() => {
+      geo.call('script', { v: 'ax = axes()\nA = point(1, 1) [label="A"]\nB = point(3, 2) [label="B"]' })
+      const s = JSON.parse(geo.call('save')), v = s.view, c = document.querySelector('#canvas').getBoundingClientRect()
+      return [c.left + c.width / 2 + (3 - v.center.x) * v.scale, c.top + c.height / 2 - (2 - v.center.y) * v.scale, s.objects.length]
+    })
+    await page.mouse.click(x, y)
+    const n = [await page.evaluate(() => geo.call('state', { p: [1, 0] }).selected), before]
+    assert.equal(n[0], 1, '没选中 B')
+    await page.evaluate(kind => { window.eeCopy = null; window.eeTex = ''; document.dispatchEvent(new ClipboardEvent(kind)) }, kind)
+    await page.waitForFunction(() => window.eeCopy)
+    const [tex, left] = await page.evaluate(() => [eeTex, JSON.parse(geo.call('save')).objects.length])
+    assert.ok(tex.includes('$B$') && !tex.includes('$A$') && !tex.includes('eeaxes'), kind + ' 拷的不是所选：' + tex)
+    assert.equal(left, kind === 'cut' ? n[1] - 1 : n[1])
+    await page.waitForTimeout(600)   // 别和下一次点击凑成双击
+  }
+  await page.evaluate(v => { geo.call('load', { v }); window.eeCopy = null; document.dispatchEvent(new ClipboardEvent('copy')) }, result.before)
   await page.waitForFunction(() => window.eeCopy)
   const copy = await page.evaluate(() => {
     const after = geo.call('save')
@@ -126,6 +219,71 @@ async function checkWheel(page) {
   await roll(-13, 39); await roll(-40, 120, 3); assert.equal(await zoom(), 110, '触控板双指滑动不缩放')
   await roll(100, -120); assert.equal(await zoom(), 100)
   await page.evaluate(() => geo.call('run', { v: 'cmd:standardView' }))
+  // 点百分比直接输入：比划条的 10% 小、比 1000% 大的也行，全角数字也认，乱填不动
+  const type = async t => { await page.click('#zoom'); await page.keyboard.insertText(t); await page.keyboard.press('Enter'); return zoom() }
+  for (const [t, want] of [['8', 8], ['80%', 80], ['８５', 85], ['1500', 1500], ['1', 4], ['abc', 4], ['100', 100]]) assert.equal(await type(t), want, '缩放输入 ' + t)
+  await page.evaluate(() => geo.call('run', { v: 'cmd:standardView' }))
+}
+
+// 三维画板：⌘C 只拷所选的，带图片；粘回来加进当前场景。TikZ 窗口默认只要所选
+async function checkCopyPart(page) {
+  const r = await page.evaluate(() => {
+    const count = () => JSON.parse(geo.call('save')).space.scenes.map(s => s.objects.length)
+    geo.call('newSpace')
+    geo.call('pasteSpace', { v: 'A = point3(0,0,0)\nB = point3(6,0,0)\ns = segment3(A,B)' })
+    geo.call('pasteSpace', { v: 'C = point3(0,0,3)\nD = point3(0,2,3)\nt = segment3(C,D)' })
+    const out = {}, part = geo.call('copy', {})
+    out.part = [part.png.length, JSON.parse(part.objects).script ?? '']
+    out.code = geo.call('spaceExport', { v: 'tikz' })
+    geo.call('pasteSpace', { v: part.objects }); out.pasted = count()
+    const cut = geo.call('copy', { f: true }); out.cut = [!!cut.objects, count()]
+    const whole = geo.call('copy', { v: 'scene' }); out.whole = [whole.png.length, JSON.parse(whole.objects).script ?? '']
+    geo.call('pasteSpace', { v: whole.objects }); out.scenes = count()
+    geo.call('new')
+    geo.call('script', { v: 'A = point(1, 1) [label="A"]\nB = point(3, 2) [label="B"]' })
+    const code = () => geo.call('state', { p: [1, 0] }).sheet.rows.filter(r => JSON.stringify(r).includes('tikzpicture')).map(r => JSON.stringify(r)).join()
+    geo.call('selectAll'); geo.call('run', { v: 'cmd:exportTikZ' }); out.all = code(); geo.call('sheetCancel'); geo.call('new')
+    return out
+  })
+  assert.ok(r.part[0] > 500 && r.part[1].includes('C = ') && !r.part[1].includes('A = '), JSON.stringify(r.part))
+  assert.ok(r.code.includes('(C)') || r.code.includes('draw')); assert.ok(!r.code.includes('coordinate (A)'))
+  assert.deepEqual(r.pasted, [9]); assert.deepEqual(r.cut, [true, [6]]); assert.ok(r.whole[0] > r.part[0] / 4 && r.whole[1] === '')
+  assert.deepEqual(r.scenes, [6, 6]); assert.ok(r.all.includes('$A$') && r.all.includes('$B$'))
+}
+
+// 三维工具栏：右键打开设置，拖工具换组、隐藏，保存后左边跟着变；二维的不受影响
+async function checkSpaceToolbar(page) {
+  const shot = async n => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + n + '.png' }) }
+  const bar = () => page.locator('#palette button').evaluateAll(l => l.map(b => b.dataset.t).filter(Boolean))
+  const open = async n => { await page.locator('#menus button', { hasText: '文件' }).click(); await page.getByText(n, { exact: true }).last().click(); await page.waitForTimeout(150) }
+  const flat = await bar()
+  await open('新建三维画板')
+  await page.locator('#palette button[data-t="net"]').waitFor()
+  const before = await bar(); assert.equal(before.length, 31)
+  await page.locator('#palette button[data-t="text"]').click({ button: 'right' })
+  await page.getByText('在工具栏中隐藏“LaTeX 文本”').click()
+  await page.locator('#palette button[data-t="text"]').waitFor({ state: 'detached' })
+  await page.locator('#palette button[data-t="net"]').click({ button: 'right' })
+  await page.getByText('编辑三维工具栏…').click()
+  const main = page.locator('#prefs .lmain'), chip = t => page.locator(`#prefs .lchip[title="${t}"]`)
+  await main.waitFor()
+  assert.equal(await main.locator('.lhead input').first().inputValue(), '点线面')
+  assert.equal(await page.locator('#prefs .lall .lchip').count(), 1)              // 刚隐藏的在“未用的工具”里
+  assert.ok(await page.locator('#prefs .lchip svg').evaluateAll(l => l.every(s => s.innerHTML.length > 10)), '有工具没有图标')
+  await shot('space-prefs')
+  await chip('展开图').dragTo(chip('外接球')); await chip('射线').dragTo(page.locator('#prefs .lall'), { targetPosition: { x: 40, y: 60 } })
+  await page.waitForFunction(() => document.querySelectorAll('#prefs .lall .lchip').length === 2)
+  await page.click('#prefs-ok')
+  await page.waitForFunction(() => !document.querySelector('#palette button[data-t="ray"]'))
+  const after = await bar()
+  assert.equal(after.length, 29); assert.equal(after.indexOf('net') + 1, after.indexOf('circumsphere')); assert.ok(!after.includes('text'))
+  await shot('space-bar')
+  assert.ok(await page.locator('#prefs').isHidden()); await open('新建')
+  await page.waitForFunction(() => document.querySelector('#palette button[data-t="ellipse"], #palette button[data-t="iterate"]'))
+  assert.deepEqual(await bar(), flat)
+  await open('新建三维画板')
+  await page.locator('#palette button[data-t="net"]').waitFor(); assert.deepEqual(await bar(), after)
+  await open('新建')
 }
 
 // 三维模板：放进场景 → 存成自己的 → 编辑写回 → 放进二维画板；二维画板里带“三维”标记，平面模板不在三维画板里列出
@@ -383,6 +541,8 @@ async function check(browser, native) {
   await page.waitForFunction(() => window.geo)
   await checkWheel(page)
   await checkRotationInput(page)
+  if (!native) await checkSpaceToolbar(page)   // Windows 上新建三维画板由桌面程序开标签页，这里没有
+  await checkCopyPart(page)
   if (native) await checkEE(page)
   await checkSegmentHover(page)
   assert.equal(await page.evaluate(() => geo.call('script', { v: 'A = (-2,0)\nB = (2,0)\ns = segment(A,B)\nC = midpoint(A,B)' })), '')
@@ -494,6 +654,7 @@ async function check(browser, native) {
     await frames()
     assert.deepEqual(await page.evaluate(() => stopSampling()), { blank: 0, moved: 0, lost: 0 }, mode)
   }
+  await checkPluginCommands(page)
   await checkGroupFeatures(page, native)
   await checkSpaceTemplates(page)
   if (native) await checkSpaceAssistant(page)

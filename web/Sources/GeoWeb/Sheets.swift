@@ -225,6 +225,8 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
             d.set(chosen.sorted().joined(separator: ","), forKey: "triangleCenterChoice"); d.set(aux ? "1" : "0", forKey: "triangleCenterAux")
             e.commitTriangleCenters(a: a, b: b, c: c, choice: chosen, aux: aux)
         })
+    case .plugin(let c, let f): return pluginRunSheet(s.id, c, f, e, close: close)
+    case .pluginCode(let c): return pluginCodeSheet(s.id, c, e, close: close)
     case .recordVideo:
         var onlyPlaying = false, fromStart = true
         func source() -> Sketch { fromStart && e.timelineOrigin != nil ? e.sketchAtTimelineStart : e.sketch }
@@ -267,24 +269,13 @@ func sheetModel(_ s: ActiveSheet, _ e: EditorModel, _ app: WebApp) -> SheetModel
         let d = UserDefaults.standard
         var percent = d.string(forKey: "tikzFactor").flatMap(Double.init) ?? 60, doc = d.string(forKey: "tikzDocumentFont") == "1"
         var cetz = d.string(forKey: "tikzFormat") == "cetz"
-        func cetzResult() -> CeTZExporter.Result? {
-            let includeButtons = e.settings.value.exportButtons
-            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, showInk: e.showInk, showButtons: includeButtons)
-            guard let rect = TikZExporter.exportRect(r) else { return nil }
-            var o = TikZExporter.Options(settings: e.settings)
-            o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
-            return CeTZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o, showInk: e.showInk, showButtons: includeButtons).export()
-        }
-        func result() -> TikZExporter.Result? {
-            let includeButtons = e.settings.value.exportButtons
-            let r = SketchRenderer(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, showInk: e.showInk, showButtons: includeButtons)
-            guard let rect = TikZExporter.exportRect(r) else { return nil }
-            var o = TikZExporter.Options(settings: e.settings)
-            o.factor = percent / 100; o.documentFontSize = doc; o.background = e.settings.value.exportBackground
-            return TikZExporter(sketch: e.sketch, geometry: e.geometry, viewport: e.viewport, rect: rect, options: o, showInk: e.showInk, showButtons: includeButtons).export()
-        }
+        var part = !e.selection.isEmpty      // 选中了对象时，默认只要这几个
+        func exporter() -> TikZExporter? { TikZExporter.sheet(e, percent: percent, documentFont: doc, only: part && !e.selection.isEmpty ? Clipboard.sourceIDs(e) : nil) }
+        func cetzResult() -> CeTZExporter.Result? { exporter()?.cetz.export() }
+        func result() -> TikZExporter.Result? { exporter()?.export() }
         let m = SheetModel(s.id, "导出 TikZ / CeTZ", wide: true, close: close, build: { p in
             p.picker("格式", ["TikZ（LaTeX）", "CeTZ（Typst）"], cetz ? 1 : 0, segmented: true) { cetz = $0 == 1; d.set(cetz ? "cetz" : "tikz", forKey: "tikzFormat") }
+            if !e.selection.isEmpty { p.toggle("只要所选的 \(e.selection.count) 个对象", part) { part = $0 } }
             if cetz {
                 guard let c = cetzResult() else { p.warn("画板是空的，没有可导出的内容"); return }
                 p.number("大小", percent, 20...150, step: 5, unit: "%", decimals: 0) { percent = $0; d.set("\($0)", forKey: "tikzFactor") }
@@ -728,7 +719,7 @@ final class CurveModel {
             range = []
         case .conic:
             p.picker("曲线", ConicKind.allCases.map(\.title), ConicKind.allCases.firstIndex(of: kind)!, segmented: true) { self.kind = ConicKind.allCases[$0]; self.push() }
-            p.picker("方向", kind == .parabola ? ["开口沿 x 轴", "开口沿 y 轴"] : ["焦点在 x 轴", "焦点在 y 轴"], vertical ? 1 : 0) { self.vertical = $0 == 1; self.push() }
+            p.picker("方向", kind == .parabola ? ["开口沿 $x$ 轴", "开口沿 $y$ 轴"] : ["焦点在 $x$ 轴", "焦点在 $y$ 轴"], vertical ? 1 : 0) { self.vertical = $0 == 1; self.push() }
             let set = { (kp: ReferenceWritableKeyPath<CurveModel, String>) in { (s: String) in self[keyPath: kp] = s; self.push() } }
             p.fields(kind == .parabola ? [("$p=$", a, set(\.a)), ("顶点 $x$", h, set(\.h)), ("$y$", k, set(\.k))] : [("$a=$", a, set(\.a)), ("$b=$", b, set(\.b)), ("中心 $x$", h, set(\.h)), ("$y$", k, set(\.k))])
             range = []
@@ -772,14 +763,14 @@ final class CurveModel {
                 self.push()
             }
             p.fields([
-                ("项数 N =", seqCount, { self.seqCount = $0; self.push() }),
+                ("项数 $N=$", seqCount, { self.seqCount = $0; self.push() }),
                 ("起点", seqStartText, { self.seqStartText = $0; self.push() }),
             ])
             // 第二行：主表达式
             if seqMode == .explicit {
-                f("\(sym)ₙ =", seqExplicitExpr) { self.seqExplicitExpr = $0 }
+                f("$\(sym)_n=$", seqExplicitExpr) { self.seqExplicitExpr = $0 }
             } else {
-                f("\(sym)ₙ₊₁ =", seqRecursiveExpr) {
+                f("$\(sym)_{n+1}=$", seqRecursiveExpr) {
                     self.seqRecursiveExpr = $0
                     if self.seqOrder > 1 && self.seqStyle == .cobweb { self.seqStyle = .points }
                 }
@@ -804,7 +795,7 @@ final class CurveModel {
             p.caption(effStyle.about)
             p.toggle("图上标注", seqShowNotes) { self.seqShowNotes = $0; self.push() }
             if effStyle != .cobweb {
-                p.toggle("前 n 项和 Sₙ", seqShowSums) { self.seqShowSums = $0; self.push() }
+                p.toggle("前 $n$ 项和 $S_n$", seqShowSums) { self.seqShowSums = $0; self.push() }
             }
             p.toggle("极限带", seqShowLimit) { on in
                 // 打开时 L 还是默认的 0：按最后几项估一个极限填进去
@@ -816,9 +807,9 @@ final class CurveModel {
             }
             // 极限带参数与 ε–N 说明
             if seqShowLimit {
-                p.fields([("L =", seqLimit, { self.seqLimit = $0; self.push() }),
-                          ("ε =", seqEps, { self.seqEps = $0; self.push() })])
-                p.caption("ε–N 演示：带子宽 2ε，从第 N₀ 项起全部落在带内；把 ε 拖小，N₀ 变大")
+                p.fields([("$L=$", seqLimit, { self.seqLimit = $0; self.push() }),
+                          ("$\\varepsilon=$", seqEps, { self.seqEps = $0; self.push() })])
+                p.caption("$\\varepsilon$–$N$ 演示：带子宽 $2\\varepsilon$，从第 $N_0$ 项起全部落在带内；把 $\\varepsilon$ 拖小，$N_0$ 变大")
             }
             range = []
         }
@@ -857,11 +848,11 @@ final class CurveModel {
                 let sym = SequenceSpec.baseSymbol(currentSequenceName)
                 let items = seq.previewItems(limit: 6, decimals: 4)
                 if !items.isEmpty {
-                    let summary = items.map { "\(sym)\(SequenceSpec.subscriptDigits($0.n))=\($0.value)" }.joined(separator: "，")
+                    let summary = items.map { "$\(sym)_{\($0.n)}=\($0.value)$" }.joined(separator: "，")
                     p.text("前几项", summary)
                 }
                 if let band = seq.limitBand {
-                    p.text("极限带 N₀", band.n0.map { "N₀ = \($0)" } ?? "前 N 项里还没有全部落进带子")
+                    p.text("极限带", band.n0.map { "$N_0=\($0)$" } ?? "前 $N$ 项里还没有全部落进带子")
                 }
                 if let notice = seq.truncationNotice { p.warn(notice) }
             }

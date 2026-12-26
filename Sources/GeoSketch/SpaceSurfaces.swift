@@ -8,7 +8,7 @@ struct SpaceSurfaceExample: Identifiable {
     /// 窗口上面的四种
     enum Form: Int, CaseIterable {
         case graph, parametric, revolution, curve
-        var title: String { ["z = f(x, y)", "参数曲面", "旋转曲面", "空间曲线"][rawValue] }
+        var title: String { ["$z=f(x,\\,y)$", "参数曲面", "旋转曲面", "空间曲线"][rawValue] }
         init(_ d: SpaceDefinition) {
             switch d {
             case .surface(let s): self = s.form == .graph ? .graph : s.form == .parametric ? .parametric : .revolution
@@ -18,10 +18,10 @@ struct SpaceSurfaceExample: Identifiable {
         @MainActor var examples: [SpaceSurfaceExample] { SpaceSurfaceExample.all.filter { Form($0.definition) == self } }
         var help: String {
             switch self {
-            case .graph: return "写 x、y 的式子，再给出 x、y 的范围。"
-            case .parametric: return "x、y、z 都写成 u、v 的式子。"
-            case .revolution: return "绕 z 轴转：到 z 轴的距离 r 和高度 z 写成 t 的式子；角度不满 360° 时能看到里面。"
-            case .curve: return "x、y、z 都写成 t 的式子。"
+            case .graph: return "写 $x$、$y$ 的式子，再给出 $x$、$y$ 的范围。"
+            case .parametric: return "$x$、$y$、$z$ 都写成 $u$、$v$ 的式子。"
+            case .revolution: return "绕 $z$ 轴转：到 $z$ 轴的距离 $r$ 和高度 $z$ 写成 $t$ 的式子；角度不满 360° 时能看到里面。"
+            case .curve: return "$x$、$y$、$z$ 都写成 $t$ 的式子。"
             }
         }
     }

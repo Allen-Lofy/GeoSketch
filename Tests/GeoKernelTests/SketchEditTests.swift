@@ -57,3 +57,29 @@ private func sketch(_ t: String) throws -> Sketch { Sketch(objects: try Construc
     #expect(r.contains("PR = 2\\sqrt{2}") && r.contains("（空间长度）= \\sqrt{3}") && r.contains("半径 3") && r.contains("9\\pi"))
     #expect(SketchEdit.report(Sketch()) == "没有可以量的对象")
 }
+
+/// AI 用脚本画的标签自动避让；自己写了位置的、原来就在图上的不动
+@Test func scriptedLabelsAvoid() throws {
+    func auto(_ s: Sketch, _ n: String) -> Bool? { s.objects.first { $0.name == n }?.label.auto }
+    var s = Sketch()
+    _ = try SketchEdit.apply(script: """
+        A = point(0, 0)
+        B = point(4, 0) [labelDx=9]
+        C = point(0, 3) [autoLabel=false]
+        f = function("x^2") [label="y=x^2"]
+        a = segment(A, B)
+        T = text(1, 1) [label="字"]
+        """, to: &s)
+    #expect(auto(s, "A") == true && auto(s, "f") == true)
+    #expect(auto(s, "B") == false && auto(s, "C") == false && auto(s, "a") == false && auto(s, "T") == false)
+    // 原来就显示着的标签：改别的属性、整份改写都不动位置；新显示出来的才打开
+    var old = Sketch(objects: try ConstructionScript.parse("A = point(0, 0)\nB = point(4, 0)\na = segment(A, B)"))
+    _ = try SketchEdit.apply(script: "A = point(1, 0) [color=red]\na = segment(A, B) [label=\"a\"]\nD = point(2, 2)", to: &old)
+    #expect(auto(old, "A") == false && auto(old, "a") == true && auto(old, "D") == true)
+    let whole = "A = point(0, 0)\nD = point(2, 2)\nE = point(1, 1)"
+    var again = Sketch(objects: try ConstructionScript.parse(whole))
+    again.placeLabels(script: whole, old: old.objects)
+    #expect(auto(again, "A") == false && auto(again, "D") == true && auto(again, "E") == true)
+    // 脚本本身的含义不变：导出再读回来，位置固定的还是固定的
+    #expect(try ConstructionScript.parse("A = point(0, 0)")[0].label.auto == false)
+}

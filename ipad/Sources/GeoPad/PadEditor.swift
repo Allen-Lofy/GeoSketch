@@ -101,6 +101,7 @@ struct PadEditor: View {
                 Button("导出 PNG…") { Exporter.exportPNG(editor) }
                 Button("导出 SVG…") { Exporter.exportSVG(editor) }
                 Button("导出 TikZ…") { editor.activeSheet = .tikz }
+                PluginMenuItems(editor: editor, exportsOnly: true)
                 Divider()
                 Button("拷贝图形") { _ = Clipboard.copy(editor) }
                 Button("粘贴") { _ = Clipboard.paste(editor) }.disabled(!Clipboard.canPaste())
@@ -123,6 +124,8 @@ struct PadEditor: View {
             case .iteration: IterationSheet(editor: editor)
             case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
             case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
+            case .plugin(let c, let f): PluginRunSheet(editor: editor, command: c, file: f)
+            case .pluginCode(let c): PluginCodeSheet(editor: editor, command: c)
             case .feedback, .recordVideo: ContentUnavailableView("这项还没搬到 iPad", systemImage: "hammer")
             }
         }

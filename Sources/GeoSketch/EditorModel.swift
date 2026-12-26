@@ -59,6 +59,10 @@ enum ActiveSheet: Identifiable {
     case feedback
     /// 导出动画（MP4，Mac）
     case recordVideo
+    /// 运行插件程序之前填参数；选好的文件一起带着
+    case plugin(Plugin.Command, PluginInput.File?)
+    /// 写自己的插件程序，nil 是新写一段
+    case pluginCode(Plugin.Command?)
     var id: String {
         switch self {
         case .solid(let p): return "solid-\(p.x)-\(p.y)"
@@ -66,6 +70,8 @@ enum ActiveSheet: Identifiable {
         case .transformParam(let r, _, let c): return "tp-\(r)-\(c.uuidString)"
         case .matrix(let s): return "matrix-\(s.count)-\(s.first?.uuidString ?? "")"
         case .tikz: return "tikz"
+        case .plugin(let c, _): return "plugin-" + c.id
+        case .pluginCode(let c): return "pluginCode-" + (c?.id ?? "")
         case .valuePrompt(let v): return "prompt-\(v)"
         case .divide(let t): return "divide-\(t)"
         case .iteration: return "iteration"
@@ -763,7 +769,7 @@ final class EditorModel: ObservableObject {
         panel.allowedContentTypes = [.image] + [UTType(filenameExtension: "docx")].compactMap { $0 }
         #if os(macOS)
         panel.allowedContentTypes += [UTType(filenameExtension: "wsd")].compactMap { $0 }
-        panel.message = "选择图片；也可以选 Word 文档，把里面的图放进来；或者选 EduEditor 文档（.wsd），里面的图形会变成可以编辑的对象"
+        panel.message = "选择图片；也可以选 Word 文档，把里面的图放进来；或者选 EduEditer 文档（.wsd），里面的图形会变成可以编辑的对象"
         #else
         panel.message = "选择图片；也可以选 Word 文档，取回里面用 GeoSketch 画的图"
         #endif

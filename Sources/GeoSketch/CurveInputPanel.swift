@@ -141,7 +141,7 @@ struct CurveInputPanel: View {
                     VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 10) {
                             Picker("", selection: $mode) {
-                                Text("y = f(x)").tag(Mode.graph)
+                                MathSegment("$y=f(x)$").tag(Mode.graph)
                                 Text("参数方程").tag(Mode.parametric)
                                 Text("极坐标").tag(Mode.polar)
                                 Text("隐函数").tag(Mode.implicit)
@@ -247,8 +247,8 @@ struct CurveInputPanel: View {
             HStack(spacing: 8) {
                 Text("坐标").font(.callout).frame(width: 52, alignment: .trailing)
                 Picker("", selection: Binding(get: { implicitPolar }, set: { setImplicitPolar($0) })) {
-                    Text("直角坐标 x、y").tag(false)
-                    Text("极坐标 r、θ").tag(true)
+                    MathSegment("直角坐标 $x$、$y$").tag(false)
+                    MathSegment("极坐标 $r$、$\\theta$").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Text("写成等式；不写等号时当作等于 0").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -261,8 +261,8 @@ struct CurveInputPanel: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 190)
                 Picker("", selection: $vertical) {
-                    Text(conicKind == .parabola ? "开口沿 x 轴" : "焦点在 x 轴").tag(false)
-                    Text(conicKind == .parabola ? "开口沿 y 轴" : "焦点在 y 轴").tag(true)
+                    MathSegment(conicKind == .parabola ? "开口沿 $x$ 轴" : "焦点在 $x$ 轴").tag(false)
+                    MathSegment(conicKind == .parabola ? "开口沿 $y$ 轴" : "焦点在 $y$ 轴").tag(true)
                 }
                 .labelsHidden().frame(width: 120)
             }
@@ -321,7 +321,7 @@ struct CurveInputPanel: View {
                     Text("↑ ↓ 切换，回车补全").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             } else if example != nil {
-                Text(width < 420 ? "补全积分或使用示例" : "请补全定积分，如 ∫₀ˣ t dt").font(.callout).lineLimit(1)
+                MathText(width < 420 ? "补全积分或使用示例" : "请补全定积分，如 $\\int_0^x t\\,dt$", size: 12).font(.callout).lineLimit(1)
             } else if let error {
                 Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout).lineLimit(1)
                 if mode != .sequence, !missingParams.isEmpty { Button("创建滑块") { createSliders(missingParams) }.controlSize(.small).fixedSize() }

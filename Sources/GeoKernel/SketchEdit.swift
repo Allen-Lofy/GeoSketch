@@ -56,6 +56,7 @@ public enum SketchEdit {
                 let all = ConstructionScript.diagnose(script, to: before.objects)
                 throw EditError("脚本有错误，什么都没改：\n" + (all.isEmpty ? e.description : all.joined(separator: "\n")))
             }
+            t.placeLabels(script: script, old: before.objects)
             for o in t.objects {
                 if let old = before[o.id] { if old != o { out.modified.append(o.name) } } else { out.added.append(o.name) }
             }

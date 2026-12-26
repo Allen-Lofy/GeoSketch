@@ -25,7 +25,7 @@ struct NumberField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title)
+            MathText(title)
                 .lineLimit(1)
                 .fixedSize()
             Slider(value: Binding(

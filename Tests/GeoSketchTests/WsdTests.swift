@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import Testing
@@ -9,24 +10,24 @@ import GeoKernel
     /// Tests/wsd/*.tex 经 windows/TikzWsd.cs、SdeImport.cs 转换的结果：.wsd 的 SHA-256，读回来的 JSON 的 SHA-256。
     /// 改了 C# 那边要重新算：TikzWsd.Convert(tex) 的字节；ToObjectsFromWsd 的 JSON 把 id 按出现顺序换成 #0、#1…，-0 写成 0（.NET Framework 就是这样写的）
     static let reference: [(name: String, wsd: String, json: String)] = [
-        ("各种写法", "657067d415d89a7e712a7fbc725195fabddb8fa238ffb4176668ec563545233e",
-         "99f2ddbdc45dc205c84646ced33820e0dfdf70651a5722a081f2ea19b16c91ea"),
-        ("圆和弧", "6ac56976130b6878eb573359486505473753fb7a34c1a1e239ce7f0950a33352",
+        ("各种写法", "5a1a80cfdd0909f7d857cd1d83388ff84a85a1a3a3d57d91fc8d79d6b9866a32",
+         "994ba4fb1988997747e237f46d6a202fd8a0511f5aa03189ae2763c5e6abe499"),
+        ("圆和弧", "748703990a67be3da9857c1c9bf28bba5d756d80107b8a0af5121a71008a811f",
          "3c208674e007e1a075e382f0fe95d46544402a2853e5ce90abbcc4ad09968623"),
-        ("坐标轴和函数", "468ff89d3628fe1a38be9523ce06c8b72f312a41f42e306ff13ed592c1b8f53e",
-         "b208919d1cb9df6a4e52ca84dd23b5a5fe275f8cdeaccd4a0dc4688b6f3d598a"),
-        ("多边形和文字", "8781e83a036e9576f96e218b77693593bf8e6ed35a63746fd498efacfba0a41f",
-         "35425e929b588e64ca19aa31ca8137f861f363673ec4464ebcc1f1e91fbb5385"),
-        ("标注", "56f2e0e7fc6f40f07f7abc6100d511baed0627cde5e717622f190a06fef7ff97",
-         "e169dd7448ac8ff86aa5b29f769da5ea500501be8382b6daf23900b1654bedc8"),
-        ("点和填充", "3b3310470962499f4f5c4508110ee4328bb06d1a7e4fc8094fc6c1c2c85c54cb",
+        ("坐标轴和函数", "39da75a04267d2842cdc7f8b09bd70045de42544d743b613451570ec12d46548",
+         "373dcbd7e0e531231cd7e24ff931a83af4672f3f85aa3198901bf59d0d5ca9d6"),
+        ("多边形和文字", "905d54d085831a29acb4777fe1b22dd89d92913f2e077e15a019bfe0b05b6e35",
+         "270d7ed8aa3a21c696cedc232bfbc854484ee440797ed63e641879767d5c696c"),
+        ("标注", "3163207bb1fed9c2b95a34b9f4f36cc206b4498737c9d4f9ade8a439fdce21ef",
+         "dca6f7f5c43faf067768c21e1c3b4bd877eccbb77b0240b6e2e6c680bb3900f8"),
+        ("点和填充", "bf89d191125b16c52706c85cc80a807dae2d03315939a846da498b722f3d10ec",
          "785b9f9a8506664c8cf68ee75ad586b196d9e30a7b342a1eabed560cc7e2b09b"),
-        ("点和线", "cabee11f41a9906acacaf0407884e4be584d60d5e953dc9b232e8b98fa9aafd0",
+        ("点和线", "2f0994fd77ab2c88cb7784a4b039099170299c0f5bbcb49681f10888bf366a62",
          "a8aebacf45ebeeca678ce6da8aa50e7da211b67b2d8e7f2a0dc8f29e61919a23"),
-        ("网格", "ca04a1fdd3fcfc10a27f5d8ab099c4b78bbc59997b6ab4e34535e4833015a20b",
+        ("网格", "ccc0b5aca5a2e87fd944c5665bbdedc9bd3d2d0e1f6e819b798fda20f1669e81",
          "eff65ad01675c48f87292e42c01bbbd1bf52ce931d158fbcf73a94a23a2717a3"),
-        ("自带坐标轴", "19ffa4b8f7e324944aa7fbe4f2834e42e270aba2cf2c6894105d63c56f18ad78",
-         "4899a2468a55fe113a82014ece5a85924a465789f237527b82b50b8bd1977e17"),
+        ("自带坐标轴", "85826c8eb1a1bb9802b6b1ab18dcbf7719b898cc41d83a2d2ae34516526dcff9",
+         "1b52c1e16dab1e73d38c59772a69c56aa873c61730bf6ed060578beaf86fdeef"),
     ]
 
     private func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
@@ -201,13 +202,107 @@ import GeoKernel
         let s = Sketch(objects: f.objects), solved = Solver.solve(s)
         #expect(s.isWellFormed && s.objects.allSatisfy { solved.geometry[$0.id]?.isDefined == true })
         func count(_ test: (Definition) -> Bool) -> Int { f.objects.filter { test($0.definition) }.count }
-        #expect(count { if case .lineThrough(_, _, .vector) = $0 { return true }; return false } == 2)
+        // 有一条两头都带箭头，分成两条
+        #expect(count { if case .lineThrough(_, _, .vector) = $0 { return true }; return false } == 3)
         #expect(count { if case .arc(_, _, _, true) = $0 { return true }; return false } == 1 && count { $0.kind == .arc } == 4)
-        #expect(count { $0.kind == .ink } == 2 && count { $0.kind == .conic } == 2 && count { $0.kind == .circle } == 3 && count { $0.kind == .line } == 45)
+        #expect(count { $0.kind == .ink } == 2 && count { $0.kind == .conic } == 2 && count { $0.kind == .circle } == 3 && count { $0.kind == .line } == 46)
         // 第一个矩形 8000 × 5000；转过 0.5 弧度的矩形四个角都在离中心一样远的地方
         let points = f.objects.compactMap { o -> Vec2? in if case .freePoint(let x, let y) = o.definition { return Vec2(x, y) }; return nil }
         #expect(points.prefix(3) == [Vec2(0.5, -0.5), Vec2(2.5, -0.5), Vec2(2.5, -1.75)])
         #expect(points.filter { abs(($0 - Vec2(1.5, -5.625)).length - (1 + 0.625 * 0.625).squareRoot()) < 1e-3 }.count == 4)
+    }
+
+    /// EE 2.0.8 用自己的工具画的坐标轴、数轴、刻度文字、星形、弹簧、同心圆，加上几条拼出来的（半虚椭圆、弯的表面、光线）
+    @Test func scalesWrittenByEduEditor() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("wsd/EE 数轴和弹簧.sde"))
+        let json = try #require(WsdImport.objects(data, unit: 4000)), f = try #require(Clipboard.Fragment(text: json))
+        let s = Sketch(objects: f.objects), solved = Solver.solve(s)
+        #expect(s.isWellFormed && s.objects.allSatisfy { solved.geometry[$0.id]?.isDefined == true })
+        func count(_ test: (Definition) -> Bool) -> Int { f.objects.filter { test($0.definition) }.count }
+        // 坐标轴两条、数轴一条、光线两段各两个
+        #expect(count { if case .lineThrough(_, _, .vector) = $0 { return true }; return false } == 7)
+        #expect(count { $0.kind == .line } == 85 && count { $0.kind == .circle } == 7 && count { $0.kind == .arc } == 1 && count { $0.kind == .ink } == 2)
+        // 半虚椭圆：只有上半边是虚线
+        let halves = f.objects.filter { if case .parametric = $0.definition { return true }; return false }
+        #expect(halves.map(\.style.dash) == [.solid, .solid, .dashed, .solid])
+        let numbers = f.objects.filter { $0.kind == .text }.map { $0.label.text ?? "" }
+        #expect(numbers == [-2, -1, 0, 1, 2, 3, 2, 1, 0, -1, -2, -3].map { "\\text{\($0)}".replacingOccurrences(of: "-", with: "−") })
+    }
+
+    /// 折线拐角处的圆弧：半径按夹角折算；放不下时不弯。导管是一圈带子，墙是一圈轮廓
+    @Test func ribbonsLikeEduEditor() throws {
+        func m(_ kind: Int, _ p: [WsdRecords.Point], _ n: [Double]) throws -> WsdMarks { try #require(WsdMarks(kind, p, n, 0)) }
+        let right: [WsdRecords.Point] = [(0, 0), (4000, 0), (4000, 4000)]
+        let a = try m(0x4705, right, [1000])
+        #expect(a.arcs.count == 1 && a.lines.count == 2)
+        #expect(abs(a.arcs[0].start.x - 3000) < 1e-6 && abs(a.arcs[0].end.y - 1000) < 1e-6 && abs(a.arcs[0].center.y - 1000) < 1e-6)
+        // 60° 的角：半径是 60/90 那么大
+        let sharp = try m(0x4705, [(0, 0), (4000, 0), (2000, 2000 * 3.0.squareRoot())], [900])
+        #expect(abs(hypot(sharp.arcs[0].start.x - sharp.arcs[0].center.x, sharp.arcs[0].start.y - sharp.arcs[0].center.y) - 600) < 1e-6)
+        #expect(try m(0x4705, right, [9000]).arcs.isEmpty && m(0x4705, right, [9000]).lines.count == 1)
+        let tube = try m(0x4489, right, [1000, 400])
+        #expect(tube.arcs.count == 2 && tube.lines.count == 6)
+        #expect(try m(0x4488, right, [400]).lines[0].map(\.x).max() == 4200)
+    }
+
+    /// 尺寸标注按 EE 默认的样式：够宽时文字在中间、两头有箭头；窄了箭头翻到外面；再窄文字也出去
+    @Test func dimensionsLikeEduEditor() throws {
+        func row(_ width: Double, _ text: String) throws -> WsdDimensions {
+            var item = WsdDimensions.Item(text: text, end: (width, 0))
+            item.level = -3000
+            return try #require(WsdDimensions(0x8001, [(0, 0)], [], .init(items: [item])))
+        }
+        var d = try row(9000, "225")
+        #expect(d.labels[0].at == (4500, -3000) && d.strokes.count == 3 && d.strokes[2].start && d.strokes[2].end)
+        // 界线从点外 252 起，超出标注线 500
+        #expect(d.strokes[0].points[0].y == -3500 && d.strokes[0].points[1].y == -252)
+        d = try row(2000, "5")
+        #expect(d.labels[0].at.x == 1000 && !d.strokes[2].start && d.strokes.count == 5)
+        d = try row(800, "2")
+        #expect(d.labels[0].at.x > 800 + 1200)
+        #expect(WsdDimensions(0x800c, [(0, 0)], [], .init()) == nil && WsdDimensions(0x8001, [], [], .init()) == nil)
+        // 拼好的记录：各种标注、分段线、导管、墙、火柴人
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("wsd/EE 标注和导管.sde"))
+        let json = try #require(WsdImport.objects(data, unit: 4000)), f = try #require(Clipboard.Fragment(text: json))
+        let s = Sketch(objects: f.objects), solved = Solver.solve(s)
+        #expect(s.isWellFormed && s.objects.allSatisfy { solved.geometry[$0.id]?.isDefined == true })
+        func count(_ kind: ObjectKind) -> Int { f.objects.filter { $0.kind == kind }.count }
+        #expect(count(.text) == 31 && count(.arc) == 9 && count(.circle) == 7)
+        #expect(f.objects.filter { $0.kind == .text }.prefix(7).map { $0.label.text ?? "" } == ["2", "4", "6", "8", "8.88888", "22.5", "∅6.0"].map { "\\text{\($0)}" })
+    }
+
+    /// 没有名字的圆点留着，线的端点藏起来
+    @Test func unnamedDotsStayVisible() throws {
+        let tex = "\\begin{tikzpicture}[x=30bp, y=30bp]\n\\filldraw[fill=black, draw=black, ee point=4] (1,1) circle[radius=2bp];\n\\draw[line width=0.8bp] (3,0) -- (6,2);\n\\end{tikzpicture}"
+        let wsd = try #require(try WsdExport.convert(tex))
+        let json = try #require(WsdImport.objects(wsd.data)), f = try #require(Clipboard.Fragment(text: json))
+        let points = f.objects.filter { $0.kind == .point }
+        #expect(points.filter { !$0.hidden }.count == 1 && points.count == 3 && points.allSatisfy { !$0.label.visible })
+    }
+
+    /// 刻度从原点数，离两头不到 5 mm 的不画；高低看标志
+    @Test func ticksLikeEduEditor() throws {
+        func heights(_ flag: Int, step: Double = 400) throws -> [Double] {
+            try #require(WsdMarks(0x5002, [(10000, 5000), (1000, 21000)], [400, step], flag)).lines.map { $0[1].y - $0[0].y }
+        }
+        // 每格 1 mm 时大刻度在 6000…18000，每 4000 一条
+        #expect(try heights(1) == [400, 400, 400, 400] && heights(3) == [800, 800, 800, 800] && heights(0) == [])
+        #expect(try heights(5).count == 40 && heights(5).filter { $0 == 400 }.count == 8)
+        #expect(try heights(9).count == 8 && heights(9).filter { $0 == 200 }.count == 4)
+        #expect(try heights(13).filter { $0 == 300 }.count == 4 && heights(13).filter { $0 == 200 }.count == 32)
+        #expect(try heights(5, step: 0) == [])
+        // 多出来的小数舍去；竖着的向上变大
+        func numbers(_ kind: Int, _ first: Double, _ more: Double) -> [String]? { WsdMarks(kind, [(0, 0), (-8000, 8000)], [0, 400, first, more], 0)?.labels.map(\.text) }
+        #expect(numbers(0x600a, 3, 50) == ["−0.9", "−0.4", "0", "0.5", "1"])
+        #expect(numbers(0x600a, 250, 25) == ["2", "2.25", "2.5", "2.75", "3"])
+        #expect(numbers(0x600b, 0, 100) == ["2", "1", "0", "−1", "−2"])
+        // 化学键：单、双、三，波浪，虚楔形
+        func bond(_ type: Int) -> [[WsdRecords.Point]]? { WsdMarks(0x6010, [(0, 0), (4000, 0)], [100], type)?.lines }
+        #expect(bond(0)?.count == 1 && bond(1)?.map { $0[0].y } == [-500, 500] && bond(2)?.count == 3 && bond(15)?.count == 6)
+        #expect(WsdMarks(0x6010, [(0, 0), (4000, 0)], [100], 10)?.curves.first?.count == 16)
+        #expect(WsdMarks(0x4701, [(0, 0), (1, 1)], [], 0) == nil && WsdMarks(0x5002, [], [], 0) == nil)
     }
 
     /// 一组里的几段连成一条，后一段的起点不算数；标志说封闭的自动连上最后一条，开着的不连
@@ -397,5 +492,38 @@ import GeoKernel
             _ = WsdImport.objects(Data(bad[(start - 60)...]))
             _ = WsdImport.objects(Data(wsd[(start - 60)..<i]))
         }
+    }
+
+    /// 拷到 EE、拷贝为 PDF：只要所选的；什么都没选才是整个画板。文件导出仍是整个画板
+    @Test func copiesOnlySelection() throws {
+        let e = try makeEditor("ax = axes()\nA = point(-2, 0) [label=\"A\"]\nB = point(2, 0) [label=\"B\"]\ns = segment(A, B)\nO = point(0, 3) [label=\"Q\"]\nc = circle(O, 1)")
+        func code(_ names: [String]) throws -> String {
+            e.selection = Set(e.sketch.objects.filter { names.contains($0.name) }.map(\.id))
+            return try #require(TikZExporter.eeDrawing(e, documentFont: false, only: Clipboard.sourceIDs(e))).tex(standalone: false)
+        }
+        let whole = try #require(TikZExporter.eeDrawing(e, documentFont: false)).tex(standalone: false)
+        let all = try code([]), circle = try code(["c"]), segment = try code(["s", "A"])
+        #expect(all == whole && all.contains("circle") && all.contains("eeaxes") && all.contains("$B$"))
+        #expect(circle.contains("circle") && !circle.contains("eeaxes") && !circle.contains("$A$") && !circle.contains("$Q$"))
+        #expect(segment.contains("$A$") && !segment.contains("$B$") && !segment.contains("$Q$") && !segment.contains("eeaxes"))
+        #expect(try !WsdExport.convert(circle)!.data.isEmpty)
+        // TikZ、CeTZ 窗口
+        let ids = Clipboard.sourceIDs(e)     // 线段和 A
+        let part = try #require(TikZExporter.sheet(e, percent: 60, documentFont: false, only: ids)), full = try #require(TikZExporter.sheet(e, percent: 60, documentFont: false))
+        for (p, f) in [(part.export().code, full.export().code), (part.cetz.export().code, full.cetz.export().code)] {
+            #expect(f.contains("circle")); #expect(f.contains("Q") && f.contains("$B$"))
+            #expect(p.contains("$A$") && !p.contains("$B$") && !p.contains("$Q$"))
+        }
+        #expect(e.sketch.objects.allSatisfy { !$0.hidden })                      // 画板本身不动
+        // PDF
+        let pb = NSPasteboard(name: .init("geosketch-test-\(UUID().uuidString)")); defer { pb.releaseGlobally() }
+        func size() throws -> CGSize {
+            Exporter.copyToPasteboard(e, to: pb)
+            let d = try #require(pb.data(forType: .pdf))
+            return try #require(CGPDFDocument(CGDataProvider(data: d as CFData)!)?.page(at: 1)).getBoxRect(.mediaBox).size
+        }
+        e.selection = []; let big = try size(); #expect(e.status.message!.contains("整个画板"))
+        e.selection = [e.sketch.objects.last!.id]; let small = try size(); #expect(e.status.message!.contains("所选的 1 个"))
+        #expect(small.width < big.width * 0.7 && small.height < big.height * 0.7)
     }
 }

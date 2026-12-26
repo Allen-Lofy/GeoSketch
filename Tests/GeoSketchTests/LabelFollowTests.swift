@@ -46,4 +46,36 @@ import GeoKernel
             lastBox = mid
         }
     }
+
+    /// AI 画的函数图：标签不压曲线、坐标轴和别的标签；定义域离原点很远、很宽时也在曲线旁边、右上那一段
+    @Test func scriptedFunctionLabels() throws {
+        for (script, names) in [
+            ("ax = axes()\nf = function(\"x^2\", xMin=-2, xMax=2) [label=\"y=x^2\"]\ng = function(\"x+2\", xMin=-3, xMax=3) [label=\"y=x+2\"]\nB = intersection(f, g, 1)", ["f", "g"]),
+            ("ax = axes()\nf = function(\"abs(x^2-4)\", xMin=-3.2, xMax=3.2) [label=\"y=|x^2-4|\"]\ng = function(\"2\", xMin=-4, xMax=4) [label=\"y=k\"]", ["f", "g"]),
+            ("ax = axes()\nf = function(\"0.5x\", xMin=0, xMax=100) [label=\"y=0.5x\"]", ["f"]),
+            ("ax = axes()\nf = function(\"0.1*(x-14)^2+2\", xMin=8, xMax=20) [label=\"y=g(x)\"]", ["f"]),
+        ] {
+            var s = Sketch(objects: try ConstructionScript.parse(script))
+            s.placeLabels(script: script)
+            guard case .flat(let e) = FigureBatch.Figure(s, size: CGSize(width: 640, height: 460), style: "plain", settings: SettingsStore.shared) else { Issue.record(); return }
+            #expect(FigureChecks.labelClashes(e).isEmpty)
+            for n in names {
+                guard let o = e.sketch.objects.first(where: { $0.name == n }), case .function(let f)? = e.geometry[o.id], let lo = f.tMin, let hi = f.tMax,
+                      let r = SketchRenderer.labelRect(o, geometry: e.geometry, viewport: e.viewport, context: e.evalContext, layout: e.labelLayout) else { Issue.record("\(n)"); continue }
+                for m in names {
+                    guard let c = e.sketch.objects.first(where: { $0.name == m }), case .function(let h)? = e.geometry[c.id] else { continue }
+                    for k in 0...2000 where h.tMin != nil {
+                        let q = e.viewport.toScreen(h.point(at: h.tMin! + (h.tMax! - h.tMin!) * Double(k) / 2000)!)
+                        if r.insetBy(dx: 1, dy: 1).contains(q) { Issue.record("\(n) 的标签压在 \(m) 上"); break }
+                    }
+                }
+                let far = (0...400).map { k -> Double in
+                    let q = e.viewport.toScreen(f.point(at: lo + (hi - lo) * Double(k) / 400)!)
+                    return hypot(max(r.minX - q.x, 0, q.x - r.maxX), max(r.minY - q.y, 0, q.y - r.maxY))
+                }.min()!
+                #expect(far < 30, "\(n) 的标签离曲线太远")
+                if hi > 10 { #expect(r.midX > e.viewport.toScreen(Vec2((lo + hi) / 2, 0)).x, "\(n) 的标签应在右半段") }
+            }
+        }
+    }
 }

@@ -59,15 +59,15 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     if objs.count == 1, let o = objs.first {
         p.section("对象")
-        p.text("类型", e.sketch.describe(o))
+        p.text("类型", e.sketch.describeMath(o))
         if o.kind != .axes { p.field("名称", o.name) { if !e.rename(o.id, to: $0) { app.uiDirty = true } } }
         switch o.definition {
         case .freePoint:
             p.fields([live(o.id, 0), live(o.id, 1)])
             if let pc = e.polarCoordinates(of: o.id) {
                 func v(_ t: String) -> Double? { e.evaluates(t) ? (try? ExprParser.parse(t)).flatMap { try? $0.evaluate(e.evalContext) } : nil }
-                p.fields([("r", AxesLayoutFormat.format(pc.r, decimals: 4), { t in if let r = v(t) { e.setPolar(o.id, r: r, degrees: pc.degrees) } }),
-                          ("θ°", AxesLayoutFormat.format(pc.degrees, decimals: 3), { t in if let d = v(t) { e.setPolar(o.id, r: pc.r, degrees: d) } })])
+                p.fields([("$r$", AxesLayoutFormat.format(pc.r, decimals: 4), { t in if let r = v(t) { e.setPolar(o.id, r: r, degrees: pc.degrees) } }),
+                          ("$\\theta$（°）", AxesLayoutFormat.format(pc.degrees, decimals: 3), { t in if let d = v(t) { e.setPolar(o.id, r: pc.r, degrees: d) } })])
             }
         case .computedPoint:
             p.fields([live(o.id, 0), live(o.id, 1)])
@@ -146,7 +146,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     for (title, list, cmd) in [("父对象", e.relatives(parents: true), EditorCommand.selectParents), ("子对象", e.relatives(parents: false), .selectChildren)] where !list.isEmpty {
         p.section("\(title)（\(list.count)）")
         for o in list.prefix(30) {
-            p.item(o.name, e.sketch.describe(o), hover: o.id) { e.selection = [o.id]; e.hover = nil }
+            p.item(o.name, e.sketch.describeMath(o), hover: o.id) { e.selection = [o.id]; e.hover = nil }
         }
         if list.count > 1 { p.button("全部选中") { e.run(cmd) } }
     }
@@ -239,6 +239,16 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         p.button("管理自定义工具和插件…") { e.tool = .custom }
         return
     }
+    p.section("命令")
+    if store.commands.isEmpty { p.caption("命令是一小段程序：按选中的图形算出新图形，或导入、导出别的格式。可以自己写，也可以让 AI 写。") }
+    for c in store.commands {
+        p.item(c.title, "运行") { e.runPlugin(c) }
+        if let w = store.problems[c.id] { p.warn(w) } else if !c.about.isEmpty { p.caption(c.about) }
+        if store.mine.programs.contains(where: { $0.id == c.id }) {
+            p.buttons([("修改…", { e.activeSheet = .pluginCode(c) }), ("删除", { e.removeMyCommand(c.id) })])
+        }
+    }
+    p.button("新建命令…") { e.activeSheet = .pluginCode(nil) }
     p.section("自定义工具")
     if store.tools.isEmpty {
         p.caption("先作好一个图（比如三角形的外接圆和圆心），选中要的部分，右键“把所选做成自定义工具”。工具栏上会多出一个按钮，以后依次单击已知的点就能作出同样的图。")
@@ -248,20 +258,20 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     if !hidden.isEmpty { p.button("都放到工具栏上") { ws.setShown(hidden, true) } }
     p.section("插件")
     for q in store.installed {
-        p.toggle(q.name + (q.version.map { " \($0)" } ?? ""), !store.off.contains(q.id), tip: [q.author, "\(q.tools.count) 个工具", q.help].compactMap { $0 }.joined(separator: "，")) { e.setPluginEnabled(q.id, $0) }
+        p.toggle(q.name + (q.version.map { " \($0)" } ?? ""), !store.off.contains(q.id), tip: q.contents + (q.help.map { "。" + $0 } ?? "")) { e.setPluginEnabled(q.id, $0) }
         p.button("移除“\(q.name)”", danger: true) { e.removePlugin(q.id) }
     }
     p.button("导入插件…") { app.pluginPick += 1; app.uiDirty = true }
     p.caption(PluginPlan.safety)
     p.section("导出成插件")
     if !store.mine.tools.isEmpty { p.text("我的工具", "\(store.mine.tools.count) 个") }
+    if !store.mine.programs.isEmpty { p.text("我的命令", "\(store.mine.programs.count) 个") }
     let x = app.pluginExport
     p.toggle("带上我的模板", x.templates) { app.pluginExport.templates = $0; app.uiDirty = true }
     p.toggle("带上样式、宏和导言区", x.styles) { app.pluginExport.styles = $0; app.uiDirty = true }
     p.toggle("带上现在的工作区", x.workspace) { app.pluginExport.workspace = $0; app.uiDirty = true }
-    p.button("导出…", disabled: store.mine.tools.isEmpty && !x.templates && !x.styles && !x.workspace) {
-        let name = store.mine.tools.count == 1 ? store.mine.tools[0].name : store.mine.tools.isEmpty ? "我的设置" : "我的工具"
-        do { app.download("GeoSketch 工具.\(Plugin.fileExtension)", "application/json", try e.exportedPlugin(name: name, templates: x.templates, styles: x.styles, workspace: x.workspace)) }
+    p.button("导出…", disabled: store.mine.tools.isEmpty && store.mine.programs.isEmpty && !x.templates && !x.styles && !x.workspace) {
+        do { app.download("GeoSketch 工具.\(Plugin.fileExtension)", "application/json", try e.exportedPlugin(name: store.mine.shareName, templates: x.templates, styles: x.styles, workspace: x.workspace)) }
         catch { e.status.message = (error as? LocalizedError)?.errorDescription ?? "导出不了" }
     }
 }
@@ -564,7 +574,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     p.picker("画法", styles.map(\.title), styles.firstIndex(of: effStyle) ?? 0, segmented: true) { i in
         e.editSequence(o.id, action: "数列画法") { $0.plotStyle = styles[i] }
     }
-    p.field("项数 N", spec.count, live: true, placeholder: "数字或滑块名") { text in
+    p.field("项数 $N$", spec.count, live: true, placeholder: "数字或滑块名") { text in
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard evaluates(t) else { return }
         e.editSequence(o.id, action: "数列项数", coalesce: true) { $0.count = t }
@@ -576,7 +586,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         }, label: "滑块")
     }
     if effStyle != .cobweb {
-        p.toggle("显示前 n 项和 Sₙ", spec.showPartialSums) { v in
+        p.toggle("显示前 $n$ 项和 $S_n$", spec.showPartialSums) { v in
             e.editSequence(o.id, action: "显示前 n 项和") { $0.showPartialSums = v }
         }
     }
@@ -592,12 +602,12 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     if spec.showLimit {
         p.fields([
-            ("极限 L", spec.limitExpr, { text in
+            ("极限 $L$", spec.limitExpr, { text in
                 let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard evaluates(t) else { return }
                 e.editSequence(o.id, action: "极限值 L", coalesce: true) { $0.limitExpr = t }
             }),
-            ("ε", spec.epsExpr, { text in
+            ("$\\varepsilon$", spec.epsExpr, { text in
                 let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let ex = try? ExprParser.parse(t),
                       let v = try? ex.evaluate(e.evalContext), v.isFinite, v > 0 else { return }
@@ -609,11 +619,11 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         let items = seq.previewItems(limit: 5, decimals: 4)
         if !items.isEmpty {
             p.section("前 \(items.count) 项")
-            p.text("\(sym)ₙ", items.map(\.value).joined(separator: "，"))
-            if spec.showPartialSums && effStyle != .cobweb { p.text("Sₙ", items.map(\.sum).joined(separator: "，")) }
+            p.text("$\(sym)_n$", items.map(\.value).joined(separator: "，"))
+            if spec.showPartialSums && effStyle != .cobweb { p.text("$S_n$", items.map(\.sum).joined(separator: "，")) }
         }
         if let band = seq.limitBand {
-            p.text("N₀", band.n0.map { "第 \($0) 项起落入带内" } ?? "前 N 项里还没有全部落进带子")
+            p.text("$N_0$", band.n0.map { "第 \($0) 项起落入带内" } ?? "前 $N$ 项里还没有全部落进带子")
         }
         if let notice = seq.truncationNotice { p.warn(notice) }
     } else {

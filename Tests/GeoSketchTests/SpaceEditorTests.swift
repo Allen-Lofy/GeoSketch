@@ -438,6 +438,67 @@ import Testing
         #expect(s.objects.count == 1 && s.space == nil && big.width * 50 < e.viewSize.width && big.height * 50 < e.viewSize.height)
     }
 
+    /// ⌘C 只拷所选的：Word 里是图，二维画板里是三维图，粘回三维画板是加进当前场景的对象；PDF、TikZ 也一样
+    @Test func copiesOnlySelection() throws {
+        let e = editor()
+        #expect(e.paste("A = point3(0,0,0)\nB = point3(6,0,0)\ns = segment3(A,B)\nC = point3(0,0,3)\nD = point3(0,2,3)\nt = segment3(C,D)"))
+        let pb = NSPasteboard(name: .init("geosketch.test.space.part")); defer { pb.releaseGlobally() }
+        func pick(_ n: [String]) { e.selection = Set(e.scene.objects.filter { n.contains($0.name) }.map(\.id)) }
+        func fragment() throws -> Clipboard.Fragment { try #require(pb.string(forType: Clipboard.objectsType).flatMap(Clipboard.Fragment.init(text:))) }
+        pick(["t"])
+        #expect(SpaceFigure.copy(e, to: pb) && e.status.message!.contains("所选的 1 个") && pb.data(forType: .png) != nil && pb.string(forType: .string) == nil)
+        let f = try fragment()
+        guard case .image(let spec)? = f.objects.first?.definition, let s = spec.space else { Issue.record(); return }
+        #expect(s.objects.filter { !$0.hidden }.map(\.name) == ["t"] && !s.axes.showAxes && s.id != e.scene.id && spec.follow == nil)
+        #expect(e.scene.axes.showAxes && e.scene.objects.allSatisfy { !$0.hidden })          // 场景本身不动
+        // 图里带的数据也能粘回来
+        #expect(try #require(Clipboard.Fragment(png: pb.data(forType: .png)!)).script == f.script)
+        #expect(e.paste(f.text!) && e.board.scenes.count == 1 && e.scene.objects.count == 9 && e.selection.count == 3)
+        let flat = EditorModel(document: SketchDocument(sketch: Sketch())); flat.viewSize = CGSize(width: 1000, height: 800)
+        #expect(Clipboard.paste(flat, from: pb) && flat.sketch.objects.count == 1)
+        // 整个场景：菜单里的，或者什么都没选
+        for whole in [true, false] {
+            if !whole { e.selection = [] }
+            #expect(SpaceFigure.copy(e, whole: whole, to: pb))
+            #expect(try fragment().script == nil)
+        }
+        #expect(e.paste(try fragment().text!) && e.board.scenes.count == 2)
+        e.selectScene(0)
+        // PDF、TikZ
+        func width() throws -> CGFloat {
+            SpaceExporter.copyPDF(e, to: pb)
+            let d = try #require(pb.data(forType: .pdf))
+            return try #require(CGPDFDocument(CGDataProvider(data: d as CFData)!)?.page(at: 1)).getBoxRect(.mediaBox).width
+        }
+        e.selection = []; let all = try width(), code = try #require(SpaceExporter.tikz(e, picked: true))
+        pick(["t"]); #expect(try width() < all * 0.7)
+        let one = try #require(SpaceExporter.tikz(e, picked: true))
+        #expect(one.count < code.count / 2 && SpaceExporter.tikz(e) == code)
+        // 只选了画不出来的滑块：还能粘回来
+        e.selection = [e.create(.slider(value: 2, min: 0, max: 5, step: 1, x: 40, y: 40), action: "滑块")]
+        let n = e.scene.objects.count
+        #expect(SpaceFigure.copy(e, to: pb))
+        #expect(e.paste(try #require(pb.string(forType: .string) ?? pb.string(forType: Clipboard.objectsType))) && e.scene.objects.count == n + 1)
+    }
+
+    /// 三维图到 EE 里：线、面、点、箭头都在，不只是标注；球不留几百块小面
+    @Test func figureReachesEE() throws {
+        let e = editor(), pb = NSPasteboard(name: .init("geosketch.test.space.ee")); defer { pb.releaseGlobally() }
+        #expect(e.paste("A = point3(0,0,0)\nB = point3(4,0,0)\nC = point3(0,4,0)\nt = polygon3(A,B,C)\ns = sphere3(B, 1)"))
+        #expect(SpaceFigure.copy(e, whole: true, to: pb))
+        let flat = EditorModel(document: SketchDocument(sketch: Sketch())); flat.viewSize = CGSize(width: 1000, height: 800)
+        #expect(Clipboard.paste(flat, from: pb))
+        let tex = try #require(TikZExporter.eeDrawing(flat, documentFont: false)).code, lines = tex.split(separator: "\n")
+        #expect(!tex.contains("rgb,1") && !tex.contains("stealth") && lines.count < 200)
+        let wsd = try #require(try WsdExport.convert(tex))
+        let json = try #require(WsdImport.objects(wsd.data))
+        let back = try #require(Clipboard.Fragment(text: json)).objects
+        // 面：读回来时不认填充，看写进去的内容有没有少
+        let bare = lines.filter { !$0.hasPrefix("\\fill[gsBlue") }.joined(separator: "\n")
+        #expect(try #require(try WsdExport.convert(bare)).data.count < wsd.data.count, "面不见了")
+        #expect(back.count > 20, "只有 \(back.count) 个对象")
+    }
+
     @Test func sceneGoesIntoTheFlatBoardAndBack() throws {
         let e = editor()
         e.insertSolid(kind: .cuboid, width: 4, depth: 4, height: 4, at: .zero)

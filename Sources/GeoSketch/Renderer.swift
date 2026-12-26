@@ -967,6 +967,18 @@ struct SketchRenderer {
         return best?.p
     }
 
+    /// 自动避让的函数标注：定义域离原点很远、很宽时，离 (3, 2) 最近的点是曲线的一头，或挤在原点旁边。
+    /// 这时按曲线自己的范围取靠右上的一点。同样和画面无关；拖过的标注不走这里，位置不变
+    static func ownFunctionAnchor(_ f: FunctionGeom) -> Vec2? {
+        guard !functionLabelsFollowView, f.isGraph, let lo = f.tMin, let hi = f.tMax, hi > lo, lo.isFinite, hi.isFinite,
+              hi - lo > 24 || lo > 5 || hi < -5 else { return nil }
+        let pts = (0...240).compactMap { f.point(at: lo + (hi - lo) * Double($0) / 240) }.filter(\.isFinite)
+        guard let top = pts.map(\.y).max(), let bottom = pts.map(\.y).min() else { return nil }
+        let h = max(top - bottom, 1e-9)
+        func far(_ p: Vec2) -> Double { hypot((p.x - lo) / (hi - lo) - 0.82, ((p.y - bottom) / h - 0.72) * 0.6) }
+        return pts.min { far($0) < far($1) }
+    }
+
     /// 圆弧、角标记的标注朝哪边放：角平分线的方向（屏幕坐标 y 向上，和世界坐标同向）
     static func radialDirection(_ geo: Geometry) -> Vec2? {
         switch geo {
@@ -1210,7 +1222,9 @@ struct SketchRenderer {
             guard o.kind != .axes, o.kind != .grid, o.kind != .image, o.kind != .ink, o.kind != .button, o.kind != .iteration, o.label.visible || o.kind == .text else { continue }
             if o.label.auto, o.kind != .text {
                 let raw = DynamicText.substitute(o.labelLatex, context: context)
-                guard geo.isDefined, !raw.isEmpty, let anchor = labelAnchor(geo, vp) else { continue }
+                var own: CGPoint?
+                if case .function(let f) = geo { own = ownFunctionAnchor(f).map { vp.toScreen($0) } }
+                guard geo.isDefined, !raw.isEmpty, let anchor = own ?? labelAnchor(geo, vp) else { continue }
                 let size = LatexRenderer.shared.item(raw, size: o.label.fontSize, color: o.label.color ?? labelDefault).size
                 var r = LabelLayout.Request(id: o.id, anchor: anchor.vec, size: Vec2(size.width, size.height),
                                             gap: o.kind == .point ? (o.style.showDot ? o.style.pointSize + 1 : 2) : 4)

@@ -24,14 +24,15 @@ namespace GeoSketch
             public string Name;
             public byte[] Color = { 0, 0, 0, 255 };
             public bool Dot;
-            public bool Aux;   // 辅助点（弧的端心、直角符号的折点…）：没点名也没圆点 → 隐藏，不添乱
+            public bool IsNamed;   // 文件里有名字，不是编号的
+            public bool Aux => !IsNamed && !Dot;   // 辅助点（弧的端心、直角符号的折点…）：没点名也没圆点 → 隐藏，不添乱
         }
 
         class SegRec { public Node A, B; public byte[] Col; public int Lw, Lt; public bool IsVector; }
         class CirRec { public Node C; public double R; public SdeRecords.Stroke Line; }
         class EllRec { public Node F, G, P; public SdeRecords.Stroke Line; }
         class ArcRec { public Node C, S, E; public bool IsSector; public SdeRecords.Stroke Line; }
-        class TxtRec { public string Text; public double Wx, Wy; public byte[] Col; }
+        class TxtRec { public bool IsNumber; public string Text; public double Wx, Wy; public byte[] Col; }
 
         /// 坐标轴和它的网格
         class AxesRec { public SdeRecords.Axes A; public GridRec Lines; }
@@ -173,6 +174,7 @@ namespace GeoSketch
             var circles = new List<CirRec>();
             var ellipses = new List<EllRec>();
             var curves = new List<SdeRecords.Item>();
+            var halves = new List<SdeRecords.Item>();
             var arcs = new List<ArcRec>();
             var texts = new List<TxtRec>();
             AxesRec axes = null;
@@ -225,6 +227,14 @@ namespace GeoSketch
                                 double[] u = c[i - 1], v = c[i];
                                 bool isLast = n == it.Chains.Count - 1 && i == c.Count - 1, isFirst = n == 0 && i == 1;
                                 bool isVector = s.End && isLast || s.Start && isFirst;
+                                // 一条线两头都有箭头：画板上的向量只有一头，从中间分成两条
+                                if (isFirst && isLast && s.Start && s.End)
+                                {
+                                    var mid = GetNode((u[0] + v[0]) / 2, (u[1] + v[1]) / 2);
+                                    segs.Add(new SegRec { A = mid, B = GetNode(u[0], u[1]), Col = s.Col, Lw = s.Lw, Lt = s.Lt, IsVector = true });
+                                    segs.Add(new SegRec { A = mid, B = GetNode(v[0], v[1]), Col = s.Col, Lw = s.Lw, Lt = s.Lt, IsVector = true });
+                                    continue;
+                                }
                                 // 只有起点那头有箭头：反过来画
                                 if (isVector && !(s.End && isLast)) { var w = u; u = v; v = w; }
                                 segs.Add(new SegRec { A = GetNode(u[0], u[1]), B = GetNode(v[0], v[1]), Col = s.Col, Lw = s.Lw, Lt = s.Lt, IsVector = isVector });
@@ -239,7 +249,8 @@ namespace GeoSketch
                     case "ellipse": ellipses.Add(new EllRec { F = GetNode(it.P[0][0], it.P[0][1]), G = GetNode(it.P[1][0], it.P[1][1]), P = GetNode(it.P[2][0], it.P[2][1]), Line = s }); break;
                     case "arc": arcs.Add(new ArcRec { C = GetNode(it.P[0][0], it.P[0][1]), S = GetNode(it.P[1][0], it.P[1][1]), E = GetNode(it.P[2][0], it.P[2][1]), IsSector = it.Flag, Line = s }); break;
                     case "curve": curves.Add(it); break;
-                    case "text": texts.Add(new TxtRec { Text = it.Text, Wx = it.P[0][0], Wy = it.P[0][1], Col = new byte[] { 0x29, 0x2e, 0x3d, 0xff } }); break;
+                    case "half": halves.Add(it); break;
+                    case "text": texts.Add(new TxtRec { IsNumber = it.Flag, Text = it.Text, Wx = it.P[0][0], Wy = it.P[0][1], Col = new byte[] { 0x29, 0x2e, 0x3d, 0xff } }); break;
                     case "axes":
                         if (it.Axes.IsFrame) frames.Add(new AxesRec { A = it.Axes });
                         else axes = axes ?? new AxesRec { A = it.Axes };
@@ -291,7 +302,7 @@ namespace GeoSketch
                 return a != null;
             });
 
-            if (nodes.Count == 0 && texts.Count == 0 && axes == null && frames.Count == 0 && grids.Count == 0 && curves.Count == 0) return null;
+            if (nodes.Count == 0 && texts.Count == 0 && axes == null && frames.Count == 0 && grids.Count == 0 && curves.Count == 0 && halves.Count == 0) return null;
 
             // ---- 文字：靠近某个点的，当那个点的名字；否则做文字对象 ----
             var used = new HashSet<string>();
@@ -299,6 +310,7 @@ namespace GeoSketch
             for (int ti = 0; ti < texts.Count; ti++)
             {
                 var t = texts[ti];
+                if (t.IsNumber) continue;
                 if (t.Text.Length == 0 || t.Text.Length > 12) continue;
                 bool nameLike = true;
                 foreach (char ch in t.Text)
@@ -320,6 +332,7 @@ namespace GeoSketch
                 if (best != null && best.Name == null && !used.Contains(t.Text))
                 {
                     best.Name = t.Text;
+                    best.IsNamed = true;
                     used.Add(t.Text);
                     consumed[ti] = true;
                 }
@@ -330,8 +343,6 @@ namespace GeoSketch
             foreach (var n in nodes)
             {
                 if (n.Name != null) continue;
-                // 既不是圆点、又没点到名的 → 辅助点（弧端点、直角符号折点…）→ 隐藏起来，免得画面上一堆 P1…P6
-                n.Aux = true;
                 string nm;
                 do { nm = "P" + (bi++); } while (used.Contains(nm));
                 n.Name = nm; used.Add(nm);
@@ -374,6 +385,7 @@ namespace GeoSketch
                 used.Add(nm); arcNameList.Add(nm);
             }
             var curveNameList = names("k", curves.Count);
+            var halfNameList = names("h", halves.Count);
             var textNameList = new List<string>();
             li = 1;
             for (int k2 = 0; k2 < texts.Count; k2++)
@@ -444,7 +456,7 @@ namespace GeoSketch
                 sb.Append("{\"id\":\"").Append(n.Id).Append("\",\"name\":\"").Append(Esc(n.Name)).Append("\"");
                 sb.Append(",\"definition\":{\"freePoint\":{\"x\":").Append(Num((n.Wx - ox) / unit)).Append(",\"y\":").Append(Num(-(n.Wy - oy) / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(n.Color, 1.5, "solid", n.Dot));
-                sb.Append(",\"label\":").Append(LabelJson(!n.Aux));
+                sb.Append(",\"label\":").Append(LabelJson(n.IsNamed));
                 sb.Append(",\"hidden\":").Append(n.Aux ? "true" : "false").Append(",\"locked\":false}");
             }
 
@@ -499,16 +511,26 @@ namespace GeoSketch
             for (int k2 = 0; k2 < curves.Count; k2++)
                 put(curveNameList[k2], "\"ink\":{\"_0\":{\"points\":[" + string.Join(",", curves[k2].P.Select(q => "{\"x\":" + Num((q[0] - ox) / unit) + ",\"y\":" + Num(-(q[1] - oy) / unit) + "}")) + "],\"highlighter\":false}}", curves[k2].Line);
 
+            Func<double, double, double, string> term = (c, a, b1) => "(" + Num(c + 0.0) + ")+(" + Num(a + 0.0) + ")*cos(t)+(" + Num(b1 + 0.0) + ")*sin(t)";
+            for (int k2 = 0; k2 < halves.Count; k2++)
+            {
+                var h = halves[k2].P;
+                string x = term((h[0][0] - ox) / unit, h[1][0] / unit, h[2][0] / unit), y = term(-(h[0][1] - oy) / unit, -h[1][1] / unit, -h[2][1] / unit);
+                put(halfNameList[k2], "\"parametric\":{\"x\":\"" + x + "\",\"y\":\"" + y + "\",\"tMin\":0,\"tMax\":3.141593}", halves[k2].Line);
+            }
+
             for (int k2 = 0; k2 < texts.Count; k2++)
             {
                 if (consumed[k2]) continue;
                 var t = texts[k2];
                 string latex = "\\text{" + t.Text.Replace("\\", "").Replace("{", "").Replace("}", "") + "}";
+                // 位置是字的正中，画板从左下角放起：按 16 号字往左、往下挪半个字框
+                string left = Num(-SdeDimensions.Width(t.Text) * 8 / 1481.7);
                 Sep();
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(textNameList[k2]).Append("\"");
                 sb.Append(",\"definition\":{\"text\":{\"x\":").Append(Num((t.Wx - ox) / unit)).Append(",\"y\":").Append(Num(-(t.Wy - oy) / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(t.Col, 1.5, "solid", true));
-                sb.Append(",\"label\":{\"visible\":true,\"offset\":{\"x\":0,\"y\":0},\"fontSize\":16,\"auto\":false,\"text\":\"").Append(Esc(latex)).Append("\"}");
+                sb.Append(",\"label\":{\"visible\":true,\"offset\":{\"x\":").Append(left).Append(",\"y\":-6},\"fontSize\":16,\"auto\":false,\"text\":\"").Append(Esc(latex)).Append("\"}");
                 sb.Append(",\"hidden\":false,\"locked\":false}");
             }
 

@@ -8,11 +8,7 @@ enum Exporter {
     /// 导出用的渲染器和裁剪范围：有坐标轴时导出当前视图，否则裁到内容范围
     /// only：只画这些对象（拷贝所选）
     private static func prepare(_ editor: EditorModel, only: Set<UUID>? = nil) -> (SketchRenderer, CGRect)? {
-        var sketch = editor.sketch
-        if let only {
-            for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true }
-        }
-        var r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
+        var r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
                                showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         r.traces = editor.shownTraces(only: only)
         guard let content = r.contentBounds() else { return nil }
@@ -98,7 +94,7 @@ enum Exporter {
     /// EE 的文件尺寸包含四周各 2 mm 的留白。
     static func wsd(_ editor: EditorModel, defaults: UserDefaults = .standard) throws -> WsdExport.Result? {
         guard let res = TikZExporter.eeDrawing(editor, documentFont: defaults.bool(forKey: "tikzDocumentFont")) else { return nil }
-        guard let wsd = try WsdExport.convert(res.tex(standalone: false)) else { throw WsdExport.Failure(reason: "图太大，放不进 EduEditor 文档") }
+        guard let wsd = try WsdExport.convert(res.tex(standalone: false)) else { throw WsdExport.Failure(reason: "图太大，放不进 EduEditer 文档") }
         return wsd
     }
 
@@ -142,13 +138,14 @@ enum Exporter {
         }
     }
 
-    static func copyToPasteboard(_ editor: EditorModel) {
-        guard let pdf = pdfData(editor) else { NSSound.beep(); return }
-        let pb = NSPasteboard.general
+    /// 拷贝为 PDF：所选的；什么都没选就是整个画板（和 ⌘C 一样）
+    static func copyToPasteboard(_ editor: EditorModel, to pb: NSPasteboard = .general) {
+        let ids = Clipboard.sourceIDs(editor)
+        guard let pdf = pdfData(editor, only: ids) else { NSSound.beep(); return }
         pb.clearContents()
         pb.setData(pdf, forType: .pdf)
-        if let png = pngData(editor) { pb.setData(png, forType: .png) }
-        editor.status.message = "已拷贝为 PDF，可直接粘贴到 Keynote / Word / 预览"
+        if let png = pngData(editor, only: ids) { pb.setData(png, forType: .png) }
+        editor.status.message = "已拷贝\(editor.selection.isEmpty ? "整个画板" : "所选的 \(editor.selection.count) 个对象")为 PDF，可直接粘贴到 Keynote / Word / 预览"
     }
 
     /// 返回 true 表示已经存好

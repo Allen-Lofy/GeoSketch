@@ -13,6 +13,7 @@ struct CustomToolSection: View {
             tool(t)
             Section { Button("管理自定义工具和插件…") { editor.tool = .custom } }
         } else {
+            CommandList(editor: editor)
             Section("自定义工具") {
                 if store.tools.isEmpty {
                     Text("先作好一个图（比如三角形的外接圆和圆心），选中要的部分，右键“把所选做成自定义工具”。工具栏上会多出一个按钮，以后依次单击已知的点就能作出同样的图。")
@@ -85,6 +86,40 @@ struct CustomToolSection: View {
     }
 }
 
+/// 插件里的命令：单击就运行；自己写的可以改、删
+private struct CommandList: View {
+    @ObservedObject var editor: EditorModel
+    @ObservedObject private var store = PluginStore.shared
+
+    var body: some View {
+        Section("命令") {
+            if store.commands.isEmpty {
+                Text("命令是一小段程序：按选中的图形算出新图形，或导入、导出别的格式。可以自己写，也可以让 AI 写。").font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(store.commands) { c in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Button { editor.runPlugin(c) } label: {
+                            HStack { Text(c.title).lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).help(c.about.isEmpty ? "运行" : c.about)
+                        if store.mine.programs.contains(where: { $0.id == c.id }) {
+                            Button { editor.activeSheet = .pluginCode(c) } label: { Image(systemName: "pencil") }
+                                .buttonStyle(.borderless).help("修改").accessibilityLabel("修改")
+                            Button { editor.removeMyCommand(c.id) } label: { Image(systemName: "trash") }
+                                .buttonStyle(.borderless).help("删除").accessibilityLabel("删除")
+                        }
+                        Button { editor.runPlugin(c) } label: { Image(systemName: "play.fill") }.buttonStyle(.borderless).help("运行").accessibilityLabel("运行“\(c.name)”")
+                    }
+                    if let p = store.problems[c.id] { Text(p).font(.caption).foregroundStyle(.red).textSelection(.enabled) }
+                    else if !c.about.isEmpty { Text(c.about).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            Button("新建命令…") { editor.activeSheet = .pluginCode(nil) }
+        }
+    }
+}
+
 private struct ParamRow: View {
     let tool: Plugin.Tool, param: Plugin.Param
     @ObservedObject private var store = PluginStore.shared
@@ -122,7 +157,7 @@ private struct PluginManager: View {
             ForEach(store.installed) { p in
                 Toggle(isOn: Binding(get: { !store.off.contains(p.id) }, set: { editor.setPluginEnabled(p.id, $0) })) {
                     Text(p.name + (p.version.map { " \($0)" } ?? ""))
-                    Text([p.author, "\(p.tools.count) 个工具"].compactMap { $0 }.joined(separator: "，"))
+                    Text(p.contents)
                 }
                 .contextMenu { Button("移除", role: .destructive) { editor.removePlugin(p.id) } }
                 HStack {
@@ -153,16 +188,17 @@ private struct PluginManager: View {
         }
         Section("导出成插件") {
             if !store.mine.tools.isEmpty { LabeledContent("我的工具", value: "\(store.mine.tools.count) 个") }
+            if !store.mine.programs.isEmpty { LabeledContent("我的命令", value: "\(store.mine.programs.count) 个") }
             Toggle("带上我的模板", isOn: $withTemplates)
             Toggle("带上样式、宏和导言区", isOn: $withStyles)
             Toggle("带上现在的工作区", isOn: $withWorkspace)
             Button("导出…") {
                 do {
-                    let name = store.mine.tools.count == 1 ? store.mine.tools[0].name : store.mine.tools.isEmpty ? "我的设置" : "我的工具"
+                    let name = store.mine.shareName
                     exporting = PluginFile(data: try editor.exportedPlugin(name: name, templates: withTemplates, styles: withStyles, workspace: withWorkspace)); note = nil
                 } catch { note = (error.localizedDescription, true) }
             }
-            .disabled(store.mine.tools.isEmpty && !withTemplates && !withStyles && !withWorkspace)
+            .disabled(store.mine.tools.isEmpty && store.mine.programs.isEmpty && !withTemplates && !withStyles && !withWorkspace)
             .fileExporter(isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }), document: exporting,
                           contentType: PluginFile.types[0], defaultFilename: "GeoSketch 工具.\(Plugin.fileExtension)") { r in
                 if case .failure(let e) = r { note = (e.localizedDescription, true) }
@@ -176,6 +212,7 @@ struct PluginInstallSheet: View {
     let plan: PluginPlan
     let install: (Bool) -> Void
     @State private var preset = true
+    @State private var trusted = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -200,6 +237,16 @@ struct PluginInstallSheet: View {
                             }
                         }
                     }
+                    ForEach(plan.plugin.programs) { c in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(c.name)
+                            if !c.about.isEmpty { Text(c.about).font(.caption).foregroundStyle(.secondary) }
+                            DisclosureGroup("看程序") {
+                                Text(c.code).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .font(.caption)
+                        }
+                    }
                     if !plan.changes.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Toggle("同时改这些设置", isOn: $preset)
@@ -212,11 +259,12 @@ struct PluginInstallSheet: View {
             }
             .frame(maxHeight: 320)
             .fixedSize(horizontal: false, vertical: true)
-            Text(PluginPlan.safety).font(.caption).foregroundStyle(.secondary)
+            Text(plan.safety).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if plan.hasCode { Toggle(PluginPlan.trust, isOn: $trusted) }
             HStack {
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(plan.replacing == nil ? "安装" : "更新") { dismiss(); install(preset) }.keyboardShortcut(.defaultAction)
+                Button(plan.replacing == nil ? "安装" : "更新") { dismiss(); install(preset) }.keyboardShortcut(.defaultAction).disabled(plan.hasCode && !trusted)
             }
         }
         .padding(20)
@@ -225,7 +273,7 @@ struct PluginInstallSheet: View {
 }
 
 struct PluginFile: FileDocument {
-    static let types: [UTType] = [UTType(filenameExtension: Plugin.fileExtension) ?? .json, .json]
+    static let types: [UTType] = [UTType(filenameExtension: Plugin.fileExtension) ?? .json, .json, .javaScript]
     static var readableContentTypes: [UTType] { types }
     var data: Data
     init(data: Data) { self.data = data }

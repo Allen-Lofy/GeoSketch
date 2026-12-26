@@ -372,10 +372,12 @@ public struct CurveProperties: Equatable, Sendable {
         self.yIntercept = yIntercept
     }
 
+    // 下面三项给界面用，公式写在 $…$ 里
     public var zerosText: String {
         guard !zeros.isEmpty else { return "无" }
         let items = zeros.map { AxesLayoutFormat.format($0.x, decimals: 3) }
-        return "x = " + items.joined(separator: ", ") + (totalZeros > zeros.count ? " …" : "")
+        return "$x=" + items.joined(separator: "$，$") + "$"   // 每个数各成一个公式，窄的地方能折行
+            + (totalZeros > zeros.count ? " …" : "")
     }
 
     public var extremaText: String {
@@ -384,14 +386,14 @@ public struct CurveProperties: Equatable, Sendable {
             let tag = item.isMaximum ? "极大" : "极小"
             let x = AxesLayoutFormat.format(item.point.x, decimals: 3)
             let y = AxesLayoutFormat.format(item.point.y, decimals: 3)
-            return "\(tag) (\(x), \(y))"
+            return "\(tag) $(\(x),\\,\(y))$"
         }
         return items.joined(separator: "，") + (totalExtrema > extrema.count ? " …" : "")
     }
 
     public var yInterceptText: String {
         guard let p = yIntercept else { return "无" }
-        return "(0, \(AxesLayoutFormat.format(p.y, decimals: 3)))"
+        return "$(0,\\,\(AxesLayoutFormat.format(p.y, decimals: 3)))$"
     }
 }
 

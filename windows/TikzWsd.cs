@@ -849,14 +849,15 @@ namespace GeoSketch
         /// 文件头里的字体表：样式的个数、最大的样式编号
         const int StyleCountAt = 415, StyleMaxAt = 1115;
 
-        /// 两种字体样式，各 16 字节：0x4a 斜体给标签，0x4b 正体给坐标轴的数字
+        /// 三种字体样式，各 16 字节：0x4a 斜体给标签，0x4b 正体给坐标轴的数字，
+        /// 0x4c 斜体给坐标轴的名字：和 EduEditor 自己画的一样是五号，标签设得更大时跟着标签
         static byte[] LabelStyles(int font, double pt)
         {
             var b = new List<byte>();
-            foreach (int id in new[] { 0x4a, 0x4b })
+            foreach (int id in new[] { 0x4a, 0x4b, 0x4c })
             {
                 AddU16(b, id); AddU16(b, 0x22); AddU16(b, font);
-                AddU32(b, id == 0x4a ? 2u : 0u); AddI32(b, Rnd(pt * 100)); AddU16(b, 0);
+                AddU32(b, id == 0x4b ? 0u : 2u); AddI32(b, Rnd((id == 0x4c ? Math.Max(10.5, pt) : pt) * 100)); AddU16(b, 0);
             }
             return b.ToArray();
         }
@@ -867,7 +868,7 @@ namespace GeoSketch
             int at = IndexOf(TikzWsdData.FileHeader, Hex(HeaderLabelStyle));
             h.RemoveRange(at, 10);
             h.InsertRange(at, LabelStyles(HeaderLabelFont, pt));
-            PutU16(h, StyleCountAt, 76); PutU16(h, StyleMaxAt, 0x4b);
+            PutU16(h, StyleCountAt, 77); PutU16(h, StyleMaxAt, 0x4c);
             return h.ToArray();
         }
 
@@ -957,7 +958,7 @@ namespace GeoSketch
                 AddI32(p, name.Length);
                 foreach (char c in name) AddU16(p, c);
                 AddU16(p, name.Length);
-                p.AddRange(Hex("4a000000ffff0000"));
+                p.AddRange(Hex("4c000000ffff0000"));
             }
             p.AddRange(color(a.Color) ?? new byte[] { 0, 0, 0, 0xff });
             p.AddRange(Hex("00110000"));
@@ -1123,16 +1124,17 @@ namespace GeoSketch
         }
 
         // [改动] EduEditor 自己的剪贴板图形格式「SDE Graphics」：
-        //   101 字节头（字体名、字体样式等）+ 画布宽/高(u32×2) + 记录数(u32) + 记录区(与 WSD 记录相同) + 74 字节 0
+        //   117 字节头（字体名、字体样式等）+ 画布宽/高(u32×2) + 记录数(u32) + 记录区(与 WSD 记录相同) + 74 字节 0
         //   实测：把它放上剪贴板，EduEditor 里 Ctrl+V 直接粘出可编辑图形（不是文件图标）
-        const string SdeHeaderStart = "04370800020400000004000000020001002e019100", SdeHeaderEnd = "0000000000000000";
+        //   头里 0x0d 处是字体样式的个数、0x0f 处是字体名的个数，加样式时要一起改，不然粘出来是空的
+        const string SdeHeaderStart = "04370800020400000004000000030001002e019100", SdeHeaderEnd = "0000000000000000";
 
         static byte[] SdeHeader(double pt)
         {
             const string font = "Times New Roman";
             var b = new List<byte>(Hex(SdeHeaderStart + "fffeff" + font.Length.ToString("x2")));
             b.AddRange(Encoding.Unicode.GetBytes(font));
-            b.AddRange(Hex("fffeff00" + "4b00"));               // 没有别名；最大的样式编号
+            b.AddRange(Hex("fffeff00" + "4c00"));               // 没有别名；最大的样式编号
             b.AddRange(LabelStyles(SdeLabelFont, pt));
             b.AddRange(Hex(SdeHeaderEnd));
             return b.ToArray();
@@ -1141,7 +1143,7 @@ namespace GeoSketch
         public static byte[] SdeGraphics(byte[] wsd)
         {
             if (wsd == null) return null;
-            int hdrLen = TikzWsdData.FileHeader.Length + 22;
+            int hdrLen = TikzWsdData.FileHeader.Length + 38;
             int recStart = hdrLen + 14;
             int recEnd = wsd.Length - 128;
             if (wsd.Length < hdrLen + 14 + 120 + 8 || recEnd <= recStart) return null;

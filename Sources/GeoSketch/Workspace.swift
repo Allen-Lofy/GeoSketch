@@ -25,7 +25,8 @@ struct WorkspacePane: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 List(selection: $selected) {
-                    ForEach(store.all) { w in
+                    // 三维画板只有一份工具栏，单独放在下面
+                    Section { ForEach(store.all) { w in
                         HStack(spacing: 6) {
                             Image(systemName: w.id == active.currentID ? "checkmark" : "clock")
                                 .frame(width: 12).opacity(w.id == store.currentID ? 1 : 0)
@@ -39,16 +40,25 @@ struct WorkspacePane: View {
                         var ids = store.all.map(\.id)
                         ids.move(fromOffsets: from, toOffset: to)
                         store.change { $0.order = ids }
+                    } }
+                    Section("三维画板") {
+                        HStack(spacing: 6) {
+                            Image(systemName: "move.3d").frame(width: 12)
+                            Text(ToolWorkspace.space.name).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if store.state.space != nil { Image(systemName: "pencil").foregroundStyle(.secondary).help("已改过") }
+                        }
+                        .tag(ToolWorkspace.space.id)
                     }
                 }
                 Divider()
                 HStack(spacing: 4) {
-                    Button { add(tools: workspace?.tools ?? [], name: workspace.map { $0.name + " 副本" } ?? "") } label: {
+                    Button { add(from: workspace.flatMap { $0.isSpace ? nil : $0 } ?? store.current) } label: {
                         Image(systemName: "plus").frame(width: 18, height: 18)
                     }
                     .help("新建工作区（以选中的为底）")
                     Button(action: remove) { Image(systemName: "minus").frame(width: 18, height: 18) }
-                        .disabled(workspace == nil || store.all.count < 2)
+                        .disabled(workspace?.isSpace != false || store.all.count < 2)
                         .help("删除选中的工作区")
                     Spacer()
                     Button("恢复自带…") { confirmRestore = true }
@@ -64,6 +74,7 @@ struct WorkspacePane: View {
             }
         }
         .onChange(of: selected) { nameInput = nil }
+        .onChange(of: store.focus, initial: true) { if let f = store.focus { selected = f; store.focus = nil } }
         .onChange(of: store.all.map(\.id)) {
             // 还原或导入后，之前选中的草稿可能已经不存在。
             if workspace == nil { selected = store.currentID }
@@ -71,13 +82,17 @@ struct WorkspacePane: View {
         .confirmationDialog("恢复自带工作区？", isPresented: $confirmRestore) {
             Button("恢复") { store.change { $0.restoreBuiltins() }; nameInput = nil }
         } message: {
-            Text("自带工作区的改名、增减工具和删除都会还原；自己新建的工作区不受影响。")
+            Text("自带工作区的改名、增减工具和删除，还有三维工具栏都会还原；自己新建的工作区不受影响。")
         }
     }
 
     private func detail(_ w: ToolWorkspace) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
+                if w.isSpace {
+                    Text(w.name).font(.headline)
+                    Text("所有三维画板共用").foregroundStyle(.secondary).fixedSize()
+                } else {
                 // 每次输入都更新草稿，避免直接点保存或按 ⌘S 漏掉改名。
                 // 编辑时保留原始输入，结束后再显示去重、去空格后的名字。
                 TextField("工作区名称", text: Binding(get: { nameInput?.text ?? w.name }, set: { text in
@@ -97,6 +112,7 @@ struct WorkspacePane: View {
                     Button("设为当前工作区") { store.currentID = w.id }
                         .fixedSize().help("保存设置后切换到这个工作区")
                 }
+                }
                 Spacer(minLength: 12)
                 Text("工具栏").fixedSize()
                 Picker("工具栏", selection: $settings.value.toolbarFolded) {
@@ -114,9 +130,9 @@ struct WorkspacePane: View {
         .padding(12)
     }
 
-    private func add(tools: [String], name: String) {
+    private func add(from w: ToolWorkspace) {
         var id = ""
-        store.change { id = $0.create(name: name, tools: tools, sections: workspace?.sections) }
+        store.change { id = $0.create(name: w.name + " 副本", tools: w.tools, sections: w.sections) }
         selected = id
     }
 
@@ -135,7 +151,7 @@ struct SectionEditor: View {
     @ObservedObject var store: WorkspaceStore
     let workspaceID: String
     @State private var over: String?
-    @State private var hovered: Tool?
+    @State private var hovered: String?
 
     private var w: ToolWorkspace? { store.state[workspaceID] }
 
@@ -148,7 +164,7 @@ struct SectionEditor: View {
         if let w {
             let secs = w.layout
             let shown = Set(secs.flatMap(\.tools))
-            let pool = Tool.available.filter { !shown.contains($0.rawValue) }
+            let pool = w.available.map(\.id).filter { !shown.contains($0) }
             HStack(alignment: .top, spacing: 10) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
@@ -197,14 +213,14 @@ struct SectionEditor: View {
                     GeometryReader { area in
                         ScrollView {
                             zone("pool", target: .pool, fillHeight: area.size.height) {
-                                ForEach(pool) { t in chip(t.rawValue, before: nil) }
+                                ForEach(pool, id: \.self) { raw in chip(raw, before: nil) }
                             }
                         }
                     }
                 }
                 .frame(width: 146)
             }
-            Label(hovered?.title ?? Self.nameHint.0, systemImage: Self.nameHint.1)
+            Label(hovered.map(title) ?? Self.nameHint.0, systemImage: Self.nameHint.1)
                 .font(.callout).foregroundStyle(hovered == nil ? Color.secondary : Color.primary)
                 .lineLimit(1)
         }
@@ -234,13 +250,18 @@ struct SectionEditor: View {
     static let nameHint = ("悬停查看工具名称", "cursorarrow")
     #endif
 
+    private func title(_ raw: String) -> String { w?.available.first { $0.id == raw }?.title ?? "停用的插件里的工具" }
+
+    @ViewBuilder private func icon(_ raw: String) -> some View {
+        if w?.isSpace == true {
+            if let t = SpaceTool(rawValue: raw) { SpaceToolIcon(tool: t) } else { Text("?") }
+        } else if let t = Tool(rawValue: raw) { ToolIcon(tool: t) } else { Text("?") }
+    }
+
     /// 一个工具（只显示图标，名字在鼠标提示里）：可以拖；拖到它上面时插在它前面
     private func chip(_ raw: String, before: (Int, Int)?) -> some View {
-        let t = Tool(rawValue: raw)
-        let highlighted = t != nil && hovered == t
-        return Group {
-            if let t { ToolIcon(tool: t).frame(width: Self.iconSide, height: Self.iconSide) } else { Text("?") }
-        }
+        let highlighted = hovered == raw
+        return icon(raw).frame(width: Self.iconSide, height: Self.iconSide)
         .frame(width: Self.chipSide, height: Self.chipSide)
         .foregroundStyle(highlighted ? Color.accentColor : Color.primary)
         .background(RoundedRectangle(cornerRadius: 6).fill(highlighted ? Color.accentColor.opacity(0.20) : Color.secondary.opacity(0.14)))
@@ -248,7 +269,7 @@ struct SectionEditor: View {
         .animation(.easeOut(duration: 0.1), value: highlighted)
         .contentShape(Rectangle())
         .draggable(raw) {
-            if let t { ToolIcon(tool: t).frame(width: 22, height: 22).padding(4) }
+            icon(raw).frame(width: 22, height: 22).padding(4)
         }
         .dropDestination(for: String.self) { items, _ in
             guard let r = items.first, r != raw else { return false }
@@ -256,12 +277,12 @@ struct SectionEditor: View {
             return true
         }
         .onHover { inside in
-            if inside { hovered = t } else if hovered == t { hovered = nil }
+            if inside { hovered = raw } else if hovered == raw { hovered = nil }
         }
-        .modifier(TapToName { hovered = t })
-        .onDisappear { if hovered == t { hovered = nil } }
-        .help(t?.title ?? "停用的插件里的工具")
-        .accessibilityLabel(t?.title ?? "停用的插件里的工具")
+        .modifier(TapToName { hovered = raw })
+        .onDisappear { if hovered == raw { hovered = nil } }
+        .help(title(raw))
+        .accessibilityLabel(title(raw))
     }
 }
 

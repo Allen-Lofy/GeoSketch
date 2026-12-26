@@ -6,7 +6,7 @@ import GeoKernel
 
 let library = TemplateLibrary()
 /// 和 App 的版本号一致，发布时一起改
-let version = "0.5.2"
+let version = "0.5.3"
 
 // MARK: - 协议
 
@@ -112,9 +112,9 @@ func kindText(_ t: SketchTemplate) -> String {
 func favoriteSet() -> Set<UUID> { Set(library.favorites() ?? []) }
 
 /// 模板的内容：平面图，或只有一个场景的三维图
-func templateContent(_ script: String) throws -> Sketch {
+func templateContent(_ script: String, old: [GeoObject] = []) throws -> Sketch {
     let s: Sketch
-    do { s = try parseAny(script) } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
+    do { s = try parseAny(script, old: old) } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
     guard !isEmpty(s) else { throw ToolError(message: "构造脚本是空的") }
     if let n = s.space?.scenes.count, n > 1 { throw ToolError(message: "一个模板只能存一个场景，这里有 \(n) 个：分成几个模板存") }
     return s
@@ -126,8 +126,13 @@ func undefinedText(_ s: Sketch) -> String {
     return bad.isEmpty ? "" : "\n作不出来：" + bad.joined(separator: "、")
 }
 
-func parseScript(_ script: String) throws -> [GeoObject] {
-    do { return try ConstructionScript.parse(script) } catch let e as ScriptError {
+/// old：改写已有的图时，原来的对象（标签位置按原来的）
+func parseScript(_ script: String, old: [GeoObject] = []) throws -> [GeoObject] {
+    do {
+        var s = Sketch(objects: try ConstructionScript.parse(script))
+        s.placeLabels(script: script, old: old)
+        return s.objects
+    } catch let e as ScriptError {
         let all = ConstructionScript.diagnose(script)
         throw ToolError(message: "构造脚本有错误：\n" + (all.isEmpty ? e.description : all.joined(separator: "\n")))
     }
@@ -211,7 +216,7 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         var changes: [String] = []
         var problems = ""
         if let script = str(args, "script") {
-            var made = try templateContent(script)
+            var made = try templateContent(script, old: t.objects)
             guard (made.space != nil) == t.isSpace else { throw ToolError(message: "“\(t.name)”是\(t.isSpace ? "三维" : "平面")模板，不能换成\(t.isSpace ? "平面图" : "三维图")；用 create_template 另存一个") }
             if let old = t.asSketch.space { made.space = try SpaceEdit.replacing(old, with: script) }   // 还在的对象留着编号和动画
             else { made.objects = t.objects.filter { $0.kind == .image } + made.objects }   // 脚本里写不了图片，原样保留

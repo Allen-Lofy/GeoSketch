@@ -8,7 +8,7 @@
 | `MainWindow.cs` | 一个窗口：载入网页，处理网页发来的请求（打开、存储、关闭前提醒……） |
 | `ClipboardBridge.cs` | 系统剪贴板、文件关联 |
 | `Formats.cs` | GVML、位图的拼装，不碰系统接口 |
-| `wsd-header.bin` | EduEditor 文件固定的开头，和 exe 放在一起。不要写回代码里：exe 里有大段 base64 容易被杀毒软件误报 |
+| `wsd-header.bin` | EduEditer 文件固定的开头，和 exe 放在一起。不要写回代码里：exe 里有大段 base64 容易被杀毒软件误报 |
 | `bridge.js` | 给网页的接口 `window.geoNative`，网页里的用法见 `web/site/app.js` |
 
 C#，.NET Framework 4.8（Windows 10/11 自带），所以程序很小、不用装运行库，在 Mac 上也能编译：

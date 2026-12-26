@@ -20,7 +20,7 @@ struct SpaceSurfaceSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(id == nil ? "曲面和空间曲线" : "修改式子").font(.headline)
             Picker("", selection: Binding(get: { draft.form }, set: { draft = SurfaceDraft($0.examples[0].definition) })) {
-                ForEach(SpaceSurfaceExample.Form.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(SpaceSurfaceExample.Form.allCases, id: \.self) { MathSegment($0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden()
             HStack(alignment: .top, spacing: 16) {
@@ -41,8 +41,8 @@ struct SpaceSurfaceSheet: View {
                             TextField("", text: field(r.to)).textFieldStyle(.roundedBorder)
                         }
                     }
-                    Text(problem ?? draft.form.help + "可以用滑块的名字。")
-                        .font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                    MathText(problem ?? draft.form.help + "可以用滑块的名字。", size: 10, dim: true, tint: problem == nil ? nil : .red)
+                        .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: 330)

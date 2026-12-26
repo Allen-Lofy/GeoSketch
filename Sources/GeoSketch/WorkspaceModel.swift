@@ -18,7 +18,7 @@ extension Tool {
          [.angleWithSize, .compass], [.harmonic]],
         [[.ellipse, .hyperbola, .parabola], [.function], [.tangent], [.functionPoints], [.region]],
         [[.freeTransform], [.translate, .rotate], [.reflect, .centralSymmetry], [.dilate, .invert, .matrix], [.iterate]],
-        [[.angleMark], [.fill, .trim], [.slider], [.locus], [.text, .ink], [.grid, .frame], [.custom]],
+        [[.angleMark], [.fill], [.trim], [.slider], [.locus], [.text, .ink], [.grid, .frame], [.custom]],
         [[.solid], [.section]],
     ]
 
@@ -48,6 +48,16 @@ extension Tool {
     var defaultSection: Int { Tool.groups.firstIndex { $0.contains(self) } ?? 0 }
 }
 
+extension SpaceTool {
+    /// 默认的分栏、分组（只放 tools 里有的；“选择”总在）
+    static func defaultSections(tools: Set<String>) -> [ToolSection] {
+        defaultLayout.enumerated().map { i, sec in
+            ToolSection(id: "s\(i)", name: sec.name, groups: sec.groups
+                .map { $0.filter { $0 == .select || tools.contains($0.rawValue) }.map(\.rawValue) }.filter { !$0.isEmpty })
+        }
+    }
+}
+
 /// 工具栏工作区：只显示一部分工具（类似 Photoshop 的“窗口 → 工作区”）。
 /// 隐藏的工具快捷键仍然可用。sections 为 nil（旧数据、没改过排列的）时按默认分栏、分组排
 struct ToolWorkspace: Codable, Identifiable, Equatable {
@@ -60,8 +70,25 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
 
     func contains(_ t: Tool) -> Bool { t == .select || tools.contains(t.rawValue) }
 
+    /// 三维画板的工具栏：只有一份，不在工作区列表里；编辑、保存和工作区一样，里面是 SpaceTool
+    static let space = ToolWorkspace(id: "space", name: "三维工具栏", tools: SpaceTool.allCases.map(\.rawValue))
+    var isSpace: Bool { id == Self.space.id }
+
+    /// 能放进来的工具（插件工具另算）
+    var catalog: [(id: String, title: String)] {
+        isSpace ? SpaceTool.allCases.map { ($0.rawValue, $0.title) } : Tool.allCases.map { ($0.rawValue, $0.title) }
+    }
+    /// 编辑时可以选的，包括装了的插件里的工具
+    var available: [(id: String, title: String)] { isSpace ? catalog : Tool.available.map { ($0.rawValue, $0.title) } }
+    func isKnown(_ raw: String) -> Bool { isSpace ? SpaceTool(rawValue: raw) != nil : Tool.isKnown(raw) }
+    var defaultTitles: [String] { isSpace ? SpaceTool.defaultLayout.map(\.name) : Tool.groupTitles }
+
     /// 工具栏实际的排列
-    var layout: [ToolSection] { sections ?? Tool.defaultLayout(tools: Set(tools)) }
+    var layout: [ToolSection] { sections ?? (isSpace ? SpaceTool.defaultSections(tools: Set(tools)) : Tool.defaultLayout(tools: Set(tools))) }
+    /// 三维工具栏画出来的样子（空的栏不要）
+    var spaceLayout: [(name: String, groups: [[SpaceTool]])] {
+        layout.map { sec in (sec.name, sec.groups.map { $0.compactMap(SpaceTool.init(rawValue:)) }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
+    }
 
     /// 换一种排列：去掉空组、重复的工具，“选择”总在；显示的工具跟着排列走
     mutating func setLayout(_ s: [ToolSection]) {
@@ -70,7 +97,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
             ToolSection(id: sec.id, name: sec.name, groups: sec.groups.map { $0.filter { seen.insert($0).inserted } }.filter { !$0.isEmpty })
         }
         if !seen.contains(Tool.select.rawValue) {
-            if out.isEmpty { out = [ToolSection(id: "s0", name: Tool.groupTitles[0], groups: [])] }
+            if out.isEmpty { out = [ToolSection(id: "s0", name: defaultTitles[0], groups: [])] }
             out[0].groups.insert([Tool.select.rawValue], at: 0)
         }
         sections = out
@@ -82,7 +109,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
 
     /// 拖动一个工具（设置里的分栏编辑，Mac 和网页共用）
     mutating func moveTool(_ raw: String, to t: LayoutTarget) {
-        guard Tool.isKnown(raw) else { return }
+        guard isKnown(raw) else { return }
         if raw == Tool.select.rawValue, t == .pool { return }   // “选择”总在
         var secs = layout
         for i in secs.indices { secs[i].groups = secs[i].groups.map { $0.filter { $0 != raw } } }
@@ -120,13 +147,21 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         for i in secs.indices { secs[i].groups = secs[i].groups.map { $0.filter(want.contains) }.filter { !$0.isEmpty } }
         let have = Set(secs.flatMap(\.tools))
         for raw in tools where !have.contains(raw) {
-            guard let t = Tool(rawValue: raw) else { continue }
-            if t.isPlugin { Tool.placePlugin(t, into: &secs); continue }
-            let d = t.defaultSection
-            var si = secs.firstIndex { $0.id == "s\(d)" } ?? secs.firstIndex { $0.name == Tool.groupTitles[d] } ?? (secs.count - 1)
-            if si < 0 { secs.append(ToolSection(id: "s\(d)", name: Tool.groupTitles[d], groups: [])); si = secs.count - 1 }
+            let d: Int, mates: Set<String>
+            if isSpace {
+                guard let t = SpaceTool(rawValue: raw), let i = SpaceTool.defaultLayout.firstIndex(where: { $0.groups.contains { $0.contains(t) } }) else { continue }
+                d = i
+                mates = Set(SpaceTool.defaultLayout[i].groups.first { $0.contains(t) }?.map(\.rawValue) ?? [])
+            } else {
+                guard let t = Tool(rawValue: raw) else { continue }
+                if t.isPlugin { Tool.placePlugin(t, into: &secs); continue }
+                d = t.defaultSection
+                mates = Set(Tool.defaultFolds[d].first { $0.contains(t) }?.map(\.rawValue) ?? [])
+            }
+            let name = defaultTitles[d]
+            var si = secs.firstIndex { $0.id == "s\(d)" } ?? secs.firstIndex { $0.name == name } ?? (secs.count - 1)
+            if si < 0 { secs.append(ToolSection(id: "s\(d)", name: name, groups: [])); si = secs.count - 1 }
             // 和默认同组的工具已经在这栏里：并进那一组
-            let mates = Set(Tool.defaultFolds[d].first { $0.contains(t) }?.map(\.rawValue) ?? [])
             if let gi = secs[si].groups.firstIndex(where: { !mates.isDisjoint(with: $0) }) { secs[si].groups[gi].append(raw) }
             else { secs[si].groups.append([raw]) }
         }
@@ -201,6 +236,9 @@ struct WorkspaceState: Codable, Equatable {
     var order: [String] = []
     /// 存的时候已有的工具；nil 是还没记这一项的旧数据。后来新增的工具由此认出来
     var knownTools: [String]? = nil
+    /// 改过的三维工具栏；nil 是默认的。knownSpaceTools 是改的时候已有的三维工具
+    var space: ToolWorkspace? = nil
+    var knownSpaceTools: [String]? = nil
 
     var list: [ToolWorkspace] {
         let items = ToolWorkspace.builtins.filter { !deleted.contains($0.id) }.map { overrides[$0.id] ?? $0 } + custom
@@ -209,10 +247,12 @@ struct WorkspaceState: Codable, Equatable {
         return sorted.map(\.element)
     }
 
-    subscript(id: String) -> ToolWorkspace? { list.first { $0.id == id } }
+    var spaceBar: ToolWorkspace { space ?? .space }
 
-    func isModified(_ id: String) -> Bool { overrides[id] != nil }
-    var builtinsChanged: Bool { !overrides.isEmpty || !deleted.isEmpty }
+    subscript(id: String) -> ToolWorkspace? { id == ToolWorkspace.space.id ? spaceBar : list.first { $0.id == id } }
+
+    func isModified(_ id: String) -> Bool { id == ToolWorkspace.space.id ? space != nil : overrides[id] != nil }
+    var builtinsChanged: Bool { !overrides.isEmpty || !deleted.isEmpty || space != nil }
 
     func uniqueName(_ name: String, excluding id: String? = nil) -> String {
         let t = name.trimmingCharacters(in: .whitespaces)
@@ -236,6 +276,12 @@ struct WorkspaceState: Codable, Equatable {
         body(&w)
         if w.tools != before, w.sections != nil, Set(w.tools) != Set(w.sections!.flatMap(\.tools)) { w.syncSections() }
         w.id = id
+        if w.isSpace {
+            let d = ToolWorkspace.space, all = Set(d.tools)
+            w.name = d.name
+            space = Set(w.tools).union([Tool.select.rawValue]) == all && (w.sections == nil || w.sections == d.layout) ? nil : w
+            return
+        }
         w.name = uniqueName(w.name, excluding: id)
         if let b = ToolWorkspace.builtins.first(where: { $0.id == id }) {
             let defaultOrder = w.sections == b.sections || w.sections == nil || (b.sections == nil && w.sections == Tool.defaultLayout(tools: Set(w.tools)))
@@ -248,7 +294,7 @@ struct WorkspaceState: Codable, Equatable {
     /// 至少保留一个，删掉最后一个时返回 false
     @discardableResult
     mutating func delete(_ id: String) -> Bool {
-        guard list.count > 1, let w = self[id] else { return false }
+        guard list.count > 1, let w = self[id], !w.isSpace else { return false }
         if w.builtin {
             deleted.insert(id)
             overrides[id] = nil
@@ -263,9 +309,26 @@ struct WorkspaceState: Codable, Equatable {
     mutating func restoreBuiltins() {
         overrides = [:]
         deleted = []
+        space = nil
+        giveWayToBuiltins()
+    }
+
+    /// 只还原一个（包括删掉的、三维工具栏）
+    mutating func restore(_ id: String) {
+        if id == ToolWorkspace.space.id { space = nil; return }
+        overrides[id] = nil
+        deleted.remove(id)
+        // 别的自带工作区改成了这个名字：也让出来
+        let name = self[id]?.name
+        for k in overrides.keys where k != id && overrides[k]?.name == name { overrides[k]!.name = uniqueName(name! + " 自定义", excluding: k) }
+        giveWayToBuiltins()
+    }
+
+    private mutating func giveWayToBuiltins() {
+        let names = Set(list.filter(\.builtin).map(\.name))
         for i in custom.indices {
             let name = custom[i].name
-            if ToolWorkspace.builtins.contains(where: { $0.name == name }) { custom[i].name = uniqueName(name + " 自定义", excluding: custom[i].id) }
+            if names.contains(name) { custom[i].name = uniqueName(name + " 自定义", excluding: custom[i].id) }
         }
     }
 
@@ -274,6 +337,11 @@ struct WorkspaceState: Codable, Equatable {
         let all = Tool.allCases.map(\.rawValue)
         let known = Set(knownTools ?? all.filter { $0 != Tool.freeTransform.rawValue })
         knownTools = all
+        if var w = space {
+            let all = SpaceTool.allCases.map(\.rawValue), known = Set(knownSpaceTools ?? all)
+            let fresh = all.filter { !known.contains($0) && !w.tools.contains($0) }
+            if !fresh.isEmpty { w.tools += fresh; w.syncSections(); space = w }
+        }
         for raw in all where !known.contains(raw) {
             for b in ToolWorkspace.builtins where b.tools.contains(raw) {
                 guard var w = overrides[b.id], !w.tools.contains(raw) else { continue }
@@ -290,12 +358,14 @@ struct WorkspaceState: Codable, Equatable {
         let ids = Set(ToolWorkspace.builtins.map(\.id))
         func clean(_ w: ToolWorkspace) -> ToolWorkspace {
             var w = w
-            w.tools = w.tools.filter(Tool.isKnown)
-            if let s = w.sections { w.setLayout(s.map { ToolSection(id: $0.id, name: $0.name, groups: $0.groups.map { $0.filter(Tool.isKnown) }) }) }
+            w.tools = w.tools.filter(w.isKnown)
+            if let s = w.sections { w.setLayout(s.map { ToolSection(id: $0.id, name: $0.name, groups: $0.groups.map { $0.filter(w.isKnown) }) }) }
             return w
         }
+        if var w = space { w.id = ToolWorkspace.space.id; w.name = ToolWorkspace.space.name; space = clean(w) }
+        knownSpaceTools = space == nil ? nil : SpaceTool.allCases.map(\.rawValue)
         var seen = Set<String>()
-        custom = custom.filter { !$0.builtin && seen.insert($0.id).inserted }.map(clean)
+        custom = custom.filter { !$0.builtin && !$0.isSpace && seen.insert($0.id).inserted }.map(clean)
         overrides = Dictionary(uniqueKeysWithValues: overrides.compactMap { id, w in
             guard ids.contains(id) else { return nil }
             var w = clean(w); w.id = id
@@ -312,6 +382,8 @@ final class WorkspaceStore: ObservableObject {
     static let key = "workspaceState"
 
     @Published private(set) var state: WorkspaceState
+    /// 打开设置时先选中哪个（三维工具栏右键菜单用）
+    @Published var focus: String?
     @Published var currentID: String {
         didSet { defaults.set(currentID, forKey: "toolWorkspace") }
     }
@@ -391,6 +463,11 @@ final class WorkspaceStore: ObservableObject {
             if let i = st.custom.firstIndex(where: { $0.id == id }) { st.custom[i] = w } else { st.custom.append(w) }
         }
         if state[id] != nil { currentID = id }
+    }
+
+    func hideSpace(_ tool: SpaceTool) {
+        guard tool != .select else { return }
+        change { $0.update(ToolWorkspace.space.id) { $0.tools.removeAll { $0 == tool.rawValue } } }
     }
 
     /// 右键菜单“隐藏这个工具”

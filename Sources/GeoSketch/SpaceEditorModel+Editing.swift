@@ -143,6 +143,16 @@ extension SpaceEditorModel {
         selection = []
     }
 
+    /// 拷贝时画出来的样子：选中了就只有所选的（不带坐标轴、网格），什么都没选是整个场景
+    var picked: SpaceScene {
+        guard !selection.isEmpty else { return scene }
+        var s = scene
+        for i in s.objects.indices where !selection.contains(s.objects[i].id) { s.objects[i].hidden = true }
+        s.axes.showAxes = false
+        s.axes.showGrid = false
+        return s
+    }
+
     func copySelection() -> String {
         guard !selection.isEmpty else { return "" }
         let ids = relatedObjects(descendants: false)
@@ -166,6 +176,7 @@ extension SpaceEditorModel {
     func paste(_ text: String) -> Bool {
         // 拷贝来的整个场景：加成新场景
         if let f = Clipboard.Fragment(text: text) {
+            if let script = f.script { return paste(script) }
             let scenes = SpaceFigure.scenes(in: f, size: viewSize)
             guard !scenes.isEmpty else {
                 status.message = "这是二维图形，请粘贴到二维画板"

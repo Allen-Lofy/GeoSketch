@@ -138,7 +138,7 @@ private func spaceObjectInspector(_ p: Panel, _ e: SpaceEditorModel, _ app: WebA
             }
             p.number("长", s.width, 1...10, step: 0.5, limits: 0.2...1000) { v in e.editPatch(o.id) { $0.width = max(0.2, v) } }
             p.number("宽", s.depth, 1...10, step: 0.5, limits: 0.2...1000) { v in e.editPatch(o.id) { $0.depth = max(0.2, v) } }
-            p.number("高度 z", s.center.z, -5...5, step: 0.5, limits: -1000...1000) { v in e.editPatch(o.id) { $0.center.z = v } }
+            p.number("高度 $z$", s.center.z, -5...5, step: 0.5, limits: -1000...1000) { v in e.editPatch(o.id) { $0.center.z = v } }
         }
     case .surface:
         if case .surface(let s) = o.definition {
@@ -467,7 +467,7 @@ enum SpaceWebExporter {
     }
 
     static func tikz(_ editor: SpaceEditorModel) -> String {
-        guard let code = SpaceExportCore.tikz(editor) else {
+        guard let code = SpaceExportCore.tikz(editor, picked: true) else {
             editor.status.message = "场景是空的，没有可导出的内容"
             return ""
         }

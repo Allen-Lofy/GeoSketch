@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import GeoKernel
+import UniformTypeIdentifiers
 
 // Mac 面板在 iPad 上缺的零件：名字、用法和 Mac 上一样，里面换成 UIKit
 
@@ -135,4 +136,29 @@ struct MathField: UIViewRepresentable {
 struct AssistantView: View {
     let editor: EditorModel, assistant: Assistant
     var body: some View { ContentUnavailableView("AI 助手还没搬到 iPad", systemImage: "sparkles") }
+}
+
+// MARK: 插件程序要读的文件
+
+extension PluginHost {
+    private final class Picker: NSObject, UIDocumentPickerDelegate {
+        let done: (String, Data) -> Void
+        init(_ d: @escaping (String, Data) -> Void) { done = d }
+        func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let u = urls.first else { return }
+            let open = u.startAccessingSecurityScopedResource()
+            defer { if open { u.stopAccessingSecurityScopedResource() } }
+            if let d = try? Data(contentsOf: u) { done(u.lastPathComponent, d) } else { EditorModel.current?.status.message = "读不了这个文件" }
+        }
+    }
+    private static var picker: Picker?
+
+    static func pick(_ types: [String], _ done: @escaping (String, Data) -> Void) {
+        let c = UIDocumentPickerViewController(forOpeningContentTypes: types.compactMap { UTType(filenameExtension: $0) }), p = Picker(done)
+        picker = p
+        c.delegate = p
+        var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }?.keyWindow?.rootViewController
+        while let n = top?.presentedViewController, !n.isBeingDismissed { top = n }
+        top?.present(c, animated: true)
+    }
 }

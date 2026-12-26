@@ -45,9 +45,14 @@ enum MathMarkup {
         return out
     }
 
+    /// 短公式里常见的几个命令换成字，读出来不带反斜杠
+    private static func spoken(_ t: String) -> String {
+        [("\\,", ""), ("\\varepsilon", "ε"), ("\\theta", "θ"), ("\\rho", "ρ"), ("\\vec{n}", "n"), ("\\ldots", "…")].reduce(t) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+    }
+
     /// 去掉公式记号的原文（旁白、提示用）
     static func plain(_ s: String) -> String {
-        split(s).map { if case .math(let t, _) = $0 { return t }; if case .text(let t) = $0 { return t }; return "" }.joined()
+        split(s).map { if case .math(let t, _) = $0 { return spoken(t) }; if case .text(let t) = $0 { return t }; return "" }.joined()
     }
 }
 
@@ -61,18 +66,20 @@ struct MathText: View {
     /// 公式最宽多少，再宽就缩小
     var maxWidth: CGFloat = 300
     var dim = false
+    /// 提醒用的颜色（橙、红），盖过 dim
+    var tint: Color?
     @Environment(\.colorScheme) private var scheme
 
-    init(_ source: String, size: CGFloat = 13, markdown: Bool = false, maxWidth: CGFloat = 300, dim: Bool = false) {
-        self.source = source; self.size = size; self.markdown = markdown; self.maxWidth = maxWidth; self.dim = dim
+    init(_ source: String, size: CGFloat = 13, markdown: Bool = false, maxWidth: CGFloat = 300, dim: Bool = false, tint: Color? = nil) {
+        self.source = source; self.size = size; self.markdown = markdown; self.maxWidth = maxWidth; self.dim = dim; self.tint = tint
     }
 
     var body: some View {
         let parts = MathMarkup.split(source)
         if parts.contains(where: { if case .math = $0 { return true }; return false }) {
-            text(parts).foregroundStyle(dim ? .secondary : .primary).accessibilityLabel(MathMarkup.plain(source))
+            text(parts).foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(dim ? .secondary : .primary)).accessibilityLabel(MathMarkup.plain(source))
         } else {
-            text(parts).foregroundStyle(dim ? .secondary : .primary)
+            text(parts).foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(dim ? .secondary : .primary))
         }
     }
 
@@ -110,6 +117,7 @@ struct MathText: View {
 
     /// 和 .primary / .secondary 看上去一样深的不透明颜色
     private var ink: Color {
+        if let tint { return tint }
         switch (scheme, dim) {
         case (.dark, false): return Color(white: 0.87)
         case (.dark, true): return Color(white: 0.62)
@@ -121,6 +129,32 @@ struct MathText: View {
     private func formula(_ tex: String, display: Bool) -> Text? {
         guard let (image, below) = MathImages.image(tex, size: size * 1.12, display: display, maxWidth: maxWidth) else { return nil }
         return Text(Image(nsImage: image).renderingMode(.template)).foregroundColor(ink).baselineOffset(-below)
+    }
+}
+
+/// 分段选择器的一格。系统的分段控件只认纯文字或一张图，夹公式的先整格画成图，颜色由控件决定
+struct MathSegment: View {
+    let source: String
+    init(_ source: String) { self.source = source }
+
+    var body: some View {
+        if let i = Self.image(source) { Image(nsImage: i).accessibilityLabel(MathMarkup.plain(source)) } else { Text(MathMarkup.plain(source)) }
+    }
+
+    private static var cache: [String: NSImage] = [:]
+    private static func image(_ s: String) -> NSImage? {
+        guard s.contains("$") else { return nil }
+        if let i = cache[s] { return i }
+        let r = ImageRenderer(content: MathText(s).fixedSize().environment(\.colorScheme, .light))
+        r.scale = 3
+        #if os(iOS)
+        let image = r.uiImage?.withRenderingMode(.alwaysTemplate)
+        #else
+        let image = r.nsImage
+        image?.isTemplate = true
+        #endif
+        cache[s] = image
+        return image
     }
 }
 

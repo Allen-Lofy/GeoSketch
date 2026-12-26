@@ -62,6 +62,8 @@ final class PluginStore: ObservableObject {
     @Published private(set) var off: Set<String>
     /// 上次填的参数：工具编号 → 参数名 → 值
     @Published private(set) var values: [String: [String: String]]
+    /// 程序上一次没运行成的原因
+    @Published var problems: [String: String] = [:]
     /// 上次用的自定义工具
     @Published var currentID: String { didSet { defaults.set(currentID, forKey: "customTool") } }
     /// 每改一次加一（网页据此重新取图标和工具名）
@@ -88,6 +90,8 @@ final class PluginStore: ObservableObject {
     /// 能用的工具（停用的插件不算）
     var tools: [Plugin.Tool] { mine.tools + installed.filter { !off.contains($0.id) }.flatMap(\.tools) }
     var current: Plugin.Tool? { tools.first { $0.id == currentID } ?? tools.first }
+    /// 能用的程序，自己写的在前
+    var commands: [Plugin.Command] { mine.programs + installed.filter { !off.contains($0.id) }.flatMap(\.programs) }
     func isMine(_ t: Plugin.Tool) -> Bool { mine.tools.contains { $0.id == t.id } }
 
     private func save(_ list: [Plugin]) {
@@ -105,7 +109,13 @@ final class PluginStore: ObservableObject {
     func changeMine(_ body: (inout [Plugin.Tool]) -> Void) {
         var m = mine
         body(&m.tools)
-        save((m.tools.isEmpty ? [] : [m]) + installed)
+        save((m.tools.isEmpty && m.programs.isEmpty ? [] : [m]) + installed)
+    }
+    func changeMyCommands(_ body: (inout [Plugin.Command]) -> Void) {
+        var m = mine, list = m.programs
+        body(&list)
+        m.commands = list.isEmpty ? nil : list
+        save((m.tools.isEmpty && list.isEmpty ? [] : [m]) + installed)
     }
 
     /// 装插件；同一个（id 相同）换成新的。模板、预设交给调用的地方处理。返回装上的样子（工具编号可能换过）
@@ -123,18 +133,20 @@ final class PluginStore: ObservableObject {
                 p.preset?.workspace?.sections = s.map { ToolSection(id: $0.id, name: $0.name, groups: $0.groups.map { $0.map { $0 == from ? to : $0 } }) }
             }
         }
+        let mineToo = Set(plugins.filter { $0.id != p.id }.flatMap { $0.programs.map(\.id) })
+        for i in p.programs.indices where mineToo.contains(p.programs[i].id) { p.commands?[i].id = UUID().uuidString }
         var kept = p
         kept.templates = nil; kept.preset = nil
         off.remove(p.id)
         saveOff()
-        guard !p.tools.isEmpty else { return p }
+        guard !p.tools.isEmpty || !p.programs.isEmpty else { return p }
         let old = plugins
         save(old.contains { $0.id == p.id } ? old.map { $0.id == p.id ? kept : $0 } : old + [kept])
-        currentID = p.tools[0].id
+        if let t = p.tools.first { currentID = t.id }
         return p
     }
     func remove(_ id: String) {
-        let gone = plugins.first { $0.id == id }?.tools.map(\.id) ?? []
+        let gone = plugins.first { $0.id == id }.map { $0.tools.map(\.id) + $0.programs.map(\.id) } ?? []
         off.remove(id)
         saveOff()
         setValues(values.filter { !gone.contains($0.key) })
@@ -150,7 +162,21 @@ final class PluginStore: ObservableObject {
 
     // MARK: 参数
 
-    func value(_ t: Plugin.Tool, _ p: Plugin.Param) -> String { values[t.id]?[p.name].flatMap { p.problem($0) == nil ? $0 : nil } ?? p.value }
+    func value(_ id: String, _ p: Plugin.Param) -> String { values[id]?[p.name].flatMap { p.problem($0) == nil ? $0 : nil } ?? p.value }
+    func value(_ t: Plugin.Tool, _ p: Plugin.Param) -> String { value(t.id, p) }
+    /// 改程序的一个参数；用不了时返回原因，不改
+    func setValue(_ c: Plugin.Command, _ p: Plugin.Param, _ v: String) -> String? {
+        let v = p.kind == .text ? v : v.trimmingCharacters(in: .whitespaces)
+        if let why = p.problem(v) { return why }
+        put(c.id, p, v)
+        return nil
+    }
+    private func put(_ id: String, _ p: Plugin.Param, _ v: String) {
+        var all = values
+        all[id, default: [:]][p.name] = v == p.value ? nil : v
+        if all[id]?.isEmpty == true { all[id] = nil }
+        setValues(all)
+    }
     /// 改一个参数；用不了时返回原因，不改
     func setValue(_ t: Plugin.Tool, _ p: Plugin.Param, _ v: String) -> String? {
         let v = p.kind == .text ? v : v.trimmingCharacters(in: .whitespaces)
@@ -158,10 +184,7 @@ final class PluginStore: ObservableObject {
         var mine = Dictionary(uniqueKeysWithValues: (t.params ?? []).map { ($0.name, value(t, $0)) })
         mine[p.name] = v
         do { _ = try t.objects(mine) } catch { return (error as? Plugin.Failure)?.text ?? "作不出来" }
-        var all = values
-        all[t.id, default: [:]][p.name] = v == p.value ? nil : v
-        if all[t.id]?.isEmpty == true { all[t.id] = nil }
-        setValues(all)
+        put(t.id, p, v)
         return nil
     }
     func resetValues(_ t: Plugin.Tool) { var v = values; v[t.id] = nil; setValues(v) }

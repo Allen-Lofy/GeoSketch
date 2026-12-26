@@ -179,7 +179,7 @@ private struct ObjectSection: View {
 
     var body: some View {
         Section("对象") {
-            LabeledContent("类型", value: editor.sketch.describe(obj))
+            LabeledContent("类型") { MathText(editor.sketch.describeMath(obj), maxWidth: 190, dim: true) }
             if obj.kind != .axes {
                 NameField(editor: editor, object: .init(id: obj.id, name: obj.name)).id("name-\(obj.id)")
             }
@@ -508,7 +508,7 @@ private struct RelativesSection: View {
                     Button { editor.selection = [o.id]; editor.hover = nil } label: {
                         HStack {
                             Text(o.name).fontWeight(.medium)
-                            Text(editor.sketch.describe(o)).foregroundStyle(.secondary).lineLimit(1)
+                            MathText(editor.sketch.describeMath(o), maxWidth: 190, dim: true).lineLimit(1)
                             Spacer()
                         }
                         .contentShape(Rectangle())

@@ -147,7 +147,7 @@ struct ButtonSection: View {
                         Text("\(idx + 1).").foregroundStyle(.secondary).monospacedDigit()
                     }
                     Text(target.name).fontWeight(.medium)
-                    Text(editor.sketch.describe(target)).foregroundStyle(.secondary).lineLimit(1)
+                    MathText(editor.sketch.describeMath(target), maxWidth: 190, dim: true).lineLimit(1)
                     Spacer()
                     Button {
                         editor.removeButtonTarget(obj.id, targetID: target.id)

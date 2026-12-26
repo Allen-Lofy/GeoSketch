@@ -184,18 +184,24 @@ extension WebApp {
 
     /// 装插件之前：里面有什么，会改哪些设置
     func askInstall(_ plan: PluginPlan) {
-        var preset = true
+        var preset = true, trusted = false, shown = Set<String>()
         let m = SheetModel("plugin", plan.title, close: { self.sheet = nil }, build: { p in
             if !plan.about.isEmpty { p.caption(plan.about) }
             if let h = plan.plugin.help, !h.isEmpty { p.caption(h) }
             for t in plan.plugin.tools { p.text(t.name, t.help ?? "") }
+            for c in plan.plugin.programs {
+                p.text(c.name, c.about)
+                p.toggle("看程序", shown.contains(c.id)) { if $0 { shown.insert(c.id) } else { shown.remove(c.id) }; self.uiDirty = true }
+                if shown.contains(c.id) { p.code(c.code) }
+            }
             if !plan.changes.isEmpty {
                 p.toggle("同时改这些设置", preset) { preset = $0; self.uiDirty = true }
                 for c in plan.changes { p.caption("• " + c) }
                 p.caption("以后移除插件，这些设置不会自动改回来。")
             }
-            p.caption(PluginPlan.safety)
-        }, ok: {
+            p.caption(plan.safety)
+            if plan.hasCode { p.toggle(PluginPlan.trust, trusted) { trusted = $0; self.uiDirty = true } }
+        }, enabled: { !plan.hasCode || trusted }, ok: {
             self.sheet = nil
             do { self.editor.status.message = try plan.install(into: self.editor, preset: preset) }
             catch { self.editor.status.message = (error as? LocalizedError)?.errorDescription ?? "没有装上" }
@@ -312,7 +318,7 @@ extension WebApp {
                         p.caption("PNG：分辨率够打印，图形数据藏在像素里，粘到 Word、WPS、PPT 后再拷回来还能继续编辑。")
             p.caption("EMF：矢量图，放大不糊、重设大小也不失真；代价是再拷回来只是一张图片。")
             p.caption("SVG：同样是矢量图，剪贴板里给 image/svg+xml——WPS 能直接当图片插入，Illustrator、Affinity、Inkscape 也能接着改；但部分软件不认这个格式，可能会粘成一串源码；再拷回来同样只是一张图片。")
-            p.caption("SDE Graphics：EduEditor 的图形剪贴板格式——在 EduEditor 绘图页里 Ctrl+V 直接粘出可编辑的图形（不是文件图标）；GeoSketch 里也能粘回来继续编辑。")
+            p.caption("SDE Graphics：EduEditer 的图形剪贴板格式——在 EduEditer 绘图页里 Ctrl+V 直接粘出可编辑的图形（不是文件图标）；GeoSketch 里也能粘回来继续编辑。")
             p.caption("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。当前画板的底色在属性栏里改（不选中任何对象时）。")
         case 5:
             p.section("拖动和放置点时")
@@ -352,19 +358,19 @@ extension WebApp {
             func order(_ d: Int) { var ids = all.map(\.id); let j = i + d; guard ids.indices.contains(j) else { return }; ids.swapAt(i, j); ws.change { $0.order = ids } }
             p.section("工作区")
             for x in all { p.item((x.id == ws.currentID ? "✓ " : "　") + x.name, ws.state.isModified(x.id) ? "已改" : "", on: x.id == w.id) { self.workspaceID = x.id } }
-            p.buttons([("＋ 新建", { var id = ""; ws.change { id = $0.create(name: w.name + " 副本", tools: w.tools) }; self.workspaceID = id }),
-                       ("－ 删除", { if all.count > 1 { ws.change { $0.delete(w.id) } } }), ("上移", { order(-1) }), ("下移", { order(1) })])
-            p.button("恢复自带…", disabled: !ws.state.builtinsChanged) { self.confirm("恢复自带工作区？", "自带工作区的改名、增减工具和删除都会还原；自己新建的工作区不受影响。", "恢复") { ws.change { $0.restoreBuiltins() } } }
+            p.item("　" + ToolWorkspace.space.name + "（三维画板用）", ws.state.space != nil ? "已改" : "", on: w.isSpace) { self.workspaceID = ToolWorkspace.space.id }
+            let base = w.isSpace ? ws.current : w
+            p.buttons([("＋ 新建", { var id = ""; ws.change { id = $0.create(name: base.name + " 副本", tools: base.tools, sections: base.sections) }; self.workspaceID = id }),
+                       ("－ 删除", { if all.count > 1 { ws.change { $0.delete(w.id) } } }), ("上移", { order(-1) }), ("下移", { order(1) })].prefix(w.isSpace ? 1 : 4).map { $0 })
+            p.button("恢复自带…", disabled: !ws.state.builtinsChanged) { self.confirm("恢复自带工作区？", "自带工作区的改名、增减工具和删除，还有三维工具栏都会还原；自己新建的工作区不受影响。", "恢复") { ws.change { $0.restoreBuiltins() } } }
+            if !w.isSpace {
             p.section("“\(w.name)”")
             p.field("名字", w.name) { n in if !n.trimmingCharacters(in: .whitespaces).isEmpty { ws.change { $0.update(w.id) { $0.name = n } } } }
             if w.id == ws.currentID {
                 p.text(w.id == WorkspaceStore.shared.currentID ? "✓ 当前工作区" : "保存后启用", "")
             } else { p.button("设为当前工作区") { ws.currentID = w.id } }
-            func set(_ ids: [String], _ on: Bool) {
-                ws.change { $0.update(w.id) { w in var t = Set(w.tools); if on { t.formUnion(ids) } else { t.subtract(ids) }; w.tools = Tool.allCases.map(\.rawValue).filter(t.contains) } }
             }
-            _ = set
-            p.section("分栏与分组")
+            p.section(w.isSpace ? "三维工具栏的分栏与分组" : "分栏与分组")
             p.picker("左侧工具栏", ["展开", "折叠（每组一个，双击或长按换）"], st.value.toolbarFolded ? 1 : 0, segmented: true) { st.value.toolbarFolded = $0 == 1 }
             p.layout(w) { op in self.layoutOp(op, workspace: w.id) }
             p.caption("一个虚线框是一组。拖动图标换组，拖到某个图标上插在它前面，拖到 + 另起一组；拖到右边“未用的工具”就从工具栏去掉（快捷键仍然可用）。鼠标停在图标上显示名字。点右下角“保存设置”后生效。")

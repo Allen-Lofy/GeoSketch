@@ -4,6 +4,7 @@ import SwiftUI
 struct SpaceToolPalette: View {
     @ObservedObject var editor: SpaceEditorModel
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var workspaces = WorkspaceStore.shared
     @State private var hovered: SpaceTool?
     /// 弹出的同组工具里正指着的那个
     @State private var preview: SpaceTool?
@@ -22,7 +23,7 @@ struct SpaceToolPalette: View {
 
     private var sections: [(name: String, slots: [Slot])] {
         let folded = settings.value.toolbarFolded
-        return SpaceTool.defaultLayout.map { sec in
+        return workspaces.state.spaceBar.spaceLayout.map { sec in
             let slots: [Slot] = sec.groups.flatMap { g -> [Slot] in
                 guard folded, g.count > 1 else { return g.map { Slot(tool: $0, group: g) } }
                 let t = g.contains(editor.tool) ? editor.tool : (shown[g[0]].flatMap { g.contains($0) ? $0 : nil } ?? g[0])
@@ -49,7 +50,7 @@ struct SpaceToolPalette: View {
         .frame(width: 84)
         .background(.background)
         .onChange(of: editor.tool) { _, t in
-            for sec in SpaceTool.defaultLayout { for g in sec.groups where g.contains(t) { shown[g[0]] = t } }
+            for sec in workspaces.state.spaceBar.spaceLayout { for g in sec.groups where g.contains(t) { shown[g[0]] = t } }
         }
     }
 
@@ -88,7 +89,12 @@ struct SpaceToolPalette: View {
                     ForEach(slot.group) { t in Button(t.title) { shown[slot.group[0]] = t; editor.tool = t } }
                     Divider()
                 }
+                if tool != .select { Button("在工具栏中隐藏“\(tool.title)”") { workspaces.hideSpace(tool) } }
                 Toggle("折叠工具栏（双击或长按换同组工具）", isOn: $settings.value.toolbarFolded)
+                Button("编辑三维工具栏…") {
+                    SettingsWindow.show(.workspaces)
+                    SettingsWindow.session.workspaces.focus = ToolWorkspace.space.id
+                }
             }
     }
 }

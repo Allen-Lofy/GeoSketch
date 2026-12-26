@@ -13,28 +13,14 @@ struct TikZSheet: View {
     @AppStorage("tikzFormat") private var format = "tikz"
     @State private var copied = false
 
-    private var cetz: CeTZExporter.Result? {
-        let includeButtons = editor.settings.value.exportButtons
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
-        guard let rect = TikZExporter.exportRect(r) else { return nil }
-        var opt = TikZExporter.Options(settings: editor.settings)
-        opt.factor = percent / 100
-        opt.documentFontSize = documentFont
-        opt.background = editor.settings.value.exportBackground
-        return CeTZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, rect: rect, options: opt, showInk: editor.showInk, showButtons: includeButtons).export()
-    }
+    /// 选中了对象时，默认只要这几个
+    @State private var part = true
 
-    private var result: TikZExporter.Result? {
-        let includeButtons = editor.settings.value.exportButtons
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: includeButtons)
-        guard let rect = TikZExporter.exportRect(r) else { return nil }
-        var opt = TikZExporter.Options(settings: editor.settings)
-        opt.factor = percent / 100
-        opt.documentFontSize = documentFont
-        opt.background = editor.settings.value.exportBackground
-        return TikZExporter(sketch: editor.sketch, geometry: editor.geometry, viewport: editor.viewport,
-                            rect: rect, options: opt, showInk: editor.showInk, showButtons: includeButtons).export()
+    private var exporter: TikZExporter? {
+        TikZExporter.sheet(editor, percent: percent, documentFont: documentFont, only: part && !editor.selection.isEmpty ? Clipboard.sourceIDs(editor) : nil)
     }
+    private var cetz: CeTZExporter.Result? { exporter?.cetz.export() }
+    private var result: TikZExporter.Result? { exporter?.export() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -47,6 +33,7 @@ struct TikZSheet: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(width: 260)
             }
+            if !editor.selection.isEmpty { Toggle("只要所选的 \(editor.selection.count) 个对象", isOn: $part) }
             if format == "cetz", let res = cetz {
                 HStack(spacing: 10) {
                     Text("大小")

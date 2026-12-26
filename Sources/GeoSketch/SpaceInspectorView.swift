@@ -249,7 +249,7 @@ private struct SpaceObjectSection: View {
                         range: 1...10, step: 0.5, limits: 0.2...1000)
             NumberField(title: "宽", value: Binding(get: { s.depth }, set: { v in editor.editPatch(object.id) { $0.depth = max(0.2, v) } }),
                         range: 1...10, step: 0.5, limits: 0.2...1000)
-            NumberField(title: "高度 z", value: Binding(get: { s.center.z }, set: { v in editor.editPatch(object.id) { $0.center.z = v } }),
+            NumberField(title: "高度 $z$", value: Binding(get: { s.center.z }, set: { v in editor.editPatch(object.id) { $0.center.z = v } }),
                         range: -5...5, step: 0.5, limits: -1000...1000)
         }
     }
@@ -284,7 +284,7 @@ private struct SpaceRows: View {
     var body: some View {
         ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
             VStack(alignment: .leading, spacing: 3) {
-                if !r.title.isEmpty { Text(r.title).font(.caption).foregroundStyle(.secondary) }
+                if !r.title.isEmpty { MathText(r.title, size: 10, dim: true).font(.caption) }
                 if let t = r.latex {
                     LatexView(latex: t, fontSize: 15, color: .labelColor, leading: true)   // 放不下时自己缩小
                         .frame(maxWidth: .infinity, minHeight: LatexRenderer.shared.item(t, size: 15, color: .black).size.height + 6, alignment: .leading)

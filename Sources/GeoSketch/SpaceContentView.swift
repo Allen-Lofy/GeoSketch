@@ -88,7 +88,7 @@ struct SpaceContentView: View {
                     Divider()
                     PutOnBoardMenu(editor: editor)
                     Divider()
-                    Button("拷贝整个场景") { SpaceFigure.copy(editor) }
+                    Button("拷贝整个场景") { SpaceFigure.copy(editor, whole: true) }
                     Button("拷贝为 PDF") { SpaceExporter.copyPDF(editor) }
                     Divider()
                     Button("拷贝 TikZ 代码") { SpaceExporter.copyTikZ(editor) }

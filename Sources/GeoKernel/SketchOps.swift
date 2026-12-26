@@ -299,6 +299,14 @@ extension Sketch {
         return objects.filter { all.contains($0.id) }
     }
 
+    /// 只看得见这些对象的样子（拷贝所选时画图用）；nil 不变
+    public func showing(only: Set<UUID>?) -> Sketch {
+        guard let only else { return self }
+        var s = self
+        for i in s.objects.indices where !only.contains(s.objects[i].id) { s.objects[i].hidden = true }
+        return s
+    }
+
     /// 插入一组对象：重新分配 id、重映射依赖、避免重名。返回新对象的 id。
     /// bound：片段里的这些对象不插入，换成画板上已有的（自定义工具的已知对象）
     @discardableResult
@@ -502,6 +510,24 @@ extension Sketch {
             }
             return "\(n(s)) 母线上的点"
         case .section(let a, let b, let c): return "过 \(n(a))、\(n(b))、\(n(c)) 的截面"
+        }
+    }
+
+    /// 同 describe，式子写成 $…$，给能排公式的地方用（属性栏）
+    public func describeMath(_ obj: GeoObject) -> String {
+        func m(_ s: String) -> String { MathFieldLatex.fromScript(s) }
+        switch obj.definition {
+        case .function(let e, _, _): return "函数 $y=\(m(e))$"
+        case .parametric(let x, let y, _, _): return "参数曲线 $(\(m(x)),\\,\(m(y)))$"
+        case .implicit(let e, _): return "隐函数曲线 $\(m(e))$"
+        case .polarCurve(let e, _, _): return "极坐标曲线 $r=\(m(e))$"
+        case .computedPoint(let x, let y): return "坐标为 $(\(m(x)),\\,\(m(y)))$ 的点"
+        case .circleRadius(let c, let r): return "以 \(self[c]?.name ?? "?") 为圆心、半径为 $\(m(r))$ 的圆"
+        case .sequence(let spec):
+            let style = spec.effectiveStyle.title
+            return spec.mode == .explicit ? "数列 $a_n=\(m(spec.expr))$（\(style)）" : "递推数列 $a_{n+1}=\(m(spec.expr))$（\(style)）"
+        case .axisLine(_, let i): return i == 0 ? "$x$ 轴" : "$y$ 轴"
+        default: return describe(obj)
         }
     }
 }

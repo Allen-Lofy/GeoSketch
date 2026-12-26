@@ -81,8 +81,25 @@ struct TikZExporter {
         return rect.width > 1 && rect.height > 1 ? rect : nil
     }
 
+    /// 导出 TikZ / CeTZ 窗口用的设置。percent 100 与导出的 PDF 一样大；only：只画这些对象
+    static func sheet(_ editor: EditorModel, percent: Double, documentFont: Bool, only: Set<UUID>? = nil) -> TikZExporter? {
+        let buttons = editor.settings.value.exportButtons
+        let sketch = editor.sketch.showing(only: only)
+        let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: buttons)
+        guard let rect = exportRect(r) else { return nil }
+        var opt = Options(settings: editor.settings)
+        opt.factor = percent / 100
+        opt.documentFontSize = documentFont
+        opt.background = editor.settings.value.exportBackground
+        return TikZExporter(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport, rect: rect, options: opt, showInk: editor.showInk, showButtons: buttons)
+    }
+    var cetz: CeTZExporter {
+        CeTZExporter(sketch: sketch, geometry: geometry, viewport: viewport, rect: rect, options: options, showInk: showInk, showButtons: showButtons)
+    }
+
     /// EE 的比例独立于普通 TikZ。默认按标准缩放排版（保留可见的数学范围），大小和画板缩放无关；打开“跟随画板缩放”就按现在的缩放排版。两种的点径、文字偏移都不变。
-    static func eeDrawing(_ editor: EditorModel, documentFont: Bool) -> Result? {
+    /// only：只画这些对象（拷贝所选）
+    static func eeDrawing(_ editor: EditorModel, documentFont: Bool, only: Set<UUID>? = nil) -> Result? {
         let prefs = editor.prefs
         var vp = editor.viewport
         var opt = Options(settings: editor.settings)
@@ -94,7 +111,7 @@ struct TikZExporter {
         opt.ee = .init(line: prefs.wsdLineWidth, label: prefs.eeLabelSize)
         opt.background = prefs.exportBackground
         opt.documentFontSize = documentFont
-        let r = SketchRenderer(sketch: editor.sketch, geometry: editor.geometry, viewport: vp, showInk: editor.showInk, showButtons: prefs.exportButtons)
+        let r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: vp, showInk: editor.showInk, showButtons: prefs.exportButtons)
         guard let rect = exportRect(r) else { return nil }
         return TikZExporter(sketch: r.sketch, geometry: r.geometry, viewport: vp, rect: rect, options: opt,
                             showInk: editor.showInk, showButtons: prefs.exportButtons).export()
@@ -324,7 +341,7 @@ struct TikZExporter {
             if case .image(let spec) = obj.definition, spec.space != nil,
                let (r, shift) = SpaceFigure.renderer(spec, in: CGRect(from: vp.toScreen(a), to: vp.toScreen(b))) {
                 func at(_ p: CGPoint) -> String { pt(vp.toWorld(p)) }
-                for line in SpaceExportCore.tikzBody(r, prefix: "S\(obj.id.uuidString.prefix(4))-", xy: { at(CGPoint(x: $0.x + shift.x, y: $0.y + shift.y)) }) { out.add(line) }
+                for line in SpaceExportCore.tikzBody(r, prefix: "S\(obj.id.uuidString.prefix(4))-", ee: options.ee == nil ? nil : { self.color($0, out) }, xy: { at(CGPoint(x: $0.x + shift.x, y: $0.y + shift.y)) }) { out.add(line) }
                 break
             }
             out.add("% 图片 \(obj.name) 没有导出：需要另存图片，再用 \\includegraphics 放进来")

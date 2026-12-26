@@ -43,11 +43,11 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
         /// 图怎么看
         public var about: String {
             switch self {
-            case .points: return "横轴是项数 n，纵轴是 aₙ，每一项画一个点。看增减，看有没有极限。"
+            case .points: return "横轴是项数 $n$，纵轴是 $a_n$，每一项画一个点。看增减，看有没有极限。"
             case .polyline: return "把相邻两项的点连起来，更容易看出变化的快慢。线段中间没有项。"
-            case .bars: return "每一项画一根竖条，高是 aₙ，负的朝下。适合比较大小，勾上 Sₙ 看累加。"
-            case .numberLine: return "把 a₁、a₂、a₃… 直接标在数轴上，看它们往哪里聚拢。"
-            case .cobweb: return "从 a₁ 竖着走到 y = g(x) 得到 a₂，横着走到 y = x，再竖着走得 a₃……两线的交点是不动点：往里绕就收敛，往外绕就发散。"
+            case .bars: return "每一项画一根竖条，高是 $a_n$，负的朝下。适合比较大小，勾上 $S_n$ 看累加。"
+            case .numberLine: return "把 $a_1$、$a_2$、$a_3$… 直接标在数轴上，看它们往哪里聚拢。"
+            case .cobweb: return "从 $a_1$ 竖着走到 $y=g(x)$ 得到 $a_2$，横着走到 $y=x$，再竖着走得 $a_3$……两线的交点是不动点：往里绕就收敛，往外绕就发散。"
             }
         }
 
@@ -262,18 +262,11 @@ public struct SequenceSpec: Codable, Equatable, Sendable {
         return String(String(n).map { map[$0] ?? $0 })
     }
 
-    /// 首项输入框左侧标签（按阶数与起始项号显示，如 "首项 a₁ =" / "首项 a₁, a₂ ="）
+    /// 首项输入框左侧标签（按阶数与起始项号显示，如 "首项 $a_{1}=$" / "首项 $a_{1},\\,a_{2}=$"；公式写在 $…$ 里，由界面排版）
     public static func initialTermsLabel(symbol: String, start: Int, order: Int) -> String {
-        switch order {
-        case ...1:
-            return "首项 \(symbol)\(subscriptDigits(start)) ="
-        case 2:
-            return "首项 \(symbol)\(subscriptDigits(start)), \(symbol)\(subscriptDigits(start + 1)) ="
-        case 3:
-            return "首项 \(symbol)\(subscriptDigits(start)), \(symbol)\(subscriptDigits(start + 1)), \(symbol)\(subscriptDigits(start + 2)) ="
-        default:
-            return "首项 \(symbol)\(subscriptDigits(start)), …, \(symbol)\(subscriptDigits(start + order - 1)) ="
-        }
+        func a(_ k: Int) -> String { "\(symbol)_{\(start + k)}" }
+        let list = order <= 3 ? (0..<max(1, order)).map(a) : [a(0), "\\ldots", a(order - 1)]
+        return "首项 $" + list.joined(separator: ",\\,") + "=$"
     }
 
     /// 预处理递推表达式：

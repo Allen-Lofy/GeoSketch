@@ -57,6 +57,8 @@ extension EditorModel {
                   .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
         }
         m += [.separator, axesMenu()]
+        let programs = pluginMenu()
+        if !programs.isEmpty { m.append(.submenu("插件", programs)) }
         if !sketch.objects.isEmpty { m.append(layerMenu()) }
         if hasInk {
             m += [.separator,
@@ -220,6 +222,8 @@ extension EditorModel {
             let pointIDs = orderedSelectedObjects.map(\.id)
             m.append(.item("迭代…") { [weak self] in self?.startIteration(sources: pointIDs) })
         }
+        let programs = pluginMenu()
+        if !programs.isEmpty { m.append(.submenu("插件", programs)) }
         if canMakeTool { m.append(.item("把所选做成自定义工具") { [weak self] in self?.makeToolFromSelection() }) }
         if m.count > extra { m.append(.separator) }
 

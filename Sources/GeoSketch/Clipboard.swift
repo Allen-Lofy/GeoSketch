@@ -9,6 +9,8 @@ enum Clipboard {
     /// Word、PowerPoint 复制图片时的私有格式：里面有原图（同时给出的 PNG 是重新压缩过的，内嵌数据已经丢了）
     static let officeType = NSPasteboard.PasteboardType("com.microsoft.Art--GVML-ClipFormat")
     static let objectsType = NSPasteboard.PasteboardType("local.geosketch.objects")
+    /// 只在网页内核里传：要转成 EduEditer 图形的 TikZ
+    static let eeType = NSPasteboard.PasteboardType("local.geosketch.ee-tikz")
     static let svgType = NSPasteboard.PasteboardType("public.svg-image")
     nonisolated static let keyword = "GeoSketch"
 
@@ -17,6 +19,8 @@ enum Clipboard {
         var objects: [GeoObject]
         /// 从 EE 读回来、带坐标轴的：坐标就是原来的，不挪到画面中间
         var fixed: Bool?
+        /// 三维画板里选中的几个对象：objects 是它们的图，粘回三维画板用这段构造脚本加进当前场景
+        var script: String?
 
         var text: String? { (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) } }
         init(objects: [GeoObject]) { self.objects = objects }
@@ -48,9 +52,10 @@ enum Clipboard {
     }
 
     @discardableResult
-    static func copy(_ e: EditorModel, to pb: NSPasteboard = .general) -> Bool {
+    static func copy(_ e: EditorModel, to pb: NSPasteboard = .general, script: String? = nil) -> Bool {
         let ids = sourceIDs(e)
-        let f = Fragment(objects: e.sketch.extract(ids))
+        var f = Fragment(objects: e.sketch.extract(ids))
+        f.script = script
         guard !f.objects.isEmpty, let text = f.text else {
             e.status.message = "画板是空的，没有可以拷贝的内容"
             return false
@@ -68,7 +73,7 @@ enum Clipboard {
         case .pdf: e.status.message = "已拷贝\(what)（PDF），可粘贴到 Pages、Keynote、Illustrator 等软件"
         case .svg: e.status.message = "已拷贝\(what)（SVG），可粘贴到 Affinity、Illustrator、Figma、Inkscape；Word 请用 PNG 或 PDF"
         case .emf: e.status.message = "已拷贝\(what)（EMF 矢量），粘到 Word、WPS 里放大也清楚"
-        case .sde: e.status.message = "已拷贝\(what)（SDE Graphics），粘到 EduEditor 绘图页就是可编辑图形"
+        case .sde: e.status.message = "已拷贝\(what)（SDE Graphics），粘到 EduEditer 绘图页就是可编辑图形"
         }
         return true
     }

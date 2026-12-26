@@ -22,10 +22,17 @@ struct PluginPlan: Identifiable {
     var about: String {
         var t = [plugin.version.map { "版本 \($0)" + (replacing?.version.map { "（现在是 \($0)）" } ?? "") }, plugin.author.map { "作者 \($0)" }].compactMap { $0 }
         if !plugin.tools.isEmpty { t.append("\(plugin.tools.count) 个工具") }
+        if !plugin.programs.isEmpty { t.append("\(plugin.programs.count) 段程序") }
         if let n = plugin.templates?.count, n > 0 { t.append("\(n) 个模板") }
         return t.joined(separator: "，")
     }
-    static let safety = "插件里只有构造、模板和设置，没有程序，不会执行任何代码。"
+    /// 插件管理里的说明；装的时候按有没有程序各写各的
+    static let safety = "插件可以带工具、模板和设置，也可以带程序。程序只在你点它时运行，不能联网，读不到你的文件。"
+    var hasCode: Bool { !plugin.programs.isEmpty }
+    var safety: String {
+        hasCode ? "这个插件带程序（JavaScript）。它能看到当前画板上的图形，只在你点它时运行，不能联网，也读不到你的文件。" : "插件里只有构造、模板和设置，没有程序，不会执行任何代码。"
+    }
+    static let trust = "我信任它的来源，允许运行"
 
     /// 装上；返回给用户看的结果
     func install(into editor: EditorModel, preset: Bool) throws -> String {
@@ -42,7 +49,19 @@ struct PluginPlan: Identifiable {
         ws.show(p.tools.map(\.id).filter { id in replacing?.tools.contains { $0.id == id } != true })
         if preset, let s = p.preset { PluginPreset.apply(s, plugin: p.id) }
         if let t = p.tools.first { editor.tool = .plugin(t.id) }
-        return "已装上“\(p.name)”" + (p.tools.isEmpty ? "" : "，\(p.tools.count) 个工具放在工具栏上") + (list.isEmpty ? "" : "，\(list.count) 个模板放进了模板库") + (preset && !changes.isEmpty ? "，设置也改好了" : "")
+        return "已装上“\(p.name)”" + (p.tools.isEmpty ? "" : "，\(p.tools.count) 个工具放在工具栏上") + (p.programs.isEmpty ? "" : "，\(p.programs.count) 个命令在“插件”菜单和右键菜单里") + (list.isEmpty ? "" : "，\(list.count) 个模板放进了模板库") + (preset && !changes.isEmpty ? "，设置也改好了" : "")
+    }
+}
+
+extension Plugin {
+    /// 作者和里面有什么，一行
+    var contents: String {
+        [author, tools.isEmpty ? nil : "\(tools.count) 个工具", programs.isEmpty ? nil : "\(programs.count) 个命令"].compactMap { $0 }.joined(separator: "，")
+    }
+    /// 导出自己的东西时起的名字
+    var shareName: String {
+        let names = tools.map(\.name) + programs.map(\.name)
+        return names.count == 1 ? names[0] : names.isEmpty ? "我的设置" : "我的工具"
     }
 }
 

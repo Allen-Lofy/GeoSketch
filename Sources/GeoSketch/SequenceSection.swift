@@ -33,7 +33,7 @@ struct SequenceSection: View {
                 )) {
                     ForEach(styles, id: \.self) { Text($0.title).tag($0) }
                 }
-                Text(effStyle.about).font(.caption).foregroundStyle(.secondary)
+                MathText(effStyle.about, size: 10, dim: true).font(.caption)
                 Toggle("图上标注", isOn: Binding(
                     get: { spec.showNotes },
                     set: { v in editor.editSequence(obj.id, action: "图上标注") { $0.showNotes = v } }
@@ -42,7 +42,7 @@ struct SequenceSection: View {
                 Button("编辑坐标轴…") { editor.editAxes() }
                     .help("改范围、刻度、原点和轴名")
 
-                LabeledContent("项数 N") {
+                LabeledContent {
                     LiveField(value: spec.count) { text in
                         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard evaluates(t) else { return }
@@ -50,7 +50,7 @@ struct SequenceSection: View {
                     }
                     .multilineTextAlignment(.trailing)
                     .id("seq-count-\(obj.id)")
-                }
+                } label: { MathText("项数 $N$") }
 
                 if !sliders.isEmpty {
                     HStack(spacing: 4) {
@@ -65,10 +65,10 @@ struct SequenceSection: View {
                 }
 
                 if effStyle != .cobweb {
-                    Toggle("显示前 n 项和 Sₙ", isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { spec.showPartialSums },
                         set: { v in editor.editSequence(obj.id, action: "显示前 n 项和") { $0.showPartialSums = v } }
-                    ))
+                    )) { MathText("显示前 $n$ 项和 $S_n$") }
                 }
 
                 Toggle("极限带", isOn: Binding(
@@ -83,7 +83,7 @@ struct SequenceSection: View {
                 ))
 
                 if spec.showLimit {
-                    LabeledContent("极限 L") {
+                    LabeledContent {
                         LiveField(value: spec.limitExpr) { text in
                             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard evaluates(t) else { return }
@@ -91,8 +91,8 @@ struct SequenceSection: View {
                         }
                         .multilineTextAlignment(.trailing)
                         .id("seq-lim-\(obj.id)")
-                    }
-                    LabeledContent("ε") {
+                    } label: { MathText("极限 $L$") }
+                    LabeledContent {
                         LiveField(value: spec.epsExpr) { text in
                             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard let e = try? ExprParser.parse(t),
@@ -101,7 +101,7 @@ struct SequenceSection: View {
                         }
                         .multilineTextAlignment(.trailing)
                         .id("seq-eps-\(obj.id)")
-                    }
+                    } label: { MathText("$\\varepsilon$") }
                 }
 
                 if let seq {
@@ -111,11 +111,10 @@ struct SequenceSection: View {
                             Text("前 \(items.count) 项").font(.caption).foregroundStyle(.secondary)
                             ForEach(items, id: \.n) { item in
                                 HStack {
-                                    Text("\(sym)\(subscriptDigits(item.n)) = \(item.value)")
+                                    MathText("$\(sym)_{\(item.n)}=\(item.value)$", size: 11)
                                     Spacer()
                                     if spec.showPartialSums && effStyle != .cobweb {
-                                        Text("S\(subscriptDigits(item.n)) = \(item.sum)")
-                                            .foregroundStyle(.secondary)
+                                        MathText("$S_{\(item.n)}=\(item.sum)$", size: 11, dim: true)
                                     }
                                 }
                                 .font(.system(.caption, design: .monospaced))
@@ -123,10 +122,9 @@ struct SequenceSection: View {
                         }
                     }
                     if let band = seq.limitBand {
-                        LabeledContent("N₀") {
-                            Text(band.n0.map { "第 \($0) 项起落入带内" } ?? "前 N 项里还没有全部落进带子")
-                                .foregroundStyle(band.n0 == nil ? Color.orange : Color.secondary)
-                        }
+                        LabeledContent {
+                            MathText(band.n0.map { "第 $\($0)$ 项起落入带内" } ?? "前 $N$ 项里还没有全部落进带子", dim: true, tint: band.n0 == nil ? .orange : nil)
+                        } label: { MathText("$N_0$") }
                     }
                     if let notice = seq.truncationNotice {
                         Text(notice).font(.caption).foregroundStyle(.orange)

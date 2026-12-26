@@ -92,6 +92,16 @@ enum FigureChecks {
         return v
     }
 
+    /// 坐标轴要盖住的图像范围：一般全要；有渐近线、冲得很高的，只要主要的那一段（至少 ±8）
+    static func covered(_ f: FunctionGeom) -> [Vec2] {
+        guard let a = f.tMin, let b = f.tMax, b > a else { return [] }
+        let pts = (0...160).compactMap { f.point(at: a + (b - a) * Double($0) / 160) }.filter(\.isFinite), ys = pts.map(\.y).sorted()
+        guard ys.count > 20 else { return pts.filter { abs($0.y) < 8 } }
+        let k = ys.count / 20, lo = ys[k], hi = ys[ys.count - 1 - k]
+        if ys.last! - ys[0] <= 3 * (hi - lo) + 1e-9 { return pts }
+        return pts.filter { $0.y > min(-8, lo) && $0.y < max(8, hi) }
+    }
+
     /// 有限的定义域里图像经过的地方；有渐近线的不全收进来
     private static func drawn(_ f: FunctionGeom) -> [Vec2] {
         guard let a = f.tMin, let b = f.tMax, b > a else { return [] }

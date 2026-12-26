@@ -402,7 +402,7 @@ extension SpaceAngle {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(iOS)
 /// 三维工具的图标
 struct SpaceToolIcon: View {
     let tool: SpaceTool

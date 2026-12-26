@@ -111,7 +111,7 @@ extension SpaceEditorModel {
             let s = spanning(o).map { (name: $0.name, v: f.components(of: $0.v)) }
             if s.count == 2, let steps = SpaceVectors.normalSteps(s[0].v, s[1].v) {
                 rows += s.map { .init(title: "", latex: $0.name + "=" + text($0.v)) }
-                rows.append(.init(title: "设法向量 n = (x, y, z)", latex: steps.equations))
+                rows.append(.init(title: "设法向量 $\\vec{n}=(x,\\,y,\\,z)$", latex: steps.equations))
             }
             rows.append(.init(title: rows.isEmpty ? "法向量" : "取", latex: "\\vec{n}=" + text(n)))
             return rows
@@ -124,7 +124,7 @@ extension SpaceEditorModel {
         if let l = lines.first, let p = planes.first, let u = vector(l), let n = normal(p, f), let c = SpaceVectors.cosine(u, n) {
             let name = vectorName(l)
             return [.init(title: "", latex: name + "=" + text(u)), .init(title: "平面 \(p.label.text == nil ? p.name : "") 的法向量", latex: "\\vec{n}=" + text(n)),
-                    .init(title: "线面角 θ", latex: "\\sin\\theta=\\left|\\cos\\langle\(name),\\vec{n}\\rangle\\right|=" + Self.scalar(abs(c))),
+                    .init(title: "线面角 $\\theta$", latex: "\\sin\\theta=\\left|\\cos\\langle\(name),\\vec{n}\\rangle\\right|=" + Self.scalar(abs(c))),
                     .init(title: "", latex: "\\theta=" + Self.degrees(asin(min(1, abs(c))) * 180 / .pi))]
         }
         if planes.count == 2, let m = normal(a, f), let n = normal(b, f), let c = SpaceVectors.cosine(m, n) {

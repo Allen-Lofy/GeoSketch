@@ -71,6 +71,13 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   has(await call('read_sketch', { path: board }), 'C = point(0, 6)'); has(await call('read_sketch', { path: board3 }), 'cube(O, 2)', 'P = point3')
   has(await call('measure', { path: board, expressions: ['len(O,C)', 'area(t)'] }), '6', '12')
   await call('measure', { path: board3 })
+  // 新画的标签自动避让；写了位置的、原来就有的不动
+  const labels = p('标签.geosketch'), auto = () => Object.fromEntries(JSON.parse(fs.readFileSync(labels, 'utf8')).objects.map(o => [o.name, !!o.label.auto]))
+  const fn = 'A = point(0, 0)\nB = point(1, 1) [labelDx=12]\nf = function("x^2") [label="y=x^2"]'
+  await call('create_sketch', { path: labels, script: fn }); assert.deepEqual(auto(), { A: true, B: false, f: true })
+  await call('create_sketch', { path: labels, overwrite: true, script: 'A = point(0, 0) [autoLabel=false]' })
+  await call('edit_objects', { path: labels, set: 'A = point(2, 0)\nC = point(1, 2)' }); assert.deepEqual(auto(), { A: false, C: true })
+  await call('update_sketch', { path: labels, script: 'A = point(0, 0)\nC = point(1, 2)\nD = point(3, 3)' }); assert.deepEqual(auto(), { A: false, C: true, D: true })
   await call('update_sketch', { path: board, script: 'a = slider(1, 0, 5)\nax = axes()\nf = function("ax^2")' })
   await call('update_sketch', { path: board3, script: cube + '\nQ = point3(3, 0, 0)' })
   has(await call('update_sketch', { path: board, script: cube }, true), '平面画板')
@@ -109,6 +116,17 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   await call('set_shortcut', { action: 'tool:divide', combo: 'cmd+shift+9' }); has(await call('get_settings'), 'tool:divide'); await call('set_shortcut', { restore_all: true })
   has(await call('change_workspace', { action: 'create', name: '我的', tools: ['点', 'segment'], use: true }), '正在使用')
   has(await call('change_workspace', { action: 'update', workspace: '我的', add: ['圆'] }, true), '相近的')
+  has(await call('change_workspace', { action: 'update', workspace: '我的', add: ['直线', '射线'], group: ['线段', '直线', '射线'], folded: true }), '[线段、直线、射线]', '折叠的')
+  has(await call('change_workspace', { action: 'update', workspace: '我的', ungroup: ['射线'], folded: false }), '[线段、直线] 射线', '展开的')
+  has(await call('change_workspace', { action: 'update', workspace: '我的', sections: [{ name: '线', groups: [['线段', '直线'], ['点']] }, { name: '圆', groups: [['圆心+点', 'circle3']] }] }, true), '没有“圆心+点”')
+  has(await call('change_workspace', { action: 'update', workspace: '我的', sections: [{ name: '线', groups: [['线段', '直线'], ['点']] }, { name: '圆', groups: [['circle', 'circle3']] }] }), '  线：选择 [线段、直线] 点', '  圆：[')
+  await call('change_workspace', { action: 'update', workspace: '我的', reset_layout: true })
+  // 三维工具栏
+  const bar = '三维工具栏'
+  const changed = await call('change_workspace', { action: 'update', workspace: bar, group: ['外接球', '内切球', 'net'] }); has(changed, '[外接球、内切球、展开图]'); assert(!changed.text.includes('## 工作区'))
+  has(await call('change_workspace', { action: 'update', workspace: bar, add: ['圆规'] }, true), '三维工具里没有“圆规”'); has(await call('change_workspace', { action: 'delete', workspace: bar }, true), '不能删除')
+  has(await call('change_workspace', { action: 'update', workspace: bar, sections: [{ name: '画线', groups: [['线段', '直线'], ['平面 α']] }] }), '  画线：选择 [线段、直线] 平面 α')
+  has(await call('list_workspaces'), '## 三维画板', '自带·已改', '## 全部三维工具', '画线：'); has(await call('change_workspace', { action: 'restore', workspace: bar }), '  球和视图：[外接球、内切球]')
   await call('change_workspace', { action: 'update', workspace: '我的', add: ['midpoint'] }); has(await call('list_workspaces'), '我的', '中点')
 
   const tools = (await rpc('tools/list')).result.tools, missed = tools.map(t => t.name).filter(n => !used.has(n))
@@ -122,7 +140,7 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
     set_animation: { path: board, objects: [{ name: 'a', speed: 1 }] }, export_animation: { path: board, output: p('z.gif'), seconds: 0.2, fps: 5, width: 120, height: 90, scale: 1, overwrite: true },
     read_sketch: { path: board }, create_sketch: { path: p('z.geosketch'), script: tri, overwrite: true }, update_sketch: { path: p('z.geosketch'), script: tri },
     edit_objects: { path: p('z.geosketch'), set: 'Z = point(1, 2)' }, measure: { path: board, expressions: ['x(f)'] }, get_settings: {}, update_settings: { reset: ['all'] },
-    set_shortcut: { action: 'tool:divide', combo: 'cmd+shift+9' }, list_workspaces: {}, change_workspace: { action: 'update', workspace: '我的' },
+    set_shortcut: { action: 'tool:divide', combo: 'cmd+shift+9' }, list_workspaces: {}, change_workspace: { action: 'update', workspace: '我的', sections: [{ name: '线', groups: [['线段']] }], group: ['线段', '直线'], ungroup: ['线段'], reset_layout: true, folded: false },
     list_templates: {}, get_template: { template: id }, create_template: { name: 'z', script: tri }, update_template: { template: id }, delete_template: { template: '没有的' }, restore_template: {},
     set_favorite: { template: id, favorite: false }, validate_script: { script: tri }, script_reference: { topic: ['3d'] },
     read_images: { images: [p('图/抛物线.png')] }, compare_images: { pairs: [{ image: p('图/抛物线.png'), script: tri }] },

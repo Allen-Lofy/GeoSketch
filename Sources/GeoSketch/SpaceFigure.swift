@@ -67,18 +67,38 @@ enum SpaceFigure {
     /// 有东西可以拷：看得见的图形，或者只有坐标轴
     static func hasContent(_ s: SpaceScene) -> Bool { s.axes.showAxes || s.objects.contains { !$0.hidden } }
 
-    /// 拷贝整个场景：粘到二维画板是三维场景对象，粘到 Word 等是图片，粘到三维画板是新场景
+    /// 拷贝所选的对象；什么都没选（或者 whole）是整个场景。粘到二维画板是三维场景对象，粘到 Word 等是图片；
+    /// 粘到三维画板：所选的加进当前场景，整个场景成为新场景
     @discardableResult
-    static func copy(_ editor: SpaceEditorModel, to pb: NSPasteboard = .general) -> Bool {
-        guard hasContent(editor.scene), let spec = spec(editor) else {
+    static func copy(_ editor: SpaceEditorModel, whole: Bool = false, to pb: NSPasteboard = .general) -> Bool {
+        let part = !whole && !editor.selection.isEmpty
+        var figure = part ? nil : spec(editor)
+        if part {
+            // 换个编号：它不是整个场景，不跟着三维画板里的改动走
+            var s = editor.picked
+            s.id = UUID()
+            figure = hasContent(s) ? spec(portable(s, size: editor.viewSize), at: .zero) : nil
+        }
+        guard let figure, part || hasContent(editor.scene) else {
+            // 选中的画不出来（比如只有滑块）：还能粘回三维画板
+            if part {
+                pb.clearContents()
+                pb.setString(editor.copySelection(), forType: .string)
+                editor.status.message = "已拷贝所选的 \(editor.selection.count) 个对象，可粘贴到三维画板"
+                return true
+            }
             editor.status.message = "场景是空的，没有可以拷贝的内容"
             return false
         }
         let e = EditorModel(document: SketchDocument(sketch: Sketch()))
         e.settings = editor.settings
-        e.document.sketch.add(.image(spec), name: editor.scene.name)
-        guard Clipboard.copy(e, to: pb) else { return false }
-        editor.status.message = "已拷贝场景：可粘贴到二维画板（还能换视角）、Word，或别的三维画板"
+        e.document.sketch.add(.image(figure), name: editor.scene.name)
+        // 比画布还大的场景也要拷全
+        let k = e.sketch.view.scale
+        e.viewSize = CGSize(width: max(800, figure.width * k + 80), height: max(600, figure.height * k + 80))
+        guard Clipboard.copy(e, to: pb, script: part ? editor.copySelection() : nil) else { return false }
+        editor.status.message = part ? "已拷贝所选的 \(editor.selection.count) 个对象：可粘贴到 Word、二维画板，或三维画板"
+            : "已拷贝场景：可粘贴到二维画板（还能换视角）、Word，或别的三维画板"
         return true
     }
 

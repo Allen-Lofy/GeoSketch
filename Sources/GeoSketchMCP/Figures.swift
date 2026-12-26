@@ -108,16 +108,22 @@ let figureTools: [[String: Any]] = [
         "restore_all": ["type": "boolean", "description": "全部快捷键恢复默认"],
      ]), "annotations": ["destructiveHint": true]],
     ["name": "list_workspaces", "title": "列出工作区",
-     "description": "工具栏的全部工作区、各自包含的工具，以及可用的工具。",
+     "description": "工具栏的全部工作区、三维工具栏、各自的分栏和分组，以及可用的工具。",
      "inputSchema": schema([:]), "annotations": ["readOnlyHint": true]],
     ["name": "change_workspace", "title": "新建 / 修改 / 删除工作区",
-     "description": "工作区决定工具栏显示哪些工具。create 新建；update 改名、改工具（tools 整份替换，或 add / remove 增减）；delete 删除；restore 恢复全部自带的工作区。正在运行的 App 立即生效。",
+     "description": "工作区决定工具栏显示哪些工具。create 新建；update 改名、改工具（tools 整份替换，或 add / remove 增减）；delete 删除；restore 恢复自带的（写了 workspace 只恢复那一个，不写就全部恢复）。正在运行的 App 立即生效。\n整理工具栏：工作区分成几栏，一栏里有几格，一格放一个或几个同类的工具；折叠时一格只显示一个图标，双击或长按换同格的。只收几个工具用 group，全部重排用 sections。先用 list_workspaces 看现在怎么分的。\n三维画板的工具栏只有一份：workspace 写“三维工具栏”，action 用 update，其余写法一样，工具用三维工具的名字。",
      "inputSchema": schema([
         "action": ["type": "string", "enum": ["create", "update", "delete", "restore"]],
-        "workspace": ["type": "string", "description": "工作区的 id 或名字（update、delete）"],
+        "workspace": ["type": "string", "description": "工作区的 id 或名字（update、delete、restore）；三维画板的写“三维工具栏”"],
         "name": ["type": "string", "description": "新名字"],
         "tools": stringList.merging(["description": "工具的 id 或中文名"]) { a, _ in a },
         "add": stringList, "remove": stringList,
+        "sections": ["type": "array", "description": "整份重排（没写到的工具不再显示），例如 [{\"name\": \"作图\", \"groups\": [[\"点\"], [\"线段\", \"直线\", \"射线\"]]}]",
+                     "items": ["type": "object", "properties": ["name": ["type": "string"], "groups": ["type": "array", "items": stringList] as [String: Any]] as [String: Any], "required": ["name", "groups"]] as [String: Any]] as [String: Any],
+        "group": stringList.merging(["description": "把这几个工具收成一格，放在第一个工具现在的位置；还没显示的会加进来"]) { a, _ in a },
+        "ungroup": stringList.merging(["description": "把这些工具从所在的格里拆出来，各占一格"]) { a, _ in a },
+        "reset_layout": ["type": "boolean", "description": "分栏、分组回到默认排列（显示哪些工具不变）"],
+        "folded": ["type": "boolean", "description": "折叠（一格只显示一个）还是全部展开；对所有工作区和三维工具栏生效"],
         "use": ["type": "boolean", "description": "同时切换到这个工作区"],
      ], required: ["action"]), "annotations": ["destructiveHint": true]],
 ]
@@ -335,7 +341,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
             return ToolResult(text: "已改写 \(u.path)，\(s.space!.scenes.count) 个场景、\(s.space!.scenes.reduce(0) { $0 + $1.objects.count }) 个对象。原来的备份在 \(saved?.path ?? "")\(miss.isEmpty ? "" : "\n作不出来：" + miss.joined(separator: "、"))\(openNote)")
         }
         if ConstructionScript.isSpace(script) { throw ToolError(message: "\(u.lastPathComponent) 是平面画板，不能放三维的构造；三维图请用 create_sketch 存成新文件") }
-        let objects = try parseScript(script)
+        let objects = try parseScript(script, old: s.objects)
         guard !objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
         s.objects = s.objects.filter { $0.kind == .image } + objects     // 脚本里写不了图片
         s.ensureAxisLines()
@@ -432,16 +438,28 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         var req = args
         req["op"] = name == "list_workspaces" ? "workspaces" : "workspace.change"
         let out = try helper(req)
-        let titles = Dictionary((out["allTools"] as? [[String: String]] ?? []).map { ($0["id"] ?? "", $0["title"] ?? "") }, uniquingKeysWith: { a, _ in a })
+        func names(_ k: String) -> [(String, String)] { (out[k] as? [[String: String]] ?? []).map { ($0["id"] ?? "", $0["title"] ?? "") } }
         let current = out["current"] as? String
-        let list = (out["workspaces"] as? [[String: Any]] ?? []).map { w -> String in
+        func describe(_ w: [String: Any], _ all: [(String, String)]) -> String {
+            let titles = Dictionary(all, uniquingKeysWith: { a, _ in a })
             let tools = w["tools"] as? [String] ?? []
             let mark = [w["id"] as? String == current ? "正在使用" : nil, w["builtin"] as? Bool == true ? (w["modified"] as? Bool == true ? "自带·已改" : "自带") : "自己建的"].compactMap { $0 }.joined(separator: "，")
-            return "- \(w["name"] ?? "")（\(mark)）id: \(w["id"] ?? "")\n  \(tools.count == titles.count || tools.count == titles.count + 1 ? "全部工具" : tools.map { titles[$0] ?? $0 }.joined(separator: "、"))"
+            let secs = (w["sections"] as? [[String: Any]] ?? []).map { s in
+                "  \(s["name"] ?? "")：" + (s["groups"] as? [[String]] ?? []).map { g in
+                    let t = g.map { $0 == "select" ? "选择" : titles[$0] ?? $0 }
+                    return t.count == 1 ? t[0] : "[" + t.joined(separator: "、") + "]"
+                }.joined(separator: " ")
+            }
+            return "- \(w["name"] ?? "")（\(mark)，\(tools.filter { $0 != "select" }.count) 个工具）id: \(w["id"] ?? "")\n" + secs.joined(separator: "\n")
         }
+        func every(_ all: [(String, String)]) -> String { all.map { "\($0.1)（\($0.0)）" }.joined(separator: "、") }
+        let space = describe(out["space"] as? [String: Any] ?? [:], names("allSpaceTools"))
+        let only = out["only"] as? String == "space", listing = name == "list_workspaces"
         var text = (out["text"] as? String).map { $0 + "\n\n" } ?? ""
-        text += "## 工作区\n" + list.joined(separator: "\n")
-        if name == "list_workspaces" { text += "\n\n## 全部工具\n" + (out["allTools"] as? [[String: String]] ?? []).map { "\($0["title"] ?? "")（\($0["id"] ?? "")）" }.joined(separator: "、") }
+        text += "工具栏现在是\(out["folded"] as? Bool == true ? "折叠" : "展开")的。每行一栏；方括号里的工具同在一格。"
+        if !only { text += "\n## 工作区\n" + (out["workspaces"] as? [[String: Any]] ?? []).map { describe($0, names("allTools")) }.joined(separator: "\n") }
+        if only || listing { text += "\n## 三维画板\n" + space }
+        if listing { text += "\n\n## 全部工具\n" + every(names("allTools")) + "\n\n## 全部三维工具\n" + every(names("allSpaceTools")) }
         return ToolResult(text: text)
 
     default: return try callBatchTool(name, args)

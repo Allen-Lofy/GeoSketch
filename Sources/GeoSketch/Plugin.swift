@@ -2,7 +2,7 @@ import Foundation
 import Combine
 import GeoKernel
 
-/// 插件：一个 JSON 文件，里面是自定义工具、模板和预设。只有数据，没有程序，装了不会执行任何代码
+/// 插件：一个 JSON 文件，里面是自定义工具、模板、预设，还可以带程序（见 PluginCommand.swift）
 struct Plugin: Codable, Equatable, Identifiable {
     /// 自定义工具：一段构造脚本，其中几个对象当作“已知”，用的时候在画布上依次选
     struct Tool: Codable, Equatable, Identifiable {
@@ -200,6 +200,8 @@ struct Plugin: Codable, Equatable, Identifiable {
     /// 装的时候放进模板库，分类是插件的名字
     var templates: [SketchTemplate]?
     var preset: Preset?
+    /// 程序：作图、导出、导入的命令
+    var commands: [Command]?
 
     struct Failure: LocalizedError {
         let text: String
@@ -220,6 +222,7 @@ struct Plugin: Codable, Equatable, Identifiable {
         tools = try c.decodeIfPresent([Tool].self, forKey: .tools) ?? []
         templates = try c.decodeIfPresent([SketchTemplate].self, forKey: .templates)
         preset = try c.decodeIfPresent(Preset.self, forKey: .preset)
+        commands = try c.decodeIfPresent([Command].self, forKey: .commands)
         var used = Set<String>()
         for i in tools.indices {
             let want = Self.safeID(tools[i].id.isEmpty ? id + "." + tools[i].name : tools[i].id)
@@ -227,14 +230,20 @@ struct Plugin: Codable, Equatable, Identifiable {
             while !used.insert(n).inserted { n = "\(want)-\(k)"; k += 1 }
             tools[i].id = n
         }
+        for i in programs.indices {
+            let want = Self.safeID(programs[i].id.isEmpty ? id + "." + programs[i].name : programs[i].id)
+            var n = want, k = 2
+            while !used.insert(n).inserted { n = "\(want)-\(k)"; k += 1 }
+            commands?[i].id = n
+        }
     }
     /// 编号会出现在工具栏的排列里：只留字母、数字和几个符号
     static func safeID(_ s: String) -> String { String(s.map { $0.isLetter || $0.isNumber || "-_.".contains($0) ? $0 : "-" }.prefix(120)) }
 
     static let fileExtension = "gsplugin"
     static let sizeLimit = 2_000_000
-    /// 这个版本认识的文件格式。2：参数、图标、快捷键、预设；3：辅助点（2026-12）
-    static let currentFormat = 3
+    /// 这个版本认识的文件格式。2：参数、图标、快捷键、预设；3：辅助点；4：程序（2026-12）
+    static let currentFormat = 4
 
     /// 读一个插件文件，并检查每个工具都能用
     static func read(_ data: Data) throws -> Plugin {
@@ -242,8 +251,12 @@ struct Plugin: Codable, Equatable, Identifiable {
         struct Head: Codable { var format: Int? }
         if let f = (try? JSONDecoder().decode(Head.self, from: data))?.format, f > currentFormat { throw Failure("这个插件要用更新的 GeoSketch 打开") }
         let p: Plugin
-        do { p = try JSONDecoder().decode(Plugin.self, from: data) } catch { throw Failure("这不是 GeoSketch 插件（.gsplugin）") }
-        guard !p.tools.isEmpty || p.templates?.isEmpty == false || p.preset?.isEmpty == false else { throw Failure("插件里没有工具、模板，也没有预设") }
+        do { p = try JSONDecoder().decode(Plugin.self, from: data) } catch {
+            guard let text = String(data: data, encoding: .utf8), let js = script(text) else { throw Failure("这不是 GeoSketch 插件（.gsplugin 或开头写着 // @name 的 .js）") }
+            p = js
+        }
+        guard !p.tools.isEmpty || !p.programs.isEmpty || p.templates?.isEmpty == false || p.preset?.isEmpty == false else { throw Failure("插件里没有工具、程序、模板，也没有预设") }
+        for c in p.programs { if let why = c.problem { throw Failure("程序“\(c.name)”\(why)") } }
         for t in p.tools {
             for q in t.params ?? [] where !q.valid { throw Failure("工具“\(t.name)”的参数名 \(q.name) 只能用字母、数字和下划线") }
             guard Set((t.params ?? []).map(\.name)).count == (t.params ?? []).count else { throw Failure("工具“\(t.name)”有重名的参数") }
@@ -256,7 +269,7 @@ struct Plugin: Codable, Equatable, Identifiable {
     }
     func file() throws -> Data {
         var p = self
-        p.format = tools.contains { $0.placed?.isEmpty == false } ? 3 : tools.contains { $0.params?.isEmpty == false || $0.icon != nil || $0.shortcut != nil } || preset?.isEmpty == false ? 2 : 1
+        p.format = !programs.isEmpty ? 4 : tools.contains { $0.placed?.isEmpty == false } ? 3 : tools.contains { $0.params?.isEmpty == false || $0.icon != nil || $0.shortcut != nil } || preset?.isEmpty == false ? 2 : 1
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try e.encode(p)

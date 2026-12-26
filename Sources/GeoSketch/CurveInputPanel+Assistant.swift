@@ -180,17 +180,16 @@ extension CurveInputPanel {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: sums ? 2 : 3), alignment: .leading, spacing: 3) {
                     ForEach(items, id: \.n) { item in
-                        Text("\(sym)\(subscriptDigits(item.n)) = \(item.value)")
-                        if sums { Text("S\(subscriptDigits(item.n)) = \(item.sum)").foregroundStyle(.secondary) }
+                        MathText("$\(sym)_{\(item.n)}=\(item.value)$", size: 10)
+                        if sums { MathText("$S_{\(item.n)}=\(item.sum)$", size: 10, dim: true) }
                     }
                 }
                 .font(.caption)
                 .monospacedDigit()
             }
             if let band = seq.limitBand {
-                Text(band.n0.map { "极限带：N₀ = \($0)" } ?? "前 N 项里还没有全部落进带子")
+                MathText(band.n0.map { "极限带：$N_0=\($0)$" } ?? "前 $N$ 项里还没有全部落进带子", size: 10, dim: true, tint: band.n0 == nil ? .orange : nil)
                     .font(.caption)
-                    .foregroundStyle(band.n0 == nil ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let notice = seq.truncationNotice {
@@ -275,7 +274,7 @@ extension CurveInputPanel {
             VStack(alignment: .leading, spacing: 3) {
                 propertyRow("零点", props.zerosText)
                 propertyRow("极值", props.extremaText)
-                propertyRow("y 轴交点", props.yInterceptText)
+                propertyRow("$y$ 轴交点", props.yInterceptText)
             }
             .font(.caption)
             .monospacedDigit()
@@ -284,11 +283,9 @@ extension CurveInputPanel {
 
     private func propertyRow(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(title)
-                .foregroundStyle(.secondary)
+            MathText(title, size: 11, dim: true)
                 .fixedSize()
-            Text(value)
-                .foregroundStyle(.primary)
+            MathText(value, size: 11)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

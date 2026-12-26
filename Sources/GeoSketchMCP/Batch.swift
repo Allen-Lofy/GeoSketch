@@ -48,8 +48,8 @@ func figureSections(_ text: String) -> [(name: String, script: String)] {
     return out.map { ($0.0, $0.1.joined(separator: "\n")) }
 }
 
-/// 平面或三维的脚本。错误一次报全
-func parseAny(_ script: String) throws -> Sketch {
+/// 平面或三维的脚本。错误一次报全。没写位置的标签自动避让；old 见 parseScript
+func parseAny(_ script: String, old: [GeoObject] = []) throws -> Sketch {
     let bad = ConstructionScript.diagnose(script)
     guard bad.isEmpty else { throw ToolError(message: bad.joined(separator: "\n")) }
     if ConstructionScript.isSpace(script) {
@@ -57,7 +57,7 @@ func parseAny(_ script: String) throws -> Sketch {
         s.space = try ConstructionScript.parseSpace(script)
         return s
     }
-    return Sketch(objects: try ConstructionScript.parse(script))
+    return Sketch(objects: try parseScript(script, old: old))
 }
 
 func isEmpty(_ s: Sketch) -> Bool { s.objects.isEmpty && s.space?.scenes.allSatisfy { $0.objects.isEmpty } ?? true }

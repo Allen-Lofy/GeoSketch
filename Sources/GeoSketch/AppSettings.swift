@@ -37,7 +37,7 @@ enum CopyFormat: String, Codable, CaseIterable, Identifiable {
         case .pdf: return "PDF（矢量）"
         case .svg: return "SVG（矢量）"
         case .emf: return "EMF（矢量，Word / WPS）"
-        case .sde: return "SDE Graphics（EduEditor 图形）"
+        case .sde: return "SDE Graphics（EduEditer 图形）"
         }
     }
 }
@@ -261,10 +261,10 @@ struct AppSettings: Codable, Equatable {
         ("tikzPreamble", "TikZ 导言区附加内容"),
         ("rulerUnit", "二维标尺（关闭 / 数学单位 / mm / cm）"),
         ("mmPerUnit", "每个数学单位的毫米数（0.1…100）"),
-        ("eeFollowZoom", "导出和拷贝到 EduEditor 时大小跟随画板缩放：100% 时每个数学单位是上面的毫米数，200% 时大一倍（true / false，默认关）"),
+        ("eeFollowZoom", "导出和拷贝到 EduEditer 时大小跟随画板缩放：100% 时每个数学单位是上面的毫米数，200% 时大一倍（true / false，默认关）"),
         ("fixedEEScale", "读取 EE 图形时按每个数学单位的毫米数换算；读 0.4.2 及以前导出的图时用 false（true / false，不影响导出）"),
-        ("wsdLineWidth", "导出到 EduEditor 的图形线宽，毫米（0.1…1.5）"),
-        ("eeLabelSize", "导出到 EduEditor 的标签字号，磅（6…24；9 磅时 EduEditor 认成它自带的“几何”样式）"),
+        ("wsdLineWidth", "导出到 EduEditer 的图形线宽，毫米（0.1…1.5）"),
+        ("eeLabelSize", "导出到 EduEditer 的标签字号，磅（6…24；9 磅时 EduEditer 认成它自带的“几何”样式）"),
         ("limitLowerView", "三维视角不转到水平面下方（true / false）"),
         ("lineWidthUnit", "线宽单位（pt / mm / px）"),
         ("labelPoints", "新建的点显示标签（true / false）"),
@@ -292,7 +292,7 @@ struct AppSettings: Codable, Equatable {
         ("exportBackground", "导出时带上底色（true / false）"),
         ("exportButtons", "导出和拷贝图片时包含操作按钮（true / false，默认关）"),
         ("appearance", "外观：system（跟随系统）/ light（浅色）/ dark（深色）；画布始终是白色"),
-        ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）/ sde（SDE Graphics：EduEditor 图形，Windows 版有）"),
+        ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）/ sde（SDE Graphics：EduEditer 图形，Windows 版有）"),
         ("inkMode", "手写批注模式：pen（钢笔）/ highlighter（荧光笔）/ eraser（橡皮擦）"),
         ("inkColor", "手写批注钢笔颜色（#RRGGBB）"),
         ("highlighterColor", "手写批注荧光笔颜色（#RRGGBB）"),

@@ -9,16 +9,16 @@ enum SpaceExporter {
     static let margin: CGFloat = SpaceExportCore.margin
 
     /// 渲染器和内容范围（屏幕坐标）
-    static func prepare(_ editor: SpaceEditorModel) -> (SpaceRenderer, CGRect)? {
-        SpaceExportCore.prepare(editor)
+    static func prepare(_ editor: SpaceEditorModel, picked: Bool = false) -> (SpaceRenderer, CGRect)? {
+        SpaceExportCore.prepare(editor, picked: picked)
     }
 
     static func contentRect(_ plan: SpacePlan, size: CGSize) -> CGRect? {
         SpaceExportCore.contentRect(plan, size: size)
     }
 
-    static func pdfData(_ editor: SpaceEditorModel) -> Data? {
-        guard let (r, rect) = prepare(editor) else { return nil }
+    static func pdfData(_ editor: SpaceEditorModel, picked: Bool = false) -> Data? {
+        guard let (r, rect) = prepare(editor, picked: picked) else { return nil }
         let data = NSMutableData()
         guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
         var box = CGRect(origin: .zero, size: rect.size)
@@ -31,8 +31,8 @@ enum SpaceExporter {
         return data as Data
     }
 
-    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6, opaque: Bool = false) -> Data? {
-        guard let (r, rect) = prepare(editor) else { return nil }
+    static func pngData(_ editor: SpaceEditorModel, scale: CGFloat = 6, opaque: Bool = false, picked: Bool = false) -> Data? {
+        guard let (r, rect) = prepare(editor, picked: picked) else { return nil }
         let scale = Clipboard.pngScale(for: rect.size, requested: scale)
         let w = Int((rect.width * scale).rounded()), h = Int((rect.height * scale).rounded())
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
@@ -54,8 +54,8 @@ enum SpaceExporter {
 
     // MARK: TikZ：投影后的二维图，点命名成 \coordinate，看得见的线实线、看不见的虚线
 
-    static func tikz(_ editor: SpaceEditorModel, factor: Double = 1) -> String? {
-        SpaceExportCore.tikz(editor, factor: factor)
+    static func tikz(_ editor: SpaceEditorModel, factor: Double = 1, picked: Bool = false) -> String? {
+        SpaceExportCore.tikz(editor, factor: factor, picked: picked)
     }
 
     // MARK: 菜单
@@ -64,17 +64,17 @@ enum SpaceExporter {
     static func exportPNG(_ editor: SpaceEditorModel) { save(editor, type: .png, ext: "png") { pngData(editor) } }
     static func exportSVG(_ editor: SpaceEditorModel) { save(editor, type: .svg, ext: "svg") { svgData(editor) } }
 
-    static func copyPDF(_ editor: SpaceEditorModel) {
-        guard let pdf = pdfData(editor) else { NSSound.beep(); return }
-        let pb = NSPasteboard.general
+    /// 拷贝为 PDF、拷贝 TikZ：选中了就只要所选的
+    static func copyPDF(_ editor: SpaceEditorModel, to pb: NSPasteboard = .general) {
+        guard let pdf = pdfData(editor, picked: true) else { NSSound.beep(); return }
         pb.clearContents()
         pb.setData(pdf, forType: .pdf)
-        if let png = pngData(editor) { pb.setData(png, forType: .png) }
+        if let png = pngData(editor, picked: true) { pb.setData(png, forType: .png) }
         editor.status.message = "已拷贝为 PDF，可直接粘贴到 Keynote / Word / 预览"
     }
 
     static func copyTikZ(_ editor: SpaceEditorModel) {
-        guard let t = tikz(editor) else { NSSound.beep(); return }
+        guard let t = tikz(editor, picked: true) else { NSSound.beep(); return }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(t, forType: .string)

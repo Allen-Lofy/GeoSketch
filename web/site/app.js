@@ -5,6 +5,7 @@ import { syncKeypad, hideKeypad } from './keypad.js'
 import { setupAssistant, checkModels, findOllama } from './assistant.js'
 import { record } from './video.js'
 import { setupProblem, drawProblem, importWord } from './problem.js'
+import { setupPlugins, pluginAsk } from './plugin.js'
 
 const BUILD = document.documentElement.dataset.build || 'dev'   // BUILD-TAG
 const $ = id => document.getElementById(id)
@@ -131,7 +132,7 @@ const spaceIcons = call('spaceIcons')
 spaceIcons.select = icons.select
 spaceIcons.text = icons.text
 const svg = (t, is3D = false) => `<svg viewBox="0 0 22 22" aria-hidden="true">${(is3D ? spaceIcons : icons)[t] || ''}</svg>`
-ui.icon = t => svg(t, !!state.is3D)
+ui.icon = (t, is3D = !!state.is3D) => svg(t, is3D)
 // ---------- 外观 ----------
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 let appearance = ''
@@ -145,7 +146,7 @@ function applyTheme() {
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyTheme() })
 
 let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
-let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0, pluginSeen = 0, updateSeen = 0
+let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0, pluginSeen = 0, pluginAskSeen = 0, updateSeen = 0
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
  *  Windows 自带的这两个是“反色”光标，经 WebView2 转交后会变成纯白，在白画布上看不见 */
 const drawnCursors = (() => {
@@ -183,7 +184,7 @@ function refresh() {
   $('app').classList.toggle('space-mode', is3D)
   if (is3D !== was3D) {
     was3D = is3D; renamingScene = -1; sceneSig = ''
-    for (const b of $('menus').children) b.hidden = is3D && (b.dataset.m === '操作' || b.dataset.m === '工作区')
+    for (const b of $('menus').children) b.hidden = is3D && (['操作', '插件', '工作区'].includes(b.dataset.m))
     $('tabs').hidden = tab === 'h' || tab === 'a'
     if (tab === 'h' && !$('side').hidden) drawHelp()
   }
@@ -240,7 +241,8 @@ function refresh() {
   if ((state.followAsk ?? followSeen) !== followSeen) { followSeen = state.followAsk; askScenes() }
   if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai) toggleAI() }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
-  if (state.pluginPick !== pluginSeen) { pluginSeen = state.pluginPick; if (pluginSeen) pick('.gsplugin,.json,application/json', async f => { const err = call('installPlugin', { v: await f.text() }); if (err) alert(err); ui.changed() }) }
+  if (state.pluginPick !== pluginSeen) { pluginSeen = state.pluginPick; if (pluginSeen) pick('.gsplugin,.json,.js,application/json', async f => { const err = call('installPlugin', { v: await f.text() }); if (err) alert(err); ui.changed() }) }
+  if ((state.pluginAsk ?? pluginAskSeen) !== pluginAskSeen) { pluginAskSeen = state.pluginAsk; pluginAsk(pick) }
   if (state.updateCheck !== updateSeen) { updateSeen = state.updateCheck; if (updateSeen) checkUpdate(true) }
   if (state.aiCheck !== aiCheckSeen) { aiCheckSeen = state.aiCheck; if (ai) checkModels() }
   if (state.aiFind !== aiFindSeen) { aiFindSeen = state.aiFind; if (ai) findOllama() }
@@ -441,9 +443,9 @@ $('palette').oncontextmenu = e => {
   const g = btn?.dataset.group ? btn.dataset.group.split(',') : null, shownMap = state.is3D ? foldShown3D : foldShown
   popupMenu(e.clientX, e.clientY, [
     ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { shownMap[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
-    ...(!state.is3D && t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, ...(t.startsWith('plugin:') ? [{ t: '管理自定义工具和插件…', run: () => pickTool('custom') }] : []), { sep: 1 }] : []),
+    ...(t && t !== 'select' ? [{ t: `在工具栏中隐藏“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, ...(t.startsWith('plugin:') ? [{ t: '管理自定义工具和插件…', run: () => pickTool('custom') }] : []), { sep: 1 }] : []),
     { t: '折叠工具栏（双击或长按换同组工具）', on: state.folded, run: () => { call('toggleFolded'); ui.changed() } },
-    ...(state.is3D ? [] : [{ sep: 1 }, ...workspaceMenu()])])
+    ...(state.is3D ? [{ t: '编辑三维工具栏…', run: editSpaceBar }] : [{ sep: 1 }, ...workspaceMenu()])])
 }
 // 三维画板：顶栏视角预设 / 投影 / 坐标轴 / 网格，画布底部场景标签与回到斜二测
 for (const b of $('space-presets').children) b.onclick = () => { call('spacePreset', { v: b.dataset.p }); ui.changed(); ui.focusCanvas() }
@@ -522,6 +524,7 @@ function drawSceneTabs(sp) {
   add.onclick = () => { call('spaceScene', { v: 'add' }); ui.changed(); ui.focusCanvas() }
   box.append(add)
 }
+const editSpaceBar = () => { call('editSpaceBar'); openPrefs(7) }
 const workspaceMenu = () => [...call('workspaces').map(w => ({ t: w[1], on: w[2] === '1', run: () => call('workspace', { v: w[0] }) })), { sep: 1 }, { t: '编辑工作区和分栏…', run: () => openPrefs(7) }]
 
 $('prefs-revert').onclick = () => { stopRecording(); call('revertSettings'); ui.changed() }
@@ -556,9 +559,9 @@ $('zoom').onclick = () => {
   const done = ok => {
     if (finished) return
     finished = true
-    const t = parseFloat(String(inp.value).replace('%', '').trim())
+    const t = parseFloat(inp.value.normalize('NFKC').replace('%', '').trim())   // 中文输入法的全角数字也认
     inp.remove()
-    if (ok && isFinite(t) && t > 0) call('zoomTo', { x: Math.min(1000, Math.max(10, t)) })
+    if (ok && isFinite(t) && t > 0) call('zoomTo', { x: t })   // 范围由内核管（约 4%–10000%），不受划条的 10%–1000% 限制
     ui.changed()
   }
   inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); done(true) } else if (e.key === 'Escape') { e.preventDefault(); done(false) } }
@@ -605,7 +608,7 @@ async function exportAny3() {
   if (png) items.push(['png', 'PNG 图片', png])
   if (svgText) items.push(['svg', 'SVG 矢量', b64(new TextEncoder().encode(svgText))])
   if (emf) items.push(['emf', 'EMF 矢量图', emf])
-  if (wsd) items.push(['wsd', 'EduEditor 图形 (WSD)' + wsdSize, wsd])
+  if (wsd) items.push(['wsd', 'EduEditer 图形 (WSD)' + wsdSize, wsd])
   if (!items.length) { note('画板是空的，没有可导出的内容'); return }
   const ok = await native.exportAny({
     name: docName() + '.png',
@@ -616,16 +619,17 @@ async function exportAny3() {
   if (ok) note('已导出')
 }
 // [改动] 转 WSD（EduEditor 文档里的可编辑图形）：GeoSketch 的 TikZ → 桌面端 TikzWsd.Convert 生成 .wsd
-async function wsdFromCurrent() {
+async function wsdFrom(tex) {
   if (!native || !native.tikzToWsd) { note('这个版本不支持 WSD（需要桌面端）'); return '' }
-  const tex = call('tikzTex') || ''
-  if (!tex) { note('画板是空的，没有可导出的内容'); return '' }
   const wsd = await native.tikzToWsd({ tikz: tex }).catch(() => '')
   if (!wsd) note('转换 WSD 失败：图里可能有转换器不支持的写法')
   return wsd || ''
 }
-const exportItems = () => state.is3D
-  ? [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
+const runPlugin = id => () => { call('runPlugin', { v: id }); ui.changed() }
+const pluginItems = exportsOnly => call('pluginMenu').filter(c => !exportsOnly || c[2]).map(([id, t]) => ({ t, run: runPlugin(id) }))
+const exportItems = () => state.is3D ? spaceExportItems() : [...flatExportItems(), ...pluginItems(true)]
+const spaceExportItems = () =>
+  [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
      { t: '导出 SVG', run: () => { call('spaceExport', { v: 'svg' }); ui.changed() } },
      { t: '导出动画（MP4 / GIF）…', run: () => { call('spaceRecord'); ui.changed() } },
      { sep: 1 },
@@ -633,7 +637,7 @@ const exportItems = () => state.is3D
      { sep: 1 },
      { t: '拷贝整个场景', run: () => copy(false, false, null, true) },
      { t: '拷贝 TikZ 代码', run: copySpaceTikZ }]
-  : (native && native.exportAny)
+const flatExportItems = () => (native && native.exportAny)
     ? [{ t: '导出…（PNG / SVG / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
     : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
@@ -650,8 +654,9 @@ const menus = {
        { t: '显示坐标轴', on: !!state.space?.showAxes, run: () => { call('spaceToggleAxes'); ui.changed() } },
        { t: '显示网格', on: !!state.space?.showGrid, run: () => { call('spaceToggleGrid'); ui.changed() } }, { sep: 1 },
        { t: '运动控制台', on: !!state.motion, run: () => { call('motionConsole'); ui.changed() } },
-       { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }]
+       { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }, { t: '编辑三维工具栏…', run: editSpaceBar }]
     : [{ t: '显示哪些图形', off: !state.objects, sub: call('layers').map(([id, t, on]) => ({ t, on: !!on, run: () => { call('toggleLayer', { k: id }); ui.changed() } })) }, { sep: 1 }, ...commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m)],
+  插件: () => { const list = pluginItems(false); return [...list, ...(list.length ? [{ sep: 1 }] : []), { t: '新建命令…', run: () => { call('newPlugin'); ui.changed() } }, { t: '管理插件…', run: () => pickTool('custom') }] },
   工作区: () => workspaceMenu(),
   帮助: () => state.is3D ? [{ t: '三维画板说明', run: () => showTab('h') }] : [{ t: '入门', run: showIntro }, ...commandMenu('help'), ...(native?.version ? [{ t: '检查更新…', run: () => checkUpdate(true) }] : [])],
 }
@@ -842,7 +847,7 @@ async function copy(cut, svg = false, cd = null, scene = false, figure = false) 
   try {
     // [改动] 拷贝为 SDE Graphics（EduEditor 的图形剪贴板格式）：TikZ → WSD → SDE Graphics；失败退回图片
     if (r.sde) {
-      const wsd = await wsdFromCurrent()
+      const wsd = await wsdFrom(r.sde)
       const ok = wsd ? await native.writeSde({ wsd, objects: r.objects }).catch(() => false) : false
       if (ok) return void (copied = '')
       note('没能生成 SDE Graphics，这次按图片拷贝了')
@@ -1056,6 +1061,7 @@ async function openFile() {
   if (changed() && !confirm('现在的画板还没有存成文件，打开别的会清空它。继续吗？')) return
   pick('.geosketch,.ggb,application/json', openDoc)
 }
+setupPlugins(() => ui.changed())
 setupProblem({
   native, note, state: () => state, open: openBeside,
   pickWord: () => pick('.docx', f => importFile(f)),

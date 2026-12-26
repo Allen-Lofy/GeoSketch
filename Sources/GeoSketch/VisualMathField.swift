@@ -145,7 +145,7 @@ struct VisualMathField: NSViewRepresentable {
         var macroSource: String?
         func push() {
             let settings = parent.settings
-            let text = Self.quote(MathFieldLatex.toField(value))
+            let text = Self.quote(MathFieldLatex.toField(value, expression: parent.expression))
             if macroSource != settings.value.latexMacros, let data = try? JSONEncoder().encode(settings.macros.mathLive) {
                 macroSource = settings.value.latexMacros
                 js("geo.set(\(text), \(String(decoding: data, as: UTF8.self)))")

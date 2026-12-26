@@ -161,13 +161,8 @@ final class SpaceCanvasNSView: NSView, NSMenuItemValidation {
         }
     }
 
-    /// 选中了对象：拷贝这几个对象（粘回三维画板）；什么都没选：拷贝整个场景（也能粘到二维画板、Word）
-    @objc func copy(_ sender: Any?) {
-        guard !editor.selection.isEmpty else { SpaceFigure.copy(editor); return }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(editor.copySelection(), forType: .string)
-    }
+    /// 选中了对象：拷贝这几个；什么都没选：拷贝整个场景
+    @objc func copy(_ sender: Any?) { SpaceFigure.copy(editor) }
     @objc func cut(_ sender: Any?) {
         guard !editor.selection.isEmpty else { return }
         copy(sender)

@@ -3,8 +3,8 @@ import AppKit
 import GeoKernel
 
 @MainActor
-func tikzTeXForExport(_ e: EditorModel) -> String? {
+func tikzTeXForExport(_ e: EditorModel, only: Set<UUID>? = nil) -> String? {
     let d = UserDefaults.standard
     let doc = d.string(forKey: "tikzDocumentFont") == "1"
-    return TikZExporter.eeDrawing(e, documentFont: doc)?.tex(standalone: false)
+    return TikZExporter.eeDrawing(e, documentFont: doc, only: only)?.tex(standalone: false)
 }

@@ -503,22 +503,12 @@ extension EditorModel {
     func runInput(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return false }
-        let before = Set(sketch.objects.map(\.id))
         do {
-            var objs = try ConstructionScript.apply(t, to: sketch.objects)
-            var s = Sketch(objects: objs)
-            s.ensureAxisLines()
-            objs = s.objects
-            keepsOwnLabels = true
-            perform("输入") { $0.objects = objs }
-            keepsOwnLabels = false
-            let created = Set(objs.map(\.id)).subtracting(before)
-            if !created.isEmpty { selection = created }
+            let made = try applyScript(t, action: "输入")
             if inputHistory.last != t { inputHistory.append(t) }
-            let bad = ConstructionScript.problems(objs).filter { p in created.contains { sketch[$0].map { p.hasPrefix($0.name + "（") } ?? false } }
-            status.message = bad.isEmpty
-                ? (created.isEmpty ? "已重新定义" : "已创建 " + objs.filter { created.contains($0.id) }.map(\.name).joined(separator: "、"))
-                : "已执行，但这些对象此刻作不出来：" + bad.joined(separator: "；")
+            status.message = made.broken.isEmpty
+                ? (made.new.isEmpty ? "已重新定义" : "已创建 " + made.new.map(\.name).joined(separator: "、"))
+                : "已执行，但这些对象此刻作不出来：" + made.broken.joined(separator: "；")
             return true
         } catch let e as ScriptError {
             NSSound.beep()

@@ -39,11 +39,11 @@ final class Panel {
     /// 工作区的分栏、分组编辑（网页里拖动工具）：v 是排列的 JSON，操作回调收到一条 JSON 指令（见 WebApp.layoutOp）
     func layout(_ w: ToolWorkspace, _ f: @escaping (String) -> Void) {
         struct Sec: Codable { var name: String, groups: [[String]] }
-        struct L: Codable { var sections: [Sec], pool: [String], titles: [String: String], custom: Bool }
+        struct L: Codable { var sections: [Sec], pool: [String], titles: [String: String], custom: Bool, space: Bool }
         let secs = w.layout
         let shown = Set(secs.flatMap(\.tools))
-        let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: Tool.available.map(\.rawValue).filter { !shown.contains($0) },
-                  titles: Dictionary(uniqueKeysWithValues: Tool.available.map { ($0.rawValue, $0.title) }), custom: w.sections != nil)
+        let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: w.available.map(\.id).filter { !shown.contains($0) },
+                  titles: Dictionary(uniqueKeysWithValues: w.available.map { ($0.id, $0.title) }), custom: w.sections != nil, space: w.isSpace)
         let enc = JSONEncoder(); enc.outputFormatting = .sortedKeys   // 顺序固定，内容没变就不重画
         let json = (try? enc.encode(l)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         rows.append(Row(t: "layout", k: key("layout", f), v: json))
@@ -126,7 +126,7 @@ final class Panel {
     /// 可视化公式输入框（MathLive）：v 是框里的写法，回调收到存的写法。expression 为曲线方程；size 是字号（像素）
     func math(_ s: String, _ v: String, expression: Bool = false, size: Double = 18, placeholder: String = "", _ f: @escaping (String) -> Void) {
         rows.append(Row(t: "math", k: key("math" + s) { f(MathFieldLatex.fromField($0, expression: expression)) }, s: s,
-                        v: MathFieldLatex.toField(v), lo: size, u: placeholder, on: expression, macros: LatexRenderer.macros.mathLive))
+                        v: MathFieldLatex.toField(v, expression: expression), lo: size, u: placeholder, on: expression, macros: LatexRenderer.macros.mathLive))
     }
     /// 公式输入：按设置用可视化编辑或普通输入框
     func formula(_ s: String, _ v: String, expression: Bool = false, size: Double = 16, placeholder: String = "", _ f: @escaping (String) -> Void) {
@@ -140,7 +140,7 @@ final class Panel {
         let visual = SettingsStore.shared.value.visualFormula
         let exprRow: Row = visual
             ? Row(t: "math", k: key("pExpr:\(id)") { onExpr(MathFieldLatex.fromField($0, expression: true)) }, s: "表达式",
-                  v: MathFieldLatex.toField(expr), lo: 15, on: true, macros: LatexRenderer.macros.mathLive)
+                  v: MathFieldLatex.toField(expr, expression: true), lo: 15, on: true, macros: LatexRenderer.macros.mathLive)
             : Row(t: "field", k: key("pExpr:\(id)", onExpr), s: "表达式", v: expr, on: true)
         let interval = intervalControls(id, lo, hi, loClosed, hiClosed, onLo, onHi, onToggleLo, onToggleHi)
         let delBtn = Row(t: "button", k: key("pDel:\(id)") { _ in onDelete() }, s: "✕", d: !canDelete, tip: "删除这一段")

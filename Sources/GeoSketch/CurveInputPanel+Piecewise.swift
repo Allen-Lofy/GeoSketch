@@ -66,7 +66,7 @@ extension CurveInputPanel {
                 boundField($period.hi, "右端")
                 bracket($period.hiClosed, left: false)
                 if let t = hint?.length {
-                    Text("T = \(t)").foregroundStyle(.secondary).lineLimit(1)
+                    MathText("$T=\(t)$", dim: true).lineLimit(1)
                 } else if hint == nil {
                     Text("留空不延拓").foregroundStyle(.secondary).lineLimit(1)
                 }
