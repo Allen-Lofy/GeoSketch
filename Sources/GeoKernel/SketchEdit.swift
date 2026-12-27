@@ -25,7 +25,7 @@ public enum SketchEdit {
         var t = s
         var out = Changes()
         func id(_ name: String) throws -> UUID {
-            if let o = t.objects.first(where: { $0.name == name }) { return o.id }
+            if let o = t.objects.first(where: { $0.name == plainPrimes(name) }) { return o.id }
             throw EditError("没有叫 \(name) 的对象。现有：" + t.objects.map(\.name).joined(separator: "、"))
         }
         if !remove.isEmpty {
@@ -46,7 +46,7 @@ public enum SketchEdit {
             out.removed = before.filter { !t.contains($0.id) }.map(\.name)
         }
         for r in rename {
-            let x = try id(r.from), to = r.to.trimmingCharacters(in: .whitespaces)
+            let x = try id(r.from), to = plainPrimes(r.to.trimmingCharacters(in: .whitespaces))
             guard !to.isEmpty else { throw EditError("新名字是空的") }
             if r.from == to { continue }
             let pushed = t.rename(x, to: to)

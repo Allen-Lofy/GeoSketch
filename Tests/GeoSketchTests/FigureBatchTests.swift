@@ -14,6 +14,27 @@ struct FigureBatchTests {
     }
     private let page = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("samples/scan-page.jpg").path
 
+    @Test func dragChecksAreOptionalAndNonDestructive() async throws {
+        guard let m = mcp() else { return }
+        var item: [String: Any] = ["name": "定长", "script": "A=(0,0)\nB=(3,4)\ns=segment(A,B)", "check": ["len(A,B)=5"]]
+        item["check"] = ["len(A,B)=5", "len(A,B)<6", "len(A,B)≥5"]
+        let initial = try await m.run("draw_figures", ["figures": [item], "preview": false])
+        #expect(initial.text.contains("检查全部通过"))
+        item["check_drag"] = true
+        let loose = try await m.run("draw_figures", ["figures": [item], "preview": false])
+        #expect(loose.text.contains("试拖后"))
+        item["script"] = "A=(0,0)\nk=circleRadius(A,\"5\") [hidden]\nB=pointOnCircle(k,0)\ns=segment(A,B)"
+        let fixed = try await m.run("draw_figures", ["figures": [item], "preview": false])
+        #expect(fixed.text.contains("检查全部通过"))
+        item["script"] = "A=(0,0)\nB=(1,0)\nsquare(A,B,C,D)\nM=midpoint(A,B)"
+        item["check"] = ["parallel(A,B,C,D)", "perpendicular(A,B,B,C)", "collinear(A,M,B)"]
+        let square = try await m.run("draw_figures", ["figures": [item], "preview": false])
+        #expect(square.text.contains("检查全部通过"))
+        item["check"] = ["parallel(A,B,B,C)", "perpendicular(A,B,A,A)"]
+        let bad = try await m.run("draw_figures", ["figures": [item], "preview": false])
+        #expect(bad.text.contains("不成立") && bad.text.contains("点重合"))
+    }
+
     @Test func drawsManyFiguresAndFiles() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -256,6 +277,13 @@ struct FigureBatchTests {
     for t in ["tan(x)", "1/x"] {
         let a = try axes("f = function(\"\(t)\", xMin=\(t == "1/x" ? 0.05 : -1.5), xMax=\(t == "1/x" ? 4 : 1.5))")
         #expect(a.yMax < 12 && a.yMin > -12, "\(t) 的坐标轴被渐近线拉长了")
+    }
+    for (left, right) in [(-1.0, 1.0), (-2.0, 2.0), (-4.0, 4.0), (0.001, 4.0), (0.1, 4.0)] {
+        let script = "ax = axes()\nf = function(\"2/x\", \(left), \(right))"
+        guard case .flat(let e) = FigureBatch.Figure(Sketch(objects: try ConstructionScript.parse(script)), size: CGSize(width: 640, height: 460), style: "plain", settings: SettingsStore.shared) else { throw CancellationError() }
+        #expect(e.viewport.scale > 30)
+        let wsd = try #require(try Exporter.wsd(e, defaults: scratchDefaults()))
+        #expect(wsd.sizeMM.height < 160)
     }
     let far = try axes("f = function(\"100/x\", xMin=0.5, xMax=50)")
     #expect(far.xMax > 50 && far.yMax > 20 && far.yMax < 100)

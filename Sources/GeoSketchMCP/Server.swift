@@ -6,7 +6,7 @@ import GeoKernel
 
 let library = TemplateLibrary()
 /// 和 App 的版本号一致，发布时一起改
-let version = "0.5.3"
+let version = "0.5.4"
 
 // MARK: - 协议
 
@@ -160,7 +160,7 @@ func tidy(_ s: inout Sketch, old: [GeoObject] = []) -> Tidied {
         guard o.kind == .point, new.contains(o.id), !o.hidden, o.showWhen == nil, !o.label.visible, !s.objects.contains(where: { $0.kind == .solid }) else { return false }
         return true
     }.map(\.name)
-    return Tidied(done: Sketch.DragReport(changed: r.changed).text,
+    return Tidied(done: Sketch.DragReport(changed: r.changed, angles: r.angles).text,
             loose: (r.loose.isEmpty ? [] : [String(Sketch.DragReport(loose: r.loose).text.dropFirst())])
                 + (bare.isEmpty ? [] : ["看得见却没有字母的点：\(bare.joined(separator: "、"))。题里有这个点就去掉 showLabel=false，只为作图用的加 hidden"]))
 }

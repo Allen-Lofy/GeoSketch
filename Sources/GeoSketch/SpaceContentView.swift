@@ -56,6 +56,7 @@ struct SpaceContentView: View {
             }
         }
         .sheet(item: $editor.editRequest) { req in SpaceLabelSheet(editor: editor, request: req) }
+        .onChange(of: settings.value.showInspector) { _, v in showInspector = v }   // 设置里、MCP 改了马上生效
         .inspector(isPresented: $showInspector) {
             SpaceSidePanel(editor: editor, assistant: assistant, page: $page)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)

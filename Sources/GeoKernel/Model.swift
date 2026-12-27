@@ -37,9 +37,15 @@ public struct ViewState: Codable, Equatable, Sendable {
 
 // MARK: - 对象
 
+/// A′、A’、A' 是同一个名字：一律存成 A'，式子和脚本里写哪一种都找得到
+public func plainPrimes(_ name: String) -> String {
+    guard name.contains(where: { $0 == "′" || $0 == "’" || $0 == "ʹ" }) else { return name }
+    return String(name.map { $0 == "′" || $0 == "’" || $0 == "ʹ" ? "'" : $0 })
+}
+
 public struct GeoObject: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
-    public var name: String
+    public var name: String { didSet { name = plainPrimes(name) } }
     public var definition: Definition
     public var style: Style
     public var label: LabelSpec
@@ -54,7 +60,7 @@ public struct GeoObject: Codable, Equatable, Identifiable, Sendable {
     public init(id: UUID = UUID(), name: String, definition: Definition,
                 style: Style? = nil, label: LabelSpec? = nil, hidden: Bool = false, locked: Bool = false) {
         self.id = id
-        self.name = name
+        self.name = plainPrimes(name)
         self.definition = definition
         self.style = style ?? Style.default(for: definition)
         self.label = label ?? LabelSpec(visible: definition.kind == .point || definition.kind == .text)

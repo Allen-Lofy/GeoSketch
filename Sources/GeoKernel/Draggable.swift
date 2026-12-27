@@ -8,24 +8,50 @@ extension Sketch {
         public var changed: [String] = []
         /// 拖动后会不成立、又不知道怎么改的
         public var loose: [String] = []
-        public init(changed: [String] = [], loose: [String] = []) { self.changed = changed; self.loose = loose }
-        public var isEmpty: Bool { changed.isEmpty && loose.isEmpty }
+        /// 三个点的顺序写反、标成了大角的角标记
+        public var angles: [String] = []
+        public init(changed: [String] = [], loose: [String] = [], angles: [String] = []) { self.changed = changed; self.loose = loose; self.angles = angles }
+        public var isEmpty: Bool { changed.isEmpty && loose.isEmpty && angles.isEmpty }
         /// 告诉 AI 的话
         public var text: String {
-            (changed.isEmpty ? "" : "\n已把凑坐标的点换成构造，图形不变，拖动时关系保持（改脚本时照这样写）：" + changed.joined(separator: "；"))
-                + (loose.isEmpty ? "" : "\n拖动后会散的：" + loose.joined(separator: "；") + "。让其中一个点由别的点作出来（垂足、交点、圆规 compass、旋转 rotate……），不要写坐标")
+            var out = ""
+            if !changed.isEmpty { out += "\n已把凑坐标的点换成构造，图形不变，拖动时关系保持（改脚本时照这样写）：" + changed.joined(separator: "；") }
+            if !angles.isEmpty { out += "\n标成大角的角标记改标小于 180° 的那个（angleMark(A,V,C) 从 VA 逆时针转到 VC；真要标大角，把度数写进 label）：" + angles.joined(separator: "、") }
+            if !loose.isEmpty { out += "\n拖动后会散的：" + loose.joined(separator: "；") + "。让其中一个点由别的点作出来（垂足、交点、圆规 compass、旋转 rotate……），不要写坐标" }
+            return out
         }
     }
 
     /// among：只改这些点（往现成的图里加东西时，用户原来的点不动）；nil 为全部
     public mutating func makeDraggable(among: Set<UUID>? = nil) -> DragReport {
         guard space == nil, objects.count <= 400 else { return DragReport() }
+        let angles = smallerAngles(among: among)
         let stuck = attachNumbers(among: among)
         let f = DragFixer(self, among)
         f.run()
         self = f.s
         f.report.changed += stuck
+        f.report.angles = angles
         return f.report
+    }
+
+    /// AI 常把角的两条边写反，标出来是 300° 而不是 60°：对调。标注或旁边的字写着大于 180° 的度数时照画
+    private mutating func smallerAngles(among: Set<UUID>?) -> [String] {
+        let g = Solver.solve(self).geometry
+        func degrees(_ t: String?) -> Double {
+            let digits = (t ?? "").filter { $0.isASCII && ($0.isNumber || $0 == ".") }
+            return Double(digits) ?? 0
+        }
+        let written: [Double] = objects.filter { !$0.hidden && $0.kind == .text }.map { degrees($0.label.text) }
+        var out: [String] = []
+        for i in objects.indices where among?.contains(objects[i].id) != false {
+            guard case .angleMark(let a, let v, let c, let r) = objects[i].definition, case .angle(let m)? = g[objects[i].id], m.sweep > .pi + 1e-6 else { continue }
+            let now = m.sweep * 180 / .pi, own = degrees(objects[i].label.text)
+            if abs(own - now) < 1 || written.contains(where: { abs($0 - now) < 1 }) { continue }
+            objects[i].definition = .angleMark(a: c, vertex: v, c: a, radius: r)
+            out.append(objects[i].name)
+        }
+        return out
     }
 
     /// 单独放在角旁边的“45°”、边旁边的“3”：换成角标记、线段自己的标注，拖动时跟着走
@@ -173,14 +199,15 @@ private final class DragFixer {
             guard let q = at(p) else { continue }
             let below = s.descendants(of: [p]).union([p])
             var hits: [(id: UUID?, a: UUID, b: UUID, dir: Vec2)] = [], round: UUID?
-            for o in s.objects where !below.contains(o.id) {
+            // 隐藏的辅助直线可能穿过别的小图，不据此推断两图的自由点存在依赖。
+            for o in s.objects where !o.hidden && !below.contains(o.id) {
                 if let (a, b) = ends(o), let l = g[o.id]?.asLine, l.direction.length > tol {
                     let t = l.parameter(of: q)
-                    if l.point(at: t).distance(to: q) <= tol, !l.kind.isFinite || (t > 0.01 && t < 0.99), !hits.contains(where: { parallel($0.dir, l.direction) }) { hits.append((o.id, a, b, l.direction)) }
+                    if l.point(at: t).distance(to: q) <= tol, l.kind == .line || (t > 0.01 && (l.kind == .ray || t < 0.99)), !hits.contains(where: { parallel($0.dir, l.direction) }) { hits.append((o.id, a, b, l.direction)) }
                 } else if case .circle(let c, let r)? = g[o.id], r > tol, abs(q.distance(to: c) - r) <= tol, round == nil { round = o.id }
             }
             // 边断成两截画：E 在 AB 上，画的是 AE 和 EB
-            let near = s.objects.compactMap { o -> UUID? in ends(o).flatMap { $0.0 == p ? $0.1 : $0.1 == p ? $0.0 : nil } }.filter { !below.contains($0) }
+            let near = s.objects.compactMap { o -> UUID? in o.hidden ? nil : ends(o).flatMap { $0.0 == p ? $0.1 : $0.1 == p ? $0.0 : nil } }.filter { !below.contains($0) }
             for (i, a) in near.enumerated() {
                 for b in near[(i + 1)...] {
                     guard let u = at(a), let v = at(b), u.distance(to: q) > tol * 3, v.distance(to: q) > tol * 3, (u - q).dot(v - q) < 0 else { continue }

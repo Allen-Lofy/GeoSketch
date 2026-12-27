@@ -53,6 +53,11 @@ function run(geo) {
   await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 6)
   assert.deepEqual(await names(), ['A', 'A1', 'A2', 'A3', 'A4', 'A5'])
   await page.evaluate(() => geo.call('undo'))
+  // 别处（MCP、别的窗口）改了“显示右侧属性栏”，开着的窗口马上跟着变
+  for (const on of [false, true]) {
+    await page.evaluate(on => dispatchEvent(new StorageEvent('storage', { key: 'geosketch.appSettings', newValue: JSON.stringify({ v: btoa(JSON.stringify({ showInspector: on })) }) })), on)
+    await page.waitForFunction(on => document.getElementById('side').hidden === !on, on, { timeout: 3000 })
+  }
   assert.deepEqual(await names(), ['A'], '一次运行是一步撤销')
   // 出不去、停得下来，之后还能用
   await install(`// @name 试试外面

@@ -265,7 +265,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         func apply(_ s: inout Sketch) throws -> String {
             var lines: [String] = []
             for item in list {
-                guard let name = item["name"] as? String, let o = s.objects.first(where: { $0.name == name }) else { throw ToolError(message: "没有叫 \(item["name"] ?? "") 的对象") }
+                guard let name = (item["name"] as? String).map(plainPrimes), let o = s.objects.first(where: { $0.name == name }) else { throw ToolError(message: "没有叫 \(item["name"] ?? "") 的对象") }
                 switch o.definition {
                 case .slider, .pointOnLine, .pointOnCircle, .pointOnCurve, .solidEdgePoint, .solidSurfacePoint: break
                 default: throw ToolError(message: "\(name) 不能动：能放动画的是滑块，以及线上、圆上、曲线上、棱上、立体表面上的点")

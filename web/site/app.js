@@ -158,7 +158,7 @@ function applyTheme() {
 systemDark.addEventListener('change', () => { if (appearance === 'system') applyTheme() })
 
 let zsDragging = false   // 正在拖缩放划条：别用四舍五入后的百分比把它拉回去
-let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0, pluginSeen = 0, pluginAskSeen = 0, updateSeen = 0
+let tab = 'i', paletteSig = '', sceneSig = '', renamingScene = -1, was3D = null, sheetID = '', helpSeen = 0, aiSeen = 0, sideSeen = 0, aiCheckSeen = 0, aiFindSeen = 0, pluginSeen = 0, pluginAskSeen = 0, updateSeen = 0, inspectorSeen
 /** 十字光标和 I 形光标自己画：黑线白边，什么底色上都看得见。
  *  Windows 自带的这两个是“反色”光标，经 WebView2 转交后会变成纯白，在白画布上看不见 */
 const drawnCursors = (() => {
@@ -252,6 +252,8 @@ function refresh() {
   if ((state.openScene ?? openSceneSeen) !== openSceneSeen) { openSceneSeen = state.openScene; openScene() }
   if ((state.followAsk ?? followSeen) !== followSeen) { followSeen = state.followAsk; askScenes() }
   if (state.assistant !== aiSeen) { aiSeen = state.assistant; if (ai) toggleAI() }
+  // 设置里、MCP 改了“显示右侧属性栏”：开着的窗口马上跟着变
+  if (state.showInspector !== inspectorSeen) { if (inspectorSeen !== undefined) $('side').hidden = !state.showInspector; inspectorSeen = state.showInspector }
   if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
   if (state.pluginPick !== pluginSeen) { pluginSeen = state.pluginPick; if (pluginSeen) pick('.gsplugin,.json,.js,application/json', async f => { const err = call('installPlugin', { v: await f.text() }); if (err) alert(err); ui.changed() }) }
   if ((state.pluginAsk ?? pluginAskSeen) !== pluginAskSeen) { pluginAskSeen = state.pluginAsk; pluginAsk(pick) }

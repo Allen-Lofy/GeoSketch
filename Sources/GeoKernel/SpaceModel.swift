@@ -208,7 +208,7 @@ extension SpaceScene {
 
 public struct SpaceObject: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
-    public var name: String
+    public var name: String { didSet { name = plainPrimes(name) } }
     public var definition: SpaceDefinition
     public var style: Style
     public var label: LabelSpec
@@ -218,7 +218,7 @@ public struct SpaceObject: Codable, Equatable, Identifiable, Sendable {
     public init(id: UUID = UUID(), name: String = "A", definition: SpaceDefinition = .point(x: "0", y: "0", z: "0"),
                 style: Style? = nil, label: LabelSpec? = nil, hidden: Bool = false, locked: Bool = false) {
         self.id = id
-        self.name = name
+        self.name = plainPrimes(name)
         self.definition = definition
         self.style = style ?? definition.defaultStyle
         let text = definition.kind == .text
@@ -233,7 +233,7 @@ public struct SpaceObject: Codable, Equatable, Identifiable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(definition: try c.decodeIfPresent(SpaceDefinition.self, forKey: .definition) ?? .point(x: "0", y: "0", z: "0"))
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? id
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? name
+        name = plainPrimes(try c.decodeIfPresent(String.self, forKey: .name) ?? name)
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? style
         label = try c.decodeIfPresent(LabelSpec.self, forKey: .label) ?? label
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? hidden

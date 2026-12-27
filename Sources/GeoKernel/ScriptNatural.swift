@@ -160,9 +160,10 @@ extension ConstructionScript.Builder {
         case "compass":
             // compass(C, "2*dist(A,E)")：半径写成式子
             if p.count == 2, k[1] == nil { set("circleRadius", [p[0], expr(p[1])]) }
-        case "reflect":
+        case "reflect", "reflectPoint":
             if p.count == 3, points(1..<3) { set("reflect", [p[0], line(p[1], p[2])]) }
             else if p.count == 2, k[1] == .point { s.ctor = "reflectPoint" }
+            else if p.count == 2, k[1] == .line { s.ctor = "reflect" }
         case "translate":
             if p.count == 3, k[0] == .point, k[1] == nil, let dx = number(p[1]), let dy = number(p[2]) { set("point", ["\"x(\(p[0]))+(\(dx))\"", "\"y(\(p[0]))+(\(dy))\""]) }
         case "text":

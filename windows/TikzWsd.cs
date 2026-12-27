@@ -840,7 +840,7 @@ namespace GeoSketch
         }
 
         /// 文字用的字体样式（0x4a 号），文件头和剪贴板格式里各有一份：Times New Roman 斜体加字号。
-        /// 正好 9 磅时 EduEditor 的“文字标注”认成它自带的“几何”样式，别的字体、字号认不出来。
+        /// 和 EduEditor 里“几何”样式的字体、字号一样时，它的“文字标注”才认成“几何”。这个样式默认是 9 磅，用户能改，见 GeoStyle。
         /// （“数学”和“几何”的字体、字号完全相同，EduEditor 总是认成排在前面的“几何”。）
         const string HeaderLabelStyle = "4a0002003b0002000000";
         /// Times New Roman 在文件头里的编号；剪贴板格式自带字体名，编号是 0x91
@@ -854,12 +854,67 @@ namespace GeoSketch
         static byte[] LabelStyles(int font, double pt)
         {
             var b = new List<byte>();
+            var geo = GeoStyle.Current;
             foreach (int id in new[] { 0x4a, 0x4b, 0x4c })
             {
                 AddU16(b, id); AddU16(b, 0x22); AddU16(b, font);
-                AddU32(b, id == 0x4b ? 0u : 2u); AddI32(b, Rnd((id == 0x4c ? Math.Max(10.5, pt) : pt) * 100)); AddU16(b, 0);
+                AddU32(b, id == 0x4b ? 0u : id == 0x4a && pt == geo.Pt ? geo.Effects : 2u); AddI32(b, Rnd((id == 0x4c ? Math.Max(10.5, pt) : pt) * 100)); AddU16(b, 0);
             }
             return b.ToArray();
+        }
+
+        /// 这台电脑上 EduEditor 的“几何”样式。存在它自己的样式文件里，用户在“文字标注”里点“展开”能改；
+        /// 改过以后还写 9 磅，粘过去“样式”一栏是空的。没装、读不到时用它的默认值：Times New Roman 斜体 9 磅
+        public sealed class GeoStyle
+        {
+            public string Font = "Times New Roman"; public double Pt = DefaultLabelPt; public uint Effects = 2;
+            /// 每次导出、拷贝时重新读，在 EduEditer 里改了马上就能用
+            public static GeoStyle Current = new GeoStyle();
+
+            /// 样式文件可能在的地方。不能写 ProgramData 时，Windows 把旧程序存的文件转到 VirtualStore
+            public static string[] Roots =
+            {
+                System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VirtualStore", "ProgramData"),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            };
+
+            public static void Reload()
+            {
+                Current = new GeoStyle();
+                foreach (var root in Roots)
+                {
+                    try
+                    {
+                        var path = System.IO.Path.Combine(root, "editer", "Data", "Sting1.dat");
+                        if (!System.IO.File.Exists(path)) continue;
+                        using (var f = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+                        {
+                            if (f.Length > 1 << 20) continue;
+                            var b = new byte[f.Length];
+                            int n = 0, k;
+                            while (n < b.Length && (k = f.Read(b, n, b.Length - n)) > 0) n += k;
+                            var s = Parse(b);
+                            if (s != null) { Current = s; return; }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            /// 样式名、字体名（都是 ff fe ff、字数、UTF-16），然后字号 i32（百分之一磅）、字形 u32（1 粗 2 斜，0x80 不用管）
+            public static GeoStyle Parse(byte[] b)
+            {
+                int q = IndexOf(b, Hex("fffeff02" + "e051554f"));
+                if (q < 0) return null;
+                q += 8;
+                if (q + 4 > b.Length || b[q] != 0xff || b[q + 1] != 0xfe || b[q + 2] != 0xff) return null;
+                int len = b[q + 3];
+                q += 4;
+                if (len == 0 || len > 63 || q + len * 2 + 8 > b.Length) return null;
+                int size = BitConverter.ToInt32(b, q + len * 2);
+                if (size < 300 || size > 7200) return null;
+                return new GeoStyle { Font = Encoding.Unicode.GetString(b, q, len * 2), Pt = size / 100.0, Effects = BitConverter.ToUInt32(b, q + len * 2 + 4) & 3 };
+            }
         }
 
         static byte[] FileHeader(double pt)
@@ -875,7 +930,7 @@ namespace GeoSketch
         /// 文件头里写的字号
         static double LabelSize(byte[] wsd)
         {
-            int at = IndexOf(wsd, Hex("4a0022009000" + "02000000"));
+            int at = IndexOf(wsd, Hex("4a0022009000"));
             return at < 0 || at > TikzWsdData.FileHeader.Length ? DefaultLabelPt : BitConverter.ToInt32(wsd, at + 10) / 100.0;
         }
 
@@ -1013,7 +1068,9 @@ namespace GeoSketch
             if (W <= 0 || H <= 0 || W > 0xffffff || H > 0xffffff) return null;
 
             Func<double, double, double[]> P = (x, y) => new[] { org + (x - x0) * U, org + (y1 - y) * U };
-            var b = new WsdBuilder { Width = W, Height = H, LabelPt = tk.LabelPt };
+            // 9 磅是“和 EduEditer 的几何样式一样”；设成别的字号就按设的来
+            GeoStyle.Reload();
+            var b = new WsdBuilder { Width = W, Height = H, LabelPt = tk.LabelPt == DefaultLabelPt ? GeoStyle.Current.Pt : tk.LabelPt };
             int lw = Rnd(tk.LineMm * MM);
             foreach (var sh in tk.Shapes)
             {
@@ -1131,7 +1188,7 @@ namespace GeoSketch
 
         static byte[] SdeHeader(double pt)
         {
-            const string font = "Times New Roman";
+            string font = pt == GeoStyle.Current.Pt ? GeoStyle.Current.Font : "Times New Roman";
             var b = new List<byte>(Hex(SdeHeaderStart + "fffeff" + font.Length.ToString("x2")));
             b.AddRange(Encoding.Unicode.GetBytes(font));
             b.AddRange(Hex("fffeff00" + "4c00"));               // 没有别名；最大的样式编号

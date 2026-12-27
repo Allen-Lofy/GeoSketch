@@ -27,19 +27,19 @@ extension ConstructionScript {
         O = intersection(AC, BD)
         E = foot(A, BC)
         AE = segment(A, E)
-        r = angleMark(A, E, C)
+        r = angleMark(C, E, A)
         """),
         ("Rt△ABC，∠C=90°，CD⊥AB 于 D", """
         C = point(0, 0)
         B = point(4, 0)
-        BC = segment(B, C)
+        BC = segment(C, B)
         h = perpendicular(BC, C) [hidden]
         A = pointOnLine(h, 3)
         triangle(A, B, C)
         D = foot(C, AB)
         CD = segment(C, D)
         r1 = angleMark(B, C, A)
-        r2 = angleMark(B, D, C)
+        r2 = angleMark(C, D, B)
         """),
         ("△ABC 中 AB=AC，∠BAC=40°，D 是 BC 中点", """
         A = point(0, 4)

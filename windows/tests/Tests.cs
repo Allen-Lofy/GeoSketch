@@ -77,6 +77,7 @@ static class Tests
         SvgTests(args.Length > 2 ? args[2] : null);
         WsdDashTests();
         WsdAxesTests();
+        GeoStyleTests();
         WsdScaleTests();
         McpFileTests();
         SharedStoreTests();
@@ -176,6 +177,49 @@ static class Tests
             // 样式的个数、最大的编号、每个样式的字号都要对上，不然粘出来是空的
             Check(BitConverter.ToInt16(sde, 13) == 3 && sde[59] == 0x4c && sde[93] == 0x4c && BitConverter.ToInt32(sde, 103) == (pt == "" ? 1050 : 1400), "SDE 里坐标轴名字的字号" + pt);
         }
+    }
+
+    /// 标签跟着这台电脑上 EduEditor 的“几何”样式走：用户在 EE 里改过字号、字体，粘过去仍然认成“几何”
+    static void GeoStyleTests()
+    {
+        byte[] Style(string font, int size, uint effects)
+        {
+            // 前面放一个别的样式，和真文件一样
+            var b = new System.Collections.Generic.List<byte> { 6, 0, 0, 0, 0, 1 };
+            foreach (var (name, f, z, e) in new[] { ("文字", "宋体", 900, 0x80u), ("几何", font, size, effects) })
+            {
+                foreach (var t in new[] { name, f }) { b.AddRange(new byte[] { 0xff, 0xfe, 0xff, (byte)t.Length }); b.AddRange(System.Text.Encoding.Unicode.GetBytes(t)); }
+                b.AddRange(BitConverter.GetBytes(z)); b.AddRange(BitConverter.GetBytes(e)); b.AddRange(new byte[40]);
+            }
+            return b.ToArray();
+        }
+        var root = Path.Combine(Path.GetTempPath(), "gs-ee-" + Guid.NewGuid().ToString("N"));
+        var file = Path.Combine(root, "editer", "Data", "Sting1.dat");
+        Directory.CreateDirectory(Path.GetDirectoryName(file));
+        var old = TikzWsd.GeoStyle.Roots;
+        TikzWsd.GeoStyle.Roots = new[] { root };
+        string Tex(string pt) => "\\begin{tikzpicture}[x=28.3465bp, y=28.3465bp, ee label=" + pt + "]\n\\node at (2,1) {$A$};\n\\end{tikzpicture}";
+        (string font, int size, uint effects) Label(string pt)
+        {
+            var b = TikzWsd.SdeGraphics(TikzWsd.Convert(Tex(pt)));
+            int n = b[24] * 2;
+            return (System.Text.Encoding.Unicode.GetString(b, 25, n), BitConverter.ToInt32(b, 25 + n + 16), BitConverter.ToUInt32(b, 25 + n + 12));
+        }
+        var standard = ("Times New Roman", 900, 2u);
+        Check(Label("9") == standard, "没有 EE 的样式文件：默认的几何样式");
+        File.WriteAllBytes(file, Style("Times New Roman", 1050, 0x82));
+        Check(Label("9") == ("Times New Roman", 1050, 2u), "几何样式改成五号");
+        Check(Label("14") == ("Times New Roman", 1400, 2u), "自己设的字号不受影响");
+        File.WriteAllBytes(file, Style("Cambria", 1200, 0x81));
+        Check(Label("9") == ("Cambria", 1200, 1u), "几何样式换了字体");
+        foreach (var bad in new[] { new byte[0], new byte[] { 1, 2, 3 }, Style("Times New Roman", 1, 2), Style("Times New Roman", 1050, 2).Take(60).ToArray() })
+        {
+            File.WriteAllBytes(file, bad);
+            Check(Label("9") == standard, "读不懂的样式文件：用默认的，" + bad.Length + " 字节");
+        }
+        Directory.Delete(root, true);
+        TikzWsd.GeoStyle.Roots = old;
+        TikzWsd.GeoStyle.Current = new TikzWsd.GeoStyle();
     }
 
     /// 线型写进 EduEditor 图形再读回来：实线、虚线、点线各是各的

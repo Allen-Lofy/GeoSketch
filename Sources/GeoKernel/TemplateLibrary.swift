@@ -109,12 +109,7 @@ public struct TemplateLibrary: Sendable {
         let dst = trashDirectory.appendingPathComponent("\(t.id.uuidString).json")
         if FileManager.default.fileExists(atPath: dst.path) { try FileManager.default.removeItem(at: dst) }
         try FileManager.default.moveItem(at: src, to: dst)
-        var favs = favorites() ?? []
-        if let i = favs.firstIndex(of: t.id) {
-            favs.remove(at: i)
-            try? saveFavorites(favs)
-        }
-        return dst
+        return dst          // 收藏记录留着，恢复以后还是收藏
     }
 
     public func trashed() -> [SketchTemplate] {

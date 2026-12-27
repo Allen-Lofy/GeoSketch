@@ -241,7 +241,7 @@ struct SettingsView: View {
                 Text("只向 GitHub 查询最新版本号，不发送任何个人信息。有新版时在画布上方提示，下载和安装都要你点。").font(.caption).foregroundStyle(.secondary)
             }
             Section("窗口") {
-                Toggle("新窗口显示右侧属性栏", isOn: $settings.value.showInspector)
+                Toggle("显示右侧属性栏", isOn: $settings.value.showInspector)
                 Toggle("状态栏显示鼠标坐标", isOn: $settings.value.showCoordinates)
                 Toggle("状态栏显示输入栏（用脚本作图）", isOn: $settings.value.showCommandInput)
             }
@@ -381,7 +381,7 @@ struct SettingsView: View {
                 NumberField(title: "导出到 EE 的线宽", value: $settings.value.wsdLineWidth, range: 0.1...1.5, step: 0.05, unit: "mm")
                 NumberField(title: "导出到 EE 的标签字号", value: $settings.value.eeLabelSize, range: 6...24, step: 0.5, unit: "磅")
             } footer: {
-                Text("标尺不改变点的坐标。导出到 EE 时每个数学单位是上面的毫米数，10 mm 正好是在 EE 里新画的坐标轴的一格。打开“跟随画板缩放”后，100% 时还是这么大，200% 时大一倍。画板上有坐标轴时会换成 EE 自带的坐标轴，刻度跟着一起放大，点的坐标都对得上；没有坐标轴、要到 EE 里再画的，把 EE 坐标轴的单位长度改成一样。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
+                Text("标尺不改变点的坐标。导出到 EE 时每个数学单位是上面的毫米数，10 mm 正好是在 EE 里新画的坐标轴的一格。打开“跟随画板缩放”后，100% 时还是这么大，200% 时大一倍。画板上有坐标轴时会换成 EE 自带的坐标轴，刻度跟着一起放大，点的坐标都对得上；没有坐标轴、要到 EE 里再画的，把 EE 坐标轴的单位长度改成一样。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式；在 EE 里改过这个样式的，把字号设成一样。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("三维视角") {

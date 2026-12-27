@@ -154,6 +154,8 @@ extension ConstructionScript {
     ax = axes()（要网格写 axes(grid=true)，要刻度数字写 ticks=true, numbers=true）  gr = grid(0,0,8,6)（方格纸：左下角、列数、行数）  fr = frame(0,0,10,8,lines=true)（独立的小坐标系：原点、格数、带网格）
     f = function("x^2-2x", xMin=-1, xMax=3)  k = conic(ellipse,"3","2")  S = region(f,"0","2")  k = implicit("x^2+y^2=4")
     ang = angleMark(A,V,C)（90° 自动画直角）  T = text(x,y) [label="\text{文字}\frac{a}{b}"]  A' = rotate(A,O,"60")  reflect(src,l)  translate(src,A,B)  dilate(src,O,"2")
+    折叠：沿 CD 翻折写 A′ = reflect(A,CD)，折痕上的点直接复用。若已知像点在某边上，先用以折痕上不动点为圆心、过折叠前的点的圆与该边求交，再作原像两点的中垂线求折痕。延长线求交用 line(E,F) [hidden]，不要用线段。
+    定长：B = polarPoint(A,"6","0")，D = polarPoint(A,"10","90")，C = translate(B,A,D)，再画四边。rectangle 的高和两端自由点的距离只是初值。有等长又在边上的点用圆和边的交点，不要猜比例。
     S = solid(cuboid, width=4, depth=3, height=3)（顶点自动叫 A B C D A_1…；还有 pyramid prism cylinder cone sphere）  sec = section(P,Q,R)
     坐标轴、函数的范围：axes() 不写范围会自动合适；函数只画有代表性的一段。辅助线用虚线，只为作图服务的加 hidden；三角形底边水平；立体的棱不用自己画。字母自动避让，不要写 labelDx、labelDy；题里有字母的点不要写 showLabel=false。
     图要能拖动：只有可以随便拖的两三个点写坐标，其余的作出来。一行画完、边叫 AB、BC……：triangle(A,B,C)  square(A,B,C,D)（只写 A、B 的坐标）  rectangle(A,B,C,D,3)  parallelogram(A,B,C,D)（写 A、B、C）  rhombus(A,B,C,D,60)  equilateral(A,B,C)；边上的点 F = pointOnLine(BC,0.3)（整条边画成一条）；垂足 H = foot(A,BC)；CF=AE：k = compass(C,A,E) [hidden]  F = intersection(k,BC)。

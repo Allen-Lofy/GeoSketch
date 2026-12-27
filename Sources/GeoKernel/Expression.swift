@@ -89,7 +89,7 @@ public enum ExprParser {
             if c.isLetter || c == "π" || c == "θ" {
                 var j = i + 1
                 if c != "π" {
-                    while j < chars.count, chars[j].isLetter || chars[j].isASCIIDigit || chars[j] == "_" || chars[j] == "'" {
+                    while j < chars.count, chars[j].isLetter || chars[j].isASCIIDigit || chars[j] == "_" || "'′’ʹ".contains(chars[j]) {
                         // A_1、A_{1} 这类名字
                         j += 1
                     }
@@ -97,7 +97,7 @@ public enum ExprParser {
                         j = close + 1
                     }
                 }
-                var name = String(chars[i..<j]).replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
+                var name = plainPrimes(String(chars[i..<j])).replacingOccurrences(of: "{", with: "").replacingOccurrences(of: "}", with: "")
                 if name == "π" { name = "pi" }
                 if name == "θ" { name = "theta" }
                 out.append(contentsOf: splitIdentifier(name))

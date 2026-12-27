@@ -7,7 +7,7 @@ extension GeoObject {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
-        name = try c.decode(String.self, forKey: .name)
+        name = plainPrimes(try c.decode(String.self, forKey: .name))
         definition = try c.decode(Definition.self, forKey: .definition)
         style = try c.decodeIfPresent(Style.self, forKey: .style) ?? Style.default(for: definition)
         label = try c.decodeIfPresent(LabelSpec.self, forKey: .label) ?? LabelSpec()

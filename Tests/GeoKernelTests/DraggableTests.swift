@@ -16,6 +16,13 @@ struct DraggableTests {
         }
         return (s, r)
     }
+    @Test func independentPanels() throws {
+        let (s, report) = try fixed("A=(0,0)\nB=(6,0)\nC=(10,0)\nl=line(B,C) [hidden]\nr=ray(B,C)")
+        #expect(report.changed.isEmpty)
+        let t = move(s, "B", 7, 1)
+        try holds(t, "x(A)=0", "y(A)=0")
+    }
+
     private func move(_ s: Sketch, _ name: String, _ x: Double, _ y: Double) -> Sketch {
         var t = s
         let i = t.objects.firstIndex { $0.name == name }!
@@ -99,6 +106,16 @@ struct DraggableTests {
         #expect(r.changed.first == "E 是 AC 和 BD 的交点", "\(r)")
     }
 
+    /// 两条边写反的角标记改标小角；写明大于 180° 的照画
+    @Test func anglesNotReflex() throws {
+        let (s, r) = try fixed("A = point(0,0)\nB = point(4,0)\nD = rotate(B, A, \"60\")\nk = angleMark(D, A, B)\nm = angleMark(D, A, B) [label=\"300^\\circ\"]\nn = angleMark(B, A, D)")
+        let g = Solver.solve(s).geometry
+        func deg(_ n: String) -> Double { if case .angle(let a)? = g[s.objects.first { $0.name == n }!.id] { return (a.sweep * 180 / .pi).rounded() }; return 0 }
+        #expect(deg("k") == 60 && deg("m") == 300 && deg("n") == 60 && r.angles == ["k"], "\(r)")
+        let (_, q) = try fixed("A = point(0,0)\nB = point(4,0)\nD = rotate(B, A, \"60\")\nm = angleMark(D, A, B) [label=\"300^\\circ\"]")
+        #expect(q.angles.isEmpty)
+    }
+
     /// 单独放的度数、长度归到角标记、线段上；不相干的字不动
     @Test func numbersFollow() throws {
         let (s, r) = try fixed("""
@@ -123,7 +140,7 @@ struct DraggableTests {
 
     /// 已经是构造的、锁定的、本来就随便放的点不动；修不了的说出来
     @Test func leavesOthersAlone() throws {
-        for script in ["A = point(0,0)\nB = point(3,0)\nC = regularVertex(A,B,4,2)\nD = regularVertex(A,B,4,3)\np = polygon(A,B,C,D)\nk = angleMark(A,B,C)",
+        for script in ["A = point(0,0)\nB = point(3,0)\nC = regularVertex(A,B,4,2)\nD = regularVertex(A,B,4,3)\np = polygon(A,B,C,D)\nk = angleMark(C,B,A)",
                        "A = point(0,0) [locked]\nB = point(3,0) [locked]\nC = point(3,3) [locked]\nD = point(0,3) [locked]\np = polygon(A,B,C,D)",
                        "A = point(1,3)\nB = point(-2,0)\nC = point(4,0)\nt = polygon(A,B,C)\nP = point(1,1)"] {
             let (s, r) = try fixed(script)

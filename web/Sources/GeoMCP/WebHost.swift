@@ -130,8 +130,7 @@ struct TemplateLibrary {
     func delete(_ t: SketchTemplate) throws {
         if isBuiltin(t.id) { store.mcpOverrides.removeAll { $0.id == t.id }; return }
         store.mcpUsers.removeAll { $0.id == t.id }
-        store.mcpFavorites.removeAll { $0 == t.id }
-        put(t, in: &store.mcpTrash)
+        put(t, in: &store.mcpTrash)          // 收藏记录留着，恢复以后还是收藏
     }
     func trashed() -> [SketchTemplate] { store.mcpTrash }
     func restore(_ id: UUID) throws -> SketchTemplate {

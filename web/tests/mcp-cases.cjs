@@ -83,6 +83,9 @@ exports.run = async ({ rpc, dir, can = {}, out, part = 0, parts = 1 }) => {
   has(await call('preview', { path: old }), '字母压在线上（位置是固定的）：A', 'relabel'); has(await call('export_figure', { path: old, format: 'png', output: p('旧图.png') }), '字母压在线上')
   has(await call('edit_objects', { path: old, relabel: true }), '重新排了 1 个字母'); assert(!(await call('preview', { path: old })).text.includes('压在线上'))
   has(await call('script_reference', { topic: 'examples' }), '题目 → 写法', 'square(A, B, C, D)')
+  // 折叠：撇号随便写哪种，平行、共线、试拖；作不出来说原因；角标记取小角
+  has(await call('draw_figures', { figures: [{ name: '折叠', script: "A = point(1,2)\nC = point(0,0)\nD = point(4,0)\nCD = segment(C,D)\nA′ = reflect(A,CD)\ns = segment(A,A')\nCA = segment(C,A)\nk = angleMark(A,C,D)", check: ['len(C,A)=len(C,A′)', "perpendicular(A,A',C,D)", 'len(A,A’)>0'], check_drag: true }] }), '检查全部通过', '∠DCA = 63.43°')
+  has(await call('draw_figures', { figures: [{ name: '平行', script: 'A = point(0,0)\nB = point(4,0)\nC = point(0,2)\nl = line(A,B)\nm = parallel(l,C)\nX = intersection(l,m)' }] }), '两条线平行，没有交点')
   // 写法不同但看得懂的照样能用；看不懂的报错，不能改一半还说改好了；多写的参数要说出来
   const loose = p('写法.geosketch'); await call('create_sketch', { path: loose, script: tri.split('\n') })
   has(await call('edit_objects', { path: loose, set: ['M = point(1, 1)', 'N = point(2, 2)'], remove: 't' }), '已修改'); has(await call('read_sketch', { path: loose }), 'M = point(1, 1)', 'N = point(2, 2)')
@@ -129,7 +132,7 @@ exports.run = async ({ rpc, dir, can = {}, out, part = 0, parts = 1 }) => {
   await call('update_template', { template: id, name: '改名', script: tri + '\nM = midpoint(A, B)' })
   await call('edit_objects', { template: id, remove: ['M'] })
   await call('delete_template', { template: id })
-  has(await call('restore_template'), '改名'); await call('restore_template', { id })
+  has(await call('restore_template'), '改名'); await call('restore_template', { id }); has(await call('get_template', { template: id }), '已收藏')
   has(await call('list_templates', { favorites_only: false }), '改名')
   await call('set_favorite', { template: id, favorite: true }); await call('set_favorite', { template: id, favorite: false })
   await call('update_template', { template: '三角形', script: tri }); has(await call('delete_template', { template: '三角形' }), '恢复默认')

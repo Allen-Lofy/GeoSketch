@@ -172,12 +172,12 @@ private func roundTrip(_ objects: [GeoObject]) throws -> [GeoObject] {
     #expect(lib.categories().contains("新分类"))
     try lib.saveFavorites([t.id])
     #expect(lib.favorites() == [t.id])
-    // 删除 → 废纸篓，并取消收藏
+    // 删除 → 废纸篓；收藏记录留着，恢复以后还是收藏
     let trash = try lib.delete(t)
     #expect(trash != nil && lib.userTemplates().isEmpty && lib.trashed().map(\.id) == [t.id])
-    #expect(lib.favorites() == [])
     // 恢复
     _ = try lib.restore(t.id)
+    #expect(lib.favorites() == [t.id])
     #expect(lib.userTemplates().map(\.id) == [t.id] && lib.trashed().isEmpty)
     // 内置模板：修改后保存为覆盖，删除即恢复默认
     var b = BuiltinTemplates.all[4]

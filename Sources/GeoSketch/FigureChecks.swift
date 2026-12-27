@@ -92,25 +92,35 @@ enum FigureChecks {
         return v
     }
 
-    /// 坐标轴要盖住的图像范围：一般全要；有渐近线、冲得很高的，只要主要的那一段（至少 ±8）
-    static func covered(_ f: FunctionGeom) -> [Vec2] {
+    /// 靠近竖直渐近线时，最靠近极点的样本随步长剧变。用中间八成样本判断长尾，
+    /// 取景和自动轴范围共用同一段。只影响取景，不截断函数的定义域。
+    private static func curveExtent(_ f: FunctionGeom, forAxes: Bool) -> [Vec2] {
         guard let a = f.tMin, let b = f.tMax, b > a else { return [] }
-        let pts = (0...160).compactMap { f.point(at: a + (b - a) * Double($0) / 160) }.filter(\.isFinite), ys = pts.map(\.y).sorted()
-        guard ys.count > 20 else { return pts.filter { abs($0.y) < 8 } }
-        let k = ys.count / 20, lo = ys[k], hi = ys[ys.count - 1 - k]
-        if ys.last! - ys[0] <= 3 * (hi - lo) + 1e-9 { return pts }
-        return pts.filter { $0.y > min(-8, lo) && $0.y < max(8, hi) }
-    }
-
-    /// 有限的定义域里图像经过的地方；有渐近线的不全收进来
-    private static func drawn(_ f: FunctionGeom) -> [Vec2] {
-        guard let a = f.tMin, let b = f.tMax, b > a else { return [] }
-        let pts = (0...120).compactMap { f.point(at: a + (b - a) * Double($0) / 120) }
-        let ys = pts.map(\.y).sorted()
-        guard ys.count > 8 else { return [] }
-        let lo = ys[ys.count / 20], hi = ys[ys.count - 1 - ys.count / 20], m = max(1, hi - lo)
+        let count = forAxes ? 160 : 120
+        let pts = (0...count).compactMap { f.point(at: a + (b - a) * Double($0) / Double(count)) }.filter(\.isFinite)
+        let ys = pts.map(\.y).sorted(), n = ys.count
+        if f.isGraph, n > 20 {
+            let k = n / 10, span = max(3, (b - a) * 0.45)
+            if ys[n - 1] - ys[0] > max(span, 4 * (ys[n - 1 - k] - ys[k])) {
+                // 样本数为偶数时取中间两个的平均值，避免偏向双曲线的某一支。
+                let center = (ys[(n - 1) / 2] + ys[n / 2]) / 2
+                let kept = pts.filter { abs($0.y - center) <= span }
+                if kept.count >= n / 5 { return kept }
+            }
+        }
+        if forAxes {
+            guard n > 20 else { return pts.filter { abs($0.y) < 8 } }
+            let k = n / 20, lo = ys[k], hi = ys[n - 1 - k]
+            if ys[n - 1] - ys[0] <= 3 * (hi - lo) + 1e-9 { return pts }
+            return pts.filter { $0.y > min(-8, lo) && $0.y < max(8, hi) }
+        }
+        guard n > 8 else { return [] }
+        let lo = ys[n / 20], hi = ys[n - 1 - n / 20], m = max(1, hi - lo)
         return pts.filter { $0.y > lo - m && $0.y < hi + m }
     }
+
+    static func covered(_ f: FunctionGeom) -> [Vec2] { curveExtent(f, forAxes: true) }
+    private static func drawn(_ f: FunctionGeom) -> [Vec2] { curveExtent(f, forAxes: false) }
 
     /// 取景时还要看到的位置：函数、参数曲线有限的定义域里的样子；有无限长的坐标轴或函数时，原点周围
     static func framing(_ s: Sketch, _ g: [UUID: Geometry]) -> [Vec2] {

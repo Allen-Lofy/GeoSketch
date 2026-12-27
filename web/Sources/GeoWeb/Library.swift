@@ -248,7 +248,7 @@ extension WebApp {
                 p.caption("只向 GitHub 查询最新版本号，不发送任何个人信息。有新版时在画布上方提示，点了才下载、安装。")
             }
             p.section("窗口")
-            t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
+            t("显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)
             p.section("反馈")
             p.button("反馈问题…") { self.editor.activeSheet = .feedback }
             p.caption("在 GitHub 上提交问题或建议；发送前会让你看一眼要附带的内容。")
@@ -303,7 +303,7 @@ extension WebApp {
                 p.toggle("读取旧版（0.4.2 及以前）导出的 EE 图形", !st.value.fixedEEScale) { st.value.fixedEEScale = !$0 }
                 p.number("导出到 EE 的线宽", st.value.wsdLineWidth, 0.1...1.5, step: 0.05, unit: "mm", decimals: 2) { st.value.wsdLineWidth = $0 }
                 p.number("导出到 EE 的标签字号", st.value.eeLabelSize, 6...24, step: 0.5, unit: "磅", decimals: 1) { st.value.eeLabelSize = $0 }
-                p.caption("导出到 EE 时每个数学单位是上面的毫米数，10 mm 正好是在 EE 里新画的坐标轴的一格。打开“跟随画板缩放”后，100% 时还是这么大，200% 时大一倍。画板上有坐标轴时会换成 EE 自带的坐标轴，刻度跟着一起放大，点的坐标都对得上；没有坐标轴、要到 EE 里再画的，把 EE 坐标轴的单位长度改成一样。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，EE 认成它自带的“几何”样式。")
+                p.caption("导出到 EE 时每个数学单位是上面的毫米数，10 mm 正好是在 EE 里新画的坐标轴的一格。打开“跟随画板缩放”后，100% 时还是这么大，200% 时大一倍。画板上有坐标轴时会换成 EE 自带的坐标轴，刻度跟着一起放大，点的坐标都对得上；没有坐标轴、要到 EE 里再画的，把 EE 坐标轴的单位长度改成一样。粘贴、插入旧版导出的图时打开“读取旧版”，用完关掉；它不影响导出。标签字号为 9 磅时，字体、字号都跟着 EE 自带的“几何”样式，在 EE 里改过也一样。")
             }
             p.section("三维视角")
             t("限制下方视角（俯仰角不低于 0°）", \.limitLowerView)

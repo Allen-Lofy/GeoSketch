@@ -145,7 +145,12 @@ namespace GeoSketch
                     }
                     var seen = call("read_images", new Args { ["images"] = new[] { new Args { ["path"] = Sample() } } }, out fine);
                     test("识图", fine, fine ? "" : seen);
-                    if (fine) test("认字", seen.Contains("认出的文字"), seen);
+                    if (fine)
+                    {
+                        // 系统的文字识别对单个字母不灵，认得出整句就算能用
+                        test("认字", seen.Contains("认出的文字") || seen.Contains("上的文字"), seen);
+                        if (!seen.Contains("认出的文字") && seen.Contains("上的文字")) say("    汉字认得出，图里单个的字母没认出来。不影响画图，AI 会自己看图判断");
+                    }
                     seen = call("read_images", new Args { ["images"] = new[] { new Args { ["path"] = to("抛物线.pdf") } } }, out fine);
                     test("读 PDF", fine, fine ? "" : seen);
                     return true;

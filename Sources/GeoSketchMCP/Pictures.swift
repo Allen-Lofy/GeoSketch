@@ -49,7 +49,7 @@ func callPlatformTool(_ name: String, _ args: [String: Any]) throws -> ToolResul
         if Files.exists(dst), args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(dst.path)。要覆盖就传 overwrite=true") }
         guard Files.isDirectory(dst.deletingLastPathComponent()) else { throw ToolError(message: "文件夹不存在：\(dst.deletingLastPathComponent().path)") }
         func ids(_ key: String) throws -> [String]? {
-            guard let names = args[key] as? [String] else { return nil }
+            guard let names = (args[key] as? [String])?.map(plainPrimes) else { return nil }
             for n in names where !s.objects.contains(where: { $0.name == n }) && s.space == nil { throw ToolError(message: "没有叫 \(n) 的对象") }
             return names
         }
@@ -104,7 +104,7 @@ func readImages(_ args: [String: Any]) throws -> ToolResult {
         let u = r["units"] as? [Double] ?? [10, 10]
         text += "\(n) \(name)：宽 \(String(format: "%.1f", u[0]))、高 \(String(format: "%.1f", u[1]))。"
         let words = (r["words"] as? [[String: Any]] ?? []).prefix(60).map { w in "\(w["text"] ?? "")(\(String(format: "%.1f", w["x"] as? Double ?? 0)), \(String(format: "%.1f", w["y"] as? Double ?? 0)))" }
-        text += words.isEmpty ? "没认出文字。\n" : "认出的文字（字的中心，可能有认错、漏掉的）：\(words.joined(separator: " "))\n"
+        text += words.isEmpty ? "没认出文字（单个的字母常常认不出来，看图判读）。\n" : "认出的文字（字的中心，可能有认错、漏掉的）：\(words.joined(separator: " "))\n"
     }
     if let why = out["note"] as? String { text += why + "\n" }
     if n > 0 { text += "格子每 1 个单位一条粗线、0.5 一条细线；字母在点的旁边，点的位置以线的交点、端点为准。脚本直接用这些坐标，写完用 compare_images 对照。函数图像、坐标系的图按图上的刻度写真正的函数和坐标，不用这里的格子。" }

@@ -310,6 +310,26 @@ struct TikZExporter {
         return pts.indices.filter { keep[$0] }.map { pts[$0] }
     }
 
+    /// EE 不处理 TikZ 的 clip，渐近线附近画面外的采样点会把文档拉得很高。
+    /// 按线段裁到可见范围，曲线离开画面再回来时另起一段。
+    private func curveRuns(_ runs: [[CGPoint]], _ lo: Vec2, _ hi: Vec2) -> [[CGPoint]] {
+        var result: [[CGPoint]] = []
+        for run in runs {
+            var part: [CGPoint] = []
+            func flush() { if part.count > 1 { result.append(part) }; part = [] }
+            for (p, q) in zip(run, run.dropFirst()) {
+                let l = LineGeom(p: viewport.toWorld(p), q: viewport.toWorld(q), kind: .segment)
+                guard let (a, b) = l.clipped(to: lo, hi) else { flush(); continue }
+                let start = viewport.toScreen(a)
+                if let end = part.last, hypot(end.x - start.x, end.y - start.y) > 1e-6 { flush() }
+                if part.isEmpty { part.append(start) }
+                part.append(viewport.toScreen(b))
+            }
+            flush()
+        }
+        return result
+    }
+
     private func polyline(_ screen: [CGPoint]) -> String {
         let pts = simplify(screen).map { viewport.toWorld($0) }
         var s = ""
@@ -463,7 +483,7 @@ struct TikZExporter {
             if case .piecewise(let pw) = fg.form {
                 drawPiecewise(fg, pw: pw, style: st, wMin: wMin, wMax: wMax, out: out)
             } else {
-                let runs = SketchRenderer.sample(fg, vp)
+                let runs = curveRuns(SketchRenderer.sample(fg, vp), wMin, wMax)
                 for run in runs where run.count >= 2 {
                     out.add("\\draw[\(strokeOptions(st, out: out))] \(polyline(run));")
                 }

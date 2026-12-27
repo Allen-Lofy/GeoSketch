@@ -476,7 +476,12 @@ public enum ConstructionScript {
           let whole = rawLine.trimmingCharacters(in: .whitespaces)
           if whole.isEmpty || whole.hasPrefix("#") || whole.hasPrefix("//") { continue }
           for piece in splitSemicolons(whole) {
-            let line = piece.trimmingCharacters(in: .whitespaces)
+            // 引号外面的撇号统一（引号里是标注，照原样）
+            var quoted = false
+            let line = String(piece.trimmingCharacters(in: .whitespaces).map { ch -> Character in
+                if ch == "\"" { quoted.toggle() }
+                return !quoted && (ch == "′" || ch == "’" || ch == "ʹ") ? "'" : ch
+            })
             if line.isEmpty { continue }
             var s = Substring(line)
             // 名字 = …；名字可以省略（直接写构造）
@@ -1601,6 +1606,33 @@ public enum ConstructionScript {
     // MARK: - 检查
 
     /// 作不出来的对象（例如三点共线时的外接圆、圆内一点的切线）
+    /// 为什么作不出来：说清楚才知道怎么改，不然会照原样再试
+    private static func noPlace(_ o: GeoObject, _ s: Sketch, _ geo: [UUID: Geometry]) -> String? {
+        if let p = o.parents.first(where: { if case .undefined? = geo[$0] { return true }; return false }), let n = s[p]?.name { return "因为 \(n) 作不出来" }
+        switch o.definition {
+        case .intersection(let a, let b, _):
+            guard let g = geo[a], let h = geo[b], let m = s[a], let n = s[b] else { return nil }
+            func called(_ o: GeoObject) -> String { o.hidden ? s.describe(o) : o.name }
+            let outside = [(m, g), (n, h)].filter { if case .line(let l) = $0.1 { return l.kind != .line }; return false }.map { called($0.0) }
+            let longer = outside.isEmpty ? nil : "交点在 \(outside.joined(separator: "、")) 的延长线上，要用延长线就换成直线 line(…) [hidden]"
+            switch (g, h) {
+            case (.line(let l), .line(let k)):
+                return abs(l.direction.cross(k.direction)) < 1e-9 * l.direction.length * k.direction.length ? "两条线平行，没有交点" : longer
+            case (.line(let l), .circle(let c, let r)), (.circle(let c, let r), .line(let l)):
+                guard l.direction.length > geoEpsilon else { return nil }
+                return abs(l.direction.cross(c - l.p)) / l.direction.length > r ? "线离圆心比半径远，碰不到圆" : longer.map { $0 + "；或者换第 0、1 个交点" }
+            case (.circle(let c, let r), .circle(let d, let q)):
+                let e = c.distance(to: d)
+                return e > r + q ? "两个圆离得太远，没有交点" : e < abs(r - q) ? "一个圆在另一个圆里面，没有交点" : nil
+            default: return nil
+            }
+        case .tangent(let c, let p, _):
+            if case .circle(let o, let r)? = geo[c], case .point(let q)? = geo[p], q.distance(to: o) < r { return "点在圆里面，没有切线" }
+            return nil
+        default: return nil
+        }
+    }
+
     public static func problems(_ objects: [GeoObject]) -> [String] {
         let sketch = Sketch(objects: objects)
         let geo = Solver.solve(sketch).geometry
@@ -1609,6 +1641,7 @@ public enum ConstructionScript {
             guard case .undefined? = geo[o.id] else { return nil }
             var why = sketch.nameCycle(o.id, o.definition).map { "式子用到 \($0)，而 \($0) 又依赖 \(o.name)" }
             if why == nil { why = ctx.referenceProblem(in: o.definition.expressions) }
+            if why == nil { why = noPlace(o, sketch, geo) }
             return "\(o.name)（\(sketch.describe(o))\(why.map { "，" + $0 } ?? "")）"
         }
     }

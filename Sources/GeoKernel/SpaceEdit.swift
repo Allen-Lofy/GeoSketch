@@ -9,7 +9,7 @@ public enum SpaceEdit {
                              to scene: inout SpaceScene) throws -> SketchEdit.Changes {
         var s = scene, out = SketchEdit.Changes()
         func id(_ name: String) throws -> UUID {
-            if let o = s.objects.first(where: { $0.name == name }) { return o.id }
+            if let o = s.objects.first(where: { $0.name == plainPrimes(name) }) { return o.id }
             throw EditError("没有叫 \(name) 的对象。现有：" + s.objects.map(\.name).joined(separator: "、"))
         }
         if !remove.isEmpty {
@@ -27,13 +27,13 @@ public enum SpaceEdit {
             s.motion.removeAll { $0.target.map(gone.contains) ?? false }
         }
         for r in rename {
-            let x = try id(r.from), to = r.to.trimmingCharacters(in: .whitespaces)
+            let x = try id(r.from), to = plainPrimes(r.to.trimmingCharacters(in: .whitespaces))
             guard !to.isEmpty else { throw EditError("新名字是空的") }
             if r.from == to { continue }
             guard !s.objects.contains(where: { $0.name == to }) else { throw EditError("名字 \(to) 已经用了") }
             for i in s.objects.indices {
                 if s.objects[i].id == x { s.objects[i].name = to }
-                s.objects[i].renameReferences([r.from: to])
+                s.objects[i].renameReferences([plainPrimes(r.from): to])
             }
             out.renamed.append("\(r.from) → \(to)")
         }

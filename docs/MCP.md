@@ -81,7 +81,23 @@ AI 没学过 GeoSketch 的构造脚本，只能现看说明。为了少出错：
 - 常见图形一行画完：`square(A, B, C, D)`、`triangle(A, B, C)`、`rectangle(A, B, C, D, 3)`、`parallelogram(A, B, C, D)`……缺的顶点作出来，边也画好。
 - 顺手写的别的名字和写法也认（`circumcircle`、`foot(P, BC)`、`midpoint(BC)`、`pointOnLine(BC, t)`……），存下来的仍是标准写法。
 - 画完把图里的关系列出来（哪些点能拖、谁是谁的垂足、画了哪些线），让 AI 和题目逐条对照。
+- 作不出来的对象会说明原因，例如两条线平行、交点在延长线上。角的两条边写反时自动标小于 180° 的角；真要标大角，把度数写进 label。
 - 字母压在线上会报出来；以前的图用 `edit_objects` 的 `relabel=true` 让全部字母重新避让。
+
+### 核对折叠和拖动
+
+在 `draw_figures` 的每个图项里写 `check`。已画过折痕 CD 时，沿折痕翻折写 `A′ = reflect(A,CD)`。检查距离相等、平行、垂直和共线可以这样写。
+
+```json
+{
+  "name": "沿 CD 翻折",
+  "script": "A=(1,2)\nC=(0,0)\nD=(4,0)\nCD=segment(C,D)\nA′=reflect(A,CD)\nH=foot(A,CD)\ns=segment(A,A′)",
+  "check": ["len(C,A)=len(C,A′)", "perpendicular(A,A′,C,D)", "collinear(A,H,A′)", "len(A,H)>0"],
+  "check_drag": true
+}
+```
+
+`parallel(A,B,C,D)` 检查 AB 和 CD 的方向。数值关系支持 `=`、`<`、`>`、`<=`、`>=`。只有拖动时也必须保持的条件才打开 `check_drag`。它先查初始图，再在副本上小幅移动未锁定的自由点、直线或圆上的点，朝两个方向各试一次。适用于 400 个对象以内的二维图，默认关闭。抽查只能发现部分问题，仍要按题意核对条件是否齐全。
 
 ## 构造脚本
 

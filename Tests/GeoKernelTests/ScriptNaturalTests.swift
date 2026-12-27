@@ -4,6 +4,27 @@ import Testing
 
 /// 顺手会写的写法直接认；一行画完的图形
 struct ScriptNaturalTests {
+    /// 作不出来要说原因
+    @Test(arguments: [("l = line(A,B)\nm = parallel(l,C)\nX = intersection(l,m)", "两条线平行"), ("s = segment(A,B)\nl = line(C,D)\nX = intersection(s,l)", "s 的延长线上"),
+                      ("k = circleRadius(A,\"1\")\nl = line(C,D)\nX = intersection(k,l)", "碰不到圆"), ("k = circleRadius(A,\"1\")\nh = circleRadius(C,\"1\")\nX = intersection(k,h)", "离得太远"),
+                      ("k = circleRadius(A,\"9\")\nX = tangent(k,C)", "没有切线")])
+    func saysWhy(script: String, why: String) throws {
+        let p = ConstructionScript.problems(try ConstructionScript.parse("A = point(0,0)\nB = point(1,0)\nC = point(4,1)\nD = point(4.5,5)\n" + script + "\nE = point(0,5)" + (script.contains("tangent") ? "" : "\nEX = segment(E,X)")))
+        #expect(p.first?.contains(why) == true && (p.count < 2 || p[1].contains("因为 X 作不出来")), "\(p)")
+    }
+
+    /// 撇号写哪一种都认
+    @Test(arguments: [("A′", "A'"), ("A'", "A′"), ("A’", "A'")]) func primeVariants(name: String, use: String) throws {
+        let s = Sketch(objects: try ConstructionScript.parse("A=(1,2)\nB=(0,0)\nC=(2,0)\n\(name)=reflect(A,BC)\nx=segment(A,\(use))"))
+        #expect(try ExprParser.parse("len(A,\(use))").evaluate(EvalContext.of(s, result: Solver.solve(s))) == 4)
+    }
+
+    @Test func primeInMeasurement() throws {
+        let s = Sketch(objects: try ConstructionScript.parse("A=(1,2)\nB=(0,0)\nC=(2,0)\nA′=reflectPoint(A,BC)"))
+        let ctx = EvalContext.of(s, result: Solver.solve(s))
+        #expect(try ExprParser.parse("len(A,A′)").evaluate(ctx) == 4)
+    }
+
     static let base = "A = point(0,3)\nB = point(-1,0)\nC = point(4,0)\nO = point(1,1)\nAB = segment(A,B)\nBC = segment(B,C)\nk = circle(O,A)\n"
 
     /// 自然的写法和标准写法画出来一样
@@ -12,7 +33,7 @@ struct ScriptNaturalTests {
         ("foot(A, BC)", "foot(A,B,C)"), ("projection(A, line=BC)", "foot(A,B,C)"), ("foot(B, AC)", "foot(B,A,C)"), ("perpendicular(A, BC)", "perpendicular(BC,A)"), ("parallel(A, B, C)", "parallel(BC,A)"),
         ("tangent(C, k)", "tangent(k,C)"), ("midpoint(BC)", "midpoint(B,C)"), ("midpoint(AC)", "midpoint(A,C)"), ("pointOnLine(B, C, 0.3)", "pointOnLine(BC,0.3)"), ("pointOnSegment(BC, t=0.3)", "pointOnLine(BC,0.3)"),
         ("pointOnCircle(k, 60)", "pointOnCircle(k, pi/3)"), ("pointOnCircle(k, 6)", "pointOnCircle(k, 6)"), ("pointOn(k, 1)", "pointOnCircle(k,1)"), ("intersect(AB, BC)", "intersection(AB,BC)"), ("intersection(A, O, B, C)", "intersection(line(A,O),BC)"),
-        ("reflect(A, B, C)", "reflect(A,BC)"), ("translate(A, 2, -1)", "point(2,2)"), ("rightAngle(A,B,C)", "angleMark(A,B,C)"), ("bisector(A,B,C)", "angleBisector(A,B,C)"), ("perpendicularBisector(BC)", "perpendicularBisector(B,C)"),
+        ("reflectPoint(A, BC)", "reflect(A,BC)"), ("reflect(A, B, C)", "reflect(A,BC)"), ("translate(A, 2, -1)", "point(2,2)"), ("rightAngle(A,B,C)", "angleMark(A,B,C)"), ("bisector(A,B,C)", "angleBisector(A,B,C)"), ("perpendicularBisector(BC)", "perpendicularBisector(B,C)"),
         ("ellipse(3, 2)", "conic(ellipse,\"3\",\"2\")"), ("ellipse(a=3, b=2)", "conic(ellipse,\"3\",\"2\")"), ("parabola(\"y=x^2\")", "function(\"x^2\")"), ("sector(O,A,B)", "arc(O,A,B,sector=true)"), ("polygon([A,B,C])", "polygon(A,B,C)"),
         ("pointOnLine(segment(A,C), 0.3)", "pointOnLine(BC2,0.3)"), ("pointOnLine(BC, \"dist(A,B)/dist(B,C)/2\")", "pointOnLine(BC, sqrt(10)/10)"), ("compass(C, \"2*dist(A,B)\")", "circleRadius(C,\"2*dist(A,B)\")"),
         ("foot(midpoint(A,B), BC)", "foot(M2,B,C)"), ("pointOnCircle(k, \"pi/3\")", "pointOnCircle(k, pi/3)"),
