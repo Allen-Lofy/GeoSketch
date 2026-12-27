@@ -141,6 +141,42 @@ enum FigureChecks {
         return out
     }
 
+    /// 字母压在线上（擦到边不算）。fixed：位置固定的，打开自动避让就能躲开；auto：已经在避让，是太挤了
+    static func labelsOnLines(_ e: EditorModel) -> (auto: [String], fixed: [String]) {
+        let vp = e.viewport
+        var segs: [(owner: UUID, a: Vec2, b: Vec2)] = []
+        func path(_ id: UUID, _ ps: [Vec2]) {
+            let q = ps.map { p -> Vec2 in let s = vp.toScreen(p); return Vec2(s.x, s.y) }
+            for i in q.indices.dropFirst() where q[i].distance(to: q[i - 1]) < 1e5 { segs.append((id, q[i - 1], q[i])) }
+        }
+        for o in e.sketch.objects where !o.hidden {
+            switch e.geometry[o.id] {
+            case .line(let l)? where l.kind.isFinite: path(o.id, [l.p, l.q])
+            case .circle(let c, let r)?: path(o.id, (0...90).map { c + Vec2(cos(Double($0) * .pi / 45), sin(Double($0) * .pi / 45)) * r })
+            case .arc(let a)?: path(o.id, (0...40).map { a.point(at: a.start + a.sweep * Double($0) / 40) })
+            case .function(let f)?:
+                if let a = f.tMin, let b = f.tMax, b > a { path(o.id, (0...160).compactMap { f.point(at: a + (b - a) * Double($0) / 160) }) }
+            case .conic(let k)? where k.kind == .ellipse: k.samples(in: .zero, .zero, count: 90).forEach { path(o.id, $0) }
+            default: break
+            }
+        }
+        var auto: [String] = [], fixed: [String] = []
+        for o in e.sketch.objects where !o.hidden && o.label.visible && o.kind == .point {
+            guard let r = SketchRenderer.labelRect(o, geometry: e.geometry, viewport: vp, context: e.evalContext, layout: e.labelLayout) else { continue }
+            let q = r.insetBy(dx: min(3, r.width * 0.2), dy: min(3, r.height * 0.2)), box = LabelLayout.Box(x: q.minX, y: q.minY, w: q.width, h: q.height)
+            guard segs.contains(where: { box.length(of: $0.a, $0.b) > 3 }) else { continue }
+            if o.label.auto { auto.append(o.name) } else { fixed.append(o.name) }
+        }
+        return (auto, fixed)
+    }
+
+    /// 字母压线的提示
+    static func pressed(_ e: EditorModel) -> [String] {
+        let p = labelsOnLines(e)
+        return (p.auto.isEmpty ? [] : ["字母压在线上（太挤，避不开）：\(p.auto.joined(separator: "、"))。把那里的点拉开一些，或者给大一点的 width、height"])
+            + (p.fixed.isEmpty ? [] : ["字母压在线上（位置是固定的）：\(p.fixed.joined(separator: "、"))。脚本里去掉 autoLabel=false、labelDx、labelDy；文件用 edit_objects 的 relabel=true 重新避让"])
+    }
+
     /// 多半是画漏、画错了的地方：角的一边没画、曲线刚过交点就断、立体里两条线在画面上重合
     static func slips(_ e: EditorModel) -> [String] {
         let s = e.sketch, g = e.geometry, shown = s.objects.filter { !$0.hidden }

@@ -853,6 +853,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         switch r.v {
         case "png": SpaceWebExporter.exportPNG(sp); return done()
         case "svg": SpaceWebExporter.exportSVG(sp); return done()
+        case "pdf": SpaceWebExporter.exportPDF(sp); return done()
         case "tikz":
             let code = SpaceWebExporter.tikz(sp)
             _ = done()

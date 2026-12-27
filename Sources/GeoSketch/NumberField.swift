@@ -24,27 +24,13 @@ struct NumberField: View {
     private var allowed: ClosedRange<Double> { limits ?? range }
 
     var body: some View {
-        HStack(spacing: 6) {
-            MathText(title)
-                .lineLimit(1)
-                .fixedSize()
-            Slider(value: Binding(
-                get: { min(max(value, range.lowerBound), range.upperBound) },
-                set: { set(($0 / step).rounded() * step) }
-            ), in: range)
-            .controlSize(.small)
-            TextField("", text: $text)
-                .labelsHidden()          // 不然表单会给空标签留一行，数字框被挤到下面
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .monospacedDigit()
-                .frame(width: preservePrecision ? 68 : 54)
-                .focused($focused)
-                .onSubmit { commit(); FieldCommit.begin(token, commit) }   // 回车后还在输入框里
-            if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
-            Stepper("", onIncrement: { set(snapped(value) + step) }, onDecrement: { set(snapped(value) - step) })
-                .labelsHidden()
-                .controlSize(.small)
+        // 名字太长、滑块放不下时，名字单独占一行（不然滑块被挤得只剩一个圆把手）
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { name; controls }
+            VStack(alignment: .leading, spacing: 4) {
+                name
+                HStack(spacing: 6) { controls }
+            }
         }
         .onAppear { text = format(value) }
         .onChange(of: value) { _, v in if !focused { text = format(v) } }
@@ -58,6 +44,34 @@ struct NumberField: View {
             }
         }
         .onDisappear { FieldCommit.end(token) }
+    }
+
+    private var name: some View {
+        MathText(title)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    @ViewBuilder private var controls: some View {
+        Slider(value: Binding(
+            get: { min(max(value, range.lowerBound), range.upperBound) },
+            set: { set(($0 / step).rounded() * step) }
+        ), in: range)
+        .labelsHidden()              // 表单会给空标签留一段空白
+        .controlSize(.small)
+        .frame(minWidth: 44, idealWidth: 44)
+        TextField("", text: $text)
+            .labelsHidden()          // 不然表单会给空标签留一行，数字框被挤到下面
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .frame(width: preservePrecision ? 68 : 54)
+            .focused($focused)
+            .onSubmit { commit(); FieldCommit.begin(token, commit) }   // 回车后还在输入框里
+        if !unit.isEmpty { Text(unit).foregroundStyle(.secondary) }
+        Stepper("", onIncrement: { set(snapped(value) + step) }, onDecrement: { set(snapped(value) - step) })
+            .labelsHidden()
+            .controlSize(.small)
     }
 
     /// 微调时先对齐到步长的整数倍（例如 3.29 → 3.5 / 3）

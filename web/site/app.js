@@ -13,12 +13,24 @@ const PRE = 'geosketch.'
 const native = window.geoNative   // Windows 桌面端（windows/bridge.js）：系统剪贴板、文件、窗口；在浏览器里没有
 const prefs = {}
 for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(PRE)) prefs[k.slice(PRE.length)] = localStorage.getItem(k) }
-hooks.store = (k, v) => { try { v === null ? localStorage.removeItem(PRE + k) : localStorage.setItem(PRE + k, v) } catch { note('浏览器的存储空间满了，这次的设置或模板没有存下来') } }
+// Windows 版：设置、模板另存成文件，和 MCP 共用（windows/SharedStore.cs）；本地存储里留一份一样的。AI 的密钥只留在本地存储
+const LOCAL = ['aiConfig'], shared = !!native?.prefs
+if (shared) {
+  let r = await native.prefs()
+  if (!r.ready) { await native.fill({ prefs: Object.fromEntries(Object.entries(prefs).filter(([k]) => !LOCAL.includes(k))) }); r = await native.prefs() }
+  for (const k of Object.keys(prefs)) if (!LOCAL.includes(k) && !(k in r.prefs)) { delete prefs[k]; localStorage.removeItem(PRE + k) }
+  for (const [k, v] of Object.entries(r.prefs)) if (!LOCAL.includes(k)) { prefs[k] = v; try { localStorage.setItem(PRE + k, v) } catch { } }
+  native.onstored = ({ k, v }) => {
+    try { v === null ? localStorage.removeItem(PRE + k) : localStorage.setItem(PRE + k, v) } catch { }
+    if (window.geo) { call('stored', { k, v }); ui.changed() } else if (v === null) delete prefs[k]; else prefs[k] = v
+  }
+}
+hooks.store = (k, v) => { const file = shared && !LOCAL.includes(k); if (file) native.store({ k, v }).catch(e => note('这次的设置或模板没有存下来：' + e.message)); try { v === null ? localStorage.removeItem(PRE + k) : localStorage.setItem(PRE + k, v) } catch { if (!file) note('浏览器的存储空间满了，这次的设置或模板没有存下来') } }
 hooks.download = (n, t, b) => {
   if (native) return void native.exportFile({ name: n.replace(/^图形\./, docName() + '.'), data: b64(b) }).then(ok => ok && note('已导出')).catch(e => note('没有导出：' + e.message))
-  const a = el('a'); a.href = URL.createObjectURL(new Blob([b], { type: t })); a.download = n === '图形.png' ? $('doc-name').value + '.png' : n === '图形.tex' ? $('doc-name').value + '.tex' : n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
-// 别的窗口、Windows 版的 MCP 改了设置、工作区或模板：跟着更新
-addEventListener('storage', e => { if (e.key?.startsWith(PRE) && window.geo) { call('stored', { k: e.key.slice(PRE.length), v: e.newValue }); ui.changed() } })
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([b], { type: t })); a.download = n.replace(/^图形\./, $('doc-name').value + '.'); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000) }
+// 别的窗口改了设置、工作区或模板：跟着更新。Windows 版走 onstored，密钥除外
+addEventListener('storage', e => { if (e.key?.startsWith(PRE) && window.geo && (!shared || LOCAL.includes(e.key.slice(PRE.length)))) { call('stored', { k: e.key.slice(PRE.length), v: e.newValue }); ui.changed() } })
 let extraNote = '', noteAt = 0
 // 运动控制台的时间轴：每帧问内核现在的时间；拖动时跳到那一刻
 let tlLen = 0, tlDrag = false
@@ -289,10 +301,6 @@ const ai = native ? setupAssistant(native, () => openPrefs(8)) : null
 const toggleAI = () => showTab(tab === 'a' && !$('side').hidden ? lastTab : 'a')
 call('platform', { v: (native ? 'Windows 版 ' + String(native.version || '') : '网页版') + '|' + navigator.userAgent })
 if (native) { call('native', { v: native.exe }); $('b-ai').onclick = toggleAI; $('ai-close').onclick = () => showTab(lastTab) }
-// MCP 握手的回答先准备好，AI 客户端第一次连接就能马上得到（windows/Mcp.cs 的 McpHello）
-if (native?.mcpHello) setTimeout(() => {
-  try { native.mcpHello({ replies: JSON.stringify(Object.fromEntries(['initialize', 'tools/list', 'prompts/list'].map(m => [m, JSON.parse(call('mcp', { v: JSON.stringify({ jsonrpc: '2.0', id: 1, method: m, params: {} }) }))]))) }).catch(() => {}) } catch { }
-}, 1500)
 const helpBody = i => { const f = document.createDocumentFragment(); for (const [tag, lines] of [['ol', i.steps], ['ul', i.tips]]) if (lines.length) { const l = el(tag); for (const t of lines) l.append(el('li', '', keys(t))); f.append(l) } return f }
 /** 正在使用的工具：置顶、标蓝。换工具时只换这一块，下面展开的条目不动 */
 function drawHelpNow() {
@@ -367,19 +375,34 @@ async function checkUpdate(manual) {
   const [mine, dev] = String(native.version).split('-dev+')
   if (!manual && (dev || !call('checksUpdates') || Date.now() - (Number(localStorage.updateCheckedAt) || 0) < 864e5)) return
   try {
-    const r = await fetch('https://api.github.com/repos/Allen-Lofy/GeoSketch/releases/latest', { cache: 'no-store' })
+    const r = await fetch(native.updateApi || 'https://api.github.com/repos/Allen-Lofy/GeoSketch/releases/latest', { cache: 'no-store' })
     if (!r.ok) throw new Error(r.status)
-    const v = String((await r.json()).tag_name || '').replace(/^v/, '')
+    const release = await r.json(), v = String(release.tag_name || '').replace(/^v/, '')
     localStorage.updateCheckedAt = Date.now()
     if (!/^\d+(\.\d+)+$/.test(v) || !newer(v, mine)) { if (manual) alert('已经是最新版（' + mine + '）'); return }
     if (!manual && localStorage.updateSkipped === v) return
-    const bar = $('update'), a = el('a', 'btn primary', '下载页'), skip = el('button', '', '跳过这一版'), no = el('button', 'icon', '✕')
-    a.href = 'https://github.com/Allen-Lofy/GeoSketch/releases/tag/v' + v; a.target = '_blank'; a.rel = 'noopener'
-    a.onclick = no.onclick = () => { bar.hidden = true }; skip.onclick = () => { localStorage.updateSkipped = v; bar.hidden = true }
-    no.title = '这次不看'; no.setAttribute('aria-label', '关闭')
-    bar.replaceChildren(el('span', '', 'GeoSketch ' + v + ' 可以更新了'), a, skip, no); bar.hidden = false
+    offerUpdate(v, (release.assets || []).find(a => /^GeoSketch-Setup-.*\.exe$/.test(a.name) && /^sha256:[0-9a-f]{64}$/i.test(a.digest)))
     if (manual) $('prefs').hidden = true
   } catch { if (manual) alert('连不上 GitHub，请检查网络') }
+}
+/// 画布上方的提示条：点“更新”才下载，下载好点了才装。setup：发布里的安装程序；没有就只给下载页
+function offerUpdate(v, setup) {
+  const bar = $('update'), hide = () => { bar.hidden = true }
+  const button = (t, run, kind = '') => { const b = el('button', kind, t); b.onclick = run; return b }
+  const page = t => { const a = el('a', 'btn', t); a.href = 'https://github.com/Allen-Lofy/GeoSketch/releases/tag/v' + v; a.target = '_blank'; a.rel = 'noopener'; return a }
+  const show = (text, ...rest) => { bar.replaceChildren(el('span', '', text), ...rest); bar.hidden = false }
+  const no = button('✕', hide, 'icon'); no.title = '这次不看'; no.setAttribute('aria-label', '关闭')
+  const mb = n => (n / 1e6).toFixed(1)
+  const download = async () => {
+    show('正在下载 GeoSketch ' + v + '…', button('取消', () => native.updateCancel()))
+    native.onupdated = ({ got }) => { bar.firstChild.textContent = `正在下载 GeoSketch ${v}：${mb(got)} / ${mb(setup.size)} MB` }
+    try { await native.update({ url: setup.browser_download_url, sha256: setup.digest.slice(7).toLowerCase(), version: v }) }
+    catch (e) { if (e.message === '取消了') return start(); return show('没有下载成功：' + e.message, button('再试一次', download, 'primary'), page('下载页'), no) }
+    // 解压就用的那一份：装到电脑上，以后就在原地更新
+    show(`GeoSketch ${v} 下载好了` + (native.installed ? '' : '，会装进电脑，以后从开始菜单打开'), button('重新打开并更新', () => native.updateNow(), 'primary'), button('以后再说', hide))
+  }
+  const start = () => show('GeoSketch ' + v + ' 可以更新了', ...(setup ? [button('更新', download, 'primary'), page('更新内容')] : [page('下载页')]), button('跳过这一版', () => { localStorage.updateSkipped = v; hide() }), no)
+  start()
 }
 setTimeout(() => checkUpdate(false), 3000)
 $('prefs-reset').onclick = () => { call('resetPage'); ui.changed() }
@@ -589,6 +612,7 @@ async function exportAny3() {
   if (!native || !native.exportAny) { run('cmd:exportPNG')(); return }
   const pngB = await grabExport('cmd:exportPNG')
   const svgB = await grabExport('cmd:exportSVG')
+  const pdfB = await grabExport('cmd:exportPDF')
   const png = pngB && pngB.length ? b64(pngB) : ''
   const svgText = svgB && svgB.length ? new TextDecoder().decode(svgB) : ''
   const emf = (native.svgToEmf && svgText) ? await native.svgToEmf({ svg: svgText }).catch(() => '') : ''
@@ -607,6 +631,7 @@ async function exportAny3() {
   const items = []
   if (png) items.push(['png', 'PNG 图片', png])
   if (svgText) items.push(['svg', 'SVG 矢量', b64(new TextEncoder().encode(svgText))])
+  if (pdfB?.length) items.push(['pdf', 'PDF 矢量', b64(pdfB)])
   if (emf) items.push(['emf', 'EMF 矢量图', emf])
   if (wsd) items.push(['wsd', 'EduEditer 图形 (WSD)' + wsdSize, wsd])
   if (!items.length) { note('画板是空的，没有可导出的内容'); return }
@@ -630,6 +655,7 @@ const pluginItems = exportsOnly => call('pluginMenu').filter(c => !exportsOnly |
 const exportItems = () => state.is3D ? spaceExportItems() : [...flatExportItems(), ...pluginItems(true)]
 const spaceExportItems = () =>
   [{ t: '导出 PNG', run: () => { call('spaceExport', { v: 'png' }); ui.changed() } },
+     { t: '导出 PDF', run: () => { call('spaceExport', { v: 'pdf' }); ui.changed() } },
      { t: '导出 SVG', run: () => { call('spaceExport', { v: 'svg' }); ui.changed() } },
      { t: '导出动画（MP4 / GIF）…', run: () => { call('spaceRecord'); ui.changed() } },
      { sep: 1 },
@@ -638,8 +664,8 @@ const spaceExportItems = () =>
      { t: '拷贝整个场景', run: () => copy(false, false, null, true) },
      { t: '拷贝 TikZ 代码', run: copySpaceTikZ }]
 const flatExportItems = () => (native && native.exportAny)
-    ? [{ t: '导出…（PNG / SVG / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
-    : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+    ? [{ t: '导出…（PNG / SVG / PDF / EMF / WSD）', run: () => { exportAny3() } }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
+    : [{ t: '导出 PNG', run: run('cmd:exportPNG') }, { t: '导出 PDF', run: run('cmd:exportPDF') }, { t: '导出 SVG', run: run('cmd:exportSVG') }, { t: '导出 TikZ…', k: '⇧⌘T', run: run('cmd:exportTikZ') }, { t: '导出动画（MP4 / GIF）…', run: run('cmd:exportVideo') }, { sep: 1 }, { t: '拷贝', k: '⌘C', run: () => copy(false) }, { t: '拷贝为 SVG', run: () => copy(false, true) }]
 $('b-export').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); popupMenu(r.right - 170, r.bottom + 4, exportItems()) }
 
 const menus = {

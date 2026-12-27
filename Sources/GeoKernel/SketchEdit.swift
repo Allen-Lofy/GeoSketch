@@ -8,6 +8,8 @@ public struct EditError: LocalizedError, CustomStringConvertible {
 /// 增量修改和测量（MCP 用）
 public enum SketchEdit {
     public struct Changes: Equatable {
+        /// 新加的点改了什么构造、哪些关系拖动后不成立（见 makeDraggable）
+        public var drag = Sketch.DragReport()
         public var removed: [String] = [], renamed: [String] = [], modified: [String] = [], added: [String] = []
         public var isEmpty: Bool { removed.isEmpty && renamed.isEmpty && modified.isEmpty && added.isEmpty }
         public var text: String {
@@ -17,8 +19,8 @@ public enum SketchEdit {
     }
 
     /// 依次：删除 → 改名 → 执行脚本（已有的名字是重新定义，没写的属性保持原样；新名字是新增）。
-    /// 任何一步不成立就抛错，s 不变
-    public static func apply(remove: [String] = [], cascade: Bool = false, rename: [(from: String, to: String)] = [], script: String = "",
+    /// 任何一步不成立就抛错，s 不变。mine：同一次作图里前几步加的，和这次新加的一样看待
+    public static func apply(remove: [String] = [], cascade: Bool = false, rename: [(from: String, to: String)] = [], script: String = "", mine: Set<UUID> = [],
                              to s: inout Sketch) throws -> Changes {
         var t = s
         var out = Changes()
@@ -57,6 +59,8 @@ public enum SketchEdit {
                 throw EditError("脚本有错误，什么都没改：\n" + (all.isEmpty ? e.description : all.joined(separator: "\n")))
             }
             t.placeLabels(script: script, old: before.objects)
+            let had = Set(before.objects.map(\.id))
+            out.drag = t.makeDraggable(among: Set(t.objects.map(\.id)).subtracting(had).union(mine))
             for o in t.objects {
                 if let old = before[o.id] { if old != o { out.modified.append(o.name) } } else { out.added.append(o.name) }
             }

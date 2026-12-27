@@ -79,6 +79,12 @@ enum FigureBatch {
             return data
         }
 
+        /// 字母压在线上的提示
+        @MainActor var pressed: [String] {
+            guard case .flat(let e) = self else { return [] }
+            return FigureChecks.pressed(e)
+        }
+
         @MainActor var checks: [String] {
             guard case .flat(let e) = self else {
                 guard case .space(let e) = self, e.scene.view.preset == .oblique, e.scene.objects.contains(where: { o in
@@ -88,7 +94,7 @@ enum FigureBatch {
                 return ["球在斜二测里会画成椭圆：把 view(preset=oblique) 改成 view(preset=isometric)"]
             }
             let clash = FigureChecks.labelClashes(e), over = FigureChecks.textOverlaps(e)
-            return (clash.isEmpty ? [] : ["标签互相压住：" + clash.joined(separator: "、")]) + (over.isEmpty ? [] : ["文字压在图形上：" + over.joined(separator: "、")]) + FigureChecks.slips(e)
+            return (clash.isEmpty ? [] : ["标签互相压住：" + clash.joined(separator: "、")]) + (over.isEmpty ? [] : ["文字压在图形上：" + over.joined(separator: "、")]) + pressed + FigureChecks.slips(e)
         }
     }
 
@@ -103,7 +109,15 @@ enum FigureBatch {
             autoreleasepool {
                 var r: [String: Any] = [:]
                 do {
-                    let f = Figure(try sketch(item["sketch"]), size: size, style: style, settings: p.settings, keep: Set(item["keep"] as? [String] ?? []))
+                    let s = try sketch(item["sketch"]), keep = Set(item["keep"] as? [String] ?? [])
+                    var f = Figure(s, size: size, style: style, settings: p.settings, keep: keep)
+                    // 太挤，字母避不开线：没指定画面大小时放大一些再排（字的大小不变）
+                    if req["width"] == nil, req["height"] == nil, !f.pressed.isEmpty {
+                        for k in [1.3, 1.7] {
+                            let g = Figure(s, size: CGSize(width: size.width * k, height: size.height * k), style: style, settings: p.settings, keep: keep)
+                            if g.pressed.isEmpty { f = g; break }
+                        }
+                    }
                     for (format, path) in item["files"] as? [String: String] ?? [:] {
                         try write(f.file(format, scale: scale, factor: factor), to: path)
                     }

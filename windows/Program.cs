@@ -26,8 +26,11 @@ namespace GeoSketch
         {
             if (args.Contains("--mcp")) { Mcp.Run(); return; }
             if (args.Contains("--mcp-check")) { McpCheck.Run(args.Contains("--quiet")); return; }
+            if (args.Contains("--install")) { Application.EnableVisualStyles(); Install.Run(args); return; }
+            if (args.Contains("--uninstall")) { Application.EnableVisualStyles(); Install.Uninstall(args.Contains("--quiet")); return; }
             args = args.Where(a => a != "--dev").ToArray();
-            if (!File.Exists(Path.Combine(Home, "site", "geo.wasm")) || !File.Exists(Path.Combine(Home, "Microsoft.Web.WebView2.WinForms.dll")))
+            if (!File.Exists(Path.Combine(Home, "site", "geo.wasm")) || !File.Exists(Path.Combine(Home, "Microsoft.Web.WebView2.WinForms.dll"))
+                || !File.Exists(Path.Combine(Home, "GeoSketch.exe.config")))     // 没有它，网上下载的 DLL 会被系统拦下
             {
                 MessageBox.Show("缺少文件。请先把整个压缩包解压出来，再运行里面的 GeoSketch.exe。", "GeoSketch", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -39,9 +42,21 @@ namespace GeoSketch
                 if (!first && !ReplaceOther() && Send(args)) return;
                 Directory.CreateDirectory(Data);
                 FileType.Refresh();
+                Updater.Clean();
                 Current = new Program();
-                Current.OpenAll(args);
+                try { Current.OpenAll(args); }
+                catch (Exception e) when (e is FileLoadException || e is BadImageFormatException || e is FileNotFoundException || e is TypeInitializationException)
+                {
+                    // 压缩包没解锁、策略不让运行：DLL 载入不了
+                    StartProblem.Log("程序文件载入不了", e);
+                    MessageBox.Show("Windows 不让 GeoSketch 载入自己的文件：\n" + e.Message + "\n\n请删掉解压出来的文件夹，右键下载的压缩包 → 属性，勾上最下面的“解除锁定”，点“确定”，再重新解压、运行。",
+                                    "GeoSketch 打不开", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
                 Application.Run(Current);
+                if (Current.updating)
+                    try { Updater.Start(); }
+                    catch (Exception e) { StartProblem.Log("更新没有开始", e); MessageBox.Show("没有更新：" + e.Message, "GeoSketch", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
                 GC.KeepAlive(mutex);
             }
         }
@@ -51,7 +66,11 @@ namespace GeoSketch
             ui.CreateControl();
             _ = ui.Handle;
             new Thread(Listen) { IsBackground = true }.Start();
+            // MCP 改的设置、模板马上看得到
+            watch.Tick += (o, e) => { try { SharedStore.Refresh(); } catch (Exception x) { StartProblem.Log("读不了共用的设置", x); watch.Stop(); } };
+            watch.Start();
         }
+        readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 1000 };
 
         /// 每个参数一个文件；没有就开一张空画板
         void OpenAll(string[] args)
@@ -60,6 +79,14 @@ namespace GeoSketch
             if (docs.Count == 0) NewBoard(null, null);
             foreach (var d in docs) NewBoard(d, null);
         }
+
+        /// 关掉全部窗口，然后更新。有没存的画板会照常问；点了取消就不更新了
+        public void CloseToUpdate()
+        {
+            updating = true;
+            foreach (var w in windows.ToList()) w.Close();
+        }
+        bool updating;
 
         /// 开一张画板：放进最近用过的窗口，没有窗口才新开。
         /// slot：自动备份的编号，恢复上次没正常关闭的画板时指定
@@ -74,6 +101,7 @@ namespace GeoSketch
             var n = slot ?? Enumerable.Range(0, 100000).First(i => !used.Contains(i));
             var board = new Board(n, !started, doc);
             started = true;
+            board.CloseCancelled += () => updating = false;
             var window = windows.LastOrDefault() ?? NewWindow(null);
             window.Add(board);
             window.Show(board);
@@ -132,6 +160,27 @@ namespace GeoSketch
                                         "GeoSketch", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return false;
                 }
             }
+        }
+
+        /// 安装、卸载之前：请开着的画板窗口存好、关掉（MCP 不管）。返回 false 是用户不关。quiet：不问，等 10 秒
+        public static bool CloseAll(bool quiet)
+        {
+            using (var me = System.Diagnostics.Process.GetCurrentProcess())
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName("GeoSketch"))
+                    using (p)
+                    {
+                        try { if (p.Id == me.Id || p.SessionId != me.SessionId || IsMcp(p.Id) || p.HasExited) continue; } catch { continue; }
+                        while (true)
+                        {
+                            Native.CloseWindows(p.Id);
+                            var gone = false;
+                            for (var idle = 0; idle < 20 && !gone; idle = !quiet && Native.HasDialog(p.Id) ? 0 : idle + 1) gone = p.WaitForExit(500);
+                            if (gone) break;
+                            if (quiet || MessageBox.Show("GeoSketch 还开着。\n\n请在它的窗口里存好画板并关掉所有窗口，再点“重试”。",
+                                                         "GeoSketch", MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry) return false;
+                        }
+                    }
+            return true;
         }
 
         static System.Diagnostics.Process Other(out string version)

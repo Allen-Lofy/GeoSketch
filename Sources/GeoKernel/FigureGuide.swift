@@ -3,11 +3,19 @@ import Foundation
 /// 画图的规矩：AI 助手的提示词和 MCP 共用
 public enum FigureGuide {
     public static let construct = #"""
-    - 用真正的几何构造（中点、垂足、交点、切线……），不要用算好的坐标凑，这样用户拖动时关系不变。自由点取整齐的坐标，图形放在可见范围中间，大小合适，一般位置不要画成特殊图形。有专门的构造就用它：外接圆 circle3、内切圆 incircle、四心 triangleCenter、垂足 foot；作某个心时，把说明它的线（高、中线、角平分线等，画成到垂足、中点的线段）用虚线画出来。
+    - 用真正的几何构造（中点、垂足、交点、切线……），不要用算好的坐标凑，这样用户拖动时关系不变。自由点越少越好：只有真正可以随便拖的点（一般两三个）写坐标，题目说的正方形、平行四边形、直角、等长、“在边上”、中点、垂足都要作出来。
+      一行画完（缺的顶点自动作出来，边叫 AB、BC……）：square(A, B, C, D)、rectangle(A, B, C, D, 3)、rhombus(A, B, C, D, 60)、equilateral(A, B, C) 先写 A、B；parallelogram(A, B, C, D) 先写 A、B、C；triangle(A, B, C)
+      直角三角形：过直角顶点作 perpendicular，另一个顶点用 pointOnLine；等腰：B = rotate(C, A, "40") 或 pointOnCircle
+      边 BC 上的点 F：F = pointOnLine(BC, 0.3)，不要把边拆成两段来画；CF = AE：k = compass(C, A, E) [hidden]，F = intersection(k, BC)；CF = 2AE：k = circle(C, r="2*dist(A,E)") [hidden]
+      标长度时写动态的数，例如 label="AB={{len(A,B)}}"，拖动时跟着变；题目给定的数才写死。
+    - 自由点取整齐的坐标，图形放在可见范围中间，大小合适，一般位置不要画成特殊图形。有专门的构造就用它：外接圆 circle3、内切圆 incircle、四心 triangleCenter、垂足 foot；作某个心时，把说明它的线（高、中线、角平分线等，画成到垂足、中点的线段）用虚线画出来。
     """#
 
+    /// 每个能写脚本的工具都带上的几句：有的 AI 软件不一次给全部说明，有的 AI 不看 draw_figures
+    public static let short = "脚本的写法见 draw_figures 的说明（或 script_reference，topic=examples 是题目和写法的对照）。先数清题目里的点、线、条件，再写：只有能随便拖的两三个点写坐标，其余的作出来，用户拖动时关系才不变。square(A,B,C,D)、triangle(A,B,C)、foot(P,BC)、pointOnLine(BC,0.3) 都可以直接写。不要写 labelDx、labelDy，字母会自动避让；角的度数、边长写在角标记、线段自己的 label 里，不要另放 text。"
+
     public static let composition = #"""
-    - 只为构造服务的线和点一律加 hidden；辅助线用虚线。函数和线一般不显示标签。坐标轴不写范围、不写 grid。标签写 autoLabel 让它自动避让，不要写 labelDx、labelDy。
+    - 只为构造服务的线和点一律加 hidden；辅助线用虚线。函数和线一般不显示标签。坐标轴不写范围、不写 grid。字母会自动避让，不要写 labelDx、labelDy（真要固定位置时再加 autoLabel=false）。题目里有字母的点都要看得见字母。
     - 不要让直线贯穿整个画面：作交点用的直线加 hidden，再画需要的线段。要看得出是直线时，两头各伸出一点：
       l = line(A, B) [hidden]
       E1 = pointOnLine(l, -0.25) [hidden]

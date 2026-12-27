@@ -8,7 +8,8 @@ const cube = 'O = point3(0, 0, 0)\nc = cube(O, 2)'
 const inner = /Error Domain|DecodingError|typeMismatch|keyNotFound|dataCorrupted|ToolError|Failure\(|Optional\(|内核出错|The operation couldn|The data couldn|没有返回结果/
 
 /** part、parts：乱填和刁钻的部分分成几路同时跑时，这是第几路 */
-exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
+// can：这个环境里能做的。images：打开图片（认图、对照）；mp4：写视频
+exports.run = async ({ rpc, dir, can = {}, out, part = 0, parts = 1 }) => {
   let turn = 0; const mine = () => turn++ % parts === part
   let slowest = ['', 0]
   const send = async (name, args) => {
@@ -32,7 +33,7 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   const p = n => path.join(dir, n)
 
   // ---------- 正常用一遍 ----------
-  const formats = ['png', 'svg', 'tikz', 'geosketch', ...(mac ? ['pdf'] : [])]
+  const formats = ['png', 'svg', 'tikz', 'geosketch', 'pdf']
   const many = await call('draw_figures', { output_dir: p('图'), formats, figures: [
     { name: '三角形', script: tri, check: ['len(B,C)=5'] },
     { name: '抛物线', script: 'a = slider(-0.7, -5, 5)\nax = axes()\nf = function("ax^2+1")' },
@@ -62,19 +63,40 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   const board = p('画板.geosketch'), board3 = p('三维.geosketch')
   await call('create_sketch', { path: board, script: tri }); await call('create_sketch', { path: board3, script: cube })
   has(await call('create_sketch', { path: board, script: tri }, true), '已存在')
+  has(await call('open_sketch', { path: board }), '已经在 GeoSketch'); await call('open_sketch')
+  has(await call('open_sketch', { path: p('没有.geosketch') }, true), '没有这个文件')
   has(await call('create_sketch', { path: p('没有/a.geosketch'), script: tri }, true), '文件夹不存在')
   await call('edit_objects', { path: board, set: 'C = point(0, 6)', rename: [{ from: 'A', to: 'O' }] })
   const before = fs.readFileSync(board, 'utf8')
   has(await call('edit_objects', { path: board, remove: ['O'], set: 'Z = point(1, 1)' }, true), '依赖')
   assert.equal(fs.readFileSync(board, 'utf8'), before)
   await call('edit_objects', { path: board3, set: 'P = point3(1, 1, 5)' })
+  // 凑坐标的正方形换成构造，拖 B 时整个跟着变；看得见却没字母的点要说；AI 估的标签位置不用
+  const drag = p('拖动.geosketch'), sq = 'A = point(0,0) [labelDx=9]\nB = point(3,0)\nC = point(3,3)\nD = point(0,3)\nE = point(1,0)\nQ = point(2,1) [showLabel=false]\nR = point(1,2) [showLabel=false, dot=false]\np = polygon(A,B,C,D)\nAB = segment(A,B)'
+  has(await call('create_sketch', { path: drag, script: sq }), '正方形 ABCD', 'E 是 AB 上的点', '没有字母的点：Q')
+  await call('edit_objects', { path: drag, set: 'B = point(2, 2)' }); has(await call('measure', { path: drag, expressions: ['len(A,D)', 'angle(A,D,C)', 'len(A,E)/len(A,B)'] }), '2\\sqrt{2}', '= 90', '1}{3}')
+  const dragged = JSON.parse(fs.readFileSync(drag, 'utf8')).objects, pt = n => dragged.find(o => o.name === n); assert(pt('A').label.auto && pt('Q').label.auto && pt('R').hidden && !pt('Q').hidden)
+  has(await call('draw_figures', { figures: [{ name: '凑坐标', script: sq }] }), '正方形 ABCD'); assert(!(await call('draw_figures', { figures: [{ name: '凑坐标', script: sq }], style: 'none' })).text.includes('正方形 ABCD'))
+  // 一行画完、列出关系；字母压线要说，relabel 一次重排
+  has(await call('draw_figures', { figures: [{ name: '一行', script: 'A = point(0,0)\nB = point(4,0)\nsquare(A,B,C,D)\nE = midpoint(BC)\nAE = segment(A,E)' }] }), '图里现在是', 'C、D 由 AB 作正方形', '实线：AB、BC、CD、DA、AE')
+  const old = p('旧图.geosketch'); await call('create_sketch', { path: old, script: 'A = point(0,0) [labelDx=2, labelDy=2, autoLabel=false]\nB = point(3,0)\nC = point(3,3)\ntriangle(A,B,C)' })
+  has(await call('preview', { path: old }), '字母压在线上（位置是固定的）：A', 'relabel'); has(await call('export_figure', { path: old, format: 'png', output: p('旧图.png') }), '字母压在线上')
+  has(await call('edit_objects', { path: old, relabel: true }), '重新排了 1 个字母'); assert(!(await call('preview', { path: old })).text.includes('压在线上'))
+  has(await call('script_reference', { topic: 'examples' }), '题目 → 写法', 'square(A, B, C, D)')
+  // 写法不同但看得懂的照样能用；看不懂的报错，不能改一半还说改好了；多写的参数要说出来
+  const loose = p('写法.geosketch'); await call('create_sketch', { path: loose, script: tri.split('\n') })
+  has(await call('edit_objects', { path: loose, set: ['M = point(1, 1)', 'N = point(2, 2)'], remove: 't' }), '已修改'); has(await call('read_sketch', { path: loose }), 'M = point(1, 1)', 'N = point(2, 2)')
+  has(await call('edit_objects', { path: loose, remove: '["M"]', rename: '[{"from":"N","to":"K"}]' }), '已修改'); has(await call('measure', { path: loose, expressions: 'x(K)' }), '2')
+  has(await call('edit_objects', { path: loose, remove: ['K'], set: { a: 1 } }, true), 'set 要写成'); has(await call('read_sketch', { path: loose }), 'K = point(2, 2)')
+  has(await call('edit_objects', { path: loose, remove: ['K'], add: 'Q = point(5, 5)' }), '没有参数 add')
+  has(await call('create_sketch', { path: loose, script: tri, overwrite: 'true' }), '已覆盖')
   has(await call('read_sketch', { path: board }), 'C = point(0, 6)'); has(await call('read_sketch', { path: board3 }), 'cube(O, 2)', 'P = point3')
   has(await call('measure', { path: board, expressions: ['len(O,C)', 'area(t)'] }), '6', '12')
   await call('measure', { path: board3 })
   // 新画的标签自动避让；写了位置的、原来就有的不动
   const labels = p('标签.geosketch'), auto = () => Object.fromEntries(JSON.parse(fs.readFileSync(labels, 'utf8')).objects.map(o => [o.name, !!o.label.auto]))
   const fn = 'A = point(0, 0)\nB = point(1, 1) [labelDx=12]\nf = function("x^2") [label="y=x^2"]'
-  await call('create_sketch', { path: labels, script: fn }); assert.deepEqual(auto(), { A: true, B: false, f: true })
+  await call('create_sketch', { path: labels, script: fn }); assert.deepEqual(auto(), { A: true, B: true, f: true })
   await call('create_sketch', { path: labels, overwrite: true, script: 'A = point(0, 0) [autoLabel=false]' })
   await call('edit_objects', { path: labels, set: 'A = point(2, 0)\nC = point(1, 2)' }); assert.deepEqual(auto(), { A: false, C: true })
   await call('update_sketch', { path: labels, script: 'A = point(0, 0)\nC = point(1, 2)\nD = point(3, 3)' }); assert.deepEqual(auto(), { A: false, C: true, D: true })
@@ -85,14 +107,18 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   has(await call('set_animation', { path: board, objects: [{ name: 'f' }] }, true), '不能动')
   const backups = fs.readdirSync(p('Backups')).length; assert(backups >= 5, '备份只有 ' + backups)
   for (const f of [board, board3]) JSON.parse(fs.readFileSync(f, 'utf8'))
-  if (mac) {
-    for (const ext of ['mp4', 'gif']) {
+  for (const ext of can.mp4 ? ['mp4', 'gif'] : ['gif']) {
       const r = has(await call('export_animation', { path: board, output: p('动画.' + ext), seconds: 0.5, fps: 10, width: 240, height: 160, scale: 1 }), '动画已导出')
       keep('动画帧.png', r.png[0]); assert(fs.statSync(p('动画.' + ext)).size > 1000)
-    }
+      has(await call('export_animation', { path: board3, output: p('三维.' + ext), seconds: 0.3, fps: 10, width: 200, height: 160, scale: 1 }), '动画已导出')
+  }
+  has(await call('export_animation', { script: 'A = point(0,0)\nB = point(1,0)\ns = segment(A, B)', output: p('不动.gif') }, true), '没有会动的对象')
+  assert(fs.readFileSync(p('图/抛物线.pdf')).subarray(0, 5).toString() === '%PDF-')
+  if (can.images) {
     const read = await call('read_images', { images: [p('图/抛物线.png'), { path: p('图/三角形.png'), box: [0, 0, 100, 100] }] }); has(read, '原来的脚本')
     has(await call('read_images', { images: [p('没有.png')] }, true), '没有这个文件')
-    const cmp = has(await call('compare_images', { pairs: [{ image: p('图/抛物线.png'), script: 'a = slider(-0.7, -5, 5)\nax = axes()\nf = function("ax^2+1")' }] }), '没对上'); keep('对照.png', cmp.png[0])
+    const cmp = has(await call('compare_images', { pairs: [{ image: p('图/抛物线.png'), script: 'a = slider(-0.7, -5, 5)\nax = axes()\nf = function("ax^2+1")' }] }), '线条一致', '对齐后比的'); keep('对照.png', cmp.png[0])
+    has(await call('compare_images', { pairs: [{ image: p('图/三角形.png'), script: 'ax = axes()\nf = function("x^3")' }] }), '没对上')
   }
   has(await call('validate_script', { script: tri }), '脚本正确'); has(await call('validate_script', { script: cube }), '三维脚本正确')
   assert((await call('script_reference')).text.length > 3000); assert((await call('script_reference', { topic: ['3d'] })).text.length > 500)
@@ -129,7 +155,7 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   has(await call('list_workspaces'), '## 三维画板', '自带·已改', '## 全部三维工具', '画线：'); has(await call('change_workspace', { action: 'restore', workspace: bar }), '  球和视图：[外接球、内切球]')
   await call('change_workspace', { action: 'update', workspace: '我的', add: ['midpoint'] }); has(await call('list_workspaces'), '我的', '中点')
 
-  const tools = (await rpc('tools/list')).result.tools, missed = tools.map(t => t.name).filter(n => !used.has(n))
+  const tools = (await rpc('tools/list')).result.tools, missed = tools.map(t => t.name).filter(n => !used.has(n) && (can.images || !/_images$/.test(n)))
   assert.deepEqual(missed, [], '没有测到的工具')
   console.log(`正常用法：${tools.length} 个工具都通过`)
 
@@ -138,7 +164,7 @@ exports.run = async ({ rpc, dir, mac, out, part = 0, parts = 1 }) => {
   const base = {
     draw_figures: { figures: [{ name: 'z', script: tri }] }, preview: { script: tri }, export_figure: { script: tri, format: 'tikz' },
     set_animation: { path: board, objects: [{ name: 'a', speed: 1 }] }, export_animation: { path: board, output: p('z.gif'), seconds: 0.2, fps: 5, width: 120, height: 90, scale: 1, overwrite: true },
-    read_sketch: { path: board }, create_sketch: { path: p('z.geosketch'), script: tri, overwrite: true }, update_sketch: { path: p('z.geosketch'), script: tri },
+    open_sketch: { path: board }, read_sketch: { path: board }, create_sketch: { path: p('z.geosketch'), script: tri, overwrite: true }, update_sketch: { path: p('z.geosketch'), script: tri },
     edit_objects: { path: p('z.geosketch'), set: 'Z = point(1, 2)' }, measure: { path: board, expressions: ['x(f)'] }, get_settings: {}, update_settings: { reset: ['all'] },
     set_shortcut: { action: 'tool:divide', combo: 'cmd+shift+9' }, list_workspaces: {}, change_workspace: { action: 'update', workspace: '我的', sections: [{ name: '线', groups: [['线段']] }], group: ['线段', '直线'], ungroup: ['线段'], reset_layout: true, folded: false },
     list_templates: {}, get_template: { template: id }, create_template: { name: 'z', script: tri }, update_template: { template: id }, delete_template: { template: '没有的' }, restore_template: {},

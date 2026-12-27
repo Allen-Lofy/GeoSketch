@@ -51,7 +51,7 @@
 - **Word、WPS、PPT**：拷贝过去是清晰的图，拷回来还能接着改。
 - **LaTeX、Typst**：导出 TikZ 或 CeTZ 代码，编译出来和画布上一样。
 - **EduEditer**：互相复制，或者打开、导出 `.wsd`，图形两边都能编辑。
-- **其他**：PNG、SVG、PDF（Mac）；动画可以录成 MP4。
+- **其他**：PNG、SVG、PDF；动画可以录成 MP4。
 
 ![左边是画布，右边是导出的 TikZ 编译结果](docs/images/tikz.png)
 
@@ -68,7 +68,7 @@ Claude、Cursor 等支持 MCP 的软件也能直接操作 GeoSketch，见 [MCP �
 | | macOS | Windows |
 |---|---|---|
 | 系统 | macOS 14 或更新，Apple 芯片和 Intel 都行 | 64 位的 Windows 10 或 11 |
-| 下载 | `.dmg`，打开后拖进“应用程序” | `.zip`，**整个解压**后运行 `GeoSketch.exe` |
+| 下载 | `.dmg`，打开后拖进“应用程序” | `Setup.exe`，双击安装；或者 `.zip`，**整个解压**后运行 `GeoSketch.exe` |
 | 被拦截时 | 系统设置 → 隐私与安全性 → 仍要打开 | 更多信息 → 仍要运行 |
 
 Mac 上如果提示“已损坏”，在终端运行：

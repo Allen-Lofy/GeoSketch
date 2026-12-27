@@ -458,6 +458,22 @@ enum SpaceWebExporter {
         Exporter.download?(fileName(editor, ext: "png"), "image/png", data)
     }
 
+    static func pdfData(_ editor: SpaceEditorModel) -> Data? {
+        guard let (r, rect) = SpaceExportCore.prepare(editor) else { return nil }
+        let ctx = CGContext()
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        r.draw(in: ctx)
+        return PDFWriter(ctx, size: rect.size).data()
+    }
+
+    static func exportPDF(_ editor: SpaceEditorModel) {
+        guard let data = pdfData(editor) else {
+            editor.status.message = "场景是空的，没有可导出的内容"
+            return
+        }
+        Exporter.download?(fileName(editor, ext: "pdf"), "application/pdf", data)
+    }
+
     static func exportSVG(_ editor: SpaceEditorModel) {
         guard let data = SpaceExportCore.svgData(editor) else {
             editor.status.message = "场景是空的，没有可导出的内容"

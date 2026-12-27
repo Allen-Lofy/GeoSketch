@@ -351,7 +351,8 @@ public enum ConstructionScript {
         if l.offset.y != d.offset.y { a.append("labelDy=\(num(l.offset.y))") }
         if l.fontSize != d.fontSize { a.append("fontSize=\(num(l.fontSize))") }
         if l.color != d.color, let c = l.color { a.append("labelColor=\(color(c))") }
-        if l.auto != d.auto { a.append("autoLabel=\(l.auto)") }
+        // 用户挪过的位置：写明不避让，AI 照抄去画新图时也不会动它
+        if l.auto != d.auto || (!l.auto && l.offset != d.offset) { a.append("autoLabel=\(l.auto)") }
         return a
     }
 
@@ -653,8 +654,16 @@ public enum ConstructionScript {
 
         mutating func build() throws -> [GeoObject] {
             var redefined = false
-            for st in statements {
-                line = st.line
+            var seen: [String: String] = [:]
+            for raw in statements {
+              line = raw.line
+              // 一模一样的语句写了两遍：第二遍不管
+              if let n = raw.name {
+                  let same = ([raw.ctor] + (raw.args + [RawArg(key: nil, text: "|")] + raw.attrs).map { ($0.key ?? "") + "=" + $0.text }).joined(separator: ",")
+                  if seen[n] == same { continue }
+                  seen[n] = same
+              }
+              for st in try natural(raw) {
                 var args = Args(raw: st.args, line: st.line, names: names, sketch: sketch)
                 let def = try definition(st.ctor, &args, targetName: st.name)
                 try args.finish(st.ctor)
@@ -689,6 +698,7 @@ public enum ConstructionScript {
                 sketch[id]?.showWhen = when
                 names[auto] = id   // 脚本里用左边的名字引用（name= 属性只改显示名）
                 autoChildren(st, def, id)
+              }
             }
             if redefined { sketch.sortTopologically() }
             for o in sketch.objects where o.kind == .solid { sketch.syncSolidVertices(o.id) }

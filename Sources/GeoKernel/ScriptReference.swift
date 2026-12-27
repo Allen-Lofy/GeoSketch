@@ -63,6 +63,16 @@ extension ConstructionScript {
     a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形
     poly = polygon(A, B, C, …)           多边形（边要另外用 segment 画）
 
+    ## 常见图形（一行画完：缺的顶点作出来，边画好，叫 AB、BC……，拖动时形状不变）
+    triangle(A, B, C)                    三条边；equilateral(A, B, C) 等边：A、B 写坐标，C 作出来
+    square(A, B, C, D)                   正方形：A、B 写坐标，C、D 作出来（从 A 到 B 的左边，AB 朝右就是上面）
+    rectangle(A, B, C, D, 3)             长方形：最后一个数是 AD 的长；rhombus(A, B, C, D, 60) 菱形：∠A 的度数
+    parallelogram(A, B, C, D)            平行四边形：A、B、C 写坐标，D 作出来（写了 D 没写 C 就作 C）
+    regular(A, B, C, D, E)               正多边形，写几个字母就是几边；quadrilateral(A, B, C, D) 一般四边形的四条边
+    p = square(A, B, C, D) [fill=0.1]    写了名字另外得到一个多边形，可以填色、量面积
+    altitude(A, B, C)                    A 到 BC 的高；median(A, B, C) 中线；semicircle(A, B) 以 AB 为直径的半圆（在 A 到 B 的左边）
+    没画过的线段可以直接用两个端点的名字：foot(P, BC)、pointOnLine(BC, 0.3)、perpendicular(BC, A)
+
     ## 网格、小坐标系
     gr = grid(0, 0, 8, 6)                放在画板上的网格（方格纸）：左下角、列数、行数，也可以写 x y columns rows，不写就是这一行的值
                                          可选 cell=1 cellY major=5（每 5 格一条粗线）；颜色、线宽、线型写在方括号里

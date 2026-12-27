@@ -5,7 +5,7 @@ const { spawn, execFileSync } = require('child_process'), fs = require('fs'), os
 const parts = 5
 const one = part => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'geosketch mcp ')), domain = 'local.geosketch.mcpall' + process.pid + 'n' + part
-  const child = spawn(path.join(__dirname, '../.build/debug/geosketch-mcp'), { env: { ...process.env, GEOSKETCH_HOME: dir, GEOSKETCH_DEFAULTS: domain }, stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = spawn(path.join(__dirname, '../.build/debug/geosketch-mcp'), { env: { ...process.env, GEOSKETCH_HOME: dir, GEOSKETCH_DEFAULTS: domain, GEOSKETCH_MCP_TEST: '1' }, stdio: ['pipe', 'pipe', 'ignore'] })
   let n = 0, last = ''; const waiting = new Map()
   const stop = why => { for (const [, f] of waiting) f({ error: why }); waiting.clear() }
   child.on('exit', c => stop('服务退出了 ' + c + '：' + last))
@@ -15,7 +15,7 @@ const one = part => {
     const t = setTimeout(() => { waiting.delete(id); ok({ error: '60 秒没有回答' }) }, 60000)
     waiting.set(id, m => { clearTimeout(t); ok(m) }); child.stdin.write(text + '\n')
   })
-  return require('../web/tests/mcp-cases.cjs').run({ rpc, dir, mac: true, out: part ? null : process.argv[2], part, parts }).then(() => { return 0 }, e => { console.error(e); return 1 }).then(code => {
+  return require('../web/tests/mcp-cases.cjs').run({ rpc, dir, can: { images: true, mp4: true }, out: part ? null : process.argv[2], part, parts }).then(() => { return 0 }, e => { console.error(e); return 1 }).then(code => {
     child.stdin.end(); child.kill(); fs.rmSync(dir, { recursive: true, force: true })
     try { execFileSync('defaults', ['delete', domain], { stdio: 'ignore' }) } catch { }
     fs.rmSync(path.join(os.homedir(), 'Library/Preferences', domain + '.plist'), { force: true })

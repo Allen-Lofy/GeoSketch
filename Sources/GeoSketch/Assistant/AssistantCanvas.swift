@@ -151,7 +151,8 @@ final class AssistantCanvas: AssistantBoard {
         var s = e.sketch
         let before = Set(s.objects.map(\.id))
         let changes = try SketchEdit.apply(remove: args["remove"] as? [String] ?? [], cascade: args["cascade"] as? Bool ?? false,
-                                           rename: rename, script: args["set"] as? String ?? "", to: &s)
+                                           rename: rename, script: args["set"] as? String ?? "",
+                                           mine: job.map { before.subtracting($0.start.map(\.id)) } ?? [], to: &s)
         guard !changes.isEmpty else { return Result(text: "没有变化") }
         s.ensureAxisLines()
         let fresh = Set(s.objects.map(\.id)).subtracting(before)
@@ -167,7 +168,7 @@ final class AssistantCanvas: AssistantBoard {
         e.selection = e.selection.filter { e.sketch.contains($0) }
         onStep(changes.text)
         lastScript = nil
-        return Result(text: changes.text + problems())
+        return Result(text: changes.text + changes.drag.text + problems() + (fresh.isEmpty ? "" : "\n图里现在是（和题目对照，读错、漏掉的就改）：" + String(e.sketch.relations().prefix(700))))
     }
 
     /// 程序能查出来的毛病
@@ -176,6 +177,7 @@ final class AssistantCanvas: AssistantBoard {
         var out = ""
         let bad = ConstructionScript.problems(e.sketch.objects), clash = FigureChecks.labelClashes(e), over = FigureChecks.textOverlaps(e)
         if !bad.isEmpty { out += "\n这些对象现在作不出来：" + bad.joined(separator: "；") }
+        for t in FigureChecks.pressed(e) { out += "\n" + t }
         if !clash.isEmpty { out += "\n标签互相压住：" + clash.joined(separator: "、") }
         if !over.isEmpty { out += "\n文字压在图形上：" + over.joined(separator: "、") }
         let slips = FigureChecks.slips(e)

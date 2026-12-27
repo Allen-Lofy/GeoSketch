@@ -63,6 +63,8 @@ enum HelperTool {
         var out: [String: Any] = [:]
         let clash = FigureChecks.labelClashes(e)
         if !clash.isEmpty { out["clashes"] = clash }
+        let pressed = FigureChecks.pressed(e)
+        if !pressed.isEmpty { out["pressed"] = pressed }
         switch format {
         case "png":
             let scale = min(6, max(0.5, number(req["scale"]) ?? 2))

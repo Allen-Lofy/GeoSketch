@@ -2,38 +2,26 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
-using System.Windows.Forms;
-using Microsoft.Web.WebView2.Core;
 
 namespace GeoSketch
 {
     using Args = Dictionary<string, object>;
 
-    /// GeoSketch.exe --mcp：给 Claude、Cursor 这些 AI 客户端用的 MCP 服务。没有窗口，
-    /// 标准输入每行一条 JSON-RPC 消息，交给后台页面 mcp.html 里的内核，结果写到标准输出。
-    /// 和开着的窗口用同一个 WebView2 数据文件夹，所以设置、模板是同一份
-    sealed class Mcp : ApplicationContext
+    /// 给 Claude、Cursor 这些 AI 客户端用的 MCP 服务：标准输入每行一条 JSON-RPC 消息，交给内核，结果写到标准输出。
+    /// geosketch-mcp.exe 直接运行它；GeoSketch.exe --mcp 是以前的配置，也还能用。
+    /// 不用 WebView2：内核和公式引擎是原生代码（Kernel.cs），画图用 GDI+，所以在 AI 软件的沙箱里也能跑
+    static class Mcp
     {
-        const string Root = "https://geosketch.example/";       // 和画板同一个来源，本地存储才是同一份
-        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-        static readonly IntPtr MessageOnly = new IntPtr(-3);    // HWND_MESSAGE：不显示的窗口
-
-        readonly Control ui = new Control();
-        readonly Stream output = Console.OpenStandardOutput();
-        readonly Queue<string> waiting = new Queue<string>();
-        /// 交给内核、还没回答的
-        readonly Queue<string> sent = new Queue<string>();
-        CoreWebView2Controller controller;
-        readonly Dictionary<object, string> asked = new Dictionary<object, string>();
-        readonly McpHello hello = new McpHello(HelloFile, Application.ProductVersion);
-        public static string HelloFile => Path.Combine(Program.Data, "mcp-hello.json");
-        bool ready, ended;
-        int pending;
-        string broken;
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 1000 };
+        static readonly Stream output = Console.OpenStandardOutput();
+        static Kernel kernel;
+        /// 内核载入不了：每个请求都回一句原因，免得客户端一直等
+        static string broken;
+        /// 这一条消息里有设置、模板没有存下来
+        static string unsaved;
 
         /// 有没有窗口的程序在找“正在运行的 GeoSketch”时，用它认出这是 MCP 服务，不去管
         public static string Mark(int process) => "Local\\GeoSketch-mcp-" + process;
@@ -44,262 +32,137 @@ namespace GeoSketch
             using (var mark = new Mutex(true, Mark(me.Id)))
             {
                 AppDomain.CurrentDomain.UnhandledException += (o, e) => Log("出错退出：" + e.ExceptionObject);
-                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-                Application.ThreadException += (o, e) => Log("出错：" + e.Exception);
-                McpFiles.App = Application.ExecutablePath;
-                Log("启动 " + Application.ProductVersion + "，" + Application.ExecutablePath + "，" + Environment.OSVersion);
-                Application.Run(new Mcp());
+                McpFiles.App = Path.Combine(Program.Home, "GeoSketch.exe");
+                McpFiles.Open = OpenBoard.Open;
+                // 测试（tests/mcp.cjs）：数据放在别处，不真的打开窗口
+                if (Environment.GetEnvironmentVariable("GEOSKETCH_HOME") is string test && test != "")
+                {
+                    folder = test; SharedStore.Folder = Path.Combine(test, "Settings"); McpFiles.Backups = Path.Combine(test, "Backups");
+                    McpFiles.Open = _ => null;
+                }
+                Log("启动 " + Version + "，" + Process.GetCurrentProcess().MainModule.FileName + "，" + Access.Environs());
+                // 内核要的栈比平常的大：图形、式子可以套很多层
+                var work = new Thread(Work, 32 << 20);
+                work.Start(); work.Join();
                 Log("退出");
                 GC.KeepAlive(mark);
             }
         }
+        public static string Version => FileVersionInfo.GetVersionInfo(typeof(Mcp).Assembly.Location).ProductVersion;
 
-        Mcp()
+        static void Work()
         {
-            ui.CreateControl();
-            _ = ui.Handle;
-            ui.BeginInvoke((Action)Start);
-            new Thread(Listen) { IsBackground = true }.Start();
-        }
-
-        void Listen()
-        {
+            Load();
             try
             {
                 using (var r = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)))
                     for (string line; (line = r.ReadLine()) != null;)
                     {
                         var text = line.Trim('\uFEFF', ' ', '\t');
-                        if (text != "") ui.BeginInvoke((Action)(() => Take(text)));
+                        if (text != "") Send(Answer(text));
                     }
             }
-            catch (IOException) { }
-            // 客户端走了：手上的做完就退出
-            ui.BeginInvoke((Action)(() => { ended = true; Finish(); }));
+            catch (IOException) { }     // 客户端走了
         }
 
-        /// 内核载入要几秒，有的客户端等不及就当成连不上：开头那几条用上次存下的回答先回
-        void Take(string line)
+        static void Load()
         {
-            Args m = null;
-            try { m = Json.Deserialize<Args>(line); } catch { }
-            var method = m != null && m.TryGetValue("method", out var n) ? n as string : null;
-            if (method != null) Log("收到 " + method);
-            if (method != null && m.TryGetValue("id", out var id) && id != null)
-            {
-                if (!ready && hello.Reply(m) is string known) { Send(known); Finish(); return; }
-                if (McpHello.Methods.Contains(method)) asked[id] = method;
-            }
-            waiting.Enqueue(line);
-            Pump();
-        }
-
-        void Pump()
-        {
-            while (waiting.Count > 0 && (ready || broken != null))
-            {
-                var line = waiting.Dequeue();
-                if (broken != null) { Refuse(line, broken); continue; }
-                pending++;
-                sent.Enqueue(line);
-                controller.CoreWebView2.PostWebMessageAsString(line);
-            }
-            Finish();
-        }
-
-        void Finish() { if (ended && pending == 0 && waiting.Count == 0) { controller?.Close(); ExitThread(); } }
-
-        /// 第几次启动网页内核。渲染进程有时一起来就退出（安全软件、沙箱、别的 WebView2 版本占着数据文件夹……），换一种方式再试：
-        /// 1 不显示的消息窗口；2 普通的隐藏窗口；3 隐藏窗口 + 单独的数据文件夹（设置、模板和画板窗口不共用，但能画图）
-        int attempt;
-        Form hidden;
-
-        async void Start()
-        {
-            var turn = ++attempt;
-            ready = false;
+            var clock = Stopwatch.StartNew();
             try
             {
-                if (!File.Exists(Path.Combine(Program.Home, "site", "mcp.html"))) throw new IOException("缺少文件，请把整个压缩包解压出来再用");
-                Directory.CreateDirectory(Program.Data);
-                var folder = Path.Combine(Program.Data, turn < 3 ? "WebView2" : "WebView2-mcp");
-                Log("第 " + turn + " 次载入内核，WebView2 " + CoreWebView2Environment.GetAvailableBrowserVersionString() + "，" + folder);
-                var parent = MessageOnly;
-                if (turn > 1)
+                if (kernel == null)
                 {
-                    hidden = hidden ?? new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(-32000, -32000), Size = new System.Drawing.Size(400, 300) };
-                    parent = hidden.Handle;     // 只建窗口，不显示
+                    // 第一次用这个版本、旧版也没有留下设置：不用等画板窗口来搬
+                    if (!SharedStore.Ready && !HasOld) try { SharedStore.Fill(new Args()); } catch (Exception e) { Log("设置的文件夹写不了：" + e.Message); }
+                    kernel = new Kernel { Log = Log, Store = Store };
+                    SharedStore.Changed += (k, v, by) => { if (by == null && kernel != null && broken == null && loaded) kernel.Call("stored", new Args { ["k"] = k, ["v"] = v }); };
                 }
-                var env = await CoreWebView2Environment.CreateAsync(null, folder);
-                var c = await env.CreateCoreWebView2ControllerAsync(parent);
-                if (turn != attempt) { c.Close(); return; }
-                controller = c;
-                c.IsVisible = false;
-                var core = c.CoreWebView2;
-                core.Settings.AreDevToolsEnabled = false;
-                core.Settings.AreDefaultScriptDialogsEnabled = false;
-                core.SetVirtualHostNameToFolderMapping("geosketch.example", Path.Combine(Program.Home, "site"), CoreWebView2HostResourceAccessKind.DenyCors);
-                core.NavigationStarting += (o, e) => { if (!e.Uri.StartsWith(Root, StringComparison.Ordinal)) e.Cancel = true; };
-                core.NavigationCompleted += (o, e) => { if (!e.IsSuccess) Log("页面没有载入：" + e.WebErrorStatus); };
-                core.NewWindowRequested += (o, e) => e.Handled = true;
-                core.WebMessageReceived += Received;
-                core.ProcessFailed += (o, e) => Failed(turn, e);
-                core.AddHostObjectToScript("files", new McpFileObject());
-                core.Navigate(Root + "mcp.html");
+                loaded = false;
+                kernel.Load(SharedStore.All());
+                loaded = true; broken = null;
+                Log("内核载入好了，用时 " + clock.ElapsedMilliseconds + " 毫秒");
             }
-            catch (WebView2RuntimeNotFoundException) { Break("这台电脑缺少微软的 WebView2 组件：先双击打开一次 GeoSketch，按提示装好"); }
             catch (Exception e)
             {
+                broken = e is DllNotFoundException || e is BadImageFormatException
+                    ? "GeoSketch 的内核文件 geosketch-kernel.dll 载入不了：多半是压缩包没有整个解压，或者被安全软件拦下了。请在安全软件里允许它，或者重新安装（" + e.Message + "）"
+                    : "GeoSketch 的内核启动不了：" + e.Message;
                 Log(e.ToString());
-                if (turn != attempt) return;
-                if (turn < 3) Start(); else Break(e.Message);
             }
         }
+        static bool loaded;
 
-        void Failed(int turn, CoreWebView2ProcessFailedEventArgs e)
+        /// 旧版（0.5.3 和以前）的设置存在画板的 WebView2 里，要打开一次画板窗口才会搬过来
+        static bool HasOld => Directory.Exists(Path.Combine(folder, "WebView2"));
+
+        static readonly object Source = new object();
+        static void Store(string key, string value)
         {
-            Log("第 " + turn + " 次的进程退出：" + e.ProcessFailedKind + "，原因 " + e.Reason + "，退出码 0x" + e.ExitCode.ToString("X8") + "，" + e.ProcessDescription);
-            // 显卡、工具这些辅助进程自己会重新起来
-            if (turn != attempt || e.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited && e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited && e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) return;
-            var why = "内核中途退出了（" + e.Reason + "，0x" + e.ExitCode.ToString("X8") + "）";
-            foreach (var line in sent) Refuse(line, why + "，这一步没有完成，请再试一次");
-            sent.Clear(); pending = 0;
-            // 用着用着才退出的（比如一张图太大）：从头再来
-            if (ready) attempt = 0;
-            var old = controller;
-            controller = null; ready = false;
-            ui.BeginInvoke((Action)(() =>
-            {
-                try { old?.Close(); } catch { }
-                if (attempt >= 3) { Break(why); return; }
-                Start();
-            }));
+            if (key == "aiConfig") return;      // 有密钥
+            // 还没搬：现在存下来，会挡住旧的
+            if (!SharedStore.Ready && HasOld) { unsaved = "旧版的设置和模板还没有搬过来。请让用户先打开一次 GeoSketch，再重试"; return; }
+            try { SharedStore.Set(key, value, Source); }
+            catch (Exception e) { Log("没有存下来：" + e); unsaved = "写不了 GeoSketch 的设置文件夹（" + e.Message.Trim() + "）。多半是这个 AI 软件限制了权限"; }
         }
 
-        void Received(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        static string Answer(string line)
         {
-            if (!e.Source.StartsWith(Root, StringComparison.Ordinal)) return;
-            var m = Json.Deserialize<Args>(e.WebMessageAsJson);
-            if (m.TryGetValue("reply", out var r))
-            {
-                pending--;
-                if (sent.Count > 0) sent.Dequeue();     // 按收到的先后回答
-                if (r is string s && s != "") { Send(s); Keep(s); }
-                Finish();
-            }
-            else if (m.ContainsKey("ready")) { ready = true; Log("内核载入好了，用时 " + clock.ElapsedMilliseconds + " 毫秒"); Pump(); }
-            else if (m.TryGetValue("failed", out var why)) Break(why as string);
-        }
-
-        void Keep(string reply)
-        {
-            if (asked.Count == 0) return;
+            var id = IdOf(line, out var method);
+            if (method != null) Log("收到 " + method);
+            if (broken != null) return Refuse(id, broken);
             try
             {
-                var m = Json.Deserialize<Args>(reply);
-                if (!m.TryGetValue("id", out var id) || id == null || !asked.TryGetValue(id, out var method)) return;
-                asked.Remove(id);
-                hello.Keep(method, m);
+                unsaved = null;
+                SharedStore.Refresh();      // 窗口里刚改的设置、模板，先告诉内核
+                var reply = kernel.Call("mcp", new Args { ["v"] = line }) as string;
+                if (unsaved == null || id == null) return reply;
+                // 内核里已经改了，文件没有改：说清楚，并回到和文件一样
+                var why = "没有存下来：" + unsaved;
+                Load();
+                return Json.Serialize(new Args { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new Args { ["content"] = new[] { new Args { ["type"] = "text", ["text"] = why } }, ["isError"] = true } });
             }
-            catch (Exception e) { Log(e.Message); }
+            catch (Exception e)
+            {
+                Log("出错：" + e);
+                Load();     // 从头来，下一条不受影响
+                return Refuse(id, "内核出错：" + e.Message + "。这一步没有完成");
+            }
         }
 
-        /// 启动不了：每个请求都回一句原因，免得客户端一直等
-        void Break(string why) { broken = "GeoSketch 启动不了：" + why; Log(broken); Pump(); }
-        void Refuse(string line, string why)
+        static object IdOf(string line, out string method)
         {
-            Args m = null;
-            try { m = Json.Deserialize<Args>(line); } catch { }
-            if (m == null || !m.TryGetValue("id", out var id) || id == null) return;
-            Send(Json.Serialize(new Args { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new Args { ["code"] = -32000, ["message"] = why } }));
+            method = null;
+            try
+            {
+                var m = Json.Deserialize<Args>(line);
+                method = m.TryGetValue("method", out var n) ? n as string : null;
+                return m.TryGetValue("id", out var id) ? id : null;
+            }
+            catch { return null; }
         }
+        static string Refuse(object id, string why) => id == null ? null : Json.Serialize(new Args { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new Args { ["code"] = -32000, ["message"] = why } });
 
-        void Send(string line)
+        static void Send(string line)
         {
+            if (string.IsNullOrEmpty(line)) return;
             var b = Encoding.UTF8.GetBytes(line + "\n");
-            try { output.Write(b, 0, b.Length); output.Flush(); } catch (IOException) { ended = true; waiting.Clear(); }
+            output.Write(b, 0, b.Length); output.Flush();
         }
-        static readonly Stopwatch clock = Stopwatch.StartNew();
-        public static string LogFile => Path.Combine(Program.Data, "mcp.log");
+
+        static string folder = Program.Data;
+        public static string LogFile => Path.Combine(folder, "mcp.log");
         /// 写到标准错误和 %LOCALAPPDATA%\GeoSketch\mcp.log（连不上时看它）
         static void Log(string s)
         {
             try
             {
-                Directory.CreateDirectory(Program.Data);
+                Directory.CreateDirectory(folder);
                 if (File.Exists(LogFile) && new FileInfo(LogFile).Length > 200_000) File.Delete(LogFile);
                 File.AppendAllText(LogFile, DateTime.Now.ToString("MM-dd HH:mm:ss.fff ") + "[" + Process.GetCurrentProcess().Id + "] " + s + "\r\n", new UTF8Encoding(false));
             }
-            catch { }       // 几个 MCP 同时在写：少一行没关系
+            catch { }       // 几个 MCP 同时在写，或者沙箱里写不了：少一行没关系
             var b = Encoding.UTF8.GetBytes("[geosketch-mcp] " + s + "\n");
             try { using (var e = Console.OpenStandardError()) e.Write(b, 0, b.Length); } catch (IOException) { }
-        }
-
-    }
-
-    /// 网页里的 chrome.webview.hostObjects.sync.files。类和外面一层都必须是 public，否则正式的 .NET Framework 不肯把它交给 WebView2
-    [ComVisible(true), ClassInterface(ClassInterfaceType.AutoDual)]
-    public class McpFileObject
-    {
-        public string Do(string request)
-        {
-            var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-            var q = json.Deserialize<Args>(request);
-            string s(string k) => q.TryGetValue(k, out var v) ? v as string : null;
-            return json.Serialize(McpFiles.Do(s("op"), s("path"), s("to"), s("data")));
-        }
-    }
-
-    /// 开头几条消息（握手、列工具）的回答：同一版本总是一样，存下来，下次一启动就能回
-    sealed class McpHello
-    {
-        public static readonly HashSet<string> Methods = new HashSet<string> { "initialize", "tools/list", "prompts/list" };
-        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-        readonly string file, version;
-        readonly Args kept = new Args();
-
-        public McpHello(string file, string version)
-        {
-            this.file = file; this.version = version;
-            try
-            {
-                var all = Json.Deserialize<Args>(File.ReadAllText(file));
-                if (all["version"] as string == version && all["replies"] is Args r) kept = r;
-            }
-            catch { }       // 没存过，或者坏了：等内核回答
-        }
-
-        /// 画板窗口打开后就把开头几条的回答准备好：第一次连接也不用等内核载入。replies：方法 → 回答
-        public static void Save(string replies)
-        {
-            Directory.CreateDirectory(Program.Data);
-            var hello = new McpHello(Mcp.HelloFile, System.Windows.Forms.Application.ProductVersion);
-            foreach (var r in Json.Deserialize<Args>(replies)) if (Methods.Contains(r.Key) && r.Value is Args reply) hello.Keep(r.Key, reply);
-        }
-
-        /// 存过就给出这个请求的回答
-        public string Reply(Args request)
-        {
-            var method = request["method"] as string;
-            if (method == "ping") return Answer(request["id"], new Args());
-            if (!Methods.Contains(method) || !kept.TryGetValue(method, out var r) || !(r is Args result)) return null;
-            if (method == "initialize")
-            {
-                result = new Args(result);
-                if (request.TryGetValue("params", out var p) && p is Args a && a.TryGetValue("protocolVersion", out var v) && v is string) result["protocolVersion"] = v;
-            }
-            return Answer(request["id"], result);
-        }
-        static string Answer(object id, Args result) => Json.Serialize(new Args { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result });
-
-        public void Keep(string method, Args reply)
-        {
-            if (!reply.TryGetValue("result", out var r) || kept.ContainsKey(method)) return;
-            kept[method] = r;
-            var temp = file + "." + Process.GetCurrentProcess().Id;
-            File.WriteAllText(temp, Json.Serialize(new Args { ["version"] = version, ["replies"] = kept }), new UTF8Encoding(false));
-            if (File.Exists(file)) File.Delete(file);
-            File.Move(temp, file);
         }
     }
 }

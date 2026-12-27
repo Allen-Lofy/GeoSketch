@@ -6,11 +6,13 @@ bin_, site = os.path.join(B, 'windows-bin'), os.path.join(B, 'web-dist')
 files = {}
 for n in ('GeoSketch.exe', 'GeoSketch.exe.config', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'wsd-header.bin'):
     files[n] = os.path.join(bin_, n)
+for n, d in (('geosketch-mcp.exe', 'windows-mcp'), ('geosketch-kernel.dll', 'windows-kernel')):
+    files[n] = os.path.join(B, d, n)
 loader = [os.path.join(d, 'WebView2Loader.dll') for d, _, f in os.walk(bin_) if 'WebView2Loader.dll' in f and 'x64' in d]
 files['WebView2Loader.dll'] = loader[0]
 # 脚本按 web/site 里有的全收：漏一个，界面就打不开
 scripts = sorted(n for n in os.listdir(os.path.join(here, '..', 'web', 'site')) if n.endswith('.js'))
-for n in (*scripts, 'index.html', 'mcp.html', 'style.css', 'icon.png', 'geo.wasm'):
+for n in (*scripts, 'index.html', 'style.css', 'icon.png', 'geo.wasm'):
     files['site/' + n] = os.path.join(site, n)
 vendor = os.path.join(site, 'vendor')
 for d, _, names in os.walk(vendor):   # 含 vendor/mathlive（可视化公式输入）和它的字体

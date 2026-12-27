@@ -9,6 +9,19 @@ const site = path.resolve(__dirname, '../../build/web-dist')
 // 可把 Windows 包解压后的 site 目录作为参数，直接检查随包发布的脚本和内核。
 const windowsSite = process.argv[2] ? path.resolve(process.argv[2]) : site
 
+// 导出 PDF：汉字、公式里的汉字、颜色、虚线、填充都不出错
+async function checkPDF(page, native) {
+  const wait = native ? null : page.waitForEvent('download')
+  const got = await page.evaluate(async native => {
+    let file; if (native) geoNative.exportFile = async f => { file = f; return true }
+    geo.call('script', { v: 'f = function("x^2")\ng = function("x+2")\nr = region(f, g, -1, 2)\nA = point(0, 1)\nB = point(2, 0)\ns = segment(A, B) [dash=dashed]\nT = text(1, 3) [label="如图，\\color{red}{\\vec{a}} 的值为 \\text{最大}"]' })
+    geo.call('run', { v: 'cmd:exportPDF' }); return file
+  }, native)
+  const file = await wait, b = native ? Buffer.from(got.data, 'base64') : require('node:fs').readFileSync(await file.path())
+  assert.equal((got?.name ?? file.suggestedFilename()).slice(-4), '.pdf'); assert.ok(b.length > 3000 && b.subarray(0, 5).toString() === '%PDF-' && b.includes('/Subtype/Image') && b.subarray(-6).toString() === '%%EOF\n')
+  await page.evaluate(() => geo.call('new'))
+}
+
 // 插件里的程序：装的时候要允许，填参数，作图，导出，读文件；死循环停得下来，出不去
 async function checkPluginCommands(page) {
   const side = page.locator('#side'), modal = page.locator('#modal'), names = () => page.evaluate(() => JSON.parse(geo.call('save')).objects.map(o => o.name))
@@ -654,6 +667,7 @@ async function check(browser, native) {
     await frames()
     assert.deepEqual(await page.evaluate(() => stopSampling()), { blank: 0, moved: 0, lost: 0 }, mode)
   }
+  await checkPDF(page, native)
   await checkPluginCommands(page)
   await checkGroupFeatures(page, native)
   await checkSpaceTemplates(page)

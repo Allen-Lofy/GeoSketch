@@ -17,6 +17,7 @@
     <Compile Include="../SdeMarks.cs" />
     <Compile Include="../SdeDimensions.cs" />
     <Compile Include="../McpFiles.cs" />
+    <Compile Include="../SharedStore.cs" />
     <None Include="../wsd-header.bin" Link="wsd-header.bin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

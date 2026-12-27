@@ -66,56 +66,17 @@ extension HelperTool {
     // MARK: - 录 MP4
 
     static func video(_ req: [String: Any], _ p: Preferences) throws -> [String: Any] {
-        guard let raw = req["sketch"], JSONSerialization.isValidJSONObject(raw),
-              var s = try? JSONDecoder().decode(Sketch.self, from: JSONSerialization.data(withJSONObject: raw)) else { throw Failure(message: "图形数据读不出来") }
-        guard let path = req["output"] as? String else { throw Failure(message: "缺少输出路径") }
-        let w = min(3840, max(100, number(req["width"]) ?? 800)), h = min(3840, max(100, number(req["height"]) ?? 560))
-        let size = CGSize(width: w, height: h), url = URL(fileURLWithPath: path)
-        var o = AnimationRecorder.Options()
-        o.gif = req["gif"] as? Bool ?? false
-        o.fps = Int(min(60, max(1, number(req["fps"]) ?? (o.gif ? 20 : 30))))
-        o.scale = min(4, max(0.25, number(req["scale"]) ?? (o.gif ? 1 : 2)))
-        o.seconds = number(req["seconds"]).map { min(120, max(0.1, $0)) }
-        /// 录完之前一直转着主循环
-        func wait(_ body: @escaping @MainActor () async throws -> (frames: Int, seconds: Double, pixels: CGSize)) throws -> (frames: Int, seconds: Double, pixels: CGSize) {
-            var result: Result<(frames: Int, seconds: Double, pixels: CGSize), Error>?
-            Task { @MainActor in do { result = .success(try await body()) } catch { result = .failure(error) } }
-            while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
-            do { return try result!.get() } catch { throw Failure(message: "\(error)") }
+        let f = try film(req), url = URL(fileURLWithPath: f.path)
+        // 录完之前一直转着主循环
+        var result: Result<(frames: Int, seconds: Double, pixels: CGSize), Error>?
+        Task { @MainActor in
+            do {
+                result = .success(f.clip != nil ? try await AnimationRecorder.record(f.clip!, to: url, options: f.options)
+                                                : try await AnimationRecorder.record(f.sketch, size: f.size, to: url, options: f.options))
+            } catch { result = .failure(error) }
         }
-        if s.space != nil {
-            let e = SpaceEditorModel(document: SketchDocument(sketch: s))
-            e.viewSize = size
-            if e.tracks.isEmpty { e.addTrack(nil) }
-            if req["keepView"] as? Bool != true {
-                e.zoomToFit()
-                // 转起来占的地方比静止时大
-                if e.tracks.contains(where: { $0.target == nil }) { var v = e.scene.view; v.scale *= 0.8; e.setView(v) }
-            }
-            let clip = SpaceClip(e), opts = o
-            let r = try wait { try await AnimationRecorder.record(clip, to: url, options: opts) }
-            var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)], "objects": e.tracks.map { e.trackName($0) }]
-            if let d = AnimationRecorder.frameSheet(clip, seconds: r.seconds) { out["sheet"] = d.base64EncodedString() }
-            return out
-        }
-        s.ensureAxisLines()
-        if req["keepView"] as? Bool != true {
-            let g = Solver.evaluate(s)
-            if let fit = SketchRenderer.fittingView(for: s, geometry: g, size: size, padding: 50, including: FigureChecks.framing(s, g)) { s.view = fit }
-        }
-        func ids(_ key: String) -> Set<UUID>? {
-            guard let names = req[key] as? [String] else { return nil }
-            return Set(names.compactMap { n in s.objects.first { $0.name == n }?.id })
-        }
-        o.objects = ids("objects")
-        o.traced = ids("trace") ?? []
-        let objects = o.objects ?? AnimationRecorder.defaultObjects(s)
-        let sketch = s, opts = o
-        let r = try wait { try await AnimationRecorder.record(sketch, size: size, to: url, options: opts) }
-        var out: [String: Any] = ["seconds": r.seconds, "fps": o.fps, "size": [Int(r.pixels.width), Int(r.pixels.height)],
-                                  "objects": s.objects.filter { objects.contains($0.id) }.map(\.name)]
-        if let sheet = AnimationRecorder.frameSheet(s, size: size, options: o, seconds: r.seconds) { out["sheet"] = sheet.base64EncodedString() }
-        return out
+        while result == nil { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+        do { let r = try result!.get(); return f.reply(seconds: r.seconds, pixels: r.pixels) } catch { throw Failure(message: "\(error)") }
     }
 }
 

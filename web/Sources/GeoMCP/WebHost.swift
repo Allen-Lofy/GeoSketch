@@ -36,10 +36,10 @@ func send(_ obj: [String: Any]) { outbox = (try? JSONSerialization.data(withJSON
 
 enum Host {
     static let system = "Windows"
-    static let readsImages = false
-    /// 免安装的程序在系统里查不到，模型会以为没装：存好 .geosketch 后告诉它程序在哪
-    static var openHint: String { Files.app.map { "\n要给用户打开 .geosketch：运行 \"\($0)\" \"文件的绝对路径\"。GeoSketch 不用安装，系统的程序列表里查不到是正常的。" } ?? "" }
-    static let formats = ["png", "svg", "tikz"]
+    static let imageKinds = "PNG、JPEG、GIF、BMP、TIFF、PDF；系统装了对应的扩展时也能读 HEIC、WebP"
+    /// 免安装的程序在系统里查不到，模型会以为没装，自己去跑命令找、开，在沙箱里又会失败：告诉它用工具
+    static let openHint = "\n用户要看的话，用 open_sketch 打开，不要自己运行命令。免安装版在系统的程序列表里查不到，是正常的。"
+    static let formats = ["png", "pdf", "svg", "tikz"]
     static func text(_ v: Any?) -> String {
         switch v {
         case nil, is NSNull: return ""
@@ -53,9 +53,6 @@ enum Host {
 func helper(_ request: [String: Any], timeout: Double = 60) throws -> [String: Any] {
     do { return try MCPHost.helper(request) } catch let e as MCPHost.Failure { throw ToolError(message: e.message) }
 }
-
-let platformTools: [[String: Any]] = []
-func callPlatformTool(_ name: String, _ args: [String: Any]) throws -> ToolResult? { nil }
 
 // MARK: - 文件
 
@@ -77,7 +74,7 @@ struct FilePath: Hashable {
 }
 
 enum Files {
-    struct Reply: Decodable { var error: String?, path: String?, data: String?, yes: Bool?, list: [String]? }
+    struct Reply: Decodable { var error: String?, path: String?, data: String?, yes: Bool?, list: [String]?, size: Double? }
     @discardableResult
     private static func ask(_ op: String, _ path: String = "", to: String? = nil, data: Data? = nil) throws -> Reply {
         var q = ["op": op, "path": path]
@@ -87,7 +84,7 @@ enum Files {
         if let e = r.error { throw ToolError(message: e) }
         return r
     }
-    static var app: String? { (try? ask("app"))?.path }
+    static func open(_ u: FilePath?) throws { try ask("open", u?.path ?? "") }
     static var backups: FilePath { FilePath(path: (try? ask("backups").path) ?? "") }
     static func absolute(_ raw: String) -> FilePath? { (try? ask("absolute", raw))?.path.map(FilePath.init) }
     static func exists(_ u: FilePath) -> Bool { (try? ask("exists", u.path))?.yes ?? false }
@@ -98,11 +95,17 @@ enum Files {
     static func copy(_ u: FilePath, to v: FilePath) throws { try ask("copy", u.path, to: v.path) }
     static func remove(_ u: FilePath) { _ = try? ask("remove", u.path) }
     static func oldestFirst(_ dir: FilePath, ext: String) -> [FilePath] { ((try? ask("list", dir.path, to: ext))?.list ?? []).map(FilePath.init) }
+    static func size(_ u: FilePath) -> Int { Int((try? ask("size", u.path))?.size ?? 0) }
+    static func pictures(_ dir: FilePath) -> [FilePath] { ((try? ask("pictures", dir.path))?.list ?? []).map(FilePath.init) }
     static func timestamp() -> String { (try? ask("timestamp").path) ?? "备份" }
 }
 /// 批量出图存文件用
 public func mcpWrite(_ d: Data, to path: String) throws {
     do { try Files.write(d, to: FilePath(path: path)) } catch let e as ToolError { throw MCPHost.Failure(e.message) }
+}
+
+public func mcpRead(_ path: String) throws -> Data {
+    do { return try Files.read(FilePath(path: path)) } catch let e as ToolError { throw MCPHost.Failure(e.message) }
 }
 
 // MARK: - 模板库：Mac 版是一个文件夹（GeoKernel 的 TemplateLibrary），这里存在网页的本地存储里

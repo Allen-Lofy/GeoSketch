@@ -28,7 +28,7 @@ namespace GeoSketch
         public readonly int Slot;
         readonly bool first;
         readonly Document initial;
-        readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+        WebView2 web;
         bool ready, closed;
         /// 问过网页要不要关，还没有回音
         DateTime? asked;
@@ -53,9 +53,25 @@ namespace GeoSketch
             FilePath = initial?.Path ?? "";
             Dock = DockStyle.Fill;
             dark = LastDark();
+            NewWeb();
+            SharedStore.Changed += Stored;
+            Disposed += (o, e) => SharedStore.Changed -= Stored;
+        }
+
+        /// 别的标签页、别的程序（MCP）改了设置、模板
+        void Stored(string key, string value, object source) { if (source != this && ready) Post("stored", new Args { ["k"] = key, ["v"] = value }); }
+
+        /// 放一个网页控件；上一个没启动成功的不能再用，换新的
+        void NewWeb()
+        {
+            var old = web;
+            web = new WebView2 { Dock = DockStyle.Fill };
             ApplyTheme();
             Controls.Add(web);
             web.KeyDown += (o, e) => { if (WindowKey?.Invoke(e.KeyData) == true) e.Handled = true; };
+            if (old == null) return;
+            Controls.Remove(old);
+            try { old.Dispose(); } catch { }
         }
 
         bool started;
@@ -101,24 +117,76 @@ namespace GeoSketch
             web.DefaultBackgroundColor = BackColor;   // 网页加载出来之前不闪白
         }
 
+        /// 平常的数据文件夹（设置、自动备份都在里面）；它打不开时用备用的
+        const string DataFolder = "WebView2", SpareFolder = "WebView2-备用";
+        static string folder = DataFolder, opened;     // opened：environment 用的是哪个
+
+        /// 启动网页控件，成功返回 null。偶尔一次起不来，过一会儿再试；还不行就换一个数据文件夹
+        /// （原来那个的权限被改坏了，或者被 AI 软件沙箱里的旧版 MCP 占着：0x800700AA）
+        async Task<Exception> Load()
+        {
+            Exception problem = null;
+            const int turns = 4;
+            for (var turn = 1; turn <= turns; turn++)
+            {
+                var use = turn == 4 ? SpareFolder + "2" : turn == 3 ? SpareFolder : folder;
+                try
+                {
+                    TryWrite(Path.Combine(Program.Data, use));
+                    if (environment == null || opened != use)
+                    {
+                        opened = use;
+                        environment = CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Data, use));
+                    }
+                    await web.EnsureCoreWebView2Async(await environment);
+                    var change = use != folder;
+                    folder = use;
+                    // 设置、模板另外存着（SharedStore），换了文件夹也在；自动备份和 AI 密钥在原来的里面，要说一声
+                    if (change)
+                        MessageBox.Show(this, StartProblem.Spare(problem, DataFolder), "GeoSketch", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return null;
+                }
+                catch (Exception e)
+                {
+                    environment = null;
+                    if (IsDisposed || e is WebView2RuntimeNotFoundException) return e;
+                    StartProblem.Log("第 " + turn + " 次启动界面，数据文件夹 " + use, e);
+                    problem = problem ?? e;
+                    if (turn == turns) break;
+                    if (e is UnauthorizedAccessException || e is IOException) turn = Math.Max(turn, 2);     // 写不进去，再试也一样：直接换备用的
+                    else await Task.Delay(800);
+                    if (IsDisposed) return e;
+                    NewWeb();
+                }
+            }
+            return problem;
+        }
+
+        /// 数据文件夹能不能写。写不了时 WebView2 会自己弹一个英文的框，所以先试一下
+        static void TryWrite(string path)
+        {
+            foreach (var d in new[] { path, Path.Combine(path, "EBWebView") })
+            {
+                Directory.CreateDirectory(d);
+                var f = Path.Combine(d, "geosketch-" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(f, "");
+                File.Delete(f);
+            }
+        }
+
         async Task Start()
         {
-            try
+            var problem = await Load();
+            if (IsDisposed) return;
+            if (problem != null)
             {
-                environment = environment ?? CoreWebView2Environment.CreateAsync(null, Path.Combine(Program.Data, "WebView2"));
-                await web.EnsureCoreWebView2Async(await environment);
-            }
-            catch (Exception e)
-            {
-                environment = null;
-                if (IsDisposed) return;
-                if (e is WebView2RuntimeNotFoundException)
+                if (problem is WebView2RuntimeNotFoundException)
                 {
                     if (MessageBox.Show(this, "这台电脑缺少微软的 WebView2 组件（Windows 11 自带，旧一些的 Windows 10 可能没有）。\n\n要打开微软的下载页面吗？装好后重新打开 GeoSketch。",
                                         "GeoSketch", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                         OpenLink("https://developer.microsoft.com/microsoft-edge/webview2/consumer/");
                 }
-                else MessageBox.Show(this, e.Message, "GeoSketch 打不开", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else MessageBox.Show(this, StartProblem.Explain(problem), "GeoSketch 打不开", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Finish();
                 return;
             }
@@ -141,7 +209,8 @@ namespace GeoSketch
             core.WebMessageReceived += Received;
             core.ProcessFailed += (o, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) BeginInvoke((Action)core.Reload); };
             core.NavigationCompleted += (o, e) => { ready = e.IsSuccess; if (Visible) web.Focus(); };
-            var boot = new Args { ["slot"] = Slot, ["first"] = first, ["version"] = Application.ProductVersion, ["exe"] = Application.ExecutablePath };
+            var boot = new Args { ["slot"] = Slot, ["first"] = first, ["version"] = Application.ProductVersion, ["exe"] = Application.ExecutablePath, ["installed"] = Updater.Installed };
+            if (Updater.Test != null) boot["updateApi"] = Updater.Test;
             if (initial != null) boot["initial"] = initial.Json;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(Resource("bridge.js").Replace("__BOOT__", Json.Serialize(boot)));
             core.Navigate(Root + "index.html");
@@ -192,11 +261,18 @@ namespace GeoSketch
                     var args = m["args"] as Args ?? new Args();
                     reply["result"] = command == "read" ? await ClipboardBridge.ReadAsync(Handle, EEUnit(args))
                         : command == "http" ? await Http.Send(args, line => Post("http", new Args { ["rid"] = args["rid"], ["line"] = line }))
+                        : command == "update" ? await Download(args)
                         : Run(command, args);
                 }
                 catch (Exception x) { reply["error"] = x.Message; }
                 if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(Json.Serialize(reply));
             }));
+        }
+
+        async Task<object> Download(Args a)
+        {
+            await Updater.Download((string)a["url"], (string)a["sha256"], (string)a["version"], n => Post("updated", new Args { ["got"] = n }));
+            return true;
         }
 
         static double EEUnit(Args args) => args.TryGetValue("unit", out var v) && v != null
@@ -280,8 +356,12 @@ namespace GeoSketch
                     }
                 case "close": BeginInvoke((Action)Finish); return true;
                 case "register": FileType.Register(); return true;
+                case "updateCancel": Updater.Cancel(); return true;
+                case "updateNow": BeginInvoke((Action)Program.Current.CloseToUpdate); return true;
                 case "httpCancel": Http.Cancel(s("rid")); return true;
-                case "mcpHello": McpHello.Save(s("replies")); return true;
+                case "prefs": return new Args { ["ready"] = SharedStore.Ready, ["prefs"] = SharedStore.All() };
+                case "fill": SharedStore.Fill((Args)a["prefs"]); return true;
+                case "store": SharedStore.Set(s("k"), s("v"), this); return true;
                 default: throw new InvalidOperationException("没有这个命令：" + cmd);
             }
         }

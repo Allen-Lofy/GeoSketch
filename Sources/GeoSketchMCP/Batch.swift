@@ -35,6 +35,8 @@ let batchTools: [[String: Any]] = [
 
 private struct Figure {
     var name: String, sketch: Sketch?, keep: [String] = [], errors: [String] = [], notes: [String] = []
+    /// 自动改好的，不算问题
+    var fixed = ""
 }
 
 /// “=== 图名” 隔开的脚本文件
@@ -98,10 +100,10 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
     var figures: [Figure] = []
     func add(_ name: String, _ script: String, checks: [String] = []) {
         do {
-            let s = try parseAny(script)
+            var s = try parseAny(script)
             guard !isEmpty(s) else { throw ToolError(message: "脚本是空的") }
-            let bad = undefined(s)
-            figures.append(Figure(name: name, sketch: s, keep: ConstructionScript.writtenAxisParts(script).sorted(), notes: (bad.isEmpty ? [] : ["作不出来：" + bad.joined(separator: "、")]) + failedChecks(checks, s)))
+            let bad = undefined(s), drag = str(args, "style") == "none" ? Tidied() : tidy(&s)
+            figures.append(Figure(name: name, sketch: s, keep: ConstructionScript.writtenAxisParts(script).sorted(), notes: (bad.isEmpty ? [] : ["作不出来：" + bad.joined(separator: "、")]) + failedChecks(checks, s) + drag.loose, fixed: drag.done))
         } catch { figures.append(Figure(name: name, sketch: nil, errors: [(error as? ToolError)?.message ?? "\(error)"])) }
     }
     if let f = str(args, "file"), !f.isEmpty {
@@ -173,7 +175,19 @@ func drawFigures(_ args: [String: Any]) throws -> ToolResult {
         if !f.errors.isEmpty { text += "\n✗ \(f.name)：\(f.errors.joined(separator: "\n"))" }
         else if !f.notes.isEmpty { text += "\n△ \(n) \(f.name)：\(f.notes.joined(separator: "；"))" }
     }
-    if figures.allSatisfy({ $0.errors.isEmpty && $0.notes.isEmpty }) { text += "\n程序检查全部通过（能作出、check 成立、标签不重叠）\(sheets.isEmpty ? "" : "。看一眼附图，满意就完成了")\(dir == nil ? "" : "；文件已存好")，不用再测量或重画。" }
+    if figures.allSatisfy({ $0.errors.isEmpty && $0.notes.isEmpty }) { text += "\n程序检查全部通过（能作出、check 成立、标签不重叠）\(sheets.isEmpty ? "" : "。看一眼附图，满意就完成了")\(dir == nil ? "" : "；文件已存好")，不用再测量。" }
+    n = 0
+    for f in figures where f.sketch != nil {
+        n += 1
+        if !f.fixed.isEmpty { text += "\n· \(n) \(f.name)：\(f.fixed.dropFirst())" }
+    }
+    // 图不多时，把关系念一遍，让它和题目对照
+    n = 0
+    if good <= 8 {
+        var lines: [String] = []
+        for f in figures { if let s = f.sketch { n += 1; let t = s.relations(); if !t.isEmpty { lines.append("\(n) \(f.name)：\(t.count > 700 ? t.prefix(700) + "…" : t)") } } }
+        if !lines.isEmpty { text += "\n图里现在是（和题目逐条对照：点、线、条件有没有读错、漏掉，有就改）：\n" + lines.joined(separator: "\n") }
+    }
     if good > 0, dir != nil, formats.contains("geosketch") { text += Host.openHint }
     lastDraw = (key, text)
     return ToolResult(text: text, images: sheets, failed: good == 0)
@@ -198,7 +212,7 @@ struct Prompt {
 
 private let rules = FigureGuide.construct + "\n" + FigureGuide.composition
 
-private let allPrompts: [Prompt] = [
+private let prompts: [Prompt] = [
     Prompt(name: "draw", title: "按题目出图", about: "给一道或一批题目、图名清单，画好并导出",
            args: [("task", "题目或要画的图，可以有很多", true), ("output_dir", "存到哪个文件夹", false), ("formats", "\((Host.formats + ["geosketch"]).joined(separator: "、"))，逗号隔开", false)]) { a in
         """
@@ -245,7 +259,6 @@ private let allPrompts: [Prompt] = [
     },
 ]
 
-let prompts = allPrompts.filter { Host.readsImages || $0.name != "redraw" }
 
 func promptResult(_ name: String, _ args: [String: Any]) -> [String: Any]? {
     guard let p = prompts.first(where: { $0.name == name }) else { return nil }

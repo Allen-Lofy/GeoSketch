@@ -60,7 +60,8 @@ struct ScriptDiagnosticsTests {
     }
 
     @Test func referenceByTopic() throws {
-        for t in ConstructionScript.topics {
+        #expect(ConstructionScript.reference(topics: ["examples"])?.hasPrefix("# 题目") == true)   // 例题单独看，不带说明书
+        for t in ConstructionScript.topics where t.key != "examples" {
             let r = try #require(ConstructionScript.reference(topics: [t.key]))
             #expect(r.count < ConstructionScript.reference.count && r.contains("## 属性"), "\(t.key)")
             for s in t.sections { #expect(r.contains("## " + s), "说明书里没有“\(s)”") }

@@ -77,6 +77,7 @@ const measurer = document.createElement('canvas').getContext('2d')
 // ---------- 图片 ----------
 const images = []
 export const hooks = { redraw() {}, store() {}, download() {}, file: () => '{"error":"网页里不能读写文件"}' }
+const only = te.encode('{"error":"只有 Windows 版有这个功能"}')
 
 // ---------- 回放 ----------
 const rgba = (o, i) => `rgba(${Math.round(o[i] * 255)},${Math.round(o[i + 1] * 255)},${Math.round(o[i + 2] * 255)},${o[i + 3]})`
@@ -128,7 +129,7 @@ export function paint(ctx0, ops, strings, dpr) {
     }
     case 23: {
       const im = images[ops[i]]
-      if (im && im.complete && im.naturalWidth) { c.save(); c.translate(ops[i + 1], ops[i + 2] + ops[i + 4]); c.scale(1, -1); c.imageSmoothingQuality = 'high'; c.drawImage(im, 0, 0, ops[i + 3], ops[i + 4]); c.restore() }
+      if (im && (im.complete && im.naturalWidth || im.getContext)) { c.save(); c.translate(ops[i + 1], ops[i + 2] + ops[i + 4]); c.scale(1, -1); c.imageSmoothingQuality = 'high'; c.drawImage(im, 0, 0, ops[i + 3], ops[i + 4]); c.restore() }
       i += 5; break
     }
     case 24: {
@@ -180,6 +181,21 @@ const geo = {
     lastText = te.encode(JSON.stringify(parts)); return lastText.length
   },
   raster(op, n, sp, sn, w, h, scale) { lastText = rasterize(new Float64Array(mem.buffer, op, n).slice(), JSON.parse(str(sp, sn)), w, h, scale); return lastText.length },
+  pixels(op, n, sp, sn, w, h, sx, sy) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h
+    const c = cv.getContext('2d', { willReadFrequently: true }); c.setTransform(sx, 0, 0, -sy, 0, h)
+    paint(c, new Float64Array(mem.buffer, op, n).slice(), JSON.parse(str(sp, sn)), Math.max(sx, sy))
+    lastText = new Uint8Array(c.getImageData(0, 0, w, h).data.buffer); return lastText.length
+  },
+  bitmap(p, w, h) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h
+    cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(u8(p, w * h * 4)), w, h), 0, 0)
+    images.push(cv); return images.length - 1
+  },
+  forget(id) { images[id] = null },
+  // 这几样只有桌面版的 MCP（windows/Kernel.cs）有：文字的轮廓、打开图片、认字、写视频
+  outline: () => 0,
+  decode: () => { lastText = only; return -only.length }, words: () => { lastText = only; return only.length }, movie: () => { lastText = only; return only.length },
   image(p, n) { const b = u8(p, n).slice(), im = new Image(); im.onload = () => hooks.redraw(); im.src = URL.createObjectURL(new Blob([b])); images.push(im); return images.length - 1 },
   // MCP 读写文件：请求、结果都是 JSON，同步返回（只有桌面版有）
   file(p, n) { lastText = te.encode(hooks.file(str(p, n))); return lastText.length },

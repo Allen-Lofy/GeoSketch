@@ -344,14 +344,14 @@ final class Assistant: ObservableObject {
             let clip = SpaceClip(e)
             r = try await AnimationRecorder.record(clip, to: url, options: o)
             names = e.tracks.map(e.trackName)
-            frames = { AnimationRecorder.frameSheet(clip, seconds: r.seconds) }
+            frames = { AnimationPlayback.sheet(clip, seconds: r.seconds) }
         } else if let e = host as? EditorModel {
             let s = e.timelineOrigin != nil ? e.sketchAtTimelineStart : e.sketch
             o.traced = e.traced
             let size = e.viewSize.width > 10 ? e.viewSize : CGSize(width: 800, height: 560), options = o
             r = try await AnimationRecorder.record(s, size: size, to: url, options: o)
             names = s.objects.filter { (o.objects ?? AnimationPlayback.defaultObjects(s)).contains($0.id) }.map(\.name)
-            frames = { AnimationRecorder.frameSheet(s, size: size, options: options, seconds: r.seconds) }
+            frames = { AnimationPlayback.sheet(s, size: size, options: options, seconds: r.seconds) }
         } else { return .init(text: "这个画板不能录", failed: true) }
         items.append(Item(kind: .video(url)))
         return .init(text: "已录好：\(String(format: "%.1f", r.seconds)) 秒，\(Int(r.pixels.width))×\(Int(r.pixels.height))，动的是 \(names.joined(separator: "、"))。视频已经显示在对话里，用户可以播放和保存，不用再说文件在哪。" + (store.value.entry.vision ? "下一条消息是开头、1/3、2/3、结尾四帧，看一下动得对不对。" : ""),

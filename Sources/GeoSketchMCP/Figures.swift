@@ -65,23 +65,27 @@ let figureTools: [[String: Any]] = [
      "description": "读取一个 .geosketch 文件的构造脚本和对象说明。修改前先读。",
      "inputSchema": schema(["path": sourceProps["path"]!], required: ["path"]), "annotations": ["readOnlyHint": true]],
     ["name": "create_sketch", "title": "新建画板文件",
-     "description": "用构造脚本新建一个 .geosketch 文件（双击即可在 GeoSketch 里打开）。",
+     "description": "用构造脚本新建一个 .geosketch 文件。要给用户看，再用 open_sketch 打开。\n\(FigureGuide.short)",
      "inputSchema": schema([
         "path": sourceProps["path"]!, "script": ["type": "string", "description": "构造脚本"],
         "overwrite": ["type": "boolean", "description": "文件已存在时覆盖（会先备份），默认 false"],
      ], required: ["path", "script"])],
+    ["name": "open_sketch", "title": "在 GeoSketch 里打开",
+     "description": "打开 GeoSketch 窗口给用户看：给了 path 就显示这个 .geosketch 文件，不给就只打开程序。用户说“打开、显示、启动 GeoSketch”时用它，不要自己运行命令、找程序的位置或操作电脑。只在用户要看窗口时用。",
+     "inputSchema": schema(["path": ["type": "string", "description": ".geosketch 文件的绝对路径，可以不填"]]), "annotations": ["readOnlyHint": true]],
     ["name": "update_sketch", "title": "改写画板文件",
-     "description": "用新的完整脚本替换 .geosketch 文件里的图形（图片、底色、视图保留；会先备份）。只改一部分时用 edit_objects。",
+     "description": "用新的完整脚本替换 .geosketch 文件里的图形（图片、底色、视图保留；会先备份）。只改一部分时用 edit_objects。\n\(FigureGuide.short)",
      "inputSchema": schema(["path": sourceProps["path"]!, "script": ["type": "string", "description": "新的完整构造脚本"]], required: ["path", "script"]),
      "annotations": ["destructiveHint": true]],
     ["name": "edit_objects", "title": "修改几个对象",
-     "description": "只改模板或 .geosketch 文件里的几个对象，其余不动。依次：remove 删除 → rename 改名 → set 执行脚本行（已有的名字是重新定义，没写的样式和标签保持原样；新名字是新增）。有一步不成立就什么都不改。",
+     "description": "只改模板或 .geosketch 文件里的几个对象，其余不动。依次：remove 删除 → rename 改名 → set 执行脚本行（已有的名字是重新定义，没写的样式和标签保持原样；新名字是新增）。有一步不成立就什么都不改。\n\(FigureGuide.short)",
      "inputSchema": schema([
         "scene": sceneArg,
         "template": sourceProps["template"]!, "path": sourceProps["path"]!,
         "set": ["type": "string", "description": "构造脚本行，例如 \"B = point(3, 1)\\ns = segment(A, B) [color=red]\""],
         "remove": stringList.merging(["description": "要删除的对象名字"]) { a, _ in a },
         "cascade": ["type": "boolean", "description": "连依赖它们的对象一起删，默认 false（有依赖时报错）"],
+        "relabel": ["type": "boolean", "description": "让全部字母重新自动避开线和别的字母（以前画的图字母压线时用）；用户自己摆好的位置也会变"],
         "rename": ["type": "array", "items": ["type": "object", "properties": ["from": ["type": "string"], "to": ["type": "string"]], "required": ["from", "to"]]],
      ]), "annotations": ["destructiveHint": true]],
     ["name": "measure", "title": "测量",
@@ -222,6 +226,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         guard let png = (out["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw ToolError(message: "没有画出来") }
         var text = "\(title)，\(s.objects.count + (s.space?.scenes.first?.objects.count ?? 0)) 个对象"
         if let c = out["clashes"] as? [String], !c.isEmpty { text += "\n互相压住的标签：\(c.joined(separator: "；"))" }
+        for t in out["pressed"] as? [String] ?? [] { text += "\n" + t }
         return ToolResult(text: text + problemsText(s.objects), png: png)
 
     case "export_figure":
@@ -249,7 +254,8 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         guard let data = (out["data"] as? String).flatMap({ Data(base64Encoded: $0) }), let dst else { throw ToolError(message: "没有画出来") }
         try Files.write(data, to: dst)
         let size = ((out["size"] as? [Any])?.compactMap(number).map { Int($0) }).flatMap { $0.count == 2 ? "，\($0[0])×\($0[1]) 像素" : nil } ?? ""
-        return ToolResult(text: "\(title) 已导出：\(dst.path)（\(data.count / 1024 + 1) KB\(size)）\(problemsText(s.objects))")
+        let pressed = (out["pressed"] as? [String] ?? []).map { "\n" + $0 }.joined()
+        return ToolResult(text: "\(title) 已导出：\(dst.path)（\(data.count / 1024 + 1) KB\(size)）\(problemsText(s.objects))\(pressed)")
 
     case "set_animation":
         let byPath = !(str(args, "path") ?? "").isEmpty
@@ -315,16 +321,24 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
 
     case "create_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")
-        let made: Sketch
+        var made: Sketch
         do { made = try parseAny(str(args, "script") ?? "") } catch let e as ToolError { throw ToolError(message: "构造脚本有错误：\n\(e.message)") }
-        let objects = made.objects
+        let drag = tidy(&made), objects = made.objects
         let exists = Files.exists(u)
         if exists, args["overwrite"] as? Bool != true { throw ToolError(message: "文件已存在：\(u.path)。要覆盖就传 overwrite=true；只改一部分用 edit_objects") }
         var s = made
         if s.space == nil { s.ensureAxisLines() }
         let saved = try backup(u)
         try write(s, to: u)
-        return ToolResult(text: "已\(exists ? "覆盖" : "新建") \(u.path)，\(objects.count + (s.space?.scenes.reduce(0) { $0 + $1.objects.count } ?? 0)) 个对象\(saved.map { "。原来的备份在 \($0.path)" } ?? "")\(problemsText(objects))\(exists ? openNote : "")\(Host.openHint)")
+        return ToolResult(text: "已\(exists ? "覆盖" : "新建") \(u.path)，\(objects.count + (s.space?.scenes.reduce(0) { $0 + $1.objects.count } ?? 0)) 个对象\(saved.map { "。原来的备份在 \($0.path)" } ?? "")\(problemsText(objects))\(drag.text)\(relationsText(s))\(exists ? openNote : "")\(Host.openHint)")
+
+    case "open_sketch":
+        if let v = args["path"], !(v is String), !(v is NSNull) { throw ToolError(message: "path 要写成文字：.geosketch 文件的绝对路径") }
+        let raw = str(args, "path") ?? ""
+        let u = raw.isEmpty ? nil : try fileURL(raw, ext: "geosketch")
+        if let u { _ = try readSketch(u) }      // 先看清楚文件在、没有坏
+        try Files.open(u)
+        return ToolResult(text: u.map { "已经在 GeoSketch 窗口里打开 \($0.path)。之前就开着这个文件的话，窗口里还是旧的内容，请用户关掉那个标签页再打开。" } ?? "GeoSketch 已经打开")
 
     case "update_sketch":
         let u = try fileURL(str(args, "path"), ext: "geosketch")
@@ -341,13 +355,14 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
             return ToolResult(text: "已改写 \(u.path)，\(s.space!.scenes.count) 个场景、\(s.space!.scenes.reduce(0) { $0 + $1.objects.count }) 个对象。原来的备份在 \(saved?.path ?? "")\(miss.isEmpty ? "" : "\n作不出来：" + miss.joined(separator: "、"))\(openNote)")
         }
         if ConstructionScript.isSpace(script) { throw ToolError(message: "\(u.lastPathComponent) 是平面画板，不能放三维的构造；三维图请用 create_sketch 存成新文件") }
-        let objects = try parseScript(script, old: s.objects)
-        guard !objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
+        var made = Sketch(objects: try parseScript(script, old: s.objects))
+        guard !made.objects.isEmpty else { throw ToolError(message: "构造脚本是空的") }
+        let drag = tidy(&made, old: s.objects), objects = made.objects
         s.objects = s.objects.filter { $0.kind == .image } + objects     // 脚本里写不了图片
         s.ensureAxisLines()
         let saved = try backup(u)
         try write(s, to: u)
-        return ToolResult(text: "已改写 \(u.path)，\(s.objects.count) 个对象。原来的备份在 \(saved?.path ?? "")\(problemsText(objects))\(openNote)")
+        return ToolResult(text: "已改写 \(u.path)，\(s.objects.count) 个对象。原来的备份在 \(saved?.path ?? "")\(problemsText(objects))\(drag.text)\(relationsText(s))\(openNote)")
 
     case "edit_objects":
         let byPath = !(str(args, "path") ?? "").isEmpty
@@ -356,12 +371,15 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
             guard let a = r["from"] as? String, let b = r["to"] as? String else { throw ToolError(message: "rename 写成 [{\"from\": \"A\", \"to\": \"B\"}]") }
             return (a, b)
         }
+        let relabel = args["relabel"] as? Bool ?? false
         func edit(_ s: inout Sketch) throws -> String {
+            let labels = relabel ? s.relabel() : 0
+            if relabel, args["set"] == nil, args["remove"] == nil, args["rename"] == nil { return labels > 0 ? "重新排了 \(labels) 个字母" : "字母已经都是自动避让的" }
             do {
                 let c = try SketchEdit.apply(remove: args["remove"] as? [String] ?? [], cascade: args["cascade"] as? Bool ?? false,
                                              rename: rename, script: str(args, "set") ?? "", to: &s)
                 guard !c.isEmpty else { throw ToolError(message: "没有要改的内容（set、remove、rename）") }
-                return c.text
+                return c.text + (labels > 0 ? "；重新排了 \(labels) 个字母" : "") + c.drag.text
             } catch let e as EditError { throw ToolError(message: e.description) }
         }
         if byPath {

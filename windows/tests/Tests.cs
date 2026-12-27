@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -42,6 +43,35 @@ static class Tests
         finally { McpFiles.Backups = old; if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
 
+    /// 设置、模板的共用文件：画板窗口和 MCP 各看各的，互相能看到对方改的
+    static void SharedStoreTests()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "geosketch 设置 " + Guid.NewGuid().ToString("N"));
+        var old = SharedStore.Folder; SharedStore.Folder = dir; SharedStore.Forget();
+        var heard = new List<string>();
+        Action<string, string, object> hear = (k, v, by) => heard.Add(k + "=" + (v ?? "删") + (by == null ? "" : " 自己"));
+        SharedStore.Changed += hear;
+        try
+        {
+            SharedStore.Refresh();
+            Check(!SharedStore.Ready && SharedStore.All().Count == 0, "设置：没有文件夹也不出错");
+            SharedStore.Set("模板/a:b", "MCP 先存的", dir); heard.Clear();
+            SharedStore.Fill(new Dictionary<string, object> { ["模板/a:b"] = "旧的", ["settings"] = "一", ["空"] = null });
+            Check(SharedStore.Ready && (string)SharedStore.All()["模板/a:b"] == "MCP 先存的" && (string)SharedStore.All()["settings"] == "一" && SharedStore.All().Count == 2, "设置：搬旧的，已经有的不覆盖");
+            heard.Clear(); SharedStore.Set("settings", "二", dir); SharedStore.Set("settings", "二", dir); SharedStore.Refresh();
+            Check(heard.SequenceEqual(new[] { "settings=二 自己" }), "设置：自己改的只说一次");
+            heard.Clear(); var f = Path.Combine(dir, "settings.json"); File.WriteAllText(f, "别的程序改的"); File.WriteAllText(Path.Combine(dir, "new.json"), "新"); File.Delete(Path.Combine(dir, Uri.EscapeDataString("模板/a:b") + ".json"));
+            SharedStore.Refresh(); heard.Sort(StringComparer.Ordinal);
+            Check(heard.SequenceEqual(new[] { "new=新", "settings=别的程序改的", "模板/a:b=删" }), "设置：别的程序改的、加的、删的都看得到");
+            heard.Clear(); File.WriteAllText(f, "三三"); SharedStore.Set("settings", "别的程序改的", dir);
+            Check(File.ReadAllText(f) == "别的程序改的", "设置：别人刚改过也以后写的为准");
+            SharedStore.Set("settings", null, dir); SharedStore.Set("没有的", null, dir);
+            Check(!File.Exists(f) && Directory.GetFiles(dir).Length == 2, "设置：删掉，没有留下临时文件");
+            SharedStore.Forget(); Check((string)SharedStore.All()["new"] == "新", "设置：重新启动还在");
+        }
+        finally { SharedStore.Changed -= hear; SharedStore.Folder = old; SharedStore.Forget(); if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
     static int Main(string[] args)
     {
         SvgTests(args.Length > 2 ? args[2] : null);
@@ -49,6 +79,7 @@ static class Tests
         WsdAxesTests();
         WsdScaleTests();
         McpFileTests();
+        SharedStoreTests();
         var png = File.ReadAllBytes(args[0]);
         Check(Formats.PixelsPerMeter(png) == 8504, "PNG 的分辨率");
         Check(Formats.PixelsPerMeter(png.Take(40).ToArray()) == 3780, "没写完的 PNG 按 96 dpi");

@@ -18,13 +18,17 @@ GeoSketch 是一个 \(Host.system) 几何画板，能画平面几何、函数、
   A = point(0, 0)
   B = point(4, 0)
   c = circle(A, B)
-常用写法在 draw_figures 的说明里；用到别的构造再查 script_reference（给 topic 只读一部分）。
+常用写法在 draw_figures 的说明里；第一次画几何题先看 script_reference 的 topic=examples（题目和写法对照），用到别的构造再查对应的 topic。
+
+\(FigureGuide.short)
 
 画图（一张或很多张）：把全部脚本放进一次 draw_figures，它会检查脚本、核对 check 里的等式、返回总览图并存成文件；看图，只重画有问题的。不用先 validate_script、preview。图很多时把脚本写进一个文件（每张前面一行 “=== 图名”）给 file。
-\(Host.readsImages ? "照着图片重画（识图）：read_images 一次读完全部图片，得到坐标格和文字位置 → 写脚本（自由点读坐标，其余用构造）→ compare_images 一次对照全部，只改没对上的 → draw_figures 导出。\n" : "")提示词 draw、\(Host.readsImages ? "redraw、" : "")explain 里有画图的规矩。
+照着图片重画（识图）：read_images 一次读完全部图片，得到坐标格和文字位置 → 写脚本（自由点读坐标，其余用构造）→ compare_images 一次对照全部，只改没对上的 → draw_figures 导出。
+提示词 draw、redraw、explain 里有画图的规矩。
 
+给用户看：用 open_sketch 在 GeoSketch 窗口里打开文件；不要自己运行命令、找程序或操作电脑去开它。
 改现成的：只改几个对象用 edit_objects，不要整份重写；改模板先 get_template 再 update_template（没写出来的对象会被删除）。图形里的数据用 measure 或 check 核对，不要凭图估计。
-动画：滑块和线上、圆上、曲线上的点可以动，用 set_animation 设置\(Host.readsImages ? "，用 export_animation 录成 MP4" : "，在 GeoSketch 里播放或导出视频")。
+动画：滑块和线上、圆上、曲线上的点可以动，用 set_animation 设置，用 export_animation 录成 MP4。
 设置、快捷键、工作区只在用户要求时改；不要覆盖用户的文件，除非用户要求。删除的模板可以用 restore_template 恢复。
 """
 
@@ -138,6 +142,35 @@ func parseScript(_ script: String, old: [GeoObject] = []) throws -> [GeoObject] 
     }
 }
 
+/// 新画的图：凑坐标的点换成构造，只为作图用的点不露出来。old：原来就有的点不动。返回要告诉 AI 的话
+struct Tidied {
+    var done = "", loose: [String] = []
+    var text: String { done + loose.map { "\n" + $0 }.joined() }
+}
+func tidy(_ s: inout Sketch, old: [GeoObject] = []) -> Tidied {
+    guard s.space == nil else { return Tidied() }
+    let kept = Set(old.map(\.name))
+    let new = Set(s.objects.filter { !kept.contains($0.name) }.map(\.id))
+    // 圆点和字母都关掉的点，画面上看不见却能点中
+    for i in s.objects.indices where new.contains(s.objects[i].id) && s.objects[i].kind == .point && s.objects[i].animation == nil {
+        if !s.objects[i].style.showDot || s.objects[i].style.pointSize == 0, !s.objects[i].label.visible { s.objects[i].hidden = true }
+    }
+    let r = s.makeDraggable(among: new)
+    let bare = s.objects.filter { o in
+        guard o.kind == .point, new.contains(o.id), !o.hidden, o.showWhen == nil, !o.label.visible, !s.objects.contains(where: { $0.kind == .solid }) else { return false }
+        return true
+    }.map(\.name)
+    return Tidied(done: Sketch.DragReport(changed: r.changed).text,
+            loose: (r.loose.isEmpty ? [] : [String(Sketch.DragReport(loose: r.loose).text.dropFirst())])
+                + (bare.isEmpty ? [] : ["看得见却没有字母的点：\(bare.joined(separator: "、"))。题里有这个点就去掉 showLabel=false，只为作图用的加 hidden"]))
+}
+
+/// 图里的关系，拿去和题目对照
+func relationsText(_ s: Sketch) -> String {
+    let t = s.relations()
+    return t.isEmpty ? "" : "\n图里现在是（和题目逐条对照，读错、漏掉的就改）：\(t.count > 700 ? t.prefix(700) + "…" : t)"
+}
+
 /// 计算后作不出来的对象
 func problemsText(_ objects: [GeoObject]) -> String {
     let p = ConstructionScript.problems(objects)
@@ -156,6 +189,51 @@ func objectList(_ objects: [GeoObject]) -> String {
 func str(_ args: [String: Any], _ k: String) -> String? {
     guard let v = args[k] as? String else { return nil }
     return v
+}
+
+/// 按工具的参数说明整理 AI 给的参数：写法不同但看得懂的转过来（脚本给成一行一行的数组、数组给成一段 JSON 文字、"true"、"3"），
+/// 看不懂的报错。以前当作没给，结果是改了一半还说改好了。unused：工具没有的参数，提醒一声
+func fit(_ v: Any, _ schema: [String: Any], _ at: String, _ unused: inout [String]) throws -> Any {
+    func json(_ open: Character) -> Any? {
+        guard let s = v as? String, s.drop(while: \.isWhitespace).first == open else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(s.utf8))
+    }
+    switch schema["type"] as? String {
+    case "string":
+        if v is String { return v }
+        if let list = v as? [String], list.count == 1 || ["script", "set"].contains(at.split(separator: ".").last ?? "") { return list.joined(separator: "\n") }
+        if let n = number(v) { return n == n.rounded() ? "\(Int(n))" : "\(n)" }
+        throw ToolError(message: "\(at) 要写成一段文字")
+    case "number":
+        if number(v) != nil { return v }
+        if let s = v as? String, let n = Double(s), n.isFinite { return n }
+        throw ToolError(message: "\(at) 要写成数字")
+    case "boolean":
+        if v is Bool { return v }
+        if let s = v as? String, let b = ["true": true, "false": false][s.lowercased()] { return b }
+        if let n = number(v), n == 0 || n == 1 { return n == 1 }
+        throw ToolError(message: "\(at) 要写成 true 或 false")
+    case "array":
+        let list = v as? [Any] ?? json("[") as? [Any] ?? [v], item = schema["items"] as? [String: Any] ?? [:]
+        if (v as? String)?.isEmpty == true { return [Any]() }
+        var out: [Any] = []
+        for (i, x) in list.enumerated() { out.append(try fit(x, item, "\(at) 第 \(i + 1) 项", &unused)) }
+        if item["type"] as? String == "string" { return out.compactMap { $0 as? String } }
+        return out
+    case "object":
+        let props = schema["properties"] as? [String: [String: Any]] ?? [:]
+        if let s = v as? String, json("{") == nil, schema["required"] as? [String] == ["path"] { return ["path": s] }
+        guard let o = v as? [String: Any] ?? json("{") as? [String: Any] else { throw ToolError(message: "\(at) 要写成 {\(props.keys.sorted().map { "\"\($0)\": …" }.joined(separator: ", "))}") }
+        return props.isEmpty ? o : try fit(o, props, at + ".", &unused)
+    default: return v
+    }
+}
+func fit(_ args: [String: Any], _ props: [String: [String: Any]], _ at: String, _ unused: inout [String]) throws -> [String: Any] {
+    var out: [String: Any] = [:]
+    for (k, v) in args.sorted(by: { $0.key < $1.key }) where !(v is NSNull) {
+        if let p = props[k] { out[k] = try fit(v, p, at + k, &unused) } else { unused.append(at + k) }
+    }
+    return out
 }
 
 func callTool(_ name: String, _ args: [String: Any]) throws -> String {
@@ -196,7 +274,8 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         guard let name = str(args, "name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             throw ToolError(message: "缺少模板名字")
         }
-        let made = try templateContent(str(args, "script") ?? "")
+        var made = try templateContent(str(args, "script") ?? "")
+        let drag = tidy(&made)
         var category = str(args, "category")?.trimmingCharacters(in: .whitespaces) ?? ""
         if category.isEmpty { category = made.space == nil ? "其他" : "立体几何" }
         var t = SketchTemplate(name: name, category: category)
@@ -208,7 +287,7 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
             note = "，已收藏"
         }
         let dup = allTemplates().filter { $0.name == name && $0.id != t.id }.isEmpty ? "" : "\n（已有同名模板，之后请用 id 指定）"
-        return "已新建\(t.isSpace ? "三维" : "")模板“\(name)”（分类：\(category)\(note)），\(t.count) 个对象，id：\(t.id.uuidString)\(dup)\(undefinedText(made))"
+        return "已新建\(t.isSpace ? "三维" : "")模板“\(name)”（分类：\(category)\(note)），\(t.count) 个对象，id：\(t.id.uuidString)\(dup)\(undefinedText(made))\(drag.text)"
 
     case "update_template":
         var t = try findTemplate(str(args, "template") ?? "")
@@ -217,12 +296,13 @@ func callTool(_ name: String, _ args: [String: Any]) throws -> String {
         var problems = ""
         if let script = str(args, "script") {
             var made = try templateContent(script, old: t.objects)
+            let drag = tidy(&made, old: t.objects)
             guard (made.space != nil) == t.isSpace else { throw ToolError(message: "“\(t.name)”是\(t.isSpace ? "三维" : "平面")模板，不能换成\(t.isSpace ? "平面图" : "三维图")；用 create_template 另存一个") }
             if let old = t.asSketch.space { made.space = try SpaceEdit.replacing(old, with: script) }   // 还在的对象留着编号和动画
             else { made.objects = t.objects.filter { $0.kind == .image } + made.objects }   // 脚本里写不了图片，原样保留
             t.setContent(made)
             changes.append("内容（\(t.count) 个对象）")
-            problems = undefinedText(made)
+            problems = undefinedText(made) + drag.text
         }
         if let name = str(args, "name")?.trimmingCharacters(in: .whitespaces), !name.isEmpty, name != t.name {
             t.name = name
@@ -323,18 +403,21 @@ func handle(_ msg: [String: Any]) {
         reply(["tools": tools])
     case "tools/call":
         let name = params["name"] as? String ?? ""
-        let args = params["arguments"] as? [String: Any] ?? [:]
-        guard tools.contains(where: { $0["name"] as? String == name }) else {
+        guard let tool = tools.first(where: { $0["name"] as? String == name }) else {
             error(-32602, "Unknown tool: \(name)")
             return
         }
+        let props = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]] ?? [:]
+        var unused: [String] = []
+        var note: String { unused.isEmpty ? "" : "\n（这个工具没有参数 \(unused.joined(separator: "、"))，没有用上。可用的参数：\(props.keys.sorted().joined(separator: "、"))）" }
         do {
+            let args = try fit(params["arguments"] as? [String: Any] ?? [:], props, "", &unused)
             let r = try callFigureTool(name, args) ?? ToolResult(text: callTool(name, args))
-            var content: [[String: Any]] = [["type": "text", "text": r.text]]
+            var content: [[String: Any]] = [["type": "text", "text": r.text + note]]
             for png in r.images { content.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }
             reply(["content": content, "isError": r.failed])
         } catch let e as ToolError {
-            reply(["content": [["type": "text", "text": e.message]], "isError": true])
+            reply(["content": [["type": "text", "text": e.message + note]], "isError": true])
         } catch {
             reply(["content": [["type": "text", "text": "出错了：\(error.localizedDescription)"]], "isError": true])
         }

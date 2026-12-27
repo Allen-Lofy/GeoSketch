@@ -213,7 +213,7 @@ extension WebApp {
     // MARK: 设置
 
     /// 网页里做不了的命令
-    static let unsupported: Set<EditorCommand> = [.exportPDF, .copyPDF, .copySVG]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
+    static let unsupported: Set<EditorCommand> = [.copyPDF, .copySVG]   // 拷贝为 SVG 在导出菜单里，要经过网页写剪贴板
     /// 浏览器里还没有 AI 助手（只在 Windows 桌面版里有）
     var unsupported: Set<EditorCommand> { native ? Self.unsupported : Self.unsupported.union([.assistant]) }
 
@@ -245,7 +245,7 @@ extension WebApp {
                 p.section("更新")
                 t("每天检查一次有没有新版本", \.checksUpdates)
                 p.button("现在检查") { app.updateCheck += 1; app.uiDirty = true }
-                p.caption("只向 GitHub 查询最新版本号，不发送任何个人信息。有新版时在画布上方提示，点开是下载页。")
+                p.caption("只向 GitHub 查询最新版本号，不发送任何个人信息。有新版时在画布上方提示，点了才下载、安装。")
             }
             p.section("窗口")
             t("打开时显示右侧属性栏", \.showInspector); t("状态栏显示鼠标坐标", \.showCoordinates); t("状态栏显示输入栏（用脚本作图）", \.showCommandInput)

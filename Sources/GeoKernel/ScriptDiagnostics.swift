@@ -123,7 +123,8 @@ extension ConstructionScript {
 
     /// 主题 → 说明书里的小标题
     public static let topics: [(key: String, title: String, sections: [String])] = [
-        ("plane", "平面几何：点、线、圆、多边形、角标记、文本", ["点", "线", "圆、弧、多边形", "标注、参数", "网格、小坐标系"]),
+        ("examples", "八道题目和它们的写法对照，第一次画图先看这个", []),
+        ("plane", "平面几何：点、线、圆、多边形、角标记、文本", ["点", "线", "圆、弧、多边形", "常见图形", "标注、参数", "网格、小坐标系"]),
         ("function", "坐标轴、函数、圆锥曲线、数列", ["坐标轴、函数、圆锥曲线", "网格、小坐标系"]),
         ("transform", "变换、迭代", ["变换"]),
         ("solid", "平面画板里的立体图形（课本斜二测）", ["立体几何"]),
@@ -134,13 +135,14 @@ extension ConstructionScript {
     /// 只取几个主题；开头的规则和属性总是带上。认不出的主题返回 nil
     public static func reference(topics keys: [String]) -> String? {
         guard !keys.isEmpty else { return reference }
+        if keys.map({ $0.lowercased() }) == ["examples"] { return exampleText }
         let parts = reference.components(separatedBy: "\n## ")
         var want: [String] = ["属性"]
         for k in keys {
             guard let t = topics.first(where: { $0.key == k.lowercased() }) else { return nil }
             want += t.sections
         }
-        return ([parts[0]] + parts.dropFirst().filter { p in want.contains { p.hasPrefix($0) } }.map { "## " + $0 }).joined(separator: "\n")
+        return (keys.contains { $0.lowercased() == "examples" } ? exampleText + "\n\n" : "") + ([parts[0]] + parts.dropFirst().filter { p in want.contains { p.hasPrefix($0) } }.map { "## " + $0 }).joined(separator: "\n")
     }
 
     /// 最常用的写法，放在工具说明里：画普通的图不用再读说明书
@@ -153,7 +155,8 @@ extension ConstructionScript {
     f = function("x^2-2x", xMin=-1, xMax=3)  k = conic(ellipse,"3","2")  S = region(f,"0","2")  k = implicit("x^2+y^2=4")
     ang = angleMark(A,V,C)（90° 自动画直角）  T = text(x,y) [label="\text{文字}\frac{a}{b}"]  A' = rotate(A,O,"60")  reflect(src,l)  translate(src,A,B)  dilate(src,O,"2")
     S = solid(cuboid, width=4, depth=3, height=3)（顶点自动叫 A B C D A_1…；还有 pyramid prism cylinder cone sphere）  sec = section(P,Q,R)
-    坐标轴、函数的范围：axes() 不写范围会自动合适；函数只画有代表性的一段。辅助线用虚线，只为作图服务的加 hidden；三角形底边水平；立体的棱不用自己画。字母自动避让，不用挪。
+    坐标轴、函数的范围：axes() 不写范围会自动合适；函数只画有代表性的一段。辅助线用虚线，只为作图服务的加 hidden；三角形底边水平；立体的棱不用自己画。字母自动避让，不要写 labelDx、labelDy；题里有字母的点不要写 showLabel=false。
+    图要能拖动：只有可以随便拖的两三个点写坐标，其余的作出来。一行画完、边叫 AB、BC……：triangle(A,B,C)  square(A,B,C,D)（只写 A、B 的坐标）  rectangle(A,B,C,D,3)  parallelogram(A,B,C,D)（写 A、B、C）  rhombus(A,B,C,D,60)  equilateral(A,B,C)；边上的点 F = pointOnLine(BC,0.3)（整条边画成一条）；垂足 H = foot(A,BC)；CF=AE：k = compass(C,A,E) [hidden]  F = intersection(k,BC)。
     属性：[color=red, width=2, dash=dashed, size=4, fill=0.2, label="A_1", showLabel=false, autoLabel, hidden, marks=1]
     """#
 }

@@ -26,9 +26,18 @@ extension HelperTool {
         func publish() {}
     }
     static func pixels(_ png: Data) -> (Int, Int)? { Clipboard.pixelSize(png) }
-    static func pdf(_ e: EditorModel) -> Data? { nil }
+    static func pdf(_ e: EditorModel) -> Data? { Exporter.pdfData(e) }
     static func platform(_ op: String, _ req: [String: Any], _ p: @autoclosure () -> Preferences) throws -> [String: Any] {
-        throw Failure(message: "Windows 版还没有这个功能")
+        switch op {
+        case "video": return try video(req)
+        case "images.read":
+            FigureBatch.wordsTrouble = nil
+            var out = FigureBatch.read(req)
+            if let t = FigureBatch.wordsTrouble { out["note"] = "没有认字：\(t)。字母、数字看图自己认" }
+            return out
+        case "images.compare": return FigureBatch.compare(req, p())
+        default: throw Failure(message: "不认识的操作 \(op)")
+        }
     }
 }
 
@@ -36,7 +45,7 @@ extension HelperTool {
 @MainActor
 enum SpaceExporter {
     static func pngData(_ e: SpaceEditorModel, scale: CGFloat) -> Data? { SpaceWebExporter.pngData(e, scale: scale, opaque: true) }
-    static func pdfData(_ e: SpaceEditorModel) -> Data? { nil }
+    static func pdfData(_ e: SpaceEditorModel) -> Data? { SpaceWebExporter.pdfData(e) }
     static func svgData(_ e: SpaceEditorModel) -> Data? { SpaceExportCore.svgData(e) }
     static func tikz(_ e: SpaceEditorModel, factor: Double) -> String? { SpaceExportCore.tikz(e, factor: factor) }
 }
@@ -56,32 +65,41 @@ extension FigureBatch {
 
     /// 总览图：和 Mac 版一样一格一张，直接把每张图画进去，不经过位图
     enum Sheet {
-        struct Cell { var title: String, size: CGSize, draw: (CGContext) -> Void }
-
-        @MainActor static func pages(_ cells: [Cell], perPage: Int) -> [Data] {
-            stride(from: 0, to: cells.count, by: perPage).compactMap { page(Array(cells[$0..<min(cells.count, $0 + perPage)]), first: $0 + 1, single: cells.count == 1) }
+        struct Cell {
+            var title: String, parts: [(size: CGSize, draw: (CGContext) -> Void)]
+            init(title: String, size: CGSize, draw: @escaping (CGContext) -> Void) { self.title = title; parts = [(size, draw)] }
+            /// 几张图并排
+            init(title: String, images: [CGImage]) {
+                self.title = title
+                parts = images.map { i in let s = CGSize(width: i.width, height: i.height); return (s, { $0.draw(i, in: CGRect(origin: .zero, size: s)) }) }
+            }
         }
 
-        @MainActor private static func page(_ cells: [Cell], first: Int, single: Bool) -> Data? {
-            let l = SheetLayout(cells.map { [$0.size] }, most: CGSize(width: 620, height: 450))
+        @MainActor static func pages(_ cells: [Cell], perPage: Int, box: CGSize = CGSize(width: 620, height: 450)) -> [Data] {
+            stride(from: 0, to: cells.count, by: perPage).compactMap { page(Array(cells[$0..<min(cells.count, $0 + perPage)]), first: $0 + 1, single: cells.count == 1, most: box) }
+        }
+
+        @MainActor private static func page(_ cells: [Cell], first: Int, single: Bool, most: CGSize) -> Data? {
+            let l = SheetLayout(cells.map { $0.parts.map(\.size) }, most: most)
             let c = CGContext(), line = CGColor(srgbRed: 0.8, green: 0.82, blue: 0.86, alpha: 1), ink = CGColor(srgbRed: 0.1, green: 0.3, blue: 0.75, alpha: 1)
             c.setFillColor(.white)
             c.fill(CGRect(origin: .zero, size: l.size))
             for (i, cell) in cells.enumerated() {
-                let r = l.box(i, 0)
-                c.text(single ? cell.title : "\(first + i)  \(cell.title)", size: 14, style: 1, color: ink, at: CGPoint(x: r.minX + 4, y: r.maxY + 7))
-                let s = min(r.width / cell.size.width, r.height / cell.size.height, 3)
-                c.saveGState()
-                c.beginPath()
-                c.clip(to: r)
-                c.translateBy(x: r.midX - cell.size.width * s / 2, y: r.midY - cell.size.height * s / 2)
-                c.scaleBy(x: s, y: s)
-                cell.draw(c)
-                c.restoreGState()
-                c.setStrokeColor(line)
-                c.setLineWidth(1)
-                c.setLineDash(phase: 0, lengths: [])
-                c.stroke(r.insetBy(dx: 0.5, dy: 0.5))
+                c.text(single ? cell.title : "\(first + i)  \(cell.title)", size: 14, style: 1, color: ink, at: CGPoint(x: l.box(i, 0).minX + 4, y: l.box(i, 0).maxY + 7))
+                for (k, part) in cell.parts.enumerated() {
+                    let r = l.box(i, k), s = min(r.width / part.size.width, r.height / part.size.height, 3)
+                    c.saveGState()
+                    c.beginPath()
+                    c.clip(to: r)
+                    c.translateBy(x: r.midX - part.size.width * s / 2, y: r.midY - part.size.height * s / 2)
+                    c.scaleBy(x: s, y: s)
+                    part.draw(c)
+                    c.restoreGState()
+                    c.setStrokeColor(line)
+                    c.setLineWidth(1)
+                    c.setLineDash(phase: 0, lengths: [])
+                    c.stroke(r.insetBy(dx: 0.5, dy: 0.5))
+                }
             }
             return Exporter.rasterize(c, l.size, scale: 1)
         }

@@ -12,52 +12,6 @@ enum AnimationRecorder {
     static func defaultObjects(_ s: Sketch) -> Set<UUID> { AnimationPlayback.defaultObjects(s) }
     static func naturalDuration(_ s: Sketch, size: CGSize, options: Options) -> Double { AnimationPlayback.naturalDuration(s, size: size, options: options) }
 
-    /// 开头、1/3、2/3、结尾四帧拼成 2×2 的图（给 AI 看动得对不对）
-    /// 三维场景的四帧
-    static func frameSheet(_ clip: SpaceClip, seconds: Double) -> Data? {
-        let size = clip.size, k = min(1, 560 / max(size.width, size.height)), pad: CGFloat = 6
-        let cell = CGSize(width: (size.width * k).rounded(), height: (size.height * k).rounded())
-        guard let ctx = CGContext(data: nil, width: Int(cell.width * 2 + pad), height: Int(cell.height * 2 + pad), bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        for i in 0..<4 {
-            ctx.saveGState()
-            ctx.translateBy(x: CGFloat(i % 2) * (cell.width + pad), y: CGFloat(1 - i / 2) * (cell.height + pad))
-            ctx.clip(to: CGRect(origin: .zero, size: cell))
-            ctx.scaleBy(x: k, y: k)
-            clip.draw(at: seconds * Double(i) / 3, in: ctx)
-            ctx.restoreGState()
-        }
-        return ctx.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
-    }
-
-    static func frameSheet(_ s: Sketch, size: CGSize, options: Options, seconds: Double) -> Data? {
-        let ids = options.objects ?? defaultObjects(s)
-        guard !ids.isEmpty else { return nil }
-        let k = min(1, 560 / max(size.width, size.height))
-        let cell = CGSize(width: (size.width * k).rounded(), height: (size.height * k).rounded())
-        let pad: CGFloat = 6
-        let w = Int(cell.width * 2 + pad), h = Int(cell.height * 2 + pad)
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.setFillColor(CGColor(gray: 0.6, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let e = AnimationPlayback.player(s, size: size, ids: ids, options: options)
-        defer { e.stopAllAnimations() }
-        let dt = 1.0 / 30
-        var t = 0.0
-        for (i, target) in [0, seconds / 3, seconds * 2 / 3, seconds].enumerated() {
-            while t + dt <= target + 1e-9 { e.recordingStep(dt: dt); t += dt }
-            ctx.saveGState()
-            let x = CGFloat(i % 2) * (cell.width + pad), y = CGFloat(1 - i / 2) * (cell.height + pad)
-            ctx.translateBy(x: x, y: y)
-            ctx.clip(to: CGRect(origin: .zero, size: cell))
-            ctx.scaleBy(x: k, y: k)
-            AnimationPlayback.draw(e, background: s.background, size: size, in: ctx)
-            ctx.restoreGState()
-        }
-        guard let img = ctx.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
-    }
-
     /// 录二维画板，按 options.gif 存成 GIF 或 MP4。size：画面大小（点），画面的范围是 sketch.view。progress 返回 false 时中止
     @discardableResult
     static func record(_ s: Sketch, size: CGSize, to url: URL, options: Options,

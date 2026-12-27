@@ -58,7 +58,7 @@ private func sketch(_ t: String) throws -> Sketch { Sketch(objects: try Construc
     #expect(SketchEdit.report(Sketch()) == "没有可以量的对象")
 }
 
-/// AI 用脚本画的标签自动避让；自己写了位置的、原来就在图上的不动
+/// AI 用脚本画的标签自动避让，AI 估的位置不算；写明 autoLabel=false 的、原来就在图上的不动
 @Test func scriptedLabelsAvoid() throws {
     func auto(_ s: Sketch, _ n: String) -> Bool? { s.objects.first { $0.name == n }?.label.auto }
     var s = Sketch()
@@ -70,8 +70,8 @@ private func sketch(_ t: String) throws -> Sketch { Sketch(objects: try Construc
         a = segment(A, B)
         T = text(1, 1) [label="字"]
         """, to: &s)
-    #expect(auto(s, "A") == true && auto(s, "f") == true)
-    #expect(auto(s, "B") == false && auto(s, "C") == false && auto(s, "a") == false && auto(s, "T") == false)
+    #expect(auto(s, "A") == true && auto(s, "f") == true && auto(s, "B") == true)
+    #expect(auto(s, "C") == false && auto(s, "a") == false && auto(s, "T") == false)
     // 原来就显示着的标签：改别的属性、整份改写都不动位置；新显示出来的才打开
     var old = Sketch(objects: try ConstructionScript.parse("A = point(0, 0)\nB = point(4, 0)\na = segment(A, B)"))
     _ = try SketchEdit.apply(script: "A = point(1, 0) [color=red]\na = segment(A, B) [label=\"a\"]\nD = point(2, 2)", to: &old)

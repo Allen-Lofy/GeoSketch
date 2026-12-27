@@ -266,16 +266,35 @@ namespace GeoSketch
     /// 双击 .geosketch 文件用 GeoSketch 打开：只写当前用户的注册表，不需要管理员
     static class FileType
     {
-        public static void Register()
+        public static void Register() => Register(System.Windows.Forms.Application.ExecutablePath);
+        public static void Register(string exe)
         {
             const string classes = @"HKEY_CURRENT_USER\Software\Classes\";
-            var exe = System.Windows.Forms.Application.ExecutablePath;
             void set(string key, string value) => Microsoft.Win32.Registry.SetValue(classes + key, "", value);
             set("GeoSketch.Sketch", "GeoSketch 画板");
             set(@"GeoSketch.Sketch\DefaultIcon", "\"" + exe + "\",0");
             set(@"GeoSketch.Sketch\shell\open\command", "\"" + exe + "\" \"%1\"");
             set(".geosketch", "GeoSketch.Sketch");
             Native.SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        /// 卸载时：双击打开指着 exe 的才去掉
+        public static void Unregister(string exe)
+        {
+            try
+            {
+                using (var classes = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes", true))
+                {
+                    if (classes == null) return;
+                    string command;
+                    using (var k = classes.OpenSubKey(@"GeoSketch.Sketch\shell\open\command")) command = k?.GetValue("") as string;
+                    if (command == null || !command.StartsWith("\"" + exe + "\"", StringComparison.OrdinalIgnoreCase)) return;
+                    classes.DeleteSubKeyTree("GeoSketch.Sketch", false);
+                    using (var k = classes.OpenSubKey(".geosketch", true)) if (k?.GetValue("") as string == "GeoSketch.Sketch") k.DeleteValue("", false);
+                }
+                Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch { }
         }
 
         /// 设过双击打开、但指着别处的旧版（或已经删掉的）：改成这个版本，不然双击文件打开的还是旧版

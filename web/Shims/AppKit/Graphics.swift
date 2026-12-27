@@ -6,9 +6,28 @@ public struct CGColor: Equatable, Sendable {
     public init(srgbRed r: Double, green g: Double, blue b: Double, alpha a: Double) { self.r = r; self.g = g; self.b = b; self.a = a }
     public static let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), black = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 }
-/// 图片由网页解码，这里只记编号和大小
-public final class CGImage { public let id, width, height: Int
-    public init(id: Int, width: Int, height: Int) { self.id = id; self.width = width; self.height = height } }
+/// 图片由网页解码，这里只记编号和大小；识图用的自己带着像素，画到的时候才交出去
+public final class CGImage {
+    public let width, height: Int
+    /// 一行一行从上到下，RGBA
+    public let pixels: [UInt8]
+    private var known: Int?
+    public init(id: Int, width: Int, height: Int) { known = id; pixels = []; self.width = width; self.height = height }
+    public init(pixels: [UInt8], width: Int, height: Int) { self.pixels = pixels; self.width = width; self.height = height }
+    public var id: Int { if let known { return known }; let i = Self.keep(self); known = i; return i }
+    nonisolated(unsafe) public static var keep: (CGImage) -> Int = { _ in -1 }, forget: (Int) -> Void = { _ in }
+    deinit { if !pixels.isEmpty, let known { Self.forget(known) } }
+    /// r 以左上角为原点
+    public func cropping(to r: CGRect) -> CGImage? {
+        let r = r.integral.intersection(CGRect(x: 0, y: 0, width: Double(width), height: Double(height)))
+        guard !r.isNull, r.width >= 1, r.height >= 1, !pixels.isEmpty else { return nil }
+        let x = Int(r.minX), w = Int(r.width), h = Int(r.height)
+        var out: [UInt8] = []
+        out.reserveCapacity(w * h * 4)
+        for y in Int(r.minY)..<Int(r.minY) + h { out += pixels[(y * width + x) * 4..<(y * width + x + w) * 4] }
+        return CGImage(pixels: out, width: w, height: h)
+    }
+}
 
 public enum CGLineCap: Int, Sendable { case butt, round, square }
 public enum CGLineJoin: Int, Sendable { case miter, round, bevel }
@@ -36,6 +55,8 @@ public class CGPath {
     public var boundingBoxOfPath: CGRect { box }
 }
 public final class CGMutablePath: CGPath {
+    /// 直接给指令（PDF 用）
+    public convenience init(raw: [Double]) { self.init(); ops = raw }
     private func grow(_ p: CGPoint) { box = box.union(CGRect(x: p.x, y: p.y, width: 0, height: 0)) }
     public func move(to p: CGPoint) { ops += [Op.move, p.x, p.y]; grow(p) }
     public func addLine(to p: CGPoint) { ops += [Op.line, p.x, p.y]; grow(p) }
@@ -63,8 +84,12 @@ public final class CGContext {
     public var ops: [Double] = []
     /// 指令里用到的文字（按出现顺序）
     public var strings: [String] = []
+    /// 指令里用到的图片：画完之前不能丢
+    public private(set) var images: [Int: CGImage] = [:]
     public var interpolationQuality = CGInterpolationQuality.high
-    public init() {}
+    /// 画成位图时的大小（像素）
+    public let width, height: Int
+    public init(width: Int = 0, height: Int = 0) { self.width = width; self.height = height }
     public func saveGState() { ops.append(Op.save) }
     public func restoreGState() { ops.append(Op.restore) }
     public func setFillColor(_ c: CGColor) { ops += [Op.fillColor, c.r, c.g, c.b, c.a] }
@@ -103,7 +128,7 @@ public final class CGContext {
     public func stroke(_ r: CGRect, width: Double) { setLineWidth(width); stroke(r) }
     public func fillEllipse(in r: CGRect) { beginPath(); addEllipse(in: r); fillPath() }
     public func strokeEllipse(in r: CGRect) { beginPath(); addEllipse(in: r); strokePath() }
-    public func draw(_ i: CGImage, in r: CGRect) { ops += [Op.image, Double(i.id), r.minX, r.minY, r.width, r.height] }
+    public func draw(_ i: CGImage, in r: CGRect) { images[i.id] = i; ops += [Op.image, Double(i.id), r.minX, r.minY, r.width, r.height] }
     public func beginTransparencyLayer(auxiliaryInfo: [String: Any]?) { ops.append(Op.beginLayer) }
     public func endTransparencyLayer() { ops.append(Op.endLayer) }
     /// 公式：基线左端在 p；id 由网页排版时给出

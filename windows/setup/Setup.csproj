@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 安装程序：一个 exe，里面带着整个压缩包。见 ../Install.cs、../build.sh -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>GeoSketch-Setup</AssemblyName>
+    <RootNamespace>GeoSketch</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Version>0.0.0</Version>
+    <Copyright>Copyright © 2026 Allen-Lofy · AGPL-3.0</Copyright>
+    <Product>GeoSketch</Product>
+    <AssemblyTitle>GeoSketch 安装程序</AssemblyTitle>
+    <Description>GeoSketch 安装程序</Description>
+    <Company>Allen-Lofy</Company>
+    <ApplicationIcon>../GeoSketch.ico</ApplicationIcon>
+    <ApplicationManifest>setup.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <Deterministic>false</Deterministic>
+    <Payload>../../build/GeoSketch-Windows.zip</Payload>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(Payload)" LogicalName="payload.zip" />
+    <EmbeddedResource Include="../GeoSketch.ico" LogicalName="icon.ico" />
+    <EmbeddedResource Include="../../build/web-dist/icon.png" LogicalName="icon.png" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

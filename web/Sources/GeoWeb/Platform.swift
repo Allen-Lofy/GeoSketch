@@ -12,6 +12,13 @@ import GeoKernel
 @_extern(wasm, module: "geo", name: "take") func hostTake(_ p: UnsafeMutablePointer<UInt8>?)
 /// 把画图指令画成 PNG，返回字节数
 @_extern(wasm, module: "geo", name: "raster") func hostRaster(_ ops: UnsafePointer<Double>?, _ n: Int32, _ s: UnsafePointer<UInt8>?, _ sn: Int32, _ w: Int32, _ h: Int32, _ scale: Double) -> Int32
+/// 画成 w×h 像素的位图（RGBA，从上到下），坐标先乘 sx、sy
+@_extern(wasm, module: "geo", name: "pixels") func hostPixels(_ ops: UnsafePointer<Double>?, _ n: Int32, _ s: UnsafePointer<UInt8>?, _ sn: Int32, _ w: Int32, _ h: Int32, _ sx: Double, _ sy: Double) -> Int32
+/// 交出去一张位图，返回图片编号；用完丢掉
+@_extern(wasm, module: "geo", name: "bitmap") func hostBitmap(_ p: UnsafePointer<UInt8>?, _ w: Int32, _ h: Int32) -> Int32
+@_extern(wasm, module: "geo", name: "forget") func hostForget(_ id: Int32)
+/// 文字的轮廓（JSON 数组：0 x y、1 x y、2 三个点、3 闭合；1000 为字号，基线左端是原点，y 向上）。0：拿不到轮廓
+@_extern(wasm, module: "geo", name: "outline") func hostOutline(_ p: UnsafePointer<UInt8>?, _ n: Int32, _ style: Int32) -> Int32
 @_extern(wasm, module: "geo", name: "image") func hostImage(_ p: UnsafePointer<UInt8>?, _ n: Int32) -> Int32
 @_extern(wasm, module: "geo", name: "store") func hostStore(_ k: UnsafePointer<UInt8>?, _ kn: Int32, _ v: UnsafePointer<UInt8>?, _ vn: Int32)
 @_extern(wasm, module: "geo", name: "log") func hostLog(_ p: UnsafePointer<UInt8>?, _ n: Int32)
@@ -20,13 +27,31 @@ import GeoKernel
 
 func withBytes<T>(_ s: String, _ f: (UnsafePointer<UInt8>?, Int32) -> T) -> T { let b = Array(s.utf8); return b.withUnsafeBufferPointer { f($0.baseAddress, Int32($0.count)) } }
 func takeBytes(_ n: Int32) -> [UInt8] {
+    guard n > 0 else { return [] }
     var b = [UInt8](repeating: 0, count: Int(n))
     b.withUnsafeMutableBufferPointer { hostTake($0.baseAddress) }
     return b
 }
 func log(_ s: String) { withBytes(s, hostLog) }
 
+/// 把画图指令和用到的文字交给网页的某个函数
+func handOver<T>(_ c: CGContext, _ f: (UnsafePointer<Double>?, Int32, UnsafePointer<UInt8>?, Int32) -> T) -> T {
+    let s = Array((try? JSONEncoder().encode(c.strings)) ?? Data("[]".utf8))
+    return c.ops.withUnsafeBufferPointer { o in s.withUnsafeBufferPointer { f(o.baseAddress, Int32(o.count), $0.baseAddress, Int32($0.count)) } }
+}
+extension CGContext {
+    func pixels(_ w: Int, _ h: Int, sx: Double = 1, sy: Double = 1) -> [UInt8] {
+        let n = handOver(self) { hostPixels($0, $1, $2, $3, Int32(w), Int32(h), sx, sy) }
+        let b = takeBytes(n)
+        return b.count == w * h * 4 ? b : [UInt8](repeating: 255, count: w * h * 4)
+    }
+    /// 有大小的画布（FigureBatch.context）画完以后
+    func makeImage() -> CGImage? { width > 0 && height > 0 ? CGImage(pixels: pixels(width, height), width: width, height: height) : nil }
+}
+
 func installHost() {
+    CGImage.keep = { i in i.pixels.withUnsafeBufferPointer { Int(hostBitmap($0.baseAddress, Int32(i.width), Int32(i.height))) } }
+    CGImage.forget = { hostForget(Int32($0)) }
     WebText.measure = { s, size, style in
         var o = [0.0, 0, 0]
         withBytes(s) { hostMeasure($0, $1, size, Int32(style), &o) }
@@ -125,12 +150,13 @@ final class LatexRenderer {
 
 extension LatexRenderer {
     /// 导出 SVG：公式用 MathJax 拆好的路径，中文保持为文字
-    private struct Part: Decodable {
+    struct Part: Decodable {
         var d: String?, t: String?, size: Double?, m: [Double], s: Double?, c: String?
         var k: Clip?
         struct Clip: Decodable { var m: [Double]; var box: [Double] }
     }
-    private static func affine(_ v: [Double]) -> CGAffineTransform {
+    static func parts(_ id: Int) -> [Part] { (try? JSONDecoder().decode([Part].self, from: Data(takeBytes(hostMathParts(Int32(id)))))) ?? [] }
+    static func affine(_ v: [Double]) -> CGAffineTransform {
         v.count == 6 ? CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]) : .identity
     }
     fileprivate func drawSVG(_ item: Item, at origin: CGPoint, in svg: SVGSurface) {
@@ -144,8 +170,7 @@ extension LatexRenderer {
         for p in item.pieces {
             switch p.content {
             case .math(let id):
-                let n = hostMathParts(Int32(id))
-                let parts = (try? JSONDecoder().decode([Part].self, from: Data(takeBytes(n)))) ?? []
+                let parts = Self.parts(id)
                 // 和 Mac 版一样：基线左端 → 缩放到字号（y 向下，单位 1/1000 em）
                 let base = CGAffineTransform(scaleX: item.fontSize / 1000, y: -item.fontSize / 1000)
                     .concatenating(CGAffineTransform(translationX: x, y: y))
@@ -280,10 +305,7 @@ enum Exporter {
         })
     }
     static func rasterize(_ ctx: CGContext, _ size: CGSize, scale: Double) -> Data? {
-        let strings = (try? JSONEncoder().encode(ctx.strings)) ?? Data("[]".utf8), sb = Array(strings)
-        let n = ctx.ops.withUnsafeBufferPointer { o in
-            sb.withUnsafeBufferPointer { s in hostRaster(o.baseAddress, Int32(o.count), s.baseAddress, Int32(s.count), Int32(size.width), Int32(size.height), scale) }
-        }
+        let n = handOver(ctx) { hostRaster($0, $1, $2, $3, Int32(size.width), Int32(size.height), scale) }
         return n > 0 ? Data(takeBytes(n)) : nil
     }
     static func pngData(_ editor: EditorModel, scale: CGFloat = 6, only: Set<UUID>? = nil, opaque: Bool = false) -> Data? {
@@ -296,8 +318,12 @@ enum Exporter {
         let f = Clipboard.Fragment(objects: e.sketch.objects)
         download?("图形.png", "image/png", f.text.map { PNGMetadata.embed($0, keyword: Clipboard.keyword, in: png) } ?? png)
     }
-    static func pdfData(_ e: EditorModel) -> Data? { nil }
-    static func exportPDF(_ e: EditorModel) { e.status.message = "网页版暂时不能导出 PDF，可以用 PNG 或 TikZ" }
+    /// PDF：矢量的，文字也是轮廓
+    static func pdfData(_ e: EditorModel, only: Set<UUID>? = nil) -> Data? { record(e, only: only).map { PDFWriter($0.0, size: $0.1).data() } }
+    static func exportPDF(_ e: EditorModel) {
+        guard let pdf = pdfData(e) else { e.status.message = "画板是空的，没有可导出的内容"; return }
+        download?("图形.pdf", "application/pdf", pdf)
+    }
     /// SVG：和画布上一样，每个对象一组；带着图形数据，拖回 GeoSketch 可以继续编辑
     static func svgData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {
         var r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
@@ -319,7 +345,7 @@ enum Exporter {
     }
     /// 拷贝为 SVG：由网页的拷贝流程写进系统剪贴板（见 main.swift 的 copy）
     static func copySVG(_ e: EditorModel) { _ = Clipboard.copy(e) }
-    /// ⌘C 时按设置附带的格式（网页版没有 PDF）
+    /// ⌘C 时按设置附带的格式（网页版没有“拷贝为 PDF”）
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
         // Windows 普通拷贝也给 Office 一份矢量图。网页 SVG 暂不能画导入的位图，遇到它就只用高清 PNG。
         let format = editor.settings.value.copyFormat

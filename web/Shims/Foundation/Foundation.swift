@@ -244,12 +244,14 @@ public struct CGPoint: Equatable, Hashable, Codable, Sendable {
 public struct CGSize: Equatable, Hashable, Codable, Sendable {
     public var width, height: Double
     public init(width: Double, height: Double) { self.width = width; self.height = height }
+    public init(width: Int, height: Int) { self.width = Double(width); self.height = Double(height) }
     public static let zero = CGSize(width: 0, height: 0)
 }
 public struct CGRect: Equatable, Hashable, Codable, Sendable {
     public var origin: CGPoint, size: CGSize
     public init(origin: CGPoint, size: CGSize) { self.origin = origin; self.size = size }
     public init(x: Double, y: Double, width: Double, height: Double) { origin = CGPoint(x: x, y: y); size = CGSize(width: width, height: height) }
+    public init(x: Int, y: Int, width: Int, height: Int) { origin = CGPoint(x: Double(x), y: Double(y)); size = CGSize(width: width, height: height) }
     public static let zero = CGRect(x: 0, y: 0, width: 0, height: 0)
     public static let null = CGRect(x: .infinity, y: .infinity, width: 0, height: 0)
     public var isNull: Bool { origin.x == .infinity || origin.y == .infinity }
