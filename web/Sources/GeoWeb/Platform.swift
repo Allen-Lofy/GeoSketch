@@ -201,7 +201,12 @@ extension LatexRenderer {
 
 extension SVGSurface {
     static func rgba(_ c: CGColor) -> (Double, Double, Double, Double) { (c.r, c.g, c.b, c.a) }
-    static func pngBase64(_ image: CGImage) -> String? { nil }     // 图片由网页解码，导出 SVG 时暂不带图片
+    static func imageURL(_ image: CGImage) -> String? {
+        // 无需等浏览器异步解码完成，按原格式嵌入，避免再次压缩。
+        guard let data = image.source else { return nil }
+        let mime = PNGMetadata.isPNG(data) ? "image/png" : "image/jpeg"
+        return "data:" + mime + ";base64," + data.base64EncodedString()
+    }
 
     /// 网页版的 CGPath 是一串指令：圆弧、矩形、椭圆都换成直线和三次贝塞尔
     static func segments(of p: CGPath) -> [PathSegment] {
@@ -347,7 +352,7 @@ enum Exporter {
     static func copySVG(_ e: EditorModel) { _ = Clipboard.copy(e) }
     /// ⌘C 时按设置附带的格式（网页版没有“拷贝为 PDF”）
     static func addCopyFormats(_ editor: EditorModel, ids: Set<UUID>, to pb: NSPasteboard) {
-        // Windows 普通拷贝也给 Office 一份矢量图。网页 SVG 暂不能画导入的位图，遇到它就只用高清 PNG。
+        // Windows 普通拷贝也给 Office 一份矢量图。含导入位图时默认仍只拷高清 PNG，明确选择 SVG 或 EMF 时再嵌入位图。
         let format = editor.settings.value.copyFormat
         // EduEditer 的图形由这段 TikZ 转
         if format == .sde, let tex = tikzTeXForExport(editor, only: ids) { pb.setString(tex, forType: Clipboard.eeType) }
@@ -376,7 +381,7 @@ enum ImageCache {
         guard let s = Clipboard.pixelSize(d) else { return nil }
         let b = Array(d)
         let id = b.withUnsafeBufferPointer { hostImage($0.baseAddress, Int32($0.count)) }
-        let i = CGImage(id: Int(id), width: s.0, height: s.1)
+        let i = CGImage(id: Int(id), width: s.0, height: s.1, source: d)
         cache[key] = i
         return i
     }

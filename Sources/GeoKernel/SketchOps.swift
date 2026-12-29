@@ -183,7 +183,10 @@ extension Sketch {
     public static func isTransformable(_ o: GeoObject) -> Bool {
         switch o.kind {
         case .point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function: return true
-        case .axes, .grid, .text, .slider, .image, .ink, .button, .iteration, .sequence: return false
+        case .image:
+            if case .image(let s) = o.definition { return s.space == nil }
+            return true
+        case .axes, .grid, .text, .slider, .ink, .button, .iteration, .sequence: return false
         }
     }
 
@@ -208,7 +211,7 @@ extension Sketch {
         var created: [UUID] = []
         // 反演不把线变成线；矩阵不把圆变成圆。这些只能对几何作变换，不能只变几个点
         let bends: Bool = { if case .invert = t { return true }; return false }(), skews = t.changesKind
-        let candidates = objects.filter { set.contains($0.id) && Sketch.isTransformable($0) && !(bends && ($0.kind == .angle || $0.kind == .solid)) }
+        let candidates = objects.filter { set.contains($0.id) && Sketch.isTransformable($0) && !(bends && [.angle, .solid, .image].contains($0.kind)) }
         for o in candidates {
             func i(_ x: UUID) -> UUID? { img[x] }
             let def: Definition

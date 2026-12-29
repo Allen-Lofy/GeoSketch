@@ -127,25 +127,27 @@ struct SketchRenderer {
         let extra: CGFloat = hovered ? 1 : 0
 
         switch geo {
-        case .image(let a, let b):
-            guard case .image(let spec) = obj.definition else { break }
-            let rect = CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b))
-            if spec.space != nil {
-                ctx.saveGState()
-                ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * spec.opacity)
-                SpaceFigure.draw(spec, in: rect, ctx: ctx)
-                ctx.restoreGState()
-            } else if let img = ImageCache.image(spec.data) {
-                ctx.saveGState()
-                ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * spec.opacity)
+        case .image(let g):
+            let corners = g.corners.map(viewport.toScreen)
+            ctx.saveGState()
+            ctx.setAlpha((obj.hidden ? 0.3 : 1) * (opacity[obj.id] ?? 1) * g.opacity)
+            if case .image(let spec) = obj.definition, spec.space != nil {
+                SpaceFigure.draw(spec, in: CGRect(from: corners[0], to: corners[2]), ctx: ctx)
+            } else if let img = ImageCache.image(g.data) {
+                // 将单位正方形映射到图片的实际四角。屏幕、矢量和位图导出共用同一个变换。
+                let a = corners[0], b = corners[1], d = corners[3]
+                ctx.concatenate(CGAffineTransform(a: b.x - a.x, b: b.y - a.y, c: d.x - a.x, d: d.y - a.y, tx: a.x, ty: a.y))
                 ctx.interpolationQuality = .high
-                ctx.drawImage(img, in: rect)
-                ctx.restoreGState()
+                ctx.drawImage(img, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
+            ctx.restoreGState()
             if selected || hovered {
                 ctx.setStrokeColor(Self.accent.withAlpha(selected ? 0.8 : 0.4))
                 ctx.setLineWidth(1)
-                ctx.stroke(rect)
+                ctx.beginPath()
+                ctx.addLines(between: corners)
+                ctx.closePath()
+                ctx.strokePath()
             }
 
         case .axes:
@@ -276,12 +278,12 @@ struct SketchRenderer {
                 break
             }
             let rect = CGRect(x: sp.x - r, y: sp.y - r, width: 2 * r, height: 2 * r)
-            ctx.setFillColor(st.color.cgColor)
+            ctx.setFillColor(st.pointFill(on: sketch.background).cgColor)
             ctx.fillEllipse(in: rect)
-            ctx.setStrokeColor(st.color.darker.cgColor)
+            ctx.setStrokeColor(st.pointOutline.cgColor)
             ctx.setLineWidth(1)
             ctx.strokeEllipse(in: rect)
-            if obj.locked {
+            if obj.locked && !st.hollow {
                 // 固定点：中间画个白点区分
                 ctx.setFillColor(.white)
                 ctx.fillEllipse(in: rect.insetBy(dx: r * 0.55, dy: r * 0.55))
@@ -1371,11 +1373,13 @@ struct SketchRenderer {
             case .slider(let sg):
                 let (p0, len) = Self.sliderTrack(sg, viewport)
                 add(CGRect(x: p0.x - 8, y: p0.y - 8, width: len + 16, height: 34))
-            case .image(let a, let b):
-                var r = CGRect(from: viewport.toScreen(a), to: viewport.toScreen(b))
+            case .image(let g):
                 // 三维场景的顶点名、轴名会伸出图的范围
-                if case .image(let s) = obj.definition, s.space != nil { r = r.insetBy(dx: -22, dy: -20) }
-                add(r)
+                if case .image(let s) = obj.definition, s.space != nil {
+                    add(CGRect(from: viewport.toScreen(s.lo), to: viewport.toScreen(s.hi)).insetBy(dx: -22, dy: -20))
+                } else {
+                    for p in g.corners { add(CGRect(origin: viewport.toScreen(p), size: .zero)) }
+                }
             case .ink(let pts):
                 let hl: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
                 let pad = CGFloat(Self.inkStrokeWidth(obj.style, highlighter: hl) / 2 + 1)
@@ -1527,7 +1531,7 @@ struct SketchRenderer {
             case .polyline(let runs)?: PolylineExtent.core(runs).forEach(add)
             case .slider(let sg)?: add(sg.position)
             case .button(let bg)?: add(bg.position)
-            case .image(let a, let b)?: add(a); add(b)
+            case .image(let g)?: g.corners.forEach(add)
             case .ink(let pts)?: pts.forEach(add)
             case .iterationCopies(let ig)?:
                 func addGeom(_ g: Geometry) {

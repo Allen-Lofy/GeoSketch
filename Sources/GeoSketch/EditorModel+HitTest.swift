@@ -125,9 +125,8 @@ extension EditorModel {
                 if g.axes.showXAxis { d = min(d, abs(q.y) * vp.scale) }
                 if g.axes.showYAxis { d = min(d, abs(q.x) * vp.scale) }
                 if d <= 5 * Self.reach { cand = (3, d) }
-            case .image(let a, let b):
-                let w = vp.toWorld(p)
-                if includeLockedImages || !obj.locked, w.x >= a.x, w.x <= b.x, w.y >= a.y, w.y <= b.y { cand = (4, 0) }
+            case .image(let g):
+                if includeLockedImages || !obj.locked, g.contains(vp.toWorld(p)) { cand = (4, 0) }
             case .ink(let pts):
                 let highlighter: Bool = { if case .ink(let s) = obj.definition { return s.highlighter }; return false }()
                 let w = SketchRenderer.inkStrokeWidth(obj.style, highlighter: highlighter)

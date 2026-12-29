@@ -380,6 +380,9 @@ public struct ImageSpec: Codable, Equatable, Sendable {
     public var width: Double
     public var height: Double
     public var opacity: Double
+    /// 逆时针角度（度）。旧图片没有这个字段，三维场景只用自己的视角。
+    public var angle: Double?
+    public var radians: Double { space == nil ? (angle ?? 0).truncatingRemainder(dividingBy: 360) * .pi / 180 : 0 }
     /// PNG 或 JPEG
     public var data: Data
     /// 三维场景：不是图片，而是从三维画板放进来的图（data 为空），按这个场景和它的视角画
@@ -390,7 +393,8 @@ public struct ImageSpec: Codable, Equatable, Sendable {
         case figure, all
     }
     public var follow: Follow?
-    public init(center: Vec2, width: Double, height: Double, opacity: Double = 1, data: Data, space: SpaceScene? = nil) {
+    public init(center: Vec2, width: Double, height: Double, opacity: Double = 1, data: Data, space: SpaceScene? = nil, angle: Double? = nil) {
+        self.angle = space == nil ? angle : nil
         self.center = center; self.width = width; self.height = height; self.opacity = opacity; self.data = data; self.space = space
     }
     public var lo: Vec2 { center - Vec2(width, height) / 2 }
@@ -715,6 +719,11 @@ public struct Style: Codable, Equatable, Sendable {
     public var marks: Int = 0
     /// 点：是否画圆点。不画时点仍然存在，可以拖动（和“隐藏”不同）
     public var showDot: Bool = true
+    public var hollow = false
+    public var pointOutline = RGBA.black
+
+    /// 空心点遮住下方线条，画布和导出共用相同的底色。
+    public func pointFill(on background: RGBA) -> RGBA { hollow ? background : color }
     /// 向量箭头的大小（倍数）
     public var arrowSize: Double = 1
     /// 填充样式（纯色、斜线、交叉线……）

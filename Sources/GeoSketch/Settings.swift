@@ -465,11 +465,11 @@ struct SettingsView: View {
             reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol); reset(\.latexMacros); reset(\.tikzPreamble)
         case .axes: reset(\.axesFinite); reset(\.newGrid); reset(\.newFrame)
         case .transform:
-            reset(\.polygonColor); reset(\.polygonFill); reset(\.polygonWidth); reset(\.polygonDash); reset(\.polygonPattern); reset(\.polygonMarks)
+            reset(\.creationStyles); reset(\.polygonColor); reset(\.polygonFill); reset(\.polygonWidth); reset(\.polygonDash); reset(\.polygonPattern); reset(\.polygonMarks)
             reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
         case .canvas: reset(\.rulerUnit); reset(\.mmPerUnit); reset(\.fixedEEScale); reset(\.eeFollowZoom); reset(\.wsdLineWidth); reset(\.eeLabelSize); reset(\.limitLowerView); reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
         case .snapping:
-            reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
+            reset(\.alignmentGrid); reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)
         case .shortcuts, .workspaces, .assistant: break
         }

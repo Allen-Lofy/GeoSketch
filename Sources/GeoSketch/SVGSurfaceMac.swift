@@ -28,8 +28,9 @@ extension SVGSurface {
         return out
     }
 
-    static func pngBase64(_ image: CGImage) -> String? {
-        NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.base64EncodedString()
+    static func imageURL(_ image: CGImage) -> String? {
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return nil }
+        return "data:image/png;base64," + data.base64EncodedString()
     }
 }
 

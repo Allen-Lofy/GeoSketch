@@ -385,18 +385,20 @@ private struct StyleSection: View {
             }
             if objs.contains(where: { if case .lineThrough(_, _, .vector) = $0.definition { return true }; return false }) {
                 NumberField(title: "箭头大小", value: editor.binding(\.style.arrowSize, fallback: 1, action: "箭头大小"),
-                            range: 0.5...3, step: 0.1, limits: 0.2...6)
+                            range: 0.5...3, step: 0.1, limits: CreationStyles.arrowSizes)
             }
             if kinds.contains(.point) {
-                Toggle("显示圆点", isOn: editor.binding(\.style.showDot, fallback: true, action: "显示圆点", coalesce: false))
+                Toggle("显示圆点", isOn: editor.pointStyleBinding(\.showDot, fallback: true, action: "显示圆点", coalesce: false))
                     .help("关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
-                if objs.allSatisfy({ $0.style.showDot }) {
-                    NumberField(title: "点大小", value: editor.binding(\.style.pointSize, fallback: 4, action: "点大小"),
-                                range: 1.5...9, step: 0.5, limits: 0.5...30)
+                if objs.allSatisfy({ $0.kind != .point || $0.style.showDot }) {
+                    Toggle("空心点", isOn: editor.pointStyleBinding(\.hollow, fallback: false, action: "空心点", coalesce: false))
+                    ColorField("外圈颜色", color: editor.pointStyleBinding(\.pointOutline, fallback: .black, action: "外圈颜色", coalesce: true))
+                    NumberField(title: "点大小", value: editor.pointStyleBinding(\.pointSize, fallback: 4, action: "点大小", coalesce: true),
+                                range: 1.5...9, step: 0.5, limits: CreationStyles.pointSizes)
                 }
             } else if kinds.contains(.sequence) {
                 NumberField(title: "点大小", value: editor.binding(\.style.pointSize, fallback: 3.5, action: "点大小"),
-                            range: 1.5...9, step: 0.5, limits: 0.5...30)
+                            range: 1.5...9, step: 0.5, limits: CreationStyles.pointSizes)
             }
             if !kinds.isDisjoint(with: [.circle, .polygon, .angle]) {
                 NumberField(title: "填充", value: editor.binding(\.style.fillOpacity, fallback: 0, action: "填充"),
@@ -407,6 +409,14 @@ private struct StyleSection: View {
                     ForEach(FillPattern.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .help("斜线、交叉线等适合黑白讲义。图案时“填充”控制线的深浅（0.25 以上为实线）")
+            }
+            if objs.count == 1, let obj = objs.first, obj.kind == .point || obj.kind == .line {
+                let name = obj.kind == .point ? "点" : "线"
+                let defaults = editor.prefs.creationStyles
+                Button("新建的\(name)都用这个样式") { editor.rememberStyle(obj.id) }
+                if (obj.kind == .point ? defaults.point : defaults.line) != nil {
+                    Button("恢复新建\(name)的默认样式") { editor.resetStyle(obj.kind) }
+                }
             }
             if objs.count == 1, objs[0].kind == .polygon {
                 Button("新建的多边形都用这个样式") { editor.rememberPolygonStyle(objs[0].id) }
@@ -427,6 +437,13 @@ private struct ImageSection: View {
                     LiveField(value: AxesLayoutFormat.format(spec.width, decimals: 3)) { editor.setImageWidth(id, $0) }
                         .multilineTextAlignment(.trailing)
                         .id("image-\(id)")
+                }
+                if spec.space == nil {
+                    LabeledContent("角度（°）") {
+                        LiveField(value: AxesLayoutFormat.format(spec.angle ?? 0, decimals: 3)) { editor.setImageAngle(id, $0) }
+                            .multilineTextAlignment(.trailing)
+                            .id("image-angle-\(id)")
+                    }
                 }
                 NumberField(title: "不透明度", value: Binding(get: { spec.opacity }, set: { v in
                     guard case .image(var s)? = editor.sketch[id]?.definition else { return }
@@ -528,11 +545,21 @@ private struct RelativesSection: View {
 
 private struct BackgroundSection: View {
     @ObservedObject var editor: EditorModel
+    @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
         Section("画布") {
             ColorField("底色", color: Binding(get: { editor.sketch.background }, set: { editor.setBackground($0) }), allowsAlpha: false)
                 .help("白色在导出时是透明底")
+            Toggle("正交网格对齐", isOn: $settings.value.alignmentGrid.enabled)
+                .help("辅助网格仅供编辑，不会导出。吸附开关在设置中。")
+            if settings.value.alignmentGrid.enabled {
+                Toggle("显示辅助网格", isOn: $settings.value.alignmentGrid.visible)
+                    .help("隐藏后仍可对齐，关闭正交网格对齐可停止吸附")
+                NumberField(title: "格距", value: $settings.value.alignmentGrid.spacing,
+                            range: AlignmentGrid.adjustmentRange, step: AlignmentGrid.adjustmentStep, limits: AlignmentGrid.spacingRange, decimals: 2)
+                if !settings.value.snapGrid { Text("已关闭吸附到网格").font(.caption).foregroundStyle(.secondary) }
+            }
         }
         Section("坐标系") {
             Button(editor.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系") { editor.editAxes() }

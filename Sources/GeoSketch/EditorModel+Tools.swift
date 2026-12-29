@@ -60,7 +60,7 @@ extension EditorModel {
     private func addPoint(on c: UUID, at w: Vec2) -> UUID? {
         switch geometry[c] {
         case .line(let l)?:
-            return document.sketch.add(.pointOnLine(line: c, t: l.clamp(l.parameter(of: w))))
+            return document.sketch.add(.pointOnLine(line: c, t: lineParameter(c, line: l, at: w)))
         case .circle(let center, _)?:
             let d = w - center
             return document.sketch.add(.pointOnCircle(circle: c, angle: atan2(d.y, d.x)))

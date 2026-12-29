@@ -202,7 +202,7 @@ extension ConstructionScript {
 
     ## 属性（方括号里，都可省略）
     color=#d93a33（或 red blue green orange purple gray black、rgba(r,g,b,a)）
-    width=2   dash=dashed|dotted|solid   size=4（点的大小）   fill=0.2（填充透明度）
+    width=2   dash=dashed|dotted|solid   size=4（点的大小）  hollow=true（空心点）  outline=black（点的外圈颜色）   fill=0.2（填充透明度）
     pattern=hatch|backHatch|crossHatch|horizontal|vertical|dots|solid（填充样式：斜线、反斜线、交叉线、横线、竖线、点、纯色；图案时 fill 控制线的深浅，0.25 以上为实线）
     right=false（角标记 90° 时不画直角符号；right=true 总画）  marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
     label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）

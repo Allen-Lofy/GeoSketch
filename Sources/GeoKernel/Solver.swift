@@ -977,7 +977,7 @@ struct SolverContext {
         case .axes:
             return .axes
         case .image(let s):
-            return .image(lo: s.lo, hi: s.hi)
+            return .image(ImageGeom(s))
         case .grid(let s):
             return .grid(lo: s.lo, hi: s.hi)
         case .ink(let s):

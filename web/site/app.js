@@ -821,6 +821,11 @@ let hover = null
 cv.addEventListener('pointermove', e => { hover = pos(e); lastMods = mods(e) }); cv.addEventListener('pointerleave', () => { hover = null })
 addEventListener('keydown', e => {
   if (e.isComposing) return
+  // 颜色框随输入实时应用。先保留焦点，让浏览器处理文本编辑和剪贴板快捷键。
+  if (e.target.closest?.('.menu.colors input')) {
+    if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); closeMenus(); ui.focusCanvas() }
+    return
+  }
   modsChanged(e)
   if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) { const had = document.querySelector('.menu'); closeMenus(); if (had && e.key === 'Escape') return e.preventDefault() }
   if (recording) {

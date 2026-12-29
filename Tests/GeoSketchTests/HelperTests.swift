@@ -17,6 +17,21 @@ import GeoKernel
         #expect(AppSettings.catalog.count == Set(AppSettings.catalog.map(\.key)).count)
     }
 
+    @Test func gridAndStylePreferences() throws {
+        let changes: [String: Any] = ["alignmentGrid": ["enabled": true, "visible": false, "spacing": 0.5] as [String: Any],
+                                      "creationStyles": ["point": ["hollow": true], "line": ["dash": "dashed"]] as [String: Any]]
+        _ = try call(["op": "settings.set", "changes": changes])
+        let v = SettingsStore.stored(p.defaults)
+        #expect(v.alignmentGrid == AlignmentGrid(enabled: true, visible: false, spacing: 0.5))
+        #expect(v.creationStyles.point?.hollow == true && v.creationStyles.line?.dash == .dashed)
+        let bad: [String: Any] = ["enabled": true, "visible": true, "spacing": 0]
+        #expect(message(["op": "settings.set", "changes": ["alignmentGrid": bad]]).contains("格距"))
+        #expect(message(["op": "settings.set", "changes": ["creationStyles": ["point": ["pointSize": -2]]]]).contains("点大小"))
+        #expect(p.settings.value == v)
+        _ = try call(["op": "settings.set", "reset": ["alignmentGrid", "creationStyles"]])
+        #expect(p.settings.value == AppSettings())
+    }
+
     @Test func settings() throws {
         let out = try call(["op": "settings.set", "changes": ["labelLines": true, "newBackground": "#FFF0E0", "snapStrength": 2, "relationKey": "shift"]])
         #expect((out["changed"] as! [[String: Any]]).count == 4)

@@ -58,10 +58,18 @@ extension Definition {
             spec.cell = Vec2(spec.cell.x * m.widthFactor, spec.cell.y * m.heightFactor)
             return .grid(spec)
         case .image(var spec):
-            // 图片不转；三维场景放进来的图只能等比缩放
+            // 单张图片沿自身的宽高拉伸；三维场景仍只移动和等比缩放。
+            if spec.space == nil {
+                let g = ImageGeom(spec).mapped(by: m)
+                spec.width = 2 * g.u.length
+                spec.height = 2 * g.v.length
+                let angle = atan2(g.u.y, g.u.x) * 180 / .pi
+                if abs(angle - (spec.angle ?? 0)) > 1e-10 { spec.angle = angle }
+            } else {
+                spec.width *= k
+                spec.height *= k
+            }
             spec.center = m.apply(spec.center)
-            spec.width *= spec.space == nil ? m.widthFactor : k
-            spec.height *= spec.space == nil ? m.heightFactor : k
             return .image(spec)
         case .solid(var spec):
             let w = m.widthFactor, h = m.heightFactor

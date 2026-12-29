@@ -357,9 +357,9 @@ struct TikZExporter {
         func ref(_ id: UUID, _ fallback: Vec2) -> String { coord[id].map { "(\($0))" } ?? pt(fallback) }
 
         switch geo {
-        case .image(let a, let b):
+        case .image:
             if case .image(let spec) = obj.definition, spec.space != nil,
-               let (r, shift) = SpaceFigure.renderer(spec, in: CGRect(from: vp.toScreen(a), to: vp.toScreen(b))) {
+               let (r, shift) = SpaceFigure.renderer(spec, in: CGRect(from: vp.toScreen(spec.lo), to: vp.toScreen(spec.hi))) {
                 func at(_ p: CGPoint) -> String { pt(vp.toWorld(p)) }
                 for line in SpaceExportCore.tikzBody(r, prefix: "S\(obj.id.uuidString.prefix(4))-", ee: options.ee == nil ? nil : { self.color($0, out) }, xy: { at(CGPoint(x: $0.x + shift.x, y: $0.y + shift.y)) }) { out.add(line) }
                 break
@@ -465,8 +465,11 @@ struct TikZExporter {
             guard st.showDot else { return }
             let r = st.pointSize
             let name = ref(obj.id, p)
-            out.add("\\filldraw[fill=\(color(st.color, out)), draw=\(color(st.color.darker, out)), line width=\(bp(1))\(options.ee == nil ? "" : ", ee point=\(num(r))")] \(name) circle[radius=\(bp(r))];")
-            if obj.locked, options.ee == nil {
+            // EE 原生点只有一种颜色。空心或自选外圈用可编辑圆，普通点保留原生点。
+            let native = options.ee != nil && !st.hollow && st.pointOutline == .black
+            let marker = native ? ", ee point=\(num(r))" : ""
+            out.add("\\filldraw[fill=\(color(st.pointFill(on: sketch.background), out)), draw=\(color(st.pointOutline, out)), line width=\(bp(1))\(marker)] \(name) circle[radius=\(bp(r))];")
+            if obj.locked, !st.hollow, options.ee == nil {
                 out.add("\\fill[white] \(name) circle[radius=\(bp(r * 0.45))];")
             }
 

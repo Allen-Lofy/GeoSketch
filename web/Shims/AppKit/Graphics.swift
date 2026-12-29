@@ -6,14 +6,15 @@ public struct CGColor: Equatable, Sendable {
     public init(srgbRed r: Double, green g: Double, blue b: Double, alpha a: Double) { self.r = r; self.g = g; self.b = b; self.a = a }
     public static let white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), black = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 }
-/// 图片由网页解码，这里只记编号和大小；识图用的自己带着像素，画到的时候才交出去
+/// 图片由网页解码，保留原始文件供 SVG 和 EMF 嵌入；识图用的自己带着像素，画到的时候才交出去
 public final class CGImage {
     public let width, height: Int
     /// 一行一行从上到下，RGBA
     public let pixels: [UInt8]
+    public let source: Data?
     private var known: Int?
-    public init(id: Int, width: Int, height: Int) { known = id; pixels = []; self.width = width; self.height = height }
-    public init(pixels: [UInt8], width: Int, height: Int) { self.pixels = pixels; self.width = width; self.height = height }
+    public init(id: Int, width: Int, height: Int, source: Data? = nil) { self.source = source; known = id; pixels = []; self.width = width; self.height = height }
+    public init(pixels: [UInt8], width: Int, height: Int) { source = nil; self.pixels = pixels; self.width = width; self.height = height }
     public var id: Int { if let known { return known }; let i = Self.keep(self); known = i; return i }
     nonisolated(unsafe) public static var keep: (CGImage) -> Int = { _ in -1 }, forget: (Int) -> Void = { _ in }
     deinit { if !pixels.isEmpty, let known { Self.forget(known) } }

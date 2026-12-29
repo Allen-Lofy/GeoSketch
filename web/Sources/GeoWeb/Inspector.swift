@@ -38,6 +38,12 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         if e.tool == .polygon || e.tool == .regularPolygon { p.section("新建多边形的样式"); polygonDefaults(p, e.settings) }
         p.section("画布")
         p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
+        let grid = e.prefs.alignmentGrid
+        p.toggle("正交网格对齐", grid.enabled, tip: "辅助网格仅供编辑，不会导出") { e.settings.value.alignmentGrid.enabled = $0 }
+        if grid.enabled {
+            p.toggle("显示辅助网格", grid.visible, tip: "隐藏后仍可对齐") { e.settings.value.alignmentGrid.visible = $0 }
+            p.number("格距", grid.spacing, AlignmentGrid.adjustmentRange, step: AlignmentGrid.adjustmentStep, limits: AlignmentGrid.spacingRange, decimals: 2) { e.settings.value.alignmentGrid.spacing = $0 }
+        }
         p.button(e.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系", tip: "范围、刻度、原点和轴名") { e.editAxes() }
         if e.hasLabels {
             let size = e.commonLabelSize
@@ -112,6 +118,9 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             if let scene = spec.space { spaceFigure(p, e, app, o.id, scene) }
             p.section(spec.space == nil ? "图片" : "大小")
             p.field("宽（高按比例）", AxesLayoutFormat.format(spec.width, decimals: 3), live: true) { e.setImageWidth(o.id, $0) }
+            if spec.space == nil {
+                p.field("角度（°）", AxesLayoutFormat.format(spec.angle ?? 0, decimals: 3), live: true) { e.setImageAngle(o.id, $0) }
+            }
             if spec.space == nil { p.caption("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。") }
             p.number("不透明度", spec.opacity, 0...1, step: 0.05) { v in
                 guard case .image(var s)? = e.sketch[o.id]?.definition else { return }
@@ -186,19 +195,32 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         p.picker("等长标记", [("无", 0), ("|", 1), ("||", 2), ("|||", 3)], e.styleBinding(\.marks, fallback: 0, action: "等长标记", stroke: true, coalesce: false), segmented: true)
     }
     if objs.contains(where: { if case .lineThrough(_, _, .vector) = $0.definition { return true }; return false }) {
-        p.number("箭头大小", e.binding(\.style.arrowSize, fallback: 1, action: "箭头大小"), 0.5...3, step: 0.1, limits: 0.2...6)
+        p.number("箭头大小", e.binding(\.style.arrowSize, fallback: 1, action: "箭头大小"), 0.5...3, step: 0.1, limits: CreationStyles.arrowSizes)
     }
     if kinds.contains(.point) {
-        p.toggle("显示圆点", e.binding(\.style.showDot, fallback: true, action: "显示圆点", coalesce: false), tip: "关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
-        if objs.allSatisfy({ $0.style.showDot }) { p.number("点大小", e.binding(\.style.pointSize, fallback: 4, action: "点大小"), 1.5...9, step: 0.5, limits: 0.5...30) }
+        p.toggle("显示圆点", e.pointStyleBinding(\.showDot, fallback: true, action: "显示圆点", coalesce: false), tip: "关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
+        if objs.allSatisfy({ $0.kind != .point || $0.style.showDot }) {
+            p.toggle("空心点", e.pointStyleBinding(\.hollow, fallback: false, action: "空心点", coalesce: false))
+            let outline = e.pointStyleBinding(\.pointOutline, fallback: RGBA.black, action: "外圈颜色", coalesce: true)
+            p.color("外圈颜色", outline.wrappedValue) { outline.wrappedValue = $0 }
+            p.number("点大小", e.pointStyleBinding(\.pointSize, fallback: 4, action: "点大小", coalesce: true), 1.5...9, step: 0.5, limits: CreationStyles.pointSizes)
+        }
     } else if kinds.contains(.sequence) {
-        p.number("点大小", e.binding(\.style.pointSize, fallback: 3.5, action: "点大小"), 1.5...9, step: 0.5, limits: 0.5...30)
+        p.number("点大小", e.binding(\.style.pointSize, fallback: 3.5, action: "点大小"), 1.5...9, step: 0.5, limits: CreationStyles.pointSizes)
     }
     if !kinds.isDisjoint(with: [.circle, .polygon, .angle, .conic, .arc]) {
         p.number("填充", e.binding(\.style.fillOpacity, fallback: 0, action: "填充"), 0...1, step: 0.05)
     }
     if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
         p.picker("填充样式", FillPattern.allCases.map { ($0.title, $0) }, e.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false))
+    }
+    if objs.count == 1, let obj = objs.first, obj.kind == .point || obj.kind == .line {
+        let name = obj.kind == .point ? "点" : "线"
+        let defaults = e.prefs.creationStyles
+        p.button("新建的\(name)都用这个样式") { e.rememberStyle(obj.id) }
+        if (obj.kind == .point ? defaults.point : defaults.line) != nil {
+            p.button("恢复新建\(name)的默认样式") { e.resetStyle(obj.kind) }
+        }
     }
     if objs.count == 1, objs[0].kind == .polygon { p.button("新建的多边形都用这个样式") { e.rememberPolygonStyle(objs[0].id) } }
 }

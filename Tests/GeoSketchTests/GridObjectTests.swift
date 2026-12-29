@@ -17,6 +17,109 @@ struct GridObjectTests {
         return (o.id, g)
     }
 
+    @Test func gridSnapWhenCreatingAndSlidingOnAxes() throws {
+        let e = try editor("ax = axes(grid=true, tickStep=1, yTickStep=0.5)")
+        e.tool = .point
+        e.toolClick(at: e.viewport.toScreen(Vec2(2.16, 0.04)))
+        let id = try #require(e.selection.first)
+        guard case .pointOnLine(let axis, _)? = e.sketch[id]?.definition else {
+            Issue.record("吸附后应保留轴上的点"); return
+        }
+        #expect(e.geometry[id]?.asPoint == Vec2(2, 0))
+        e.tool = .select
+        let start = e.viewport.toScreen(Vec2(2, 0)), end = e.viewport.toScreen(Vec2(3.16, 0.6))
+        e.mouseDown(at: start, clickCount: 1, shift: false, panning: false)
+        e.mouseDragged(to: end); e.mouseUp(at: end)
+        #expect(e.geometry[id]?.asPoint == Vec2(3, 0))
+        #expect(e.sketch[id]?.definition == .pointOnLine(line: axis, t: 3))
+        e.tool = .point
+        e.toolClick(at: e.viewport.toScreen(Vec2(0.04, -1.63)))
+        let y = try #require(e.selection.first)
+        #expect(e.geometry[y]?.asPoint == Vec2(0, -1.5))
+        e.settings.value.snapGrid = false
+        e.toolClick(at: e.viewport.toScreen(Vec2(4.1, 0.04)))
+        let raw = try #require(e.selection.first)
+        #expect(try #require(e.geometry[raw]?.asPoint).distance(to: Vec2(4.1, 0)) < 1e-8)
+    }
+
+    @Test func frameDoesNotStealGridPoints() throws {
+        for script in ["k = frame(0,0)\ng = grid(-2,-2,8,8,cell=0.8)", "g = grid(-2,-2,8,8,cell=0.8)\nk = frame(0,0)"] {
+            let e = try editor(script)
+            #expect(e.snap(Vec2(1.15, 1.16)).point.distance(to: Vec2(1.2, 1.2)) < 1e-8)
+            #expect(e.snap(Vec2(1.15, 0.02)).point.distance(to: Vec2(1.2, 0)) < 1e-8)
+        }
+        let e = try editor("ax = axes(grid=false)\ng = grid(-2,-2,8,8,cell=0.5)")
+        e.tool = .point
+        e.toolClick(at: e.viewport.toScreen(Vec2(1.62, 0.02)))
+        #expect(e.geometry[try #require(e.selection.first)]?.asPoint == Vec2(1.5, 0))
+    }
+
+    @Test func alignmentGridIsEditorOnly() throws {
+        let e = try editor("A = (2,3)")
+        let before = try #require(TikZExporter.eeDrawing(e, documentFont: false)).code
+        let w = Vec2(-0.43, 1.56)
+        #expect(!e.snap(w).snapped)
+        e.settings.value.alignmentGrid = AlignmentGrid(enabled: true, spacing: 0.5)
+        #expect(e.snap(w).point == Vec2(-0.5, 1.5))
+        #expect(try #require(TikZExporter.eeDrawing(e, documentFont: false)).code == before)
+        #expect(e.sketch.objects.count == 1)
+        e.settings.value.alignmentGrid.visible = false
+        #expect(e.snap(w).point == Vec2(-0.5, 1.5))
+        e.modifiers = e.prefs.pauseKey.flag
+        #expect(e.snap(w).point == w)
+        e.modifiers = []
+        e.settings.value.snapGrid = false
+        #expect(e.snap(w).point == w)
+    }
+
+    @Test func pointStyleRoundTripAndExport() throws {
+        let e = try editor("A = (1,2) [hollow=true, outline=red, size=6]")
+        let a = try #require(e.sketch.objects.first)
+        #expect(a.style.pointOutline == .red && a.style.hollow)
+        #expect(a.style.pointFill(on: .gray) == .gray)
+        let again = try editor(ConstructionScript.export(e.sketch.objects))
+        #expect(again.sketch.objects.first?.style == a.style)
+        let data = try JSONEncoder().encode(e.sketch)
+        #expect(try JSONDecoder().decode(Sketch.self, from: data).objects == e.sketch.objects)
+        let old = try JSONDecoder().decode(Style.self, from: Data(#"{"color":{"r":1,"g":0,"b":0,"a":1}}"#.utf8))
+        #expect(!old.hollow && old.pointOutline == .black)
+        let ee = try #require(TikZExporter.eeDrawing(e, documentFont: false)).code
+        #expect(ee.contains("circle[radius=") && !ee.contains("ee point="))
+        #expect(try Exporter.wsd(e, defaults: scratchDefaults()) != nil)
+    }
+
+    @Test func mixedPointAndLineSelection() throws {
+        let e = try editor("A=(1,2)\nB=(2,4)\ns=segment(A,B)")
+        e.selection = [e.id("A"), e.id("s")]
+        e.pointStyleBinding(\.hollow, fallback: false, action: "空心点").wrappedValue = true
+        e.pointStyleBinding(\.pointOutline, fallback: .black, action: "外圈颜色").wrappedValue = .red
+        #expect(e.sketch[e.id("A")]?.style.hollow == true)
+        #expect(e.sketch[e.id("A")]?.style.pointOutline == .red)
+        for name in ["s", "B"] {
+            let style = try #require(e.sketch[e.id(name)]?.style)
+            #expect(!style.hollow && style.pointOutline == .black)
+        }
+    }
+
+    @Test func pointAndLineDefaultsPersistIndependently() throws {
+        let defaults = scratchDefaults()
+        let e = try editor("A=(1,2) [hollow=true, outline=red, size=6]\nB=(3,4)\ns=segment(A,B) [color=red, width=3, dash=dotted]")
+        e.settings = SettingsStore(defaults: defaults)
+        let a = try #require(e.sketch.objects.first), s = try #require(e.sketch.objects.last)
+        e.rememberStyle(a.id); e.rememberStyle(s.id)
+        let fresh = try editor()
+        fresh.settings = SettingsStore(defaults: defaults)
+        fresh.tool = .segment
+        for p in [Vec2.zero, Vec2(2, 3)] { fresh.toolClick(at: fresh.viewport.toScreen(p)) }
+        #expect(fresh.sketch.objects.filter { $0.kind == .point }.map(\.style) == [a.style, a.style])
+        #expect(fresh.sketch.objects.last?.style == s.style)
+        fresh.performKeepingLabels("粘贴") { $0.add(.freePoint(x: 3, y: 4)) }
+        #expect(fresh.sketch.objects.last?.style.hollow == false)
+        fresh.resetStyle(.point)
+        #expect(fresh.prefs.creationStyles.line == s.style && fresh.prefs.creationStyles.point == nil)
+        #expect(fresh.sketch.objects.first?.style == a.style)
+    }
+
     @Test func scriptAndFileRoundTrip() throws {
         let script = """
             g = grid(1, 2, 8, 6, cell=0.5, major=5)

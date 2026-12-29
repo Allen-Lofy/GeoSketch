@@ -100,6 +100,108 @@ async function run() {
   await page.evaluate(() => { for (const k of ['plugins', 'pluginValues']) localStorage.removeItem('geosketch.' + k) })
 }
 
+// 两个点之间传颜色。拦下文本剪贴板的默认动作，只在本页保存选区，不碰系统剪贴板。
+async function checkColorInput(page, native) {
+  const canvas = page.locator('#canvas'), field = page.locator('.menu.colors input.hex')
+  const open = async () => {
+    await page.locator('#p-i button.swatch[aria-label="颜色"]').click()
+    await field.focus()
+    await field.press('ControlOrMeta+a')
+  }
+  const read = () => page.evaluate(() => JSON.parse(geo.call('save')).objects.map(({ style: { color: c } }) =>
+    [c.r, c.g, c.b].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('')))
+  const text = async cmd => {
+    const key = { copy: 'c', cut: 'x', paste: 'v' }[cmd]
+    const handled = await page.evaluate(([cmd, key]) => {
+      const input = document.activeElement
+      const ok = input.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }))
+      if (!ok || !input.matches('.menu.colors input:focus')) return false
+      const data = new DataTransfer()
+      if (cmd === 'paste') data.setData('text/plain', window.testHex)
+      if (!input.dispatchEvent(new ClipboardEvent(cmd, { clipboardData: data, bubbles: true, cancelable: true }))) return false
+      if (cmd !== 'paste') window.testHex = input.value.slice(input.selectionStart, input.selectionEnd)
+      if (cmd === 'paste') document.execCommand('insertText', false, data.getData('text/plain'))
+      if (cmd === 'cut') document.execCommand('delete')
+      return true
+    }, [cmd, key])
+    assert.ok(handled, cmd + ' 应留给颜色框')
+  }
+  await page.evaluate(() => { geo.call('new'); geo.call('tool', { v: 'point' }) })
+  const a = { x: 270, y: 290 }, b = { x: 480, y: 390 }
+  for (const position of [a, b]) await canvas.click({ position })
+  await page.evaluate(() => geo.call('tool', { v: 'select' }))
+  await canvas.click({ position: a })
+  await open()
+  await field.pressSequentially('b34e91', { delay: 35 })
+  assert.equal((await read())[0], 'b34e91')
+  await field.press('ControlOrMeta+a')
+  await text('copy')
+  await field.press('Enter')
+  await field.waitFor({ state: 'detached' })
+  await canvas.click({ position: b })
+  await open()
+  await text('paste')
+  assert.deepEqual(await read(), ['b34e91', 'b34e91'])
+  await field.press('ControlOrMeta+a')
+  await text('cut')
+  assert.equal(await field.inputValue(), '')
+  await field.pressSequentially('abc')
+  assert.deepEqual(await read(), ['b34e91', 'aabbcc'])
+  await field.press('ControlOrMeta+a')
+  await field.pressSequentially('#16b8d4')
+  assert.deepEqual(await read(), ['b34e91', '16b8d4'])
+  await field.press('ControlOrMeta+z')
+  assert.ok(await field.evaluate(n => n === document.activeElement))
+  assert.equal((await read()).length, 2)
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/color-' + native + '.png' })
+  await field.press('Escape')
+  await field.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => copies.length), 0)
+  await page.evaluate(() => document.dispatchEvent(new ClipboardEvent('copy')))
+  await page.waitForFunction(() => copies.length === 1)
+  await page.evaluate(() => { copies.length = 0; window.vectors = []; window.emfs = []; geo.call('new') })
+}
+
+async function checkImageAngle(page, native) {
+  // 非对称图案，截图能看出是否镜像。
+  await page.evaluate(() => {
+    const c = document.createElement('canvas')
+    c.width = 360; c.height = 180
+    const g = c.getContext('2d')
+    g.fillStyle = '#21458a'; g.fillRect(0, 0, 360, 180)
+    g.fillStyle = '#ffbd45'; g.fillRect(0, 0, 60, 60)
+    g.fillStyle = 'white'; g.font = 'bold 36px sans-serif'; g.fillText('GeoSketch', 80, 110)
+    geo.call('import', { v: c.toDataURL().split(',')[1] })
+  })
+  const angle = page.locator('#p-i .row', { hasText: '角度（°）' }).locator('input')
+  await angle.fill('30')
+  await angle.press('Enter')
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects[0]?.definition.image._0.angle === 30)
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/image-' + native + '.png' })
+  // Windows 的 EMF 接收同一份 SVG，以左上、右上、左下三角确定图片的位置和方向。
+  const result = await page.evaluate(win => {
+    const format = v => {
+      geo.call('openSettings')
+      geo.call('settingsPage', { x: 4 })
+      const row = geo.call('state', { p: [0, 1] }).settings.find(r => r.s === '⌘C 拷贝为')
+      geo.call('act', { k: row.k, v })
+      geo.call('saveSettings')
+    }
+    if (win) format('1')
+    const copy = geo.call('copy', win ? {} : { v: 'svg' })
+    if (win) format('0')
+    const image = new DOMParser().parseFromString(copy.svg, 'image/svg+xml').querySelector('image')
+    const matrix = image.getAttribute('transform').slice(7, -1).split(' ').map(Number)
+    return { matrix, emf: !!copy.emf, png: image.getAttribute('xlink:href').startsWith('data:image/png;base64,iVBOR') }
+  }, native)
+  assert.equal(result.emf, native)
+  assert.ok(result.png)
+  const [a, b, c, d] = result.matrix
+  assert.ok(a > 0 && d > 0 && Math.abs(b / a + Math.tan(Math.PI / 6)) < 1e-5)
+  assert.ok(Math.abs(c / d - Math.tan(Math.PI / 6)) < 1e-5)
+  await page.evaluate(() => geo.call('new'))
+}
+
 // 画出 45° 的 ang1，保持角标记选中，像录屏里那样点旋转、点顶点。
 async function checkRotationInput(page) {
   const canvas = page.locator('#canvas')
@@ -541,6 +643,7 @@ async function check(browser, native) {
   page.on('pageerror', e => errors.push(e.message))
   page.setDefaultTimeout(7000)
   await page.addInitScript(win => {
+    if (window !== window.top) return // 假剪贴板和偏好只注入画板，沙盒子页面不能访问存储
     localStorage.setItem('geosketch-intro-shown', '1')
     if (win) localStorage.setItem('geosketch.aiConfig', JSON.stringify({ v: btoa(JSON.stringify({ provider: 'custom', entries: { custom: { key: '', model: 'fake', baseURL: 'http://127.0.0.1:9/v1', vision: true } }, confirms: true })) }))
     Object.defineProperty(navigator, 'platform', { value: 'Win32' })
@@ -559,6 +662,8 @@ async function check(browser, native) {
   await page.waitForFunction(() => window.geo)
   await checkWheel(page)
   await checkRotationInput(page)
+  await checkColorInput(page, native)
+  await checkImageAngle(page, native)
   if (!native) await checkSpaceToolbar(page)   // Windows 上新建三维画板由桌面程序开标签页，这里没有
   await checkCopyPart(page)
   if (native) await checkEE(page)

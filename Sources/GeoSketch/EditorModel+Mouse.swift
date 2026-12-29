@@ -316,7 +316,7 @@ extension EditorModel {
     func slide(_ id: UUID, in s: inout Sketch, geometry g: [UUID: Geometry], to mouse: Vec2) {
         switch s[id]?.definition {
         case .pointOnLine(let l, _)?:
-            if let lg = g[l]?.asLine { s[id]?.definition = .pointOnLine(line: l, t: lg.clamp(lg.parameter(of: mouse))) }
+            if let lg = g[l]?.asLine { s[id]?.definition = .pointOnLine(line: l, t: lineParameter(l, line: lg, at: mouse)) }
         case .pointOnCircle(let c, _)?:
             if let (center, _) = g[c]?.asCircle {
                 let d = mouse - center
@@ -374,6 +374,10 @@ extension EditorModel {
                 let anchor = handles.compactMap { id -> Vec2? in
                     if case .freePoint(let x, let y)? = base[id]?.definition { return Vec2(x, y) }
                     if case .grid(let g)? = base[id]?.definition, handles.count == 1 { return g.origin }
+                    if case .image(let s)? = base[id]?.definition, s.space == nil, handles.count == 1 {
+                        // 从画面中央拖动时用中心，靠近角拖动时用转过的角。
+                        return (ImageGeom(s).corners + [s.center]).min { $0.distance(to: start) < $1.distance(to: start) }
+                    }
                     return nil
                 }.min { $0.distance(to: start) < $1.distance(to: start) }
                 if let anchor {
@@ -422,13 +426,16 @@ extension EditorModel {
             setSliderValue(id, screenX: p.x)
             recordTraces()
 
-        case .imageCorner(let id, let anchor, _):
-            guard case .image(var spec)? = sketch[id]?.definition else { break }
-            let d = viewport.toWorld(p) - anchor
+        case .imageCorner(let id, let anchor, let base):
+            guard case .image(var spec)? = base[id]?.definition else { break }
+            // 在图片自身的方向上等比缩放，拖动期间对角始终不动。
+            let axis = Vec2(cos(spec.radians), sin(spec.radians))
+            let offset = viewport.toWorld(p) - anchor
+            let d = Vec2(offset.dot(axis), offset.dot(axis.perp))
             let k = max(8 / viewport.scale / min(spec.width, spec.height), abs(d.x) / spec.width, abs(d.y) / spec.height)
             spec.width *= k
             spec.height *= k
-            spec.center = anchor + Vec2(d.x < 0 ? -spec.width : spec.width, d.y < 0 ? -spec.height : spec.height) / 2
+            spec.center = anchor + (axis * (d.x < 0 ? -spec.width : spec.width) + axis.perp * (d.y < 0 ? -spec.height : spec.height)) / 2
             document.sketch[id]?.definition = .image(spec)
 
         case .solidHandle(let id, let h, let offset, let base):
@@ -562,9 +569,8 @@ extension EditorModel {
     func imageCorners() -> [(id: UUID, point: CGPoint, opposite: Vec2)] {
         guard freeTransform == nil else { return [] }
         return selectedObjects.flatMap { o -> [(id: UUID, point: CGPoint, opposite: Vec2)] in
-            guard case .image(let s) = o.definition, !o.locked else { return [] }
-            let a = s.lo, b = s.hi
-            return [(a, b), (b, a), (Vec2(a.x, b.y), Vec2(b.x, a.y)), (Vec2(b.x, a.y), Vec2(a.x, b.y))].map { (o.id, viewport.toScreen($0.0), $0.1) }
+            guard case .image = o.definition, !o.locked, case .image(let g)? = geometry[o.id] else { return [] }
+            return g.corners.map { (o.id, viewport.toScreen($0), 2 * g.center - $0) }
         }
     }
 

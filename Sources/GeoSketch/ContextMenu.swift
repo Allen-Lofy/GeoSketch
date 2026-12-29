@@ -133,6 +133,12 @@ extension EditorModel {
             m.append(style("点大小", \.pointSize, 4, stroke: false, [2, 3, 4, 5, 6, 8].map { (AxesLayoutFormat.format($0), $0) }))
         }
         if kinds.contains(.point) {
+            let hollow = pointStyleBinding(\.hollow, fallback: false, action: "空心点")
+            m.append(.item("空心点", checked: hollow.wrappedValue) { hollow.wrappedValue.toggle() })
+            let outline = pointStyleBinding(\.pointOutline, fallback: RGBA.black, action: "外圈颜色")
+            m.append(.submenu("外圈颜色", NamedColors.all.map { name, c in
+                .item(name, checked: outline.wrappedValue == c, swatch: c) { outline.wrappedValue = c }
+            }))
             m.append(style("圆点", \.showDot, true, stroke: false, [("显示", true), ("不画（仍可拖动）", false)]))
         }
         // 填充：深浅、样式，以及几个图形之间的挖空 / 公共部分

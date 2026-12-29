@@ -257,11 +257,11 @@ final class SVGSurface: DrawingSurface {
     func clip(to r: CGRect) { beginPath(); addRect(r); clip() }
 
     func drawImage(_ image: CGImage, in r: CGRect) {
-        guard let b64 = Self.pngBase64(image) else { return }
+        guard let url = Self.imageURL(image) else { return }
         // 图片的坐标 y 向下，r 是 y 向上的矩形
         let m = CGAffineTransform(a: r.width, b: 0, c: 0, d: -r.height, tx: r.minX, ty: r.maxY).concatenating(state.ctm)
         var a = ["width=\"1\"", "height=\"1\"", "preserveAspectRatio=\"none\"", "transform=\"\(Self.matrix(m))\"",
-                 "xlink:href=\"data:image/png;base64,\(b64)\""]
+                 "xlink:href=\"\(url)\""]
         if state.alpha < 1 { a.append("opacity=\"\(Self.f(state.alpha))\"") }
         emit("image", a)
     }

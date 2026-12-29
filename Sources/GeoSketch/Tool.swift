@@ -238,7 +238,7 @@ enum Tool: Hashable, CaseIterable, Identifiable {
         case .region: return [.function, .line]
         case .invert: return [.point, .line, .circle, .polygon, .conic, .arc, .locus, .function]
         case .translate, .rotate, .reflect, .centralSymmetry, .dilate, .matrix:
-            return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function]
+            return [.point, .line, .circle, .polygon, .conic, .arc, .angle, .solid, .locus, .function, .image]
         case .iterate: return [.point]
         case .locus: return [.point, .slider]
         case .section: return [.point]

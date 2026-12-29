@@ -46,7 +46,7 @@ extension EditorModel {
                          : styleBinding(\.lineWidth, fallback: 1.5, action: "线宽", stroke: true)
         let value = Binding<Double>(get: { unit.display(width.wrappedValue) },
                                     set: { width.wrappedValue = unit.points($0) })
-        return (value, unit.display(axes ? 0.5...4 : 0...6), unit.display(0.25), unit.display(axes ? 0.25...20 : 0...20), unit)
+        return (value, unit.display(axes ? 0.5...4 : 0...6), unit.display(0.25), unit.display(axes ? 0.25...20 : CreationStyles.lineWidths), unit)
     }
 
     /// 修改样式时实际作用的对象：所选对象 + 所选多边形的边。
@@ -80,6 +80,18 @@ extension EditorModel {
                 }
             }
         )
+    }
+
+    /// 混选点和线时，点的外圈和空心设置只读写点，不污染线或多边形的样式。
+    func pointStyleBinding<T>(_ key: WritableKeyPath<Style, T>, fallback: T, action: String,
+                              coalesce: Bool = false) -> Binding<T> {
+        Binding(get: { [weak self] in
+            self?.selectedObjects.first { $0.kind == .point }?.style[keyPath: key] ?? fallback
+        }, set: { [weak self] value in
+            guard let self else { return }
+            let points = Set(self.selectedObjects.filter { $0.kind == .point }.map(\.id))
+            self.edit(points, action: action, coalesce: coalesce) { $0.style[keyPath: key] = value }
+        })
     }
 
     // MARK: - 选择与移动
@@ -292,6 +304,13 @@ extension EditorModel {
     }
 
     // MARK: - 图片与坐标轴
+
+    func setImageAngle(_ id: UUID, _ text: String) {
+        guard case .image(var s)? = sketch[id]?.definition, s.space == nil,
+              let e = try? ExprParser.parse(text), let v = try? e.evaluate(evalContext), v.isFinite else { return }
+        s.angle = v
+        edit([id], action: "图片角度", coalesce: true) { $0.definition = .image(s) }
+    }
 
     /// 图片宽度（保持比例）
     func setImageWidth(_ id: UUID, _ text: String) {

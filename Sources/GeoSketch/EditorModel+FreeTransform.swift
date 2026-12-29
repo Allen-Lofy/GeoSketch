@@ -31,7 +31,7 @@ struct FreeTransform {
     var factor = Vec2(1, 1)
     /// 数值框里宽、高是否一起改
     var linked = true
-    /// 有没有能转的对象（图片、立体图形、文字转不了）
+    /// 有没有能转的对象（三维场景、立体图形、文字转不了）
     var canRotate: Bool
 
     var isIdentity: Bool { map == .identity }
@@ -78,6 +78,10 @@ extension EditorModel {
         guard !movers.isEmpty, let b = worldBounds(of: ids) ?? worldBounds(of: targets) else { return nil }
         let size = b.hi - b.lo
         guard max(size.x, size.y) * sketch.view.scale > 2 else { return nil }
+        if ids.count == 1, let id = ids.first, case .image(let spec)? = s[id]?.definition, spec.space == nil {
+            let box = FreeTransform.Box(center: spec.center, size: Vec2(spec.width, spec.height), angle: spec.radians)
+            return FreeTransform(ids: ids, targets: targets, base: s, box: box, canRotate: true)
+        }
         let rigid = movers.allSatisfy { [.image, .solid, .text].contains($0.kind) }
         return FreeTransform(ids: ids, targets: targets, base: s, box: .init(center: (b.lo + b.hi) / 2, size: size),
                              canRotate: !rigid || movers.count > 1)

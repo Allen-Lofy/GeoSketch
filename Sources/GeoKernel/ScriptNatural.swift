@@ -9,7 +9,7 @@ extension ConstructionScript.Builder {
     typealias RawArg = ConstructionScript.RawArg
 
     /// 样式写进了圆括号：挪到方括号
-    private static let styleKeys: Set<String> = ["label", "color", "dash", "width", "size", "fontSize", "fill", "hidden", "showLabel", "marks", "labelColor", "dot", "locked"]
+    private static let styleKeys: Set<String> = ["label", "color", "dash", "width", "size", "fontSize", "fill", "hidden", "showLabel", "marks", "labelColor", "dot", "hollow", "outline", "locked"]
     /// 这些构造的圆括号里本来就有 width 之类的参数
     private static let ownKeys: Set<String> = ["solid", "axes", "frame", "grid", "button", "sequence", "slider", "piecewise", "iterate", "ink"]
     private static let renamed = ["circumcircle": "circle3", "intersect": "intersection", "intersectionPoint": "intersection", "bisector": "angleBisector", "mirror": "reflect", "symmetric": "reflect",

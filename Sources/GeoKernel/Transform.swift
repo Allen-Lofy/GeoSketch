@@ -176,7 +176,8 @@ extension Geometry {
                 })
             }
             return .iterationCopies(ig)
-        case .axes, .slider, .image, .ink, .button, .sequence, .grid, .undefined:
+        case .image(let g): return .image(g.mapped(by: s))
+        case .axes, .slider, .ink, .button, .sequence, .grid, .undefined:
             return .undefined
         }
     }

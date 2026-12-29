@@ -142,6 +142,8 @@ enum HelperTool {
         }
         guard Set([now.relationKey, now.directionKey, now.pauseKey]).count == 3 else { throw Failure(message: "relationKey、directionKey、pauseKey 不能相同") }
         guard AppSettings.strengthRange.contains(now.snapStrength) else { throw Failure(message: "snapStrength 的范围是 0.25…3") }
+        guard AlignmentGrid.spacingRange.contains(now.alignmentGrid.spacing) else { throw Failure(message: "alignmentGrid 的格距超出范围") }
+        guard now.creationStyles.isValid else { throw Failure(message: "creationStyles 的点大小、线宽、标记、箭头或颜色超出范围") }
         p.settings.value = now
         p.publish()
         let a = AppSettings.dictionary(before) ?? [:], b = AppSettings.dictionary(now) ?? [:]

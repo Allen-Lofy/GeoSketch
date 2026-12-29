@@ -228,6 +228,119 @@ private func png(_ w: Int, _ h: Int) -> Data {
         #expect(spec(e, id).width == 3)
     }
 
+    @Test func rotatedImageEditing() throws {
+        let (e, id) = try withImage()
+        let old = try JSONDecoder().decode(ImageSpec.self, from: JSONEncoder().encode(spec(e, id)))
+        #expect(old.angle == nil && old.radians == 0)
+        e.setImageAngle(id, "60/2")
+        let original = spec(e, id), g = ImageGeom(original)
+        #expect(original.angle == 30)
+        #expect(e.hitTest(e.point(0.5, 0.7)) == id)
+        #expect(e.hitTest(e.point(1, -0.8)) == nil) // 在外接矩形里，实际在图片外
+        e.selection = []
+        e.marqueeSelect(-2, -0.6, 2, 0.6)
+        #expect(!e.selection.contains(id))
+        e.marqueeSelect(-2, -1, 2, 1)
+        #expect(e.selection == [id])
+        e.settings.value.snapAlign = true
+        let corner = g.corners[2], anchor = g.corners[0]
+        #expect(e.snap(corner + Vec2(0.02, 0.02)).point.distance(to: corner) < 1e-8)
+        let end = e.viewport.toScreen(anchor + 2 * (corner - anchor))
+        let u = UndoManager()
+        u.groupsByEvent = false
+        e.undoManager = u
+        e.mouseDown(at: e.viewport.toScreen(corner), clickCount: 1, shift: false, panning: false)
+        e.mouseDragged(to: end)
+        u.beginUndoGrouping(); e.mouseUp(at: end); u.endUndoGrouping()
+        let big = spec(e, id)
+        #expect(abs(big.width - 4) < 1e-8 && abs(big.height - 2) < 1e-8)
+        #expect(big.angle == 30 && ImageGeom(big).corners[0].distance(to: anchor) < 1e-8)
+        u.undo()
+        #expect(spec(e, id) == original)
+        e.undoManager = nil
+        let decoded = try JSONDecoder().decode(Sketch.self, from: JSONEncoder().encode(e.sketch))
+        #expect(decoded[id]?.definition == .image(original))
+        let pb = board()
+        defer { pb.releaseGlobally() }
+        #expect(Clipboard.copy(e, to: pb))
+        #expect(Clipboard.paste(e, from: pb))
+        let copy = try #require(e.selection.first)
+        #expect(copy != id && spec(e, copy).angle == 30)
+    }
+
+    @Test func rotatedImageDragSnapsWithNearestCorner() throws {
+        let (e, id) = try withImage()
+        e.setImageAngle(id, "30")
+        e.settings.value.snapAlign = true
+        let corner = ImageGeom(spec(e, id)).corners[2]
+        let start = corner * 0.7
+        let target = Vec2(4, 3)
+        let end = e.viewport.toScreen(start + target - corner + Vec2(0.03, -0.04))
+        e.mouseDown(at: e.viewport.toScreen(start), clickCount: 1, shift: false, panning: false)
+        e.mouseDragged(to: end)
+        e.mouseUp(at: end)
+        #expect(ImageGeom(spec(e, id)).corners[2].distance(to: target) < 1e-8)
+    }
+
+    @Test func rotatedImageTransforms() throws {
+        let (e, id) = try withImage()
+        e.tool = .freeTransform
+        #expect(e.freeTransformHandles().contains { $0.handle == .rotate })
+        e.setFreeTransform(degrees: 30)
+        e.finishFreeTransform()
+        #expect(abs(spec(e, id).radians - .pi / 6) < 1e-8)
+        e.tool = .freeTransform
+        e.freeTransform?.linked = false
+        e.setFreeTransform(width: 150)
+        e.finishFreeTransform()
+        #expect(abs(spec(e, id).width - 3) < 1e-8 && abs(spec(e, id).height - 1) < 1e-8)
+        var s = e.sketch
+        let a = e.id("A"), b = s.add(.freePoint(x: 4, y: 6))
+        let l = s.add(.lineThrough(a: a, b: b, kind: .line))
+        let g = ImageGeom(spec(e, id))
+        for (t, map) in [
+            (TransformSpec.rotate(center: a, angle: "90"), Similarity.rotation(about: Vec2(4, 3), radians: .pi / 2)),
+            (.reflectLine(line: l), .reflection(across: LineGeom(p: Vec2(4, 3), q: Vec2(4, 6), kind: .line))),
+            (.reflectPoint(center: a), .homothety(center: Vec2(4, 3), factor: -1))
+        ] {
+            let copy = try #require(s.applyTransform([id], t).first)
+            guard case .image(let result)? = Solver.evaluate(s)[copy] else { Issue.record("没有生成图片"); continue }
+            #expect(zip(g.corners.map(map.apply), result.corners).allSatisfy { $0.distance(to: $1) < 1e-8 })
+        }
+        s.rotateInPlace([id], about: .zero, radians: .pi / 6)
+        guard case .image(let turned)? = s[id]?.definition else { Issue.record(); return }
+        #expect(abs(turned.radians - .pi / 3) < 1e-8)
+        var scene = turned
+        scene.space = SpaceScene()
+        let sceneID = s.add(.image(scene))
+        #expect(scene.radians == 0 && s.applyTransform([sceneID], .reflectPoint(center: a)).isEmpty)
+    }
+
+    @Test func rotatedImageExport() throws {
+        let (e, id) = try withImage()
+        e.setImageAngle(id, "30")
+        let svg = try #require(Exporter.svgData(e, only: [id]))
+        let xml = String(decoding: svg, as: UTF8.self)
+        #expect(xml.contains("matrix(86.60254 -50 25 43.30127 "))
+        let pdf = try #require(Exporter.pdfData(e, only: [id]))
+        let source = try #require(CGDataProvider(data: pdf as CFData))
+        let page = try #require(CGPDFDocument(source)?.page(at: 1))
+        let box = page.getBoxRect(.mediaBox)
+        let data = try #require(Exporter.pngData(e, scale: 1, only: [id]))
+        let png = try #require(NSBitmapImageRep(data: data))
+        #expect(Int(box.width) == png.pixelsWide && Int(box.height) == png.pixelsHigh)
+        #expect(box.width >= 135 && box.height >= 117)
+        let context = try #require(CGContext(data: nil, width: png.pixelsWide, height: png.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.drawPDFPage(page)
+        let image = try #require(context.makeImage())
+        for bitmap in [png, NSBitmapImageRep(cgImage: image)] {
+            let x = bitmap.pixelsWide / 2, y = bitmap.pixelsHigh / 2
+            #expect((bitmap.colorAt(x: x + 35, y: y - 20)?.alphaComponent ?? 0) > 0.9)
+            #expect((bitmap.colorAt(x: x + 35, y: y + 20)?.alphaComponent ?? 1) < 0.1)
+        }
+    }
+
     @Test func lockedImageIsBackground() throws {
         let (e, id) = try withImage()
         e.edit([id], action: "锁定") { $0.locked = true }

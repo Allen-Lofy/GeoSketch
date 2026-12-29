@@ -59,27 +59,55 @@ extension EditorModel {
         var snapped = false
     }
 
+    /// 轴上的点只沿轴移动。先投影，再吸附到网格，最后仍用原直线的参数保存约束。
+    func lineParameter(_ id: UUID, line: LineGeom, at w: Vec2) -> Double {
+        let t = line.clamp(line.parameter(of: w))
+        guard case .axisLine? = sketch[id]?.definition, prefs.snapGrid, !snapPaused else { return t }
+        let target = snap(line.point(at: t), gridOnly: true).point
+        return line.clamp(line.parameter(of: target))
+    }
+
     /// 吸附规则（屏幕像素）：
     /// - 网格交点 12px（x、y 同时吸附）
     /// - 坐标轴 8px、网格线 6px、与其他点水平 / 竖直对齐 7px（各方向独立）
     /// 按住“暂停吸附”键（默认 ⌥）可临时关闭。
-    func snap(_ w: Vec2, excluding: Set<UUID> = []) -> SnapResult {
+    func snap(_ w: Vec2, excluding: Set<UUID> = [], gridOnly: Bool = false) -> SnapResult {
         var r = SnapResult(point: w)
         if snapPaused { return r }
         let scale = viewport.scale, k = prefs.snapStrength * Self.snapScale
         var xCands: [(value: Double, tol: Double, guide: Bool)] = []
         var yCands: [(value: Double, tol: Double, guide: Bool)] = []
 
-        for obj in sketch.objects where !obj.hidden {
-            if case .grid(let g) = obj.definition, !excluding.contains(obj.id) {
-                // 放在画板上的网格、坐标轴：格点 12px，格线 6px
-                let pad = 6 / scale
-                guard prefs.snapGrid, w.x >= g.lo.x - pad, w.x <= g.hi.x + pad, w.y >= g.lo.y - pad, w.y <= g.hi.y + pad else { continue }
-                let q = w - g.origin
-                let node = g.origin + Vec2((q.x / g.cell.x).rounded() * g.cell.x, (q.y / g.cell.y).rounded() * g.cell.y)
-                if node.distance(to: w) * scale <= 12 * k { r.point = node; r.snapped = true; return r }
-                if g.showGrid || g.axes.showYAxis && node.x == g.origin.x { xCands.append((node.x, 6, false)) }
-                if g.showGrid || g.axes.showXAxis && node.y == g.origin.y { yCands.append((node.y, 6, false)) }
+        // 所有直角网格共用同一套候选，按距离选格点，不受图层顺序影响。
+        var nearest: Vec2?
+        func considerGrid(origin: Vec2, cell: Vec2) {
+            guard cell.x > 0, cell.y > 0 else { return }
+            let q = w - origin
+            let node = origin + Vec2((q.x / cell.x).rounded() * cell.x, (q.y / cell.y).rounded() * cell.y)
+            let d = node.distance(to: w)
+            if d * scale <= 12 * k, d < (nearest?.distance(to: w) ?? .infinity) { nearest = node }
+            xCands.append((node.x, 6, false))
+            yCands.append((node.y, 6, false))
+        }
+        for obj in sketch.objects where !obj.hidden && !excluding.contains(obj.id) {
+            if case .grid(let g) = obj.definition {
+                let pad = 6 * k / scale
+                guard w.x >= g.lo.x - pad, w.x <= g.hi.x + pad, w.y >= g.lo.y - pad, w.y <= g.hi.y + pad else { continue }
+                if g.showGrid && prefs.snapGrid { considerGrid(origin: g.origin, cell: g.cell) }
+                // 独立坐标轴只吸附到实际画出的轴和刻度，不能在空白处生成一张隐形网格。
+                if !g.showGrid && g.axes.showTicks && prefs.snapGrid {
+                    let q = w - g.origin
+                    if g.axes.showXAxis && abs(q.y) <= pad {
+                        xCands.append((g.origin.x + (q.x / g.cell.x).rounded() * g.cell.x, 6, false))
+                    }
+                    if g.axes.showYAxis && abs(q.x) <= pad {
+                        yCands.append((g.origin.y + (q.y / g.cell.y).rounded() * g.cell.y, 6, false))
+                    }
+                }
+                if !gridOnly && prefs.snapAxes {
+                    if g.axes.showYAxis { xCands.append((g.origin.x, 8, false)) }
+                    if g.axes.showXAxis { yCands.append((g.origin.y, 8, false)) }
+                }
                 continue
             }
             guard case .axes(let spec) = obj.definition else { continue }
@@ -104,31 +132,37 @@ extension EditorModel {
                     if dRay * scale <= 6 * k { r.point = onRay; r.snapped = true; return r }
                 }
                 // 极轴（x 轴正半轴）、y 轴
-                if spec.showXAxis && prefs.snapAxes && w.x >= 0 { yCands.append((0, 8, false)) }
-                if spec.showYAxis && prefs.snapAxes { xCands.append((0, 8, false)) }
+                if !gridOnly && spec.showXAxis && prefs.snapAxes && w.x >= 0 { yCands.append((0, 8, false)) }
+                if !gridOnly && spec.showYAxis && prefs.snapAxes { xCands.append((0, 8, false)) }
                 continue
             }
             // 有限的网格外面不吸附到网格
             let onGrid = (!spec.xFinite || (w.x >= spec.xMin && w.x <= spec.xMax)) && (!spec.yFinite || (w.y >= spec.yMin && w.y <= spec.yMax))
             if spec.showGrid && prefs.snapGrid && onGrid {
                 let sx = AxesLayout.xStep(spec, scale: scale), sy = AxesLayout.yStep(spec, scale: scale)
-                let node = Vec2((w.x / sx).rounded() * sx, (w.y / sy).rounded() * sy)
-                if node.distance(to: w) * scale <= 12 * k {
-                    r.point = node
-                    r.snapped = true
-                    return r
-                }
-                xCands.append((node.x, 6, false))
-                yCands.append((node.y, 6, false))
+                considerGrid(origin: .zero, cell: Vec2(sx, sy))
             }
-            if spec.showYAxis && prefs.snapAxes { xCands.append((0, 8, false)) }
-            if spec.showXAxis && prefs.snapAxes { yCands.append((0, 8, false)) }
+            if !gridOnly && spec.showYAxis && prefs.snapAxes { xCands.append((0, 8, false)) }
+            if !gridOnly && spec.showXAxis && prefs.snapAxes { yCands.append((0, 8, false)) }
         }
-        let g = geometry
-        for obj in sketch.objects where prefs.snapAlign && obj.kind == .point && !obj.hidden && !excluding.contains(obj.id) {
-            guard let p = g[obj.id]?.asPoint else { continue }
-            xCands.append((p.x, 7, true))
-            yCands.append((p.y, 7, true))
+        let grid = prefs.alignmentGrid
+        if prefs.snapGrid && grid.enabled {
+            considerGrid(origin: .zero, cell: Vec2(grid.spacing, grid.spacing))
+        }
+        if let nearest { return SnapResult(point: nearest, snapped: true) }
+        if !gridOnly && prefs.snapAlign {
+            let g = geometry
+            func align(_ p: Vec2) {
+                xCands.append((p.x, 7, true))
+                yCands.append((p.y, 7, true))
+            }
+            for obj in sketch.objects where !obj.hidden && !excluding.contains(obj.id) {
+                if obj.kind == .point, let p = g[obj.id]?.asPoint { align(p) }
+                if obj.kind == .image, !obj.locked, case .image(let image)? = g[obj.id] {
+                    image.corners.forEach(align)
+                    align(image.center)
+                }
+            }
         }
 
         func best(_ v: Double, _ cands: [(value: Double, tol: Double, guide: Bool)]) -> (value: Double, tol: Double, guide: Bool)? {

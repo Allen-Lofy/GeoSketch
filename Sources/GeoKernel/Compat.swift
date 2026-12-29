@@ -24,7 +24,7 @@ extension GeoObject {
 }
 
 extension Style {
-    enum CodingKeys: String, CodingKey { case color, lineWidth, dash, pointSize, fillOpacity, marks, showDot, arrowSize, pattern, rightAngle }
+    enum CodingKeys: String, CodingKey { case color, lineWidth, dash, pointSize, fillOpacity, marks, showDot, hollow, pointOutline, arrowSize, pattern, rightAngle }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         color = try c.decodeIfPresent(RGBA.self, forKey: .color) ?? .ink
@@ -34,6 +34,8 @@ extension Style {
         fillOpacity = try c.decodeIfPresent(Double.self, forKey: .fillOpacity) ?? 0
         marks = try c.decodeIfPresent(Int.self, forKey: .marks) ?? 0
         showDot = try c.decodeIfPresent(Bool.self, forKey: .showDot) ?? true
+        hollow = try c.decodeIfPresent(Bool.self, forKey: .hollow) ?? hollow
+        pointOutline = try c.decodeIfPresent(RGBA.self, forKey: .pointOutline) ?? pointOutline
         arrowSize = try c.decodeIfPresent(Double.self, forKey: .arrowSize) ?? 1
         pattern = (try? c.decodeIfPresent(FillPattern.self, forKey: .pattern)) ?? .solid
         rightAngle = try? c.decodeIfPresent(Bool.self, forKey: .rightAngle)

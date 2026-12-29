@@ -161,6 +161,8 @@ struct AppSettings: Codable, Equatable {
     var labelAuto = true
     /// 新建对象的标签字号
     var labelSize = 16.0
+    // 点、线各自按需保存；未保存时保留自由点、交点等原有的分类配色。
+    var creationStyles = CreationStyles()
     // 新建多边形的样式
     var polygonColor = RGBA.brown
     var polygonFill = 0.15
@@ -226,6 +228,7 @@ struct AppSettings: Codable, Equatable {
     }
     // 吸附
     var snapGrid = true
+    var alignmentGrid = AlignmentGrid()
     var snapAxes = true
     var snapAlign = true
     var snapAttach = true
@@ -267,6 +270,7 @@ struct AppSettings: Codable, Equatable {
         ("eeLabelSize", "导出到 EduEditer 的标签字号，磅（6…24；9 磅时 EduEditer 认成它自带的“几何”样式）"),
         ("limitLowerView", "三维视角不转到水平面下方（true / false）"),
         ("lineWidthUnit", "线宽单位（pt / mm / px）"),
+        ("creationStyles", "新建点线的默认样式。对象可含 point、line，例如 {\"point\":{\"hollow\":true,\"pointSize\":4},\"line\":{\"dash\":\"dashed\"}}；颜色用 r、g、b、a 均在 0 到 1 的对象。空对象恢复默认。"),
         ("labelPoints", "新建的点显示标签（true / false）"),
         ("labelLines", "新建的线显示标签（true / false）"),
         ("labelCircles", "新建的圆显示标签（true / false）"),
@@ -297,6 +301,7 @@ struct AppSettings: Codable, Equatable {
         ("inkColor", "手写批注钢笔颜色（#RRGGBB）"),
         ("highlighterColor", "手写批注荧光笔颜色（#RRGGBB）"),
         ("inkWidth", "手写批注粗细：thin（细）/ medium（中）/ thick（粗）"),
+        ("alignmentGrid", "正交辅助网格（仅编辑时显示），例如 {\"enabled\":true,\"visible\":true,\"spacing\":1}。格距范围 \(AlignmentGrid.spacingRange.lowerBound)…\(AlignmentGrid.spacingRange.upperBound)，吸附由 snapGrid 控制。"),
         ("snapGrid", "拖动、作图时吸附到网格（true / false）"),
         ("snapAxes", "吸附到坐标轴（true / false）"),
         ("snapAlign", "吸附到与其他点对齐的位置（true / false）"),
@@ -329,6 +334,8 @@ struct AppSettings: Codable, Equatable {
         mmPerUnit = min(100, max(0.1, mmPerUnit))
         labelSize = min(120, max(4, labelSize))
         polygonFill = min(1, max(0, polygonFill)); polygonWidth = min(20, max(0, polygonWidth)); polygonMarks = min(3, max(0, polygonMarks))
+        if !creationStyles.isValid { creationStyles = CreationStyles() }
+        alignmentGrid.normalize()
         newGrid.spec.normalize(); newFrame.spec.normalize()
         wsdLineWidth = min(1.5, max(0.1, wsdLineWidth))
         eeLabelSize = min(24, max(6, eeLabelSize))

@@ -291,8 +291,8 @@ struct CeTZExporter {
 
         case .point(let p):
             guard st.showDot else { return }
-            out.add("circle(\(pt(p)), radius: \(num(st.pointSize / vp.scale)), fill: \(color(st.color)), stroke: \(len(1)) + \(color(st.color.darker))) // \(obj.name)")
-            if obj.locked { out.add("circle(\(pt(p)), radius: \(num(st.pointSize * 0.45 / vp.scale)), fill: white, stroke: none)") }
+            out.add("circle(\(pt(p)), radius: \(num(st.pointSize / vp.scale)), fill: \(color(st.pointFill(on: sketch.background))), stroke: \(len(1)) + \(color(st.pointOutline))) // \(obj.name)")
+            if obj.locked && !st.hollow { out.add("circle(\(pt(p)), radius: \(num(st.pointSize * 0.45 / vp.scale)), fill: white, stroke: none)") }
 
         case .implicit(let f):
             guard st.lineWidth > 0 else { return }

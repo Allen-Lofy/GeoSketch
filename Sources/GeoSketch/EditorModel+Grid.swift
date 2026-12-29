@@ -1,6 +1,64 @@
 import SwiftUI
 import GeoKernel
 
+/// 仅供编辑时对齐，既不是画板对象，也不参与导出范围计算。
+struct AlignmentGrid: Codable, Equatable {
+    var enabled = false
+    var visible = true
+    var spacing = 1.0
+    static let adjustmentRange = 0.1...10.0
+    static let adjustmentStep = 0.1
+    static let spacingRange = 0.01...1000.0
+
+    mutating func normalize() {
+        spacing = min(Self.spacingRange.upperBound, max(Self.spacingRange.lowerBound, spacing))
+    }
+}
+
+/// 仅继承点线的外观，不连带标签、锁定、动画等对象属性。
+struct CreationStyles: Codable, Equatable {
+    var point: Style?
+    var line: Style?
+
+    static let pointSizes = 0.5...30.0
+    static let lineWidths = 0.0...20.0
+    static let arrowSizes = 0.2...6.0
+
+    var isValid: Bool {
+        [point, line].compactMap { $0 }.allSatisfy { style in
+            Self.pointSizes.contains(style.pointSize) && Self.lineWidths.contains(style.lineWidth)
+                && (0...3).contains(style.marks) && Self.arrowSizes.contains(style.arrowSize)
+                && [style.color, style.pointOutline].allSatisfy { c in
+                    [c.r, c.g, c.b, c.a].allSatisfy { (0...1).contains($0) }
+                }
+        }
+    }
+
+    func applying(to obj: GeoObject) -> Style {
+        var style = obj.style
+        guard !obj.hidden, style == Style.default(for: obj.definition) else { return style }
+        switch obj.kind {
+        case .point:
+            guard let point else { return style }
+            style.color = point.color
+            style.pointSize = point.pointSize
+            style.hollow = point.hollow
+            style.pointOutline = point.pointOutline
+            style.showDot = point.showDot
+        case .line:
+            guard let line else { return style }
+            if case .axisLine = obj.definition { return style }
+            style.color = line.color
+            style.dash = line.dash
+            style.lineWidth = line.lineWidth
+            style.arrowSize = line.arrowSize
+            style.marks = line.marks
+        default: break
+        }
+        return style
+    }
+}
+
 /// 新建网格、坐标轴时的样子
 struct GridPreset: Codable, Equatable {
     var spec: GridSpec
@@ -96,6 +154,30 @@ extension EditorModel {
         let p = GridPreset(spec: g, style: o.style)
         if g.hasAxes { settings.value.newFrame = p } else { settings.value.newGrid = p }
         status.message = "以后新建的\(g.hasAxes ? "坐标轴" : "网格")都用这个样子"
+    }
+
+    func rememberStyle(_ id: UUID) {
+        guard let obj = sketch[id] else { return }
+        var styles = prefs.creationStyles
+        switch obj.kind {
+        case .point: styles.point = obj.style
+        case .line: styles.line = obj.style
+        default: return
+        }
+        guard styles.isValid else { status.message = "样式超出可保存的范围"; return }
+        settings.value.creationStyles = styles
+        status.message = "已保存新建\(obj.kind == .point ? "点" : "线")的样式"
+        objectWillChange.send()
+    }
+
+    func resetStyle(_ kind: ObjectKind) {
+        switch kind {
+        case .point: settings.value.creationStyles.point = nil
+        case .line: settings.value.creationStyles.line = nil
+        default: return
+        }
+        status.message = "已恢复新建\(kind == .point ? "点" : "线")的默认样式"
+        objectWillChange.send()
     }
 
     // MARK: - 多边形的默认样式

@@ -613,6 +613,37 @@ public struct AngleGeom: Equatable, Sendable {
     public var isRight: Bool
 }
 
+/// 从中心到右边、上边中点的两个向量保留图片方向，镜像后也能分清正反。
+public struct ImageGeom: Equatable, Sendable {
+    public var center, u, v: Vec2
+    public let data: Data
+    public let opacity: Double
+
+    public init(_ s: ImageSpec) {
+        center = s.center
+        let axis = Vec2(cos(s.radians), sin(s.radians))
+        u = axis * (s.width / 2)
+        v = axis.perp * (s.height / 2)
+        data = s.data
+        opacity = s.opacity
+    }
+
+    public var corners: [Vec2] { [center - u - v, center + u - v, center + u + v, center - u + v] }
+
+    public func contains(_ p: Vec2) -> Bool {
+        let d = p - center, area = abs(u.cross(v))
+        return area > 0 && abs(d.cross(v)) <= area && abs(u.cross(d)) <= area
+    }
+
+    func mapped(by m: Similarity) -> Self {
+        var g = self
+        g.center = m.apply(center)
+        g.u = m.linear(u)
+        g.v = m.linear(v)
+        return g
+    }
+}
+
 /// Solver 计算出的实际几何（不持久化）
 public enum Geometry: Equatable, Sendable {
     case point(Vec2)
@@ -633,7 +664,7 @@ public enum Geometry: Equatable, Sendable {
     /// 挖空填充 / 公共部分
     case fill(FillGeom)
     /// 图片占的矩形
-    case image(lo: Vec2, hi: Vec2)
+    case image(ImageGeom)
     /// 手写批注（世界坐标点列）
     case ink([Vec2])
     /// 操作按钮（左上角世界坐标）

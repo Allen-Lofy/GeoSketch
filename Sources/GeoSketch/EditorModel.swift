@@ -734,6 +734,8 @@ final class EditorModel: ObservableObject {
         var changed = false
         for i in s.objects.indices where !before.contains(s.objects[i].id) {
             var o = s.objects[i]
+            o.style = prefs.creationStyles.applying(to: o)
+            if o.style != s.objects[i].style { s.objects[i].style = o.style; changed = true }
             // 函数的标签在输入面板里已经定好了，只管位置
             let ownText = (o.kind == .function || o.kind == .sequence) && o.label == LabelSpec(text: o.label.text, visible: o.label.visible)
             let untouched = o.label == LabelSpec(visible: o.kind == .point)

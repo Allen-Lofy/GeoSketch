@@ -335,6 +335,8 @@ public enum ConstructionScript {
         if s.pointSize != d.pointSize { a.append("size=\(num(s.pointSize))") }
         if s.fillOpacity != d.fillOpacity { a.append("fill=\(num(s.fillOpacity))") }
         if s.marks != d.marks { a.append("marks=\(s.marks)") }
+        if s.hollow != d.hollow { a.append("hollow=\(s.hollow)") }
+        if s.pointOutline != d.pointOutline { a.append("outline=\(color(s.pointOutline))") }
         if s.showDot != d.showDot { a.append("dot=\(s.showDot)") }
         if s.arrowSize != d.arrowSize { a.append("arrow=\(num(s.arrowSize))") }
         if s.pattern != d.pattern { a.append("pattern=\(s.pattern.rawValue)") }
@@ -1357,6 +1359,8 @@ public enum ConstructionScript {
                 case "size": style.pointSize = try number(v, key)
                 case "fill": style.fillOpacity = try number(v, key)
                 case "marks": style.marks = Int(max(0, min(20, try number(v, key).rounded(.towardZero))))
+                case "hollow": style.hollow = try bool(v, key)
+                case "outline": style.pointOutline = try parseColor(v)
                 case "dot": style.showDot = try bool(v, key)
                 case "arrow": style.arrowSize = try number(v, key)
                 case "pattern":
