@@ -221,6 +221,7 @@ extension WebApp {
         let p = Panel("g\(settingsPage)"), st = settingsSession.settings   // 草稿：点“保存”才生效
         func t(_ s: String, _ kp: WritableKeyPath<AppSettings, Bool>, disabled: Bool = false) { p.toggle(s, st.value[keyPath: kp], disabled: disabled) { st.value[keyPath: kp] = $0 } }
         switch settingsPage {
+        case Self.stylePage: buildStyles(p, st)
         case 0:
             p.section("外观")
             let looks = Appearance.allCases
@@ -232,15 +233,17 @@ extension WebApp {
             p.picker("删除对象时，依赖它的子对象", ["一起删除", "尽量保留"], st.value.deleteKeepsChildren ? 1 : 0) { st.value.deleteKeepsChildren = $0 == 1 }
             p.caption("尽量保留：点变成自由点，线、圆固定在原来的位置；切点、区域这类离开父对象没有意义的仍会删除。")
             p.section("工具栏")
-            p.picker("左侧工具栏", ["展开（显示全部工具）", "折叠（每组一个，双击或长按换）"], st.value.toolbarFolded ? 1 : 0) { st.value.toolbarFolded = $0 == 1 }
-            p.caption("折叠：同一组的工具收成一个图标，右下角有小三角，双击、长按或右键弹出同组的其他工具。分栏和分组在“工作区”里拖动调整。")
+            t("图标下面写名字", \.toolNames)
+            p.toggle("显示工具提示卡片", st.value.toolCards) { st.value.toolCards = $0 }
+            p.picker("左侧工具栏", AppSettings.ToolbarMode.allCases.map(\.title), st.value.toolbarMode.rawValue) { st.value.toolbarMode = .init(rawValue: $0) ?? .folded }
+            p.caption("同组的收在一格时右下角有小三角：双栏双击、长按或右键弹出同组的，单栏鼠标停上去就展开。尺规构造和变换在菜单栏里也有。分栏和分组在“工作区”里拖动调整。")
             p.section("公式输入")
             p.picker("标注、文本、曲线方程", ["可视化编辑（所见即所得）", "纯 LaTeX 源码"], st.value.visualFormula ? 0 : 1) { st.value.visualFormula = $0 == 0 }
             p.caption(#"可视化：直接看到排好的公式，输入 / 变分式、^ 变上标，打 \ 开头的命令有补全，Tab 跳到下一个空位。纯 LaTeX：和以前一样直接写源码。"#)
             p.section("顶栏按钮")
             if native { t("AI 助手", \.toolbarAssistant) }
-            t("坐标系", \.toolbarAxes); t("导出", \.toolbarExport); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp); t("右侧栏", \.toolbarInspector)
-            p.caption("关掉的功能在菜单里都有：导出在“文件”，说明在“帮助”，\(native ? "AI 助手和" : "")右侧栏在“显示”。")
+            t("导出", \.toolbarExport); t("右侧栏", \.toolbarInspector); t("运动控制台", \.toolbarMotion); t("说明", \.toolbarHelp)
+            p.caption("运动控制台、说明平时在“更多”（⋯）里，打开后单独放在顶栏上。导出在“文件”菜单里也有，\(native ? "AI 助手和" : "")右侧栏在“显示”里。")
             if native {
                 p.section("更新")
                 t("每天检查一次有没有新版本", \.checksUpdates)
@@ -257,8 +260,9 @@ extension WebApp {
             t("点", \.labelPoints); t("线（线段、直线、射线……）", \.labelLines); t("圆", \.labelCircles); t("函数（用方程作标注）", \.labelFunctions); t("角标记（显示度数）", \.labelAngles)
             p.section("")
             p.number("新建标签的字号", st.value.labelSize, 8...48, step: 1, limits: 4...120, decimals: 0) { st.value.labelSize = $0 }
+            p.picker("字的粗细", TextWeight.allCases.map(\.title), TextWeight.allCases.firstIndex(of: st.value.textWeight) ?? 1, segmented: true) { st.value.textWeight = TextWeight.allCases[$0] }
             t("自动避让图形和其他标签", \.labelAuto)
-            p.caption("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。已画好的标签：什么都不选时，在属性栏里一次改全部字号。")
+            p.caption("字的粗细对所有画板、导出都起作用，其他只影响新建的对象。手动拖过的标签不再自动移动；“编辑 → 标签 → 自动重排标签”可以恢复，也能用在旧画板上。已画好的标签：什么都不选时，在属性栏里一次改全部字号。")
             p.section("")
             t("函数图像的标注跟着画面移动", \.functionLabelsFollowView)
             p.caption("关闭（默认）：标注固定在曲线上的一点，缩放、平移时不动，可能移出画面。打开：缩放、平移时标注沿曲线移动，总留在画面右上方。")
@@ -310,6 +314,8 @@ extension WebApp {
             p.section("新建画板")
             p.color("底色", st.value.newBackground, alpha: false) { st.value.newBackground = $0 }
             p.section("")
+            t("导出和拷贝成黑白", \.exportBlack)
+            p.caption("线、点、字都变成纯黑，画板上还是彩色。彩色的线用黑白打印机印会变成一粒粒的灰。")
             t("导出和拷贝时带上底色", \.exportBackground)
             t("导出时包含按钮", \.exportButtons)
             p.section("")
@@ -365,13 +371,15 @@ extension WebApp {
             p.button("恢复自带…", disabled: !ws.state.builtinsChanged) { self.confirm("恢复自带工作区？", "自带工作区的改名、增减工具和删除，还有三维工具栏都会还原；自己新建的工作区不受影响。", "恢复") { ws.change { $0.restoreBuiltins() } } }
             if !w.isSpace {
             p.section("“\(w.name)”")
+            if let note = w.note { p.caption(note) }
             p.field("名字", w.name) { n in if !n.trimmingCharacters(in: .whitespaces).isEmpty { ws.change { $0.update(w.id) { $0.name = n } } } }
             if w.id == ws.currentID {
                 p.text(w.id == WorkspaceStore.shared.currentID ? "✓ 当前工作区" : "保存后启用", "")
             } else { p.button("设为当前工作区") { ws.currentID = w.id } }
             }
             p.section(w.isSpace ? "三维工具栏的分栏与分组" : "分栏与分组")
-            p.picker("左侧工具栏", ["展开", "折叠（每组一个，双击或长按换）"], st.value.toolbarFolded ? 1 : 0, segmented: true) { st.value.toolbarFolded = $0 == 1 }
+            p.toggle("显示工具提示卡片", st.value.toolCards) { st.value.toolCards = $0 }
+            p.picker("左侧工具栏", ["展开", "折叠", "单栏"], st.value.toolbarMode.rawValue, segmented: true) { st.value.toolbarMode = .init(rawValue: $0) ?? .folded }
             p.layout(w) { op in self.layoutOp(op, workspace: w.id) }
             p.caption("一个虚线框是一组。拖动图标换组，拖到某个图标上插在它前面，拖到 + 另起一组；拖到右边“未用的工具”就从工具栏去掉（快捷键仍然可用）。鼠标停在图标上显示名字。点右下角“保存设置”后生效。")
         }
@@ -408,12 +416,13 @@ extension WebApp {
         let d = AppSettings(), st = settingsSession.settings
         func r<T>(_ kp: WritableKeyPath<AppSettings, T>) { st.value[keyPath: kp] = d[keyPath: kp] }
         switch settingsPage {
+        case Self.stylePage: r(\.stylePresets); r(\.newLook)
         case 0: r(\.appearance); r(\.returnToSelect); r(\.deleteKeepsChildren); r(\.showInspector); r(\.checksUpdates); r(\.showCoordinates); r(\.showCommandInput)
-            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarAxes); r(\.toolbarFolded); r(\.visualFormula)
-        case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.labelSize); r(\.functionLabelsFollowView)
+            r(\.toolbarAssistant); r(\.toolbarExport); r(\.toolbarHelp); r(\.toolbarInspector); r(\.toolbarMotion); r(\.toolbarFolded); r(\.toolbarSingle); r(\.toolNames); r(\.toolCards); r(\.visualFormula)
+        case 1: r(\.latexMacros); r(\.tikzPreamble); r(\.pointDots); r(\.labelPoints); r(\.labelLines); r(\.labelCircles); r(\.labelFunctions); r(\.labelAngles); r(\.labelAuto); r(\.labelSize); r(\.textWeight); r(\.functionLabelsFollowView)
         case 2: r(\.axesFinite); r(\.newGrid); r(\.newFrame)
         case 3: r(\.creationStyles); r(\.polygonColor); r(\.polygonFill); r(\.polygonWidth); r(\.polygonDash); r(\.polygonPattern); r(\.polygonMarks); r(\.rotateKeepsOriginal); r(\.rotateMarksAngle); r(\.solidKeepsShape); r(\.extensionDash); r(\.inkMode); r(\.inkColor); r(\.highlighterColor); r(\.inkWidth)
-        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.eeFollowZoom); r(\.wsdLineWidth); r(\.eeLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
+        case 4: r(\.rulerUnit); r(\.mmPerUnit); r(\.fixedEEScale); r(\.eeFollowZoom); r(\.wsdLineWidth); r(\.eeLabelSize); r(\.limitLowerView); r(\.lineWidthUnit); r(\.newBackground); r(\.exportBlack); r(\.exportBackground); r(\.exportButtons); r(\.copyFormat)
         case 5:
             r(\.alignmentGrid); r(\.snapGrid); r(\.snapAxes); r(\.snapAlign); r(\.snapAttach); r(\.snapStrength); r(\.smartSnap); r(\.smartRelations); r(\.relationKey); r(\.directionKey); r(\.pauseKey)
         default: break

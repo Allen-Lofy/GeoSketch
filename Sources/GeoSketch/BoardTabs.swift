@@ -20,6 +20,7 @@ enum BoardTabs {
     static let hiddenKey = "tabBarHidden"
     private static func showBar(_ window: NSWindow) {
         watchMenu()
+        guard window.styleMask.contains(.titled) else { return }   // 没有标题栏的窗口（测试里的）没有标签栏
         Task { [weak window] in
             // 窗口还没显示出来时打开不了，等它一会儿
             for _ in 0..<50 {

@@ -201,11 +201,11 @@ enum HelperTool {
 
     static func workspaceDump(_ p: Preferences) -> [String: Any] {
         func dump(_ w: ToolWorkspace) -> [String: Any] {
-            ["id": w.id, "name": w.name, "builtin": w.builtin || w.isSpace, "modified": p.workspaces.state.isModified(w.id), "tools": w.tools,
+            ["id": w.id, "name": w.name, "note": w.note ?? "", "builtin": w.builtin || w.isSpace, "modified": p.workspaces.state.isModified(w.id), "tools": w.tools,
              "sections": keepingPlugins(w.layout, of: w).filter { !$0.groups.isEmpty }.map { ["name": $0.name, "groups": $0.groups] as [String: Any] }]
         }
         return ["current": p.workspaces.currentID,
-         "folded": p.settings.value.toolbarFolded,
+         "folded": p.settings.value.toolbarFolds, "single": p.settings.value.toolbarSingle,
          "workspaces": p.workspaces.all.map(dump),
          "space": dump(p.workspaces.state.spaceBar),
          "allSpaceTools": SpaceTool.allCases.filter { $0 != .select }.map { ["id": $0.rawValue, "title": $0.title] },
@@ -356,8 +356,8 @@ enum HelperTool {
             }
         default: throw Failure(message: "action 只能是 create、update、delete、restore")
         }
-        if let f = req["folded"] as? Bool, f != p.settings.value.toolbarFolded {
-            p.settings.value.toolbarFolded = f
+        if let f = req["folded"] as? Bool, f != p.settings.value.toolbarFolds {
+            p.settings.value.toolbarMode = f ? .folded : .expanded
             text += f ? "，工具栏已折叠" : "，工具栏已展开"
         }
         p.publish()

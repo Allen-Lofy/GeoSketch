@@ -6,11 +6,12 @@ import GeoKernel
 // MARK: - 设置窗口
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general = "常规", labels = "标签", axes = "坐标系", transform = "作图与变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区", assistant = "AI 助手"
+    case general = "常规", styles = "样式", labels = "标签", axes = "坐标系", transform = "作图与变换", canvas = "画布与导出", snapping = "吸附", shortcuts = "快捷键", workspaces = "工作区", assistant = "AI 助手"
     var id: String { rawValue }
     var icon: String {
         switch self {
         case .general: return "gearshape"
+        case .styles: return "paintpalette"
         case .labels: return "character.textbox"
         case .axes: return "grid"
         case .transform: return "arrow.triangle.2.circlepath"
@@ -117,6 +118,7 @@ struct SettingsView: View {
                 Group {
                     switch nav.pane {
                     case .general: general
+                    case .styles: StylePane(settings: session.settings)
                     case .labels: labels
                     case .axes: axes
                     case .transform: transform
@@ -198,14 +200,15 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                Picker("左侧工具栏", selection: $settings.value.toolbarFolded) {
-                    Text("展开（显示全部工具）").tag(false)
-                    Text("折叠（每组一个，双击或长按换）").tag(true)
+                Toggle("图标下面写名字", isOn: $settings.value.toolNames)
+                Toggle("显示工具提示卡片", isOn: $settings.value.toolCards)
+                Picker("左侧工具栏", selection: $settings.value.toolbarMode) {
+                    ForEach(AppSettings.ToolbarMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
             } header: {
                 Text("工具栏")
             } footer: {
-                Text("折叠：同一组的工具收成一个图标，右下角有小三角，双击、长按或右键弹出同组的其他工具（像 Photoshop）。分栏和分组在“工作区”里拖动调整。")
+                Text("同组的收在一格时右下角有小三角：双栏双击、长按或右键弹出同组的，单栏鼠标停上去就展开。尺规构造和变换在菜单栏里也有。分栏和分组在“工作区”里拖动调整。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -221,15 +224,14 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("AI 助手", isOn: $settings.value.toolbarAssistant)
-                Toggle("坐标系", isOn: $settings.value.toolbarAxes)
                 Toggle("导出", isOn: $settings.value.toolbarExport)
+                Toggle("右侧栏", isOn: $settings.value.toolbarInspector)
                 Toggle("运动控制台", isOn: $settings.value.toolbarMotion)
                 Toggle("说明", isOn: $settings.value.toolbarHelp)
-                Toggle("检查器", isOn: $settings.value.toolbarInspector)
             } header: {
                 Text("顶栏按钮")
             } footer: {
-                Text("关掉的功能在菜单栏里都有：导出在“文件”，AI 助手和检查器在“显示”，说明在“帮助”。")
+                Text("运动控制台、说明平时在“更多”（⋯）里，打开后单独放在顶栏上。导出在菜单栏的“文件”里也有，AI 助手和右侧栏在“显示”里。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -276,9 +278,10 @@ struct SettingsView: View {
             }
             Section {
                 NumberField(title: "新建标签的字号", value: $settings.value.labelSize, range: 8...48, step: 1, limits: 4...120)
+                Picker("字的粗细", selection: $settings.value.textWeight) { ForEach(TextWeight.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
                 Toggle("自动避让图形和其他标签", isOn: $settings.value.labelAuto)
             } footer: {
-                Text("只影响新建的对象。手动拖过的标签不再自动移动；“操作 → 自动重排标签”可以恢复，也能用在旧画板上。已画好的标签：什么都不选时，在属性栏里一次改全部字号。")
+                Text("字的粗细对所有画板、导出都起作用，其他只影响新建的对象。手动拖过的标签不再自动移动；“编辑 → 标签 → 自动重排标签”可以恢复，也能用在旧画板上。已画好的标签：什么都不选时，在属性栏里一次改全部字号。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -331,7 +334,11 @@ struct SettingsView: View {
                 Text("输入角度时也可以改。不保留原图形时直接转动原来的点；函数图像、方程画的曲线没有可动的点，会换成转过之后的像，原来的隐藏起来。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("新建多边形的样式") { PolygonDefaults(settings: settings) }
+            Section {
+                PolygonDefaults(settings: settings)
+            } header: { Text("新建多边形的样式") } footer: {
+                Text("用在“彩色”样式的画板上。画板换成别的样式时，照那套样式里的。").font(.caption).foregroundStyle(.secondary)
+            }
             Section {
                 Picker("延长部分的线型", selection: $settings.value.extensionDash) {
                     Text("虚线").tag(DashStyle.dashed)
@@ -391,10 +398,11 @@ struct SettingsView: View {
                 ColorField("底色", color: $settings.value.newBackground, allowsAlpha: false)
             }
             Section {
+                Toggle("导出和拷贝成黑白", isOn: $settings.value.exportBlack)
                 Toggle("导出和拷贝时带上底色", isOn: $settings.value.exportBackground)
                 Toggle("导出时包含按钮", isOn: $settings.value.exportButtons)
             } footer: {
-                Text("白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。操作按钮默认不出现在导出和拷贝的图片里。当前画板的底色在属性栏里改（不选中任何对象时）。")
+                Text("黑白：线、点、字都变成纯黑，画板上还是彩色。彩色的线用黑白打印机印会变成一粒粒的灰。白色底色在导出和拷贝时就是透明底；其他颜色会一起带上。操作按钮默认不出现在导出和拷贝的图片里。当前画板的底色在属性栏里改（不选中任何对象时）。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -459,18 +467,19 @@ struct SettingsView: View {
         switch nav.pane {
         case .general:
             reset(\.appearance); reset(\.returnToSelect); reset(\.deleteKeepsChildren); reset(\.showInspector); reset(\.checksUpdates); reset(\.showCoordinates); reset(\.showCommandInput)
-            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolbarAxes); reset(\.toolbarFolded); reset(\.visualFormula)
+            reset(\.toolbarAssistant); reset(\.toolbarExport); reset(\.toolbarHelp); reset(\.toolbarInspector); reset(\.toolbarMotion); reset(\.toolNames); reset(\.toolbarFolded); reset(\.toolbarSingle); reset(\.toolCards); reset(\.visualFormula)
         case .labels:
-            reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto); reset(\.labelSize)
+            reset(\.pointDots); reset(\.labelPoints); reset(\.labelLines); reset(\.labelCircles); reset(\.labelFunctions); reset(\.labelAngles); reset(\.labelAuto); reset(\.labelSize); reset(\.textWeight)
             reset(\.functionLabelsFollowView); reset(\.rightAngleSymbol); reset(\.latexMacros); reset(\.tikzPreamble)
         case .axes: reset(\.axesFinite); reset(\.newGrid); reset(\.newFrame)
         case .transform:
             reset(\.creationStyles); reset(\.polygonColor); reset(\.polygonFill); reset(\.polygonWidth); reset(\.polygonDash); reset(\.polygonPattern); reset(\.polygonMarks)
             reset(\.rotateKeepsOriginal); reset(\.rotateMarksAngle); reset(\.solidKeepsShape); reset(\.extensionDash); reset(\.inkMode); reset(\.inkColor); reset(\.highlighterColor); reset(\.inkWidth)
-        case .canvas: reset(\.rulerUnit); reset(\.mmPerUnit); reset(\.fixedEEScale); reset(\.eeFollowZoom); reset(\.wsdLineWidth); reset(\.eeLabelSize); reset(\.limitLowerView); reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
+        case .canvas: reset(\.rulerUnit); reset(\.mmPerUnit); reset(\.fixedEEScale); reset(\.eeFollowZoom); reset(\.wsdLineWidth); reset(\.eeLabelSize); reset(\.limitLowerView); reset(\.lineWidthUnit); reset(\.newBackground); reset(\.exportBlack); reset(\.exportBackground); reset(\.exportButtons); reset(\.copyFormat)
         case .snapping:
             reset(\.alignmentGrid); reset(\.snapGrid); reset(\.snapAxes); reset(\.snapAlign); reset(\.snapAttach); reset(\.snapStrength); reset(\.haptics)
             reset(\.smartSnap); reset(\.smartRelations); reset(\.relationKey); reset(\.directionKey); reset(\.pauseKey)
+        case .styles: reset(\.stylePresets); reset(\.newLook)
         case .shortcuts, .workspaces, .assistant: break
         }
     }

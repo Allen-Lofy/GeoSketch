@@ -9,6 +9,11 @@ extension EditorModel {
 
     func mouseDown(at p: CGPoint, clickCount: Int, shift: Bool, command: Bool = false, panning: Bool) {
         EditorModel.current = self
+        if !panning, imageEdit != nil {
+            FieldCommit.flush()
+            drag = .none
+            if pictureDown(p) { return }
+        }
         // 定角弹窗开着：这一下用来挑角标记 / 点，不当作图点击
         if floatingAnglePrompt != nil {
             sheetPick(at: p)
@@ -36,7 +41,7 @@ extension EditorModel {
             animationTimer?.invalidate(); animationTimer = nil
             animationClock?(false)
         }
-        if animating.isEmpty { endContinuousChange() }
+        if animating.isEmpty { endContinuousChange(pressing: true) }
         FieldCommit.flush()
         mouseScreen = p
         press = (p, multi: false, moved: false)
@@ -133,6 +138,12 @@ extension EditorModel {
         // 两次点在不同的地方不算双击
         let near = lastClick.map { $0.distance(to: p) < 6 } ?? true
         lastClick = p
+        if !multi, pointHit == nil, let (poly, key) = polygonHit(at: p) {
+            selection = [poly.id]
+            if clickCount == 2 && near { beginPolygonEdit(poly, key) }
+            drag = .none
+            return
+        }
         if clickCount == 2, near, !multi, pointHit == nil, let id = objHit, case .image(let s)? = sketch[id]?.definition, s.space != nil, let openSpaceFigure {
             selection = [id]
             drag = .none
@@ -342,6 +353,7 @@ extension EditorModel {
     }
 
     func mouseDragged(to p: CGPoint) {
+        if pictureDrag != nil { pictureMove(p); return }
         if floatingAnglePrompt != nil { return }
         mouseScreen = p
         if rotating != nil, case .none = drag { updateDragRotation(to: p); return }
@@ -436,7 +448,10 @@ extension EditorModel {
             spec.width *= k
             spec.height *= k
             spec.center = anchor + (axis * (d.x < 0 ? -spec.width : spec.width) + axis.perp * (d.y < 0 ? -spec.height : spec.height)) / 2
-            document.sketch[id]?.definition = .image(spec)
+            var changed = base
+            changed.view = document.sketch.view
+            changed.adjustPicture(id, to: spec)
+            document.sketch = changed
 
         case .solidHandle(let id, let h, let offset, let base):
             // 抖动几个像素不算，免得单击选顶点时改了形状
@@ -497,7 +512,7 @@ extension EditorModel {
             let rect = CGRect(from: start, to: p)
             marquee = rect
             let found = objects(in: rect), now = toggle ? base.symmetricDifference(found) : base.union(found)
-            if now != selection { selection = now } else { canvasChanged.send() }
+            if now != selection { selection = now; orderMarqueePoints() } else { canvasChanged.send() }
 
         case .inkDraw:
             guard var stroke = activeInk else { break }
@@ -623,6 +638,7 @@ extension EditorModel {
     // MARK: - 松开与悬停
 
     func mouseUp(at p: CGPoint) {
+        if pictureDrag != nil { pictureUp(p); return }
         if floatingAnglePrompt != nil { return }
         pendingExtend = nil
         defer {
@@ -723,6 +739,7 @@ extension EditorModel {
     }
 
     func mouseMoved(to p: CGPoint?) {
+        if imageEdit != nil { mouseScreen = p; canvasChanged.send(); return }
         mouseScreen = p
         guard let p else {
             hover = nil

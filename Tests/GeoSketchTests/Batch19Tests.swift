@@ -17,6 +17,8 @@ extension RenameInInspector {
         window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         func settle() async { try? await Task.sleep(for: .milliseconds(120)) }
+        // 别的测试占着主线程时，界面更新会晚一些：等到结果出来，最多 8 秒
+        func wait(_ done: () -> Bool) async { for _ in 0..<80 where !done() { try? await Task.sleep(for: .milliseconds(100)) } }
         func edit(_ id: UUID) async throws -> NSTextView {
             e.selection = [id]
             let color = e.binding(\.style.color, fallback: RGBA.gray, action: "颜色")
@@ -37,6 +39,7 @@ extension RenameInInspector {
             first.insertText(String(c), replacementRange: first.selectedRange())
             await settle()
         }
+        await wait { e.sketch[a]?.style.color.hex == "B34E91" }
         #expect(e.sketch[a]?.style.color.hex == "B34E91")
         // 使用独立剪贴板执行系统文本编辑器的拷贝、粘贴和剪切步骤。
         first.selectAll(nil)
@@ -44,6 +47,7 @@ extension RenameInInspector {
         let second = try await edit(b)
         #expect(second.readSelection(from: pb))
         await settle()
+        await wait { e.sketch[b]?.style.color.hex == "B34E91" }
         #expect(e.sketch[b]?.style.color.hex == "B34E91")
         second.selectAll(nil)
         pb.clearContents()

@@ -171,6 +171,7 @@ final class ShortcutStore: ObservableObject {
 
     /// 和默认不同的：动作 id → 组合（空字符串表示不设快捷键）
     @Published private(set) var overrides: [String: String] = [:]
+    private(set) var revision = 0
     private var effective: [String: KeyCombo] = [:]
     private var lookup: [KeyCombo: ShortcutAction] = [:]
     private let defaults: UserDefaults
@@ -249,6 +250,7 @@ final class ShortcutStore: ObservableObject {
         effective = eff
         lookup = [:]
         for a in actions { if let c = eff[a.id] { lookup[c] = a } }
+        if clean != overrides { revision &+= 1 }
         overrides = clean
         if save { defaults.set(clean, forKey: Self.key) }
     }

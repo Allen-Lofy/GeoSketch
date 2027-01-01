@@ -55,6 +55,11 @@ struct CeTZExporter {
         let layout = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context)
         var first = true
         for obj in objs {
+            for mark in SketchRenderer.polygonLabels(obj, sketch: sketch, geometry: geometry, viewport: viewport) {
+                if first { out.add("// 标注"); first = false }
+                out.add(content(mark.latex, at: mark.rect.origin, size: mark.rect.size, fontSize: obj.label.fontSize,
+                                color: obj.label.color ?? SketchRenderer.labelDefault, out: out))
+            }
             guard let (item, origin) = SketchRenderer.labelPlacement(obj, geometry: geometry, viewport: viewport, context: context, layout: layout) else { continue }
             if first { out.add("// 标注"); first = false }
             let isText = obj.kind == .text

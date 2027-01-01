@@ -26,7 +26,9 @@ struct SpaceRenderer {
     final class LabelMemory { var directions: [UUID: Vec2] = [:] }
 
     static let accent = SketchRenderer.accent
-    static let axisColor = RGBA(0.16, 0.18, 0.24)
+    static let axisColor = RGBA.ink
+    /// 坐标轴的粗细，轴名、刻度数字的字号
+    static let axisWidth = 1.5, nameSize = 18.0, tickSize = 13.0
     static let gridColor = RGBA(0.45, 0.47, 0.52)
 
     /// 有曲面时换成格子大一倍的，TikZ 代码短得多
@@ -75,7 +77,7 @@ struct SpaceRenderer {
         return LatexRenderer.shared.item(latex, size: o.label.fontSize, color: o.label.color ?? SketchRenderer.labelDefault)
     }
     private static func axisItem(_ name: String) -> LatexRenderer.Item {
-        LatexRenderer.shared.item(name, size: name == "O" ? 14 : 15, color: axisColor)
+        LatexRenderer.shared.item(name, size: name == "O" ? 17 : nameSize, color: axisColor)
     }
     private static let axisVectors = [Vec3.unitX, .unitY, .unitZ]
 
@@ -144,7 +146,7 @@ struct SpaceRenderer {
         for a in plan.arrows {
             guard let id = a.id, let name = a.label else { continue }
             let color = objs[id]?.style.color ?? Self.axisColor
-            let s = LatexRenderer.shared.item(name, size: 15, color: color).size
+            let s = LatexRenderer.shared.item(name, size: Self.nameSize, color: color).size
             var r = LabelLayout.Request(id: Self.arrowLabelID(id, name), anchor: a.tip.vec, size: Vec2(s.width, s.height), gap: 3)
             r.prefer = (a.direction + Vec2(-a.direction.y, a.direction.x) * 0.7).normalized
             requests.append(r)
@@ -191,7 +193,7 @@ struct SpaceRenderer {
         return Dictionary(uniqueKeysWithValues: labelOrigins().map { id, p in
             let size: CGSize
             if let o = objs[id] { size = labelItem(o).size }
-            else if let (name, c) = arrowLabels[id] { size = LatexRenderer.shared.item(name, size: 15, color: c).size }
+            else if let (name, c) = arrowLabels[id] { size = LatexRenderer.shared.item(name, size: Self.nameSize, color: c).size }
             else { size = Self.axisItem(Self.axisLabels.firstIndex(of: id).map { Self.axisNames[$0] } ?? "O").size }
             return (id, CGPoint(x: p.x + size.width / 2, y: p.y + size.height / 2))
         })
@@ -317,7 +319,7 @@ struct SpaceRenderer {
             if line.source == .helper { st.lineWidth *= 0.8 }
             return st
         }
-        if case .axis = line.source { return Style(color: Self.axisColor, lineWidth: 1.1) }
+        if case .axis = line.source { return Style(color: Self.axisColor, lineWidth: Self.axisWidth) }
         return nil
     }
 
@@ -374,7 +376,7 @@ struct SpaceRenderer {
             ctx.setFillColor(color.cgColor)
             ctx.fillPath(using: .winding)
             if let name = a.label, let p = labels[Self.arrowLabelID(id, name)] {
-                LatexRenderer.shared.draw(LatexRenderer.shared.item(name, size: 15, color: color), at: p, in: ctx)
+                LatexRenderer.shared.draw(LatexRenderer.shared.item(name, size: Self.nameSize, color: color), at: p, in: ctx)
             }
         }
     }
@@ -399,7 +401,7 @@ struct SpaceRenderer {
             if let p = labels[id] { LatexRenderer.shared.draw(Self.axisItem(name), at: p, in: ctx) }
         }
         ctx.setStrokeColor(Self.axisColor.cgColor)
-        ctx.setLineWidth(1)
+        ctx.setLineWidth(1.3)
         for t in ticks() {
             ctx.move(to: CGPoint(x: t.at.x - t.normal.x * 3, y: t.at.y - t.normal.y * 3))
             ctx.addLine(to: CGPoint(x: t.at.x + t.normal.x * 3, y: t.at.y + t.normal.y * 3))
@@ -424,7 +426,7 @@ struct SpaceRenderer {
             while t <= hi - step * 0.5 {
                 if abs(t) > 1e-9 {
                     let p = view.project(axis * t, in: size).point
-                    let text = AxesLayoutFormat.format(t), item = LatexRenderer.shared.plain(text, size: 10, color: Self.axisColor)
+                    let text = AxesLayoutFormat.format(t), item = LatexRenderer.shared.plain(text, size: Self.tickSize, color: Self.axisColor)
                     result.append(Tick(at: p, normal: n, text: text, item: item,
                                        origin: CGPoint(x: p.x - n.x * 11 - item.size.width / 2, y: p.y - n.y * 11 - item.size.height / 2)))
                 }

@@ -136,6 +136,14 @@ final class SVGSurface: DrawingSurface {
 
     // MARK: 画
 
+    private static func boldPen(_ w: CGFloat) -> [String] { ["stroke-width=\"\(f(w))\"", "stroke-linejoin=\"round\""] }
+    /// 填充，同色描一圈边（公式的字描粗）
+    func fillPath(bold w: CGFloat, color: CGColor) {
+        guard !path.isEmpty else { return }
+        emit("path", ["d=\"\(path)\""] + paint("fill", color) + (w > 0 ? paint("stroke", color) + Self.boldPen(w * scale) : []))
+        beginPath()
+    }
+
     func fillPath(using rule: CGPathFillRule) {
         guard !path.isEmpty else { return }
         if let (tag, geo) = primitive() {
@@ -276,7 +284,7 @@ final class SVGSurface: DrawingSurface {
 
     /// 现成的 SVG 路径（网页版的公式由 MathJax 给出）：transform 把路径坐标变到当前坐标；
     /// stroke 为 nil 是填充；css 是 MathJax 给的颜色（\color），nil 用 color；clip 是路径坐标下的裁剪矩形
-    func rawPath(_ d: String, transform: CGAffineTransform, stroke: CGFloat?, color: CGColor, css: String?,
+    func rawPath(_ d: String, transform: CGAffineTransform, stroke: CGFloat?, bold: CGFloat = 0, color: CGColor, css: String?,
                  clip: (rect: CGRect, transform: CGAffineTransform)?) {
         guard !d.isEmpty else { return }
         saveGState()
@@ -290,10 +298,11 @@ final class SVGSurface: DrawingSurface {
         }
         let m = transform.concatenating(state.ctm)
         var a = ["d=\"\(Self.escape(d))\"", "transform=\"\(Self.matrix(m))\""]
-        let color = css.map { ["\(stroke == nil ? "fill" : "stroke")=\"\(Self.escape($0))\""] + (state.alpha < 0.999 ? ["opacity=\"\(Self.f(state.alpha))\""] : []) }
-            ?? paint(stroke == nil ? "fill" : "stroke", color)
-        if let w = stroke { a += ["fill=\"none\"", "stroke-width=\"\(Self.f(w))\""] }
-        emit("path", a + color)
+        let color = (color, css.map { ["\(stroke == nil ? "fill" : "stroke")=\"\(Self.escape($0))\""] + (state.alpha < 0.999 ? ["opacity=\"\(Self.f(state.alpha))\""] : []) }
+            ?? paint(stroke == nil ? "fill" : "stroke", color))
+        if let w = stroke { a += ["fill=\"none\"", "stroke-width=\"\(Self.f(w + bold))\""] }
+        else if bold > 0 { a += (css.map { ["stroke=\"\(Self.escape($0))\""] } ?? paint("stroke", color.0)) + Self.boldPen(bold) }
+        emit("path", a + color.1)
         restoreGState()
     }
 

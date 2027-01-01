@@ -14,12 +14,49 @@ import GeoKernel
         let lay = w.layout
         #expect(lay.map(\.name) == Tool.groupTitles)
         #expect(lay[0].groups.first == ["select"])
-        #expect(lay[0].groups.contains(["segment", "fixedSegment"]))          // 默认同组
+        #expect(lay[0].groups.contains(["segment", "line", "ray", "fixedSegment"]))          // 默认同组
         #expect(lay[4].groups.contains(["fill"]) && lay[4].groups.contains(["trim"]))
         #expect(Set(lay.flatMap(\.tools)) == Set(w.tools + ["select"]))
         // 每个工具都在某个默认组里
         let folded = Set(Tool.defaultFolds.flatMap { $0.flatMap { $0 } })
         #expect(Tool.allCases.allSatisfy(folded.contains))
+    }
+
+    /// 自带的几套：开头结尾一致、不重复、折叠后放得下、该有的都有
+    @Test func builtinsAreWellArranged() {
+        let sets = [ToolWorkspace.basic, .common, .plane, .analytic, .solid]
+        #expect(sets.allSatisfy { ToolWorkspace.builtins.contains($0) && $0.note != nil })
+        for w in sets {
+            let lay = w.layout, cells = lay.flatMap(\.groups), all = cells.flatMap { $0 }
+            #expect(Set(all).count == all.count && all.allSatisfy(Tool.isKnown) && Set(all) == Set(w.tools), "\(w.name)")
+            #expect(lay[0].groups.prefix(6).map { $0[0] } == ["select", "point", "segment", "vector", "circle", "polygon"], "\(w.name)")
+            let end = lay.first { $0.id == "s4" }!.groups.map { $0[0] }
+            #expect(end.filter { $0 != "slider" } == ["angleMark", "fill", "trim", "text", "ink"], "\(w.name)")
+            // 两列，带名字的每行 47 高：800 高的窗口里放得下十二行，不用滚动
+            #expect(lay.reduce(0) { $0 + ($1.groups.count + 1) / 2 } <= 12, "\(w.name)")
+            // 套用出来的排列和存的一致，不会被当成改过
+            var st = WorkspaceState()
+            st.update(w.id) { $0.setLayout($0.layout) }
+            #expect(!st.isModified(w.id))
+        }
+        #expect(ToolWorkspace.basic.layout.flatMap(\.groups).count == 16)
+        for t in ["triangleCenters", "angleWithSize", "compass", "locus"] { #expect(ToolWorkspace.plane.tools.contains(t)) }
+        for t in ["parallel", "circle", "section"] { #expect(ToolWorkspace.solid.tools.contains(t)) }
+    }
+
+    /// 老用户只在自带工作区里隐藏过工具、没排过：隐藏的还是隐藏，剩下的按新排法；自己排过的一点不动
+    @Test func oldChangesSurviveTheNewArrangement() throws {
+        var old = WorkspaceState()
+        old.overrides["builtin.plane"] = ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: ["point", "segment", "circle", "circle3", "perpBisector", "solid"])
+        let mine = [ToolSection(id: "x", name: "我的", groups: [["select"], ["ink", "text"]])]
+        old.overrides["builtin.solid"] = ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: ["select", "ink", "text"], sections: mine)
+        old.knownTools = Tool.allCases.map(\.rawValue)
+        var s = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(old))
+        s.sanitize()
+        let w = s["builtin.plane"]!
+        #expect(Set(w.layout.flatMap(\.tools)) == ["select", "point", "segment", "circle", "circle3", "perpBisector", "solid"])
+        #expect(w.layout[0].groups == [["select"], ["point"], ["segment"], ["circle", "circle3"]])
+        #expect(s["builtin.solid"]!.layout == mine)
     }
 
     @Test func oldDataWithoutSectionsDecodes() throws {
@@ -31,6 +68,7 @@ import GeoKernel
     @Test func rearrangeThenHideAndShow() {
         let s = store()
         let id = ToolWorkspace.common.id
+        s.currentID = id
         s.change { st in st.update(id) { w in
             var secs = w.layout
             // 线段单独成组、放到新的一栏
@@ -51,7 +89,7 @@ import GeoKernel
         #expect(w.layout[0].tools.contains("circle") && w.sections?.last?.groups == [["segment"]])
         // 恢复默认排列：显示哪些工具不变
         s.change { $0.update(id) { $0.sections = nil } }
-        #expect(s.state[id]!.layout[0].groups.contains(["segment", "fixedSegment"]))
+        #expect(s.state[id]!.layout[0].groups.contains(["segment", "line", "ray", "fixedSegment"]))
     }
 
     @Test func selectAlwaysStaysAndDuplicatesDrop() {

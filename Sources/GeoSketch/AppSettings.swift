@@ -21,6 +21,14 @@ enum SmartKey: String, Codable, CaseIterable, Identifiable {
     var name: String { Self.pcKeyboard ? [.control: "Ctrl", .option: "Alt", .command: "Win", .shift: "Shift"][self]! : symbol }
 }
 
+/// 标签、公式的笔画粗细。数学字体的细笔画缩小打印后容易断，默认描粗一点
+enum TextWeight: String, Codable, CaseIterable {
+    case regular, medium, bold
+    var title: String { switch self { case .regular: "细"; case .medium: "标准"; case .bold: "粗" } }
+    /// 描边宽度，千分之一字号
+    var stroke: Double { switch self { case .regular: 0; case .medium: 22; case .bold: 45 } }
+}
+
 enum RulerUnit: String, Codable, CaseIterable {
     case off = "关闭", math = "数学单位", mm, cm
 }
@@ -133,15 +141,35 @@ struct AppSettings: Codable, Equatable {
     var showInspector = true
     /// 每天查一次有没有新版本
     var checksUpdates = true
-    // 顶栏显示哪些按钮
+    // 顶栏显示哪些按钮。坐标系、运动、说明平时收在“更多”里，打开后单独放在顶栏上
     var toolbarAssistant = true
     var toolbarExport = true
-    var toolbarHelp = true
+    var toolbarHelp = false
     var toolbarInspector = true
-    var toolbarMotion = true
-    var toolbarAxes = true
+    var toolbarMotion = false
     /// 左侧工具栏折叠：每组只显示一个工具，双击、长按（或右键）换成同组别的（像 Ps）
-    var toolbarFolded = false
+    var toolbarFolded = true
+    /// 工具栏只有一列：一格一组，鼠标停在上面往右展开同组的
+    var toolbarSingle = false
+    /// 一格一组。单栏总是这样
+    var toolbarFolds: Bool { toolbarFolded || toolbarSingle }
+    enum ToolbarMode: Int, CaseIterable {
+        case expanded, folded, single
+        var title: String {
+            switch self {
+            case .expanded: return "双栏，每个工具一格"
+            case .folded: return "双栏，同组的收在一格"
+            case .single: return "单栏，悬停展开同组的"
+            }
+        }
+    }
+    var toolbarMode: ToolbarMode {
+        get { toolbarSingle ? .single : toolbarFolded ? .folded : .expanded }
+        set { toolbarSingle = newValue == .single; if newValue != .single { toolbarFolded = newValue == .folded } }
+    }
+    /// 工具图标下面写名字
+    var toolNames = true
+    var toolCards = true
     /// 公式输入：可视化（MathLive，所见即所得）或纯 LaTeX 源码
     var visualFormula = true
     var showCoordinates = true
@@ -160,13 +188,21 @@ struct AppSettings: Codable, Equatable {
     /// 自动避让图形和其他标签
     var labelAuto = true
     /// 新建对象的标签字号
-    var labelSize = 16.0
+    var labelSize = LabelSpec.standardSize
+    /// 公式、标签的笔画加粗多少
+    var textWeight = TextWeight.medium
+    /// 新建的点画不画圆点。不画时只留字母，编辑时有个淡色小点方便拖
+    var pointDots = true
     // 点、线各自按需保存；未保存时保留自由点、交点等原有的分类配色。
     var creationStyles = CreationStyles()
+    /// 自己建的样式，和改过的自带样式（见 BoardStyles.swift）
+    var stylePresets: [StylePreset] = []
+    /// 新画板用哪套样式
+    var newLook = StylePreset.plainID
     // 新建多边形的样式
     var polygonColor = RGBA.brown
     var polygonFill = 0.15
-    var polygonWidth = 1.5
+    var polygonWidth = Style.standardWidth
     var polygonDash = DashStyle.solid
     var polygonPattern = FillPattern.solid
     var polygonMarks = 0
@@ -211,6 +247,9 @@ struct AppSettings: Codable, Equatable {
 
     var newBackground = RGBA.white
     var exportBackground = true
+    /// 导出、拷贝时线、点、字都换成纯黑（黑白打印用）；画板上不变
+    var exportBlack = false
+    /// 新画板用的模式，跟着上次在画板上选的走
     /// 导出（PNG/PDF/SVG/TikZ/CeTZ）和 ⌘C 拷贝图片时是否包含操作按钮（默认关）
     var exportButtons = false
     /// ⌘C 拷贝出去的格式（总会附带 PNG，粘回 GeoSketch 仍能编辑）
@@ -252,11 +291,13 @@ struct AppSettings: Codable, Equatable {
         ("showInspector", "显示右侧属性栏（true / false）"),
         ("toolbarAssistant", "顶栏显示 AI 助手按钮（true / false）"),
         ("toolbarExport", "顶栏显示导出按钮（true / false）"),
-        ("toolbarHelp", "顶栏显示说明按钮（true / false）"),
+        ("toolbarHelp", "说明按钮单独放在顶栏上；关着时在“更多”里（true / false）"),
         ("toolbarInspector", "顶栏显示检查器按钮（true / false）"),
-        ("toolbarMotion", "顶栏显示运动控制台按钮（true / false）"),
-        ("toolbarAxes", "顶栏显示坐标系按钮（true / false）"),
+        ("toolbarMotion", "运动控制台按钮单独放在顶栏上；关着时在“更多”里（true / false）"),
+        ("toolCards", "悬停或聚焦时显示工具提示卡片（true / false）"),
+        ("toolNames", "左侧工具栏的图标下面写名字（true / false）"),
         ("toolbarFolded", "左侧工具栏折叠：每组只显示一个工具，双击或长按换成同组别的（true / false）"),
+        ("toolbarSingle", "左侧工具栏只有一列：一格一组，鼠标停在上面展开同组的（true / false）"),
         ("visualFormula", "公式输入用可视化编辑（true），或纯 LaTeX 源码（false）"),
         ("showCoordinates", "状态栏显示鼠标坐标（true / false）"),
         ("showCommandInput", "状态栏显示输入构造脚本的输入栏（true / false）"),
@@ -278,6 +319,7 @@ struct AppSettings: Codable, Equatable {
         ("labelAngles", "新建的角标记显示度数（true / false）"),
         ("checksUpdates", "每天检查一次有没有新版本（true / false）"),
         ("labelSize", "新建对象的标签字号（8…48）"),
+        ("textWeight", "标签和公式的笔画粗细：regular（细）/ medium（标准）/ bold（粗）"),
         ("polygonColor", "新建多边形的颜色（#RRGGBB）"),
         ("polygonFill", "新建多边形的填充深浅（0…1）"),
         ("polygonWidth", "新建多边形的线宽，磅（0…20）"),
@@ -292,8 +334,12 @@ struct AppSettings: Codable, Equatable {
         ("extensionDash", "⌘ / Ctrl 拖端点延长线段时延长部分的线型（dashed 虚线 / solid 实线 / dotted 点线）"),
         ("solidKeepsShape", "新插入的立体图形保形，拖动只改大小（true / false）"),
         ("axesFinite", "新插入的坐标系有限延伸（true / false）"),
+        ("stylePresets", "自己建的和改过的样式，整组覆盖：[{id, name, labelSize, looks:{line:{color:{r,g,b,a}, width, dash}, point:{dot, size}, polygon:{fill}, …}}]；没写的项用默认。种类有 " + StyleClass.allCases.map(\.rawValue).joined(separator: " ")),
+        ("newLook", "新画板用的样式：color（彩色）/ print（试卷：黑线、不画点、不填充）/ handout（讲义：黑白灰）/ projector（投影：放大），或自己建的编号"),
         ("newBackground", "新画板的底色（#RRGGBB，白色导出时透明）"),
         ("exportBackground", "导出时带上底色（true / false）"),
+        ("exportBlack", "导出和拷贝成黑白，适合黑白打印（true / false）；画板上仍是彩色"),
+        ("pointDots", "新建的点画圆点（true / false）；false 时只留字母"),
         ("exportButtons", "导出和拷贝图片时包含操作按钮（true / false，默认关）"),
         ("appearance", "外观：system（跟随系统）/ light（浅色）/ dark（深色）；画布始终是白色"),
         ("copyFormat", "⌘C 拷贝成什么格式：png（Word、WPS 用）/ pdf / svg（Illustrator、Affinity 用）/ sde（SDE Graphics：EduEditer 图形，Windows 版有）"),
@@ -320,6 +366,17 @@ struct AppSettings: Codable, Equatable {
         self.init()
         // 0.5.0 的默认是 10.5，存下来的 10.5 不算用户改过
         if let v = raw["wsdLabelSize"] as? Double, v != 10.5 { eeLabelSize = v }
+        // 0.5.4 以前的默认字号 16、线宽 1.5：存下来的一样不算改过
+        var raw = raw
+        if raw["textWeight"] == nil {
+            if raw["labelSize"] as? Double == 16 { raw["labelSize"] = nil }
+            if raw["polygonWidth"] as? Double == 1.5 { raw["polygonWidth"] = nil }
+        }
+        // 0.5.4 以前没有工具名字：写上名字，那三个按钮收进“更多”；展开、折叠照旧，第一次打开时引导里会问
+        if raw["toolNames"] == nil, raw["toolbarFolded"] is Bool {
+            raw["toolNames"] = true
+            for k in ["toolbarHelp", "toolbarMotion"] { raw[k] = nil }
+        }
         for (k, v) in raw {
             guard var d = Self.dictionary(self), d[k] != nil else { continue }
             d[k] = v
@@ -335,6 +392,7 @@ struct AppSettings: Codable, Equatable {
         labelSize = min(120, max(4, labelSize))
         polygonFill = min(1, max(0, polygonFill)); polygonWidth = min(20, max(0, polygonWidth)); polygonMarks = min(3, max(0, polygonMarks))
         if !creationStyles.isValid { creationStyles = CreationStyles() }
+        normalizeStyles()
         alignmentGrid.normalize()
         newGrid.spec.normalize(); newFrame.spec.normalize()
         wsdLineWidth = min(1.5, max(0.1, wsdLineWidth))
@@ -380,11 +438,14 @@ final class SettingsStore: ObservableObject {
             if live {
                 SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
                 SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
+                LatexRenderer.stroke = value.textWeight.stroke
             }
             guard value != oldValue else { return }
-            defaults.set(try? JSONEncoder().encode(value), forKey: Self.key)
+            save()
         }
     }
+    /// 没改过的设置平时不写；第一次打开时写下来
+    func save() { defaults.set(try? JSONEncoder().encode(value), forKey: Self.key) }
 
     init(defaults: UserDefaults = .standard, live: Bool = true) {
         self.defaults = defaults
@@ -395,6 +456,7 @@ final class SettingsStore: ObservableObject {
             LatexRenderer.macros = macros
             SketchRenderer.functionLabelsFollowView = value.functionLabelsFollowView
             SketchRenderer.rightAngleSymbol = value.rightAngleSymbol
+            LatexRenderer.stroke = value.textWeight.stroke
         }
     }
 
@@ -406,8 +468,10 @@ final class SettingsStore: ObservableObject {
 
     /// 直接读保存的设置（新建文档时可能不在主线程）
     nonisolated static func stored(_ defaults: UserDefaults = .standard) -> AppSettings {
-        let raw = defaults.data(forKey: key).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return AppSettings(merging: raw ?? [:])
+        var raw = defaults.data(forKey: key).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        if raw != nil, raw?["toolbarFolded"] == nil { raw?["toolbarFolded"] = false }     // 更早的版本没有折叠
+        var prefs = raw.map { AppSettings(merging: $0) } ?? AppSettings()
+        return prefs
     }
 }
 

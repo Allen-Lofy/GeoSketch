@@ -15,10 +15,11 @@ extension EditorModel {
     var editingCurve: UUID? { curveInput?.editing.flatMap { sketch.contains($0) ? $0 : nil } }
 
     /// 工具栏上这一格要不要亮着：“曲线”看面板开没开
-    func isOn(_ t: Tool) -> Bool { t == .function ? curveInput != nil : tool == t }
+    func isOn(_ t: Tool) -> Bool { t == .function ? inputArea.map { !$0.newText.isEmpty } ?? (curveInput != nil) : tool == t }
 
     /// 工具栏的“曲线”、快捷键：打开或关上面板。写了还没加入的式子不会丢，只收成一行
     func toggleCurvePanel() {
+        if let inputArea { inputArea.toggle(); return }
         guard curveInput != nil else { curveInput = CurveInput(editing: nil); return }
         if curveParked { curveParked = false; return }
         switch curveStage {
@@ -30,12 +31,14 @@ extension EditorModel {
 
     /// 改画板上的一条曲线。面板里写好还没加入的先加入，不丢
     func editCurve(_ id: UUID) {
+        if let inputArea { inputArea.edit(id); return }
         if editingCurve == id { curveParked = false; return }
         if curveInput != nil, curveDraft != curveSaved { commitCurveDraft() }
         curveInput = CurveInput(editing: id)
     }
 
     func closeCurveInput() {
+        inputArea?.reset()
         curveInput = nil
         curvePreview = nil
         curveParked = false
@@ -98,6 +101,7 @@ extension EditorModel {
     /// 点画布时：面板里的曲线先正式用上，这一下点到的才和看到的一样（取线上的点、交点、切线…）。
     /// 新曲线只在点到它时加入；正在改的曲线，改动直接用上
     func useDraftCurve(at p: CGPoint) {
+        inputArea?.settle()
         guard let draft = curveDraft, let id = display.preview else { return }
         if editingCurve == nil {
             let kinds = tool.hoverKinds
@@ -108,6 +112,7 @@ extension EditorModel {
 
     /// 正在改的曲线在别处变了（撤销、属性栏、点改名）：面板重新读一遍
     func rereadCurve(since old: Sketch) {
+        inputArea?.sketchChanged()
         guard !writingCurve, let input = curveInput, let id = input.editing, let a = old[id], let b = sketch[id], a.definition != b.definition else { return }
         let parked = curveParked
         curveInput = CurveInput(editing: id, focuses: false)
@@ -126,7 +131,7 @@ extension EditorModel {
                 if let label = draft.label { s[id]?.label.text = label; s[id]?.label.visible = true }
                 else if s[id]?.label.text != nil, { if case .parametric = def { return false }; return true }() { s[id]?.label.visible = false }
             } else {
-                written = s.add(def, label: LabelSpec(text: draft.label, visible: draft.label != nil, offset: Vec2(6, 6), fontSize: 16))
+                written = s.add(def, label: LabelSpec(text: draft.label, visible: draft.label != nil, offset: Vec2(6, 6)))
             }
         }
         perform(id == nil ? (isSeq ? "数列" : "函数图像") : (isSeq ? "修改数列" : "修改函数"), write)
@@ -136,7 +141,7 @@ extension EditorModel {
 
     /// 画布上的高亮：正在输入的曲线也亮着。数列图上细节多，光晕会盖住，所以不加
     func shownHighlight(preview: UUID?) -> Set<UUID> {
-        guard let id = preview, curvePreview?.kind != .sequence else { return highlighted.subtracting(preview.map { [$0] } ?? []) }
+        guard let id = preview, curvePreview?.kind != .sequence, inputArea?.draft == nil || display.sketch[id]?.kind != .sequence else { return highlighted.subtracting(preview.map { [$0] } ?? []) }
         return highlighted.union([id])
     }
 
@@ -157,7 +162,7 @@ extension EditorModel {
 
     /// 画布实际显示的画板：曲线输入面板打开时，把正在输入的曲线放进去（新建的加一个临时对象，编辑的替换定义）
     var display: (sketch: Sketch, geometry: [UUID: Geometry], preview: UUID?) {
-        guard let def = curvePreview else { return (sketch, geometry, nil) }
+        guard let def = curvePreview else { return inputArea?.shown ?? (sketch, geometry, nil) }
         if let cached = displayCache, cached.revision == document.revision, cached.definition == def {
             return (cached.sketch, cached.geometry, cached.preview)
         }

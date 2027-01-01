@@ -76,8 +76,8 @@ import GeoKernel
 
     @Test func contextMenuReshape() throws {
         let e = try makeEditor("S = solid(pyramid, sides=4, base=\"-2,-1 2,-1.4 2.6,1.6 -1,1.2\")")
-        func sub(_ m: [MenuEntry], _ t: String) -> [MenuEntry] { if case .submenu(let s)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { return s }; return [] }
-        func fire(_ m: [MenuEntry], _ t: String) { if case .action(let f)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { f() } else { Issue.record("没有 \(t)：\(m.map(\.title))") } }
+        func sub(_ m: [MenuEntry], _ t: String) -> [MenuEntry] { if case .submenu(let s)? = m.flattened.first(where: { $0.title.hasPrefix(t) })?.kind { return s }; return [] }
+        func fire(_ m: [MenuEntry], _ t: String) { if case .action(let f)? = m.flattened.first(where: { $0.title.hasPrefix(t) })?.kind { f() } else { Issue.record("没有 \(t)：\(m.map(\.title))") } }
         let u = UndoManager(); u.groupsByEvent = false
         e.undoManager = u
         // 在顶点 B 上右键：移动的是 B

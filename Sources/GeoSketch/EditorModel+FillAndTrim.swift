@@ -121,7 +121,7 @@ extension EditorModel {
     private func fillShapes(in s: inout Sketch) -> [GeoObject] {
         let ids = closedSelection.map(\.id) + loopSelection.map { loop in
             let edge = selectedObjects.first { if case .lineThrough(let a, let b, .segment) = $0.definition { return loop.contains(a) && loop.contains(b) }; return false }
-            return s.polygonHelper(loop, style: Style(color: edge?.style.color ?? .ink, lineWidth: 1.5, fillOpacity: 0))
+            return s.polygonHelper(loop, style: Style(color: edge?.style.color ?? .ink, fillOpacity: 0))
         }
         return Sketch.outerFirst(ids.compactMap { s[$0] }, Solver.evaluate(s))
     }

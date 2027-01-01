@@ -163,8 +163,8 @@ namespace GeoSketch
                 case 6: case 7: case 12: case 13: case 29: return 4;
                 case 23: case 27: return 5;
                 case 5: case 28: return 6;
-                case 21: return 8;
-                case 22: return 9;
+                case 21: return 9;
+                case 22: return 10;
                 case 26: return 12;
                 case 15: return 2 + (int)ops[i + 1];
                 default: return -1;
@@ -388,7 +388,8 @@ namespace GeoSketch
             }
 
             /// 基线左端在当前原点，y 向下
-            void DrawText(string s, FontFamily f, double size, Color c)
+            /// bold：笔画描粗多少（描边的宽，和 size 同一单位）
+            void DrawText(string s, FontFamily f, double size, Color c, double bold)
             {
                 if (s == "" || !(size > 0)) return;
                 using (var p = new GraphicsPath(FillMode.Winding))
@@ -397,10 +398,14 @@ namespace GeoSketch
                     var k = size / 100;
                     using (var m = Matrix(Formulas.Mul(now.M, new[] { k, 0, 0, k, 0, 0 }))) p.Flatten(m, Smooth);
                     using (var b = new SolidBrush(Dim(c))) g.FillPath(b, p);
+                    var wide = bold * Math.Sqrt(Math.Abs(now.M[0] * now.M[3] - now.M[1] * now.M[2]));
+                    // GDI+ 画不了比一个像素细的线：画淡一些
+                    if (wide > 0) using (var pen = new Pen(Dim(c, Math.Min(1, wide)), (float)Math.Max(1, wide)) { LineJoin = LineJoin.Round }) g.DrawPath(pen, p);
                 }
             }
 
-            void DrawFormula(List<Formulas.Part> parts, Color color)
+            /// bold：字粗，千分之一字号
+            void DrawFormula(List<Formulas.Part> parts, Color color, double bold)
             {
                 foreach (var p in parts)
                 {
@@ -409,7 +414,7 @@ namespace GeoSketch
                     Apply(p.M);
                     var c = color;
                     if (p.Color != null) try { c = ColorTranslator.FromHtml(p.Color); } catch { }
-                    if (p.Text != null) DrawText(p.Text, owner.families[0], p.Size, c);
+                    if (p.Text != null) DrawText(p.Text, owner.families[0], p.Size, c, bold);
                     else
                     {
                         var shape = new SvgScene.Shape(); SvgScene.PathData(p.D, shape);
@@ -422,7 +427,13 @@ namespace GeoSketch
                                 case SvgScene.Seg.Close: t.Close(); break;
                                 default: t.Cubic(now.M, shape.Points[i].X, shape.Points[i].Y, shape.Points[i + 1].X, shape.Points[i + 1].Y, shape.Points[i + 2].X, shape.Points[i + 2].Y); i += 3; break;
                             }
-                        if (p.Stroke > 0) { now.Width = p.Stroke; StrokePath(t.Make(FillMode.Winding), c); } else FillPath(t.Make(FillMode.Winding), c);
+                        now.Join = 1;
+                        if (p.Stroke > 0) { now.Width = p.Stroke + bold; StrokePath(t.Make(FillMode.Winding), c); }
+                        else
+                        {
+                            FillPath(t.Make(FillMode.Winding), c);
+                            if (bold > 0) { now.Width = bold; StrokePath(t.Make(FillMode.Winding), c); }
+                        }
                     }
                     Restore();
                 }
@@ -504,12 +515,12 @@ namespace GeoSketch
                     {
                         var k = o[i + 3] / 1000;
                         Save(); Apply(1, 0, 0, 1, o[i + 1], o[i + 2]); Apply(k, 0, 0, -k, 0, 0); now.Dash = new double[0];
-                        try { DrawFormula(owner.formulas[(int)o[i]], Rgba(o, i + 4)); } finally { Restore(); }
+                        try { DrawFormula(owner.formulas[(int)o[i]], Rgba(o, i + 4), o[i + 8]); } finally { Restore(); }
                         break;
                     }
                     case 22:
                         Save(); Apply(1, 0, 0, 1, o[i + 1], o[i + 2]); Apply(1, 0, 0, -1, 0, 0);
-                        try { DrawText(strings[(int)o[i]], owner.families[o[i + 4] == 0 ? 0 : 1], o[i + 3], Rgba(o, i + 5)); } finally { Restore(); }
+                        try { DrawText(strings[(int)o[i]], owner.families[o[i + 4] == 0 ? 0 : 1], o[i + 3], Rgba(o, i + 5), o[i + 9] * o[i + 3] / 1000); } finally { Restore(); }
                         break;
                     case 23:
                     {

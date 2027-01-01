@@ -127,7 +127,7 @@ final class MathJaxEngine {
 
     /// 在 baseline 处画：origin 是公式左端、基线上的点（y 轴向上）
     func draw(_ f: Formula, at origin: CGPoint, size: CGFloat, color: RGBA, in ctx: some DrawingSurface) {
-        let k = size / 1000
+        let k = size / 1000, bold = CGFloat(LatexRenderer.stroke)
         let cg = CGColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a)
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
@@ -135,6 +135,7 @@ final class MathJaxEngine {
         ctx.setFillColor(cg)
         ctx.setStrokeColor(cg)
         ctx.setLineDash(phase: 0, lengths: [])
+        ctx.setLineJoin(.round)
         for p in f.parts {
             ctx.saveGState()
             if let c = p.clip {
@@ -149,9 +150,15 @@ final class MathJaxEngine {
             switch p.shape {
             case .fill(let path):
                 ctx.addPath(path)
+                if let svg = ctx as? SVGSurface { svg.fillPath(bold: bold, color: own); break }
                 ctx.fillPath()
+                if bold > 0 {
+                    ctx.setLineWidth(bold)
+                    ctx.addPath(path)
+                    ctx.strokePath()
+                }
             case .stroke(let path, let width):
-                ctx.setLineWidth(width)
+                ctx.setLineWidth(width + bold)
                 ctx.addPath(path)
                 ctx.strokePath()
             case .text(let s, let fontSize):
@@ -166,7 +173,7 @@ final class MathJaxEngine {
                 ctx.textPosition = .zero
                 let font = NSFont(name: "PingFang SC", size: fontSize) ?? NSFont.systemFont(ofSize: fontSize)
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [
-                    .font: font, .foregroundColor: NSColor(cgColor: own) ?? .black,
+                    .font: font, .foregroundColor: NSColor(cgColor: own) ?? .black, .strokeWidth: -bold / 10,
                 ]))
                 CTLineDraw(line, ctx)
             }

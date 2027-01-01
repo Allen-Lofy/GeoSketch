@@ -61,7 +61,7 @@ extension ConstructionScript {
     C = regularVertex(A, B, 4, 2)        第 2 个顶点（A 为 0、B 为 1）；正方形还需要 D = regularVertex(A, B, 4, 3)
                                          然后 polygon(A, B, C, D) 和各条边的 segment
     a = arc(O, A, B)                     以 O 为圆心、从 A 逆时针到射线 OB；arc(O, A, B, sector=true) 为扇形
-    poly = polygon(A, B, C, …)           多边形（边要另外用 segment 画）
+    poly = polygon(A, B, C, …)           多边形（边要另外用 segment 画），可加 [showLengths=true, showAngles=true] 显示边长和内角
 
     ## 常见图形（一行画完：缺的顶点作出来，边画好，叫 AB、BC……，拖动时形状不变）
     triangle(A, B, C)                    三条边；equilateral(A, B, C) 等边：A、B 写坐标，C 作出来
@@ -84,7 +84,7 @@ extension ConstructionScript {
     ax = axes()                          坐标轴；可选 grid=false ticks numbers arrows origin xAxis yAxis（true/false）
                                          只要网格：axes(xAxis=false, yAxis=false)；极坐标系（同心圆网格 + 极轴）：axes(polar=true, radius=4)（radius 为网格半径，默认 5）
                                          tickStep=1 刻度间距（两根轴都用；可以写式子，刻度照样精确地标：113/335、sqrt(2)、1+sqrt(2)、ln(2)、pi/2；含 π、e、根号的只管横轴，纵轴自动）、xLabel="x"、yLabel="y"
-                                         yTickStep=0.5 单独定纵轴刻度（0 为自动）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）
+                                         yTickStep=0.5 单独定纵轴刻度（0 为自动）；originLabel="O" 原点的字；originDx、originDy、originSize 挪动原点的字、改字号（单位点，xLabelDx、yLabelDy 等同理）；textScale=1.25 轴上全部字的大小
                                          xMin=-3, xMax=5 让 x 轴只画这一段（yMin、yMax 同理）；不写则无限延伸
                                          （写了 axes 而没写 xAxis/yAxis 时，会自动生成名为 x轴、y轴 的直线）
     f = function("x^2-2x", xMin=-1, xMax=3)    y = f(x)，定义域可省略
@@ -205,7 +205,7 @@ extension ConstructionScript {
     width=2   dash=dashed|dotted|solid   size=4（点的大小）  hollow=true（空心点）  outline=black（点的外圈颜色）   fill=0.2（填充透明度）
     pattern=hatch|backHatch|crossHatch|horizontal|vertical|dots|solid（填充样式：斜线、反斜线、交叉线、横线、竖线、点、纯色；图案时 fill 控制线的深浅，0.25 以上为实线）
     right=false（角标记 90° 时不画直角符号；right=true 总画）  marks=1（线段等长标记数 / 角标记弧数）  dot=false（点不画圆点，仍可拖动）  arrow=1.5（向量箭头大小）
-    label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=16  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
+    label="A_1"（标注的 LaTeX）  showLabel=false  fontSize=20  labelColor=#…  labelDx=6 labelDy=6（标注偏移，像素）
     autoLabel  hidden  locked  name="真实名字"
     showWhen="a > 1"                     条件成立时才显示；可写 0 < a <= 3、"a > 1 且 dist(A,B) < 2"、"a = 1 或 a = 2"，滑块、测量都能用
     动画（滑块、线上 / 圆上 / 曲线上 / 棱上的点；写了任何一个就加进运动控制台，只写 anim 为默认设置）：animDir=bounce|forward|backward（往返 / 正向 / 反向，圆上默认逆时针绕圈）

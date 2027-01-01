@@ -156,7 +156,7 @@ namespace GeoSketch
 
         static string LabelJson(bool visible, string text = null)
         {
-            return "{\"visible\":" + (visible ? "true" : "false") + ",\"offset\":{\"x\":6,\"y\":6},\"fontSize\":16,\"auto\":false" + (text != null ? ",\"text\":\"" + Esc(text) + "\"" : "") + "}";
+            return "{\"visible\":" + (visible ? "true" : "false") + ",\"offset\":{\"x\":6,\"y\":6},\"fontSize\":20,\"auto\":false" + (text != null ? ",\"text\":\"" + Esc(text) + "\"" : "") + "}";
         }
 
         /// EduEditor 复制的图里没有文字时，头里没有字体，只有 33 字节：从 20 起找，不然会漏掉第一个图形
@@ -530,7 +530,7 @@ namespace GeoSketch
                 sb.Append("{\"id\":\"").Append(Guid.NewGuid().ToString().ToUpperInvariant()).Append("\",\"name\":\"").Append(textNameList[k2]).Append("\"");
                 sb.Append(",\"definition\":{\"text\":{\"x\":").Append(Num((t.Wx - ox) / unit)).Append(",\"y\":").Append(Num(-(t.Wy - oy) / unit)).Append("}}");
                 sb.Append(",\"style\":").Append(StyleJson(t.Col, 1.5, "solid", true));
-                sb.Append(",\"label\":{\"visible\":true,\"offset\":{\"x\":").Append(left).Append(",\"y\":-6},\"fontSize\":16,\"auto\":false,\"text\":\"").Append(Esc(latex)).Append("\"}");
+                sb.Append(",\"label\":{\"visible\":true,\"offset\":{\"x\":").Append(left).Append(",\"y\":-6},\"fontSize\":20,\"auto\":false,\"text\":\"").Append(Esc(latex)).Append("\"}");
                 sb.Append(",\"hidden\":false,\"locked\":false}");
             }
 

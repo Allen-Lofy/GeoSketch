@@ -1,12 +1,13 @@
 #!/bin/zsh
 # 打包发布版：通用二进制（Apple 芯片 + Intel）的 GeoSketch.app → build/release/GeoSketch-<版本>.dmg
 #   scripts/make-release.sh 0.1.0
+#   scripts/make-release.sh 测试18-1231   测试包：设置里显示“开发版”，版本号还是上一个正式版的，不会挡住以后的更新提示
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${1:?用法：scripts/make-release.sh <版本号，例如 0.1.0>}"
 
 # 1. 先按平常的方式打包（本机架构），再编 x86_64，合成通用二进制
-GEOSKETCH_VERSION="$VERSION" ./build.sh release >/dev/null
+if [[ "$VERSION" == 测试* ]]; then ./build.sh release >/dev/null; else GEOSKETCH_VERSION="$VERSION" ./build.sh release >/dev/null; fi
 swift build -c release --arch x86_64 >/dev/null
 APP="build/GeoSketch.app"
 for exe in GeoSketch geosketch-mcp; do
@@ -15,8 +16,10 @@ for exe in GeoSketch geosketch-mcp; do
 done
 
 # 2. 版本号
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
+if [[ "$VERSION" != 测试* ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$APP/Contents/Info.plist"
+fi
 
 # 确认包里只有程序自己的文件：自己的模板、设置都在本机的 ~/Library 里，不应该出现在发布包中
 EXTRA=$(find "$APP" -type f | grep -vE '/Contents/(Info\.plist|PkgInfo|_CodeSignature/.*|MacOS/(GeoSketch|geosketch-mcp)|Resources/(AppIcon\.icns|LICENSE|LICENSE-ADDITIONAL\.md|THIRD-PARTY-NOTICES\.md|MathJax/.*|MathLive/.*))$' || true)

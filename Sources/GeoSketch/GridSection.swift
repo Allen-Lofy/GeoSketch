@@ -113,7 +113,7 @@ struct LabelSizeSection: View {
         let size = editor.commonLabelSize
         Section("标签") {
             NumberField(title: "全部标签的字号", value: Binding(get: { size }, set: { editor.setAllLabelSizes($0) }), range: 8...48, step: 1, limits: 4...120)
-            if size != editor.prefs.labelSize {
+            if size != editor.prefs.labelSize, editor.sketch.look == nil {
                 Button("新建的标签也用 \(AxesLayoutFormat.format(size)) 号") { editor.settings.value.labelSize = size }
             }
         }

@@ -13,7 +13,7 @@ extension Tool {
     }
 
     /// 用路径画的工具图标
-    func drawIcon(_ ctx: inout GraphicsContext, _ size: CGSize) {
+    func drawIcon(_ ctx: inout GraphicsContext, _ size: CGSize, points: GraphicsContext.Shading = .foreground) {
         let w = size.width, h = size.height
         let shading = GraphicsContext.Shading.foreground
         func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * h) }
@@ -22,7 +22,7 @@ extension Tool {
             ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: dash ? [2.5, 2] : []))
         }
         func dot(_ c: CGPoint, _ r: CGFloat = 2.6) {
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: shading)
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: points)
         }
         func circle(_ c: CGPoint, _ r: CGFloat) {
             ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: shading, lineWidth: 1.5)
@@ -314,6 +314,99 @@ extension Tool {
             ctx.stroke(wave, with: shading, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
         case .select, .text:
             break
+        }
+    }
+}
+
+/// 画板上的单击示例。蓝色表示已知对象，前景色表示新对象。
+enum ToolExample: String {
+    case select, text, segment, line, ray, midpoint, perpBisector, parallel, perpendicular
+    case intersection, angleBisector, polygon, regularPolygon, circle, circle3, point, divide
+
+    struct Caption: Codable {
+        let text: String
+        let x, y: Double
+        init(_ text: String, _ x: Double, _ y: Double) { self.text = text; self.x = x; self.y = y }
+    }
+
+    var captions: [Caption] {
+        switch self {
+        case .segment: [Caption("A", 29, 62), Caption("B", 187, 23)]
+        case .text: [Caption("y = 2x", 121, 44)]
+        case .midpoint: [Caption("A", 36, 64), Caption("M", 108, 26), Caption("B", 180, 64)]
+        case .circle: [Caption("O", 96, 54), Caption("A", 147, 24)]
+        default: []
+        }
+    }
+
+    func draw(_ g: inout GraphicsContext) {
+        typealias P = CGPoint
+        func p(_ x: CGFloat, _ y: CGFloat) -> P { P(x: x, y: y) }
+        func stroke(_ points: [P], known: Bool = false, dashed: Bool = false) {
+            var path = Path()
+            path.addLines(points)
+            g.stroke(path, with: known ? .color(.blue) : .foreground,
+                     style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round, dash: dashed ? [5,4] : []))
+        }
+        func dot(_ center: P, known: Bool = true) {
+            let r: CGFloat = known ? 5 : 6
+            let path = Path(ellipseIn: CGRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r))
+            g.fill(path, with: known ? .color(.blue) : .foreground)
+        }
+        let middle = p(108,45)
+        switch self {
+        case .point:
+            stroke([p(27,66),p(189,24)], known: true)
+            dot(middle, known: false)
+        case .select:
+            stroke([p(65,40),p(136,40)], dashed: true)
+            dot(p(65,40)); dot(p(136,40), known: false)
+            var cursor = Path()
+            cursor.addLines([p(140,45),p(146,73),p(153,65),p(166,63)])
+            cursor.closeSubpath()
+            g.fill(cursor, with: .foreground)
+        case .text:
+            stroke([p(73,28),p(73,62)])
+            dot(p(64,45))
+        case .segment, .line, .ray:
+            let a = p(43,64), b = p(172,26)
+            stroke([self == .line ? p(14,72.54) : a, self == .segment ? b : p(202,17.16)])
+            dot(a); dot(b)
+        case .midpoint, .perpBisector, .divide:
+            let a = p(36,45), b = p(180,45)
+            stroke([a,b], known: true); dot(a); dot(b)
+            if self == .perpBisector {
+                stroke([p(108,10),p(108,80)])
+                stroke([p(108,35),p(118,35),p(118,45)])
+            } else if self == .divide {
+                dot(p(84,45), known:false); dot(p(132,45), known:false)
+            } else { dot(middle, known:false) }
+        case .parallel, .perpendicular:
+            stroke([p(32,66),p(184,66)], known:true)
+            if self == .parallel { stroke([p(32,25),p(184,25)]) }
+            else {
+                stroke([p(108,10),p(108,82)])
+                stroke([p(108,56),p(118,56),p(118,66)])
+            }
+            dot(p(108,25))
+        case .intersection:
+            stroke([p(40,16),p(176,74)], known:true)
+            stroke([p(40,74),p(176,16)], known:true)
+            dot(middle, known:false)
+        case .angleBisector:
+            stroke([p(135,12),p(56,72),p(182,72)], known:true)
+            stroke([p(56,72),p(182,29)])
+            dot(p(135,12)); dot(p(56,72)); dot(p(182,72))
+        case .polygon, .regularPolygon:
+            let regular = self == .regularPolygon
+            let pts = regular ? [p(78,75),p(138,75),p(138,15),p(78,15)] : [p(35,68),p(151,76),p(180,26),p(91,12)]
+            stroke(pts + [pts[0]])
+            for (index, point) in pts.enumerated() { dot(point, known: !regular || index < 2) }
+        case .circle, .circle3:
+            g.stroke(Path(ellipseIn: CGRect(x: 76, y: 13, width: 64, height: 64)), with: .foreground, lineWidth: 2.6)
+            dot(p(133.6,25.8))
+            if self == .circle { dot(middle) }
+            else { dot(p(76,45)); dot(p(108,77)) }
         }
     }
 }

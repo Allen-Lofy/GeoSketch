@@ -9,7 +9,7 @@ extension ConstructionScript.Builder {
     typealias RawArg = ConstructionScript.RawArg
 
     /// 样式写进了圆括号：挪到方括号
-    private static let styleKeys: Set<String> = ["label", "color", "dash", "width", "size", "fontSize", "fill", "hidden", "showLabel", "marks", "labelColor", "dot", "hollow", "outline", "locked"]
+    private static let styleKeys: Set<String> = ["showLengths", "showAngles", "label", "color", "dash", "width", "size", "fontSize", "fill", "hidden", "showLabel", "marks", "labelColor", "dot", "hollow", "outline", "locked"]
     /// 这些构造的圆括号里本来就有 width 之类的参数
     private static let ownKeys: Set<String> = ["solid", "axes", "frame", "grid", "button", "sequence", "slider", "piecewise", "iterate", "ink"]
     private static let renamed = ["circumcircle": "circle3", "intersect": "intersection", "intersectionPoint": "intersection", "bisector": "angleBisector", "mirror": "reflect", "symmetric": "reflect",
@@ -233,7 +233,7 @@ extension ConstructionScript.Builder {
             if new[2] { add(p[2], "translate", [p[3], p[0], p[1]]) }
         default: for i in p.indices { try have(i) }
         }
-        let skip: Set<String> = ["label", "showLabel", "fill", "pattern", "name", "size", "fontSize", "labelColor"]
+        let skip: Set<String> = ["showLengths", "showAngles", "label", "showLabel", "fill", "pattern", "name", "size", "fontSize", "labelColor"]
         let edge = s.attrs.filter { !skip.contains($0.key ?? $0.text) }
         for i in p.indices {
             let a = p[i], b = p[(i + 1) % n], pair = Set([plain(a), plain(b)])
@@ -244,7 +244,7 @@ extension ConstructionScript.Builder {
             if ok { declared.insert(want) }
             add(ok ? want : nil, "segment", [a, b], edge)
         }
-        if let name = s.name { add(name, "polygon", p, [RawArg(key: "width", text: "0")] + (s.attrs.contains { $0.key == "fill" } ? [] : [RawArg(key: "fill", text: "0")]) + s.attrs.filter { ["fill", "color", "pattern", "label", "showLabel"].contains($0.key ?? "") }) }
+        if s.name != nil || s.attrs.contains(where: { $0.key == "showAngles" || $0.key == "showLengths" }) { add(s.name, "polygon", p, [RawArg(key: "width", text: "0")] + (s.attrs.contains { $0.key == "fill" } ? [] : [RawArg(key: "fill", text: "0")]) + s.attrs.filter { ["fill", "color", "pattern", "label", "showLabel", "showLengths", "showAngles"].contains($0.key ?? "") }) }
         return out
     }
 }

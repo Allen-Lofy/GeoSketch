@@ -46,15 +46,28 @@ final class SpaceEditorModel: ObservableObject {
             if tool == .threeViews { tool = .select; showThreeViews() }
         }
     }
-    @Published var selection: Set<UUID> = [] { didSet { canvasChanged.send() } }
-    @Published var hover: UUID? { didSet { canvasChanged.send() } }
-    @Published var pending: [UUID] = [] { didSet { canvasChanged.send() } }
-    @Published var activeSheet: SpaceActiveSheet?
-    @Published var editRequest: LabelEditRequest?
+    /// 按着鼠标时先只重画画布，松手再刷新面板：按下、松开各重建一次，点起来就顿两下
+    var selection: Set<UUID> = [] {
+        willSet {
+            guard newValue != selection else { return }
+            if pressing { canvasChanged.send(); refreshPanelsLater() } else { objectWillChange.send() }
+        }
+    }
+    /// 只影响画布，面板用不到：不用 @Published，免得鼠标每划过一个对象就重建一次面板
+    var hover: UUID? { willSet { if newValue != hover { canvasChanged.send() } } }
+    var pending: [UUID] = [] {
+        willSet {
+            guard newValue != pending else { return }
+            if pressing { canvasChanged.send(); refreshPanelsLater() } else { objectWillChange.send() }
+        }
+    }
+    @Published var activeSheet: SpaceActiveSheet? { didSet { if activeSheet != nil { pressing = false } } }
+    @Published var editRequest: LabelEditRequest? { didSet { if editRequest != nil { pressing = false } } }
     var viewSize = CGSize(width: 800, height: 600) {
         didSet { if viewSize != oldValue { canvasChanged.send() } }
     }
     var mouseScreen: CGPoint?
+    var pressing = false
     var drag: Drag?
     var dragShift = false
     var moved = false
@@ -97,13 +110,41 @@ final class SpaceEditorModel: ObservableObject {
         SpaceScene(name: name, view: defaultView, axes: SpaceAxes(showGrid: true))
     }
 
+    /// 面板（属性栏、工具栏……）跟着 objectWillChange 刷新，重建一次要几十毫秒，
+    /// 所以转动、缩放、平移、拖动时不跟着每帧刷新：停下来或松手才刷新
+    private var panelsDue: Date?
+    static let panelDelay = 0.12
+    /// 正在连续转动、缩放、平移视角：只重画画布和状态栏，面板停下后再刷新
+    private var changingView = false
+
+    /// 画面停下 panelDelay 秒后刷新面板；一直在变就一直往后推
+    func refreshPanelsLater() {
+        let waiting = panelsDue != nil
+        panelsDue = Date().addingTimeInterval(Self.panelDelay)
+        if !waiting { waitForPanels(Self.panelDelay) }
+    }
+    private func waitForPanels(_ s: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
+            guard let self, let due = self.panelsDue else { return }
+            let left = due.timeIntervalSince(Date())
+            if left > 0.001 { self.waitForPanels(left) } else { self.refreshPanels() }
+        }
+    }
+    func refreshPanels() { panelsDue = nil; objectWillChange.send() }
+
+    private func documentWillChange() {
+        canvasChanged.send()
+        // 转动、缩放、平移视角：只有状态栏要马上跟着变
+        if changingView { status.objectWillChange.send(); refreshPanelsLater(); return }
+        if isDragging { refreshPanelsLater() } else { refreshPanels() }
+    }
+
     init(document: SketchDocument) {
         self.document = document
         let initial = board
         if document.sketch.space != initial { document.sketch.space = initial }
         subscription = document.objectWillChange.sink { [weak self] _ in
-            self?.canvasChanged.send()
-            self?.objectWillChange.send()
+            self?.documentWillChange()
         }
     }
 
@@ -284,6 +325,12 @@ final class SpaceEditorModel: ObservableObject {
         document.sketch.space = b
     }
 
+    private func changeView(_ body: (inout SpaceView) -> Void) {
+        changingView = true
+        defer { changingView = false }
+        updateScene { body(&$0.view) }
+    }
+
     func setView(_ v: SpaceView) { updateScene { $0.view = v } }
     func setAxes(_ axes: SpaceAxes) { updateScene { $0.axes = axes } }
     func setPreset(_ preset: SpaceView.Preset) {
@@ -336,14 +383,14 @@ final class SpaceEditorModel: ObservableObject {
         // 内核为斜二测保存了沿同一视线开始旋转所需的角度，写入角度会清除预设。
         v.yaw += dx * 0.5
         v.pitch = settings.value.constrainedPitch(v.pitch + dy * 0.5)
-        setView(v)
+        changeView { $0 = v }
     }
 
     func pan(byScreen d: CGSize) {
         let v = view
         let p = CGPoint(x: viewSize.width / 2 - d.width, y: viewSize.height / 2 - d.height)
         if let center = v.unproject(p, in: viewSize, onPlane: v.center, normal: v.screenNormal) {
-            updateScene { $0.view.center = center }
+            changeView { $0.center = center }
         }
     }
 
@@ -355,7 +402,7 @@ final class SpaceEditorModel: ObservableObject {
             v.center = anchor + (v.center - anchor) * (v.scale / scale)
         }
         v.scale = scale
-        setView(v)
+        changeView { $0 = v }
     }
 
     /// 放大 / 缩小一档，档位和二维画板一样

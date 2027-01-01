@@ -401,18 +401,18 @@ public enum SpaceDefinition: Codable, Equatable, Sendable {
     var defaultStyle: Style {
         switch self {
         case .net: return Style(color: .blue, fillOpacity: 0.12)
-        case .circumsphere, .insphere: return Style(color: .blue, lineWidth: 1.2, fillOpacity: 0)
-        case .completion: return Style(color: .blue, lineWidth: 1, fillOpacity: 0)
-        case .surface: return Style(color: .blue, lineWidth: 1.4, fillOpacity: 1)
-        case .curve, .sectionCurve: return Style(color: .red, lineWidth: 1.8)
+        case .circumsphere, .insphere: return Style(color: .blue, lineWidth: 1.6, fillOpacity: 0)
+        case .completion: return Style(color: .blue, lineWidth: 1.4, fillOpacity: 0)
+        case .surface: return Style(color: .blue, lineWidth: 1.8, fillOpacity: 1)
+        case .curve, .sectionCurve: return Style(color: .red, lineWidth: 2.4)
         default: break
         }
         switch kind {
         case .point: return Style(color: .blue)
         case .polygon: return Style(color: .blue, fillOpacity: 0.12)
         case .solid: return Style(color: .ink, fillOpacity: 0.12)
-        case .angle: return Style(color: .red, lineWidth: 1.4, fillOpacity: 0.15)
-        case .axes: return Style(color: .ink, lineWidth: 1)
+        case .angle: return Style(color: .red, lineWidth: 1.8, fillOpacity: 0.15)
+        case .axes: return Style(color: .ink, lineWidth: 1.4)
         case .slider: return Style(color: .blue, lineWidth: 2)
         case .text: return Style(color: .black)
         default: return Style(color: .ink)

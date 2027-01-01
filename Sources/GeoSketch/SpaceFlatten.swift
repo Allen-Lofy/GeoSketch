@@ -247,7 +247,7 @@ struct SpaceFlattener {
     }
 
     private func style(_ o: SpaceObject?, _ source: SpacePlan.Source) -> Style {
-        guard let o else { return Style(color: SpaceRenderer.axisColor, lineWidth: 1.1) }
+        guard let o else { return Style(color: SpaceRenderer.axisColor, lineWidth: SpaceRenderer.axisWidth) }
         var st = o.style
         st.fillOpacity = 0
         if case .boundary = source, o.definition.kind == .polygon { st.lineWidth = max(0.8, st.lineWidth * 0.8) }
@@ -621,16 +621,16 @@ struct SpaceFlattener {
             put(Self.text(o, r.context), p, o.label.fontSize, o.label.color)
         }
         for a in r.plan.arrows {
-            if let id = a.id, let name = a.label, let p = at[SpaceRenderer.arrowLabelID(id, name)] { put(name, p, 15, objs[id]?.style.color ?? SpaceRenderer.axisColor) }
+            if let id = a.id, let name = a.label, let p = at[SpaceRenderer.arrowLabelID(id, name)] { put(name, p, SpaceRenderer.nameSize, objs[id]?.style.color ?? SpaceRenderer.axisColor) }
         }
         guard r.scene.axes.showAxes else { return }
         for (id, name) in zip(SpaceRenderer.axisLabels + [SpaceRenderer.originLabel], SpaceRenderer.axisNames + ["O"]) {
-            if let p = at[id] { put(name, p, name == "O" ? 14 : 15, SpaceRenderer.axisColor) }
+            if let p = at[id] { put(name, p, name == "O" ? 17 : SpaceRenderer.nameSize, SpaceRenderer.axisColor) }
         }
         for t in r.ticks() {
             let a = node(at: CGPoint(x: t.at.x - t.normal.x * 3, y: t.at.y - t.normal.y * 3)), b = node(at: CGPoint(x: t.at.x + t.normal.x * 3, y: t.at.y + t.normal.y * 3))
-            add(.lineThrough(a: a, b: b, kind: .segment), style: Style(color: SpaceRenderer.axisColor, lineWidth: 1), owner: nil)
-            put(t.text, t.origin, 10, SpaceRenderer.axisColor)
+            add(.lineThrough(a: a, b: b, kind: .segment), style: Style(color: SpaceRenderer.axisColor, lineWidth: 1.3), owner: nil)
+            put(t.text, t.origin, SpaceRenderer.tickSize, SpaceRenderer.axisColor)
         }
     }
 

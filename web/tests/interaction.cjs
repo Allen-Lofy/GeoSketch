@@ -5,6 +5,7 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { chromium } = require('playwright')
 const site = path.resolve(__dirname, '../../build/web-dist')
+const modKey = process.platform === 'darwin' ? 'Meta' : 'Control'   // 兼容 Playwright 1.40（尚无 ControlOrMeta）
 
 // 可把 Windows 包解压后的 site 目录作为参数，直接检查随包发布的脚本和内核。
 const windowsSite = process.argv[2] ? path.resolve(process.argv[2]) : site
@@ -20,6 +21,20 @@ async function checkPDF(page, native) {
   const file = await wait, b = native ? Buffer.from(got.data, 'base64') : require('node:fs').readFileSync(await file.path())
   assert.equal((got?.name ?? file.suggestedFilename()).slice(-4), '.pdf'); assert.ok(b.length > 3000 && b.subarray(0, 5).toString() === '%PDF-' && b.includes('/Subtype/Image') && b.subarray(-6).toString() === '%%EOF\n')
   await page.evaluate(() => geo.call('new'))
+}
+
+// 显示条件：拖滑块，条件成立就显示，不成立就隐藏；撤销也跟着变
+async function checkShowWhen(page) {
+  const got = await page.evaluate(() => {
+    geo.call('new')
+    geo.call('script', { v: 'a = slider(1, 0, 5, 0, 0, 0)\nP = (1, 1) [showWhen="a>2"]' })
+    const r = document.querySelector('canvas').getBoundingClientRect(), out = []
+    const look = () => { const o = JSON.parse(geo.call('save')).objects, v = o.find(x => x.name === 'a').definition.slider.value; out.push([v > 2, !o.find(x => x.name === 'P').hidden]) }
+    const drag = (from, to) => { const y = r.height / 2; geo.X.mouse(0, r.width / 2 + from, y, 0, 1, 0); geo.X.mouse(1, r.width / 2 + to, y, 0, 1, 0); look(); geo.X.mouse(2, r.width / 2 + to, y, 0, 1, 0); look() }
+    look(); drag(32, 130); drag(130, 20); geo.call('undo'); look(); geo.call('new')
+    return out
+  })
+  assert.deepEqual(got, [false, true, true, false, false, true].map(x => [x, x]))
 }
 
 // 插件里的程序：装的时候要允许，填参数，作图，导出，读文件；死循环停得下来，出不去
@@ -106,7 +121,7 @@ async function checkColorInput(page, native) {
   const open = async () => {
     await page.locator('#p-i button.swatch[aria-label="颜色"]').click()
     await field.focus()
-    await field.press('ControlOrMeta+a')
+    await field.press(modKey + '+a')
   }
   const read = () => page.evaluate(() => JSON.parse(geo.call('save')).objects.map(({ style: { color: c } }) =>
     [c.r, c.g, c.b].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('')))
@@ -134,7 +149,7 @@ async function checkColorInput(page, native) {
   await open()
   await field.pressSequentially('b34e91', { delay: 35 })
   assert.equal((await read())[0], 'b34e91')
-  await field.press('ControlOrMeta+a')
+  await field.press(modKey + '+a')
   await text('copy')
   await field.press('Enter')
   await field.waitFor({ state: 'detached' })
@@ -142,15 +157,15 @@ async function checkColorInput(page, native) {
   await open()
   await text('paste')
   assert.deepEqual(await read(), ['b34e91', 'b34e91'])
-  await field.press('ControlOrMeta+a')
+  await field.press(modKey + '+a')
   await text('cut')
   assert.equal(await field.inputValue(), '')
   await field.pressSequentially('abc')
   assert.deepEqual(await read(), ['b34e91', 'aabbcc'])
-  await field.press('ControlOrMeta+a')
+  await field.press(modKey + '+a')
   await field.pressSequentially('#16b8d4')
   assert.deepEqual(await read(), ['b34e91', '16b8d4'])
-  await field.press('ControlOrMeta+z')
+  await field.press(modKey + '+z')
   assert.ok(await field.evaluate(n => n === document.activeElement))
   assert.equal((await read()).length, 2)
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/color-' + native + '.png' })
@@ -178,6 +193,59 @@ async function checkImageAngle(page, native) {
   await angle.press('Enter')
   await page.waitForFunction(() => JSON.parse(geo.call('save')).objects[0]?.definition.image._0.angle === 30)
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/image-' + native + '.png' })
+  // 在转过 30° 的图上取色、单击擦图、框选留空、裁剪，再核对导出位图。
+  const side = page.locator('#picture-editor'), canvas = page.locator('#picture-canvas')
+  const open = async () => {
+    await page.locator('#p-i').getByText('编辑图片…', { exact: true }).click()
+    await canvas.waitFor()
+  }
+  await open()
+  const use = text => side.getByText(text, { exact: true }).click()
+  const r = await canvas.boundingBox()
+  const scale = Math.min((r.width - 56) / (180 * Math.sqrt(3) + 90), (r.height - 56) / (180 + 90 * Math.sqrt(3)))
+  const at = (x, y) => {
+    const u = (x - 0.5) * 360 * scale, v = (y - 0.5) * 180 * scale
+    return [r.x + r.width / 2 + u * Math.sqrt(3) / 2 - v / 2, r.y + r.height / 2 - u / 2 - v * Math.sqrt(3) / 2]
+  }
+  async function drag(x, y, a, b) {
+    await page.mouse.move(...at(x, y)); await page.mouse.down()
+    await page.mouse.move(...at(a, b), { steps: 6 }); await page.mouse.up()
+  }
+  const picture = () => page.evaluate(() => JSON.parse(geo.call('save')).objects[0].definition.image._0)
+  await use('钢笔')
+  await drag(0.25, 0.18, 0.7, 0.18)
+  await use('取消')
+  assert.ok(!(await picture()).patches)
+  await open()
+  await use('钢笔')
+  await drag(0.25, 0.18, 0.7, 0.18)
+  await use('荧光笔')
+  await drag(0.22, 0.5, 0.75, 0.5)
+  await use('撤销')
+  await use('重做')
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/picture-ink-' + native + '.png' })
+  await use('橡皮擦')
+  await use('吸管')
+  await page.mouse.click(...at(0.08, 0.84))
+  await page.mouse.click(...at(0.58, 0.8))
+  assert.ok(!(await picture()).patches, '草稿未提前写回')
+  await use('完成')
+  const [pen, marker, dot] = (await picture()).patches
+  assert.ok(pen.color.a === 1 && marker.color.a > 0 && marker.color.a < 0.5)
+  await open()
+  assert.ok(dot.color.r > 0.95 && dot.color.b < 0.4, '旋转后的吸管取到黄色')
+  await use('自动取色')
+  await use('换字')
+  await drag(0.204, 0.34, 0.84, 0.6)
+  await page.locator('#sheet-ok').click()
+  await page.locator('#modal').waitFor({ state: 'hidden' })
+  await use('裁剪')
+  await drag(0.1, 0.1, 0.9, 0.9)
+
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/picture-edit-' + native + '.png' })
+  await use('完成')
+  assert.equal((await picture()).patches.length, 4)
+  assert.ok(Math.abs((await picture()).crop.lo.x - 0.1) < 0.01)
   // Windows 的 EMF 接收同一份 SVG，以左上、右上、左下三角确定图片的位置和方向。
   const result = await page.evaluate(win => {
     const format = v => {
@@ -192,10 +260,26 @@ async function checkImageAngle(page, native) {
     if (win) format('0')
     const image = new DOMParser().parseFromString(copy.svg, 'image/svg+xml').querySelector('image')
     const matrix = image.getAttribute('transform').slice(7, -1).split(' ').map(Number)
-    return { matrix, emf: !!copy.emf, png: image.getAttribute('xlink:href').startsWith('data:image/png;base64,iVBOR') }
+    const png = image.getAttribute('xlink:href')
+    return { matrix, emf: !!copy.emf, png, signature: png.startsWith('data:image/png;base64,iVBOR') }
   }, native)
   assert.equal(result.emf, native)
-  assert.ok(result.png)
+  assert.ok(result.signature)
+  const bytes = Buffer.from(result.png.split(',')[1], 'base64')
+  assert.ok(Math.abs(bytes.readUInt32BE(16) - 288) <= 3 && Math.abs(bytes.readUInt32BE(20) - 144) <= 3)
+  await open()
+  await use('恢复原图')
+  await use('换字')
+  await drag(0.204, 0.34, 0.84, 0.6)
+  await page.waitForFunction(() => document.activeElement.matches('#sheet-rows math-field[data-ready], #sheet-rows textarea'))
+  await page.keyboard.type('ABC')
+  await page.keyboard.press('Enter')
+  await page.locator('#modal').waitFor({ state: 'hidden' })
+  await use('完成')
+  assert.ok(!(await picture()).crop && (await picture()).patches.length === 1)
+  const [img, label] = await page.evaluate(() => JSON.parse(geo.call('save')).objects)
+  assert.equal(label.imageOwner, img.id)
+  assert.equal(label.label.text, 'ABC')
   const [a, b, c, d] = result.matrix
   assert.ok(a > 0 && d > 0 && Math.abs(b / a + Math.tan(Math.PI / 6)) < 1e-5)
   assert.ok(Math.abs(c / d - Math.tan(Math.PI / 6)) < 1e-5)
@@ -289,6 +373,32 @@ async function checkEE(page) {
   assert.equal(copy.unit, 4000)
 }
 
+// 样式：属性栏的按钮整块换、撤销；单独改过的留着；顶栏菜单；存成新样式后设置里能调
+async function checkBoardStyles(page) {
+  await page.evaluate(() => { geo.call('new'); geo.call('script', { v: 'A = (0,0)\nB = (3,0)\ns = segment(A,B)\nt = segment(A,B) [color=#FF0000, width=5]' }) })
+  await page.mouse.click(640, 660)
+  const look = () => page.evaluate(() => { const o = JSON.parse(geo.call('save')).objects, g = n => o.find(x => x.name === n).style; return { dot: g('A').showDot, s: g('s').lineWidth, t: g('t').lineWidth } })
+  const was = await look()
+  await page.locator('#p-i .chip', { hasText: '试卷' }).click()
+  assert.deepEqual(await look(), { dot: false, s: 1.6, t: 5 })
+  await page.locator('#p-i .chip.on', { hasText: '试卷' }).waitFor()
+  await page.click('#b-undo'); assert.deepEqual(await look(), was)
+  await page.click('#b-style'); await page.locator('.menu .mt', { hasText: '投影' }).first().click()
+  assert.equal((await look()).s, 3.2)
+  await page.click('#b-style'); await page.getByText('把这块画板存成新样式').click()
+  await page.locator('#prefs-nav button.on', { hasText: '样式' }).waitFor()
+  await page.locator('#prefs-rows button', { hasText: '都不填充' }).click()
+  await page.click('#prefs-ok')
+  await page.locator('#p-i .chip.on', { hasText: '我的样式' }).waitFor()
+  await page.evaluate(() => { geo.call('settingsPage', { x: 9 }); geo.call('openSettings'); geo.call('resetPage'); geo.call('saveSettings'); geo.call('settingsPage', { x: 0 }); geo.call('new') })
+}
+
+// 展开属性栏里的一栏（已经开着就不动）
+async function openFold(page, name) {
+  const b = page.locator('#p-i h3.fold button', { hasText: name }); await b.waitFor()
+  if (await b.getAttribute('aria-expanded') === 'false') await b.click()
+}
+
 // 录屏里的操作：画完线段保持原工具，滚到属性栏底部，鼠标依次停在 A、B、A。
 // 画布上的点可能一直高亮，但属性行在重建后的第一帧会失去 :hover，须逐帧检查行本身。
 async function checkSegmentHover(page) {
@@ -298,6 +408,7 @@ async function checkSegmentHover(page) {
   await canvas.click({ position: { x: 565, y: 316 } })
   const panel = page.locator('#p-i')
   const rows = panel.locator('button.item')
+  await openFold(page, '父对象和子对象')
   await rows.nth(1).waitFor()
   await panel.evaluate(el => { el.scrollTop = el.scrollHeight })
   for (const i of [0, 1, 0]) {
@@ -379,11 +490,15 @@ async function checkSpaceToolbar(page) {
   const flat = await bar()
   await open('新建三维画板')
   await page.locator('#palette button[data-t="net"]').waitFor()
+  await page.locator('#canvas').click({ button: 'right', position: { x: 120, y: 140 } })
+  await page.locator('.menu .mt', { hasText: '适应窗口' }).waitFor()
+  await page.keyboard.press('Escape')
   const before = await bar(); assert.equal(before.length, 31)
   await page.locator('#palette button[data-t="text"]').click({ button: 'right' })
-  await page.getByText('在工具栏中隐藏“LaTeX 文本”').click()
+  assert.equal(await page.locator('.menu .mt', { hasText: '编辑三维工具栏' }).count(), 0)      // 点在工具上只有和它有关的
+  await page.getByText('从工具栏去掉“LaTeX 文本”').click()
   await page.locator('#palette button[data-t="text"]').waitFor({ state: 'detached' })
-  await page.locator('#palette button[data-t="net"]').click({ button: 'right' })
+  await page.evaluate(() => document.getElementById('palette').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 200 })))
   await page.getByText('编辑三维工具栏…').click()
   const main = page.locator('#prefs .lmain'), chip = t => page.locator(`#prefs .lchip[title="${t}"]`)
   await main.waitFor()
@@ -504,44 +619,97 @@ async function checkSpaceAssistant(page) {
   await page.click('#ai-close')
 }
 
-// 曲线面板和工具分开；按类别显示；网格工具；自定义工具和插件
+// 输入区：一行一个；粘贴多行；点开一行改；滑块；撤销；批量
+async function checkInputArea(page) {
+  const area = page.locator('#input'), objs = () => page.evaluate(() => JSON.parse(geo.call('save')).objects)
+  const count = n => page.waitForFunction(n => JSON.parse(geo.call('save')).objects.length === n, n)
+  const ready = s => page.waitForFunction(s => { const m = document.querySelector(s); return m?.dataset.ready && document.activeElement === m }, s)
+  const NEW = '#input [data-key=new] math-field', shot = n => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/in-${n}.png` })
+  const fresh = async () => { const h = page.locator('#input .in-tex.hint'); await (await h.count() ? h : page.locator(NEW)).click(); await ready(NEW) }
+  await page.evaluate(() => geo.call('new'))
+  if (await area.isVisible()) { await page.click('#b-input'); await area.waitFor({ state: 'hidden' }) }
+  await page.click('#b-input'); await ready(NEW)   // 空画板：打开就能写
+  // 真的一个键一个键打进公式框
+  for (const [keys, kind] of [['y=x^2', 'function'], ['x=2', 'implicit'], ['P=(0,3)', 'freePoint'], ['a=1', 'slider'], ['y=a*sin(x)', 'function'], ['正方形ABCD', 'polygon'], ['r=1+cos(θ)', 'polarCurve'], ['circle(A,B)', 'circle']]) {
+    const before = (await objs()).length
+    await page.keyboard.type(keys, { delay: 5 })
+    await page.waitForFunction(() => { const s = geo.call('state', { p: [0, 0] }).input; return s.new && !s.problem }, null, { timeout: 4000 }).catch(async () => { throw new Error(keys + '：' + JSON.stringify(await page.evaluate(() => [document.querySelector('#input [data-key=new] math-field').value, geo.call('state', { p: [0, 0] }).input.problem]))) })
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(n => JSON.parse(geo.call('save')).objects.length > n, before)
+    const made = (await objs()).slice(before).map(o => Object.keys(o.definition)[0])
+    assert.ok(made.some(k => k === kind || kind === 'implicit'), `${keys} → ${made}`)
+    await page.waitForFunction(s => document.querySelector(s)?.value === '' && document.activeElement === document.querySelector(s), NEW)   // 接着写下一行
+  }
+  await shot('typed')
+  // 写到一半：说清楚哪里不对，回车不丢字；撤销先不要正在打的字
+  let n = (await objs()).length
+  await page.keyboard.type('y=x+y(Q)', { delay: 5 }); await area.getByText('画板上没有叫 Q 的点').waitFor()
+  await page.keyboard.press('Enter'); await page.waitForTimeout(100)
+  assert.equal((await objs()).length, n); assert.ok(await page.locator(NEW).evaluate(m => m.value.length > 3))
+  await page.click('#b-undo'); await area.getByText('画板上没有叫 Q 的点').waitFor({ state: 'hidden' })
+  assert.equal((await objs()).length, n)
+  // 粘贴多行：对的画出来，错的标红，一步撤销
+  const paste = t => page.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('#input [data-key=new] [data-f]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, composed: true, cancelable: true })) }, t)
+  await page.evaluate(() => geo.call('new')); await fresh()
+  await paste('y=ax^2-2x-1\ny=x-1\nP=(0,3)\nx^2/9+y^2/4=1\ny=sqrt(x-1')
+  await area.getByText('5 行：画出 4 个，1 行要改').waitFor(); await area.getByText('少一个右括号').waitFor(); await count(5)
+  // 改好那一行
+  await area.locator('.in-row.wrong .in-tex').click(); await ready('#input .in-row.wrong math-field')
+  await page.keyboard.type('y=x+5', { delay: 5 }); await page.keyboard.press('Enter'); await count(6)
+  await area.locator('.in-row.wrong').waitFor({ state: 'detached' })
+  await page.evaluate(() => { geo.call('undo'); geo.call('undo') }); await count(0)
+  // 点一行在原处改；定义域、焦点；画布上的预览不进撤销，点画布就用上
+  await fresh(); await paste('y=x^2-1\nx^2/9+y^2/4=1'); await count(2)
+  await area.locator('.in-row .in-tex').first().click(); await ready('#input .in-row.open .in-head math-field')
+  await area.getByText('零点').waitFor(); await area.getByText('极小值点').waitFor(); await shot('open')
+  await area.getByLabel('x 到').or(area.locator('.in-box').nth(1)).first().click(); await page.keyboard.type('2'); await page.keyboard.press('Enter')
+  await page.waitForFunction(() => JSON.stringify(JSON.parse(geo.call('save')).objects[0].definition).includes('2'))
+  await area.locator('.in-row .in-tex').last().waitFor()
+  await area.locator('.in-row').nth(1).locator('.in-tex').click(); await area.getByRole('button', { name: '焦点', exact: true }).click(); await count(4)
+  await area.getByRole('button', { name: '焦点', exact: true }).click(); await count(2)
+  // 圆点：显示、隐藏
+  const dot = area.locator('.in-row .in-dot').first(); await dot.click()
+  await page.waitForFunction(() => JSON.parse(geo.call('save')).objects[0].hidden); await dot.click()
+  await page.waitForFunction(() => !JSON.parse(geo.call('save')).objects[0].hidden)
+  // “＋”菜单、批量输入
+  await area.locator('.in-plus').click(); await page.getByRole('menuitem', { name: '分段函数' }).click(); await count(3); await shot('piece')
+  await area.locator('[data-menu=more]').click(); await page.getByRole('menuitem', { name: '批量输入…' }).click()
+  await page.waitForFunction(() => document.activeElement?.matches('.in-batch textarea'))
+  await page.keyboard.type('a=2\ny=ax'); await area.getByRole('button', { name: '画出来' }).click(); await count(5)
+  // 滑块在行里拖
+  await area.locator('input[type=range]').evaluate(i => { i.value = 3; i.dispatchEvent(new Event('input', { bubbles: true })) })
+  await page.waitForFunction(() => JSON.stringify(JSON.parse(geo.call('save'))).includes('"value":3'))
+  // 五十行粘贴不卡
+  await page.evaluate(() => geo.call('new')); await fresh()
+  const t = Date.now(); await paste(Array.from({ length: 50 }, (_, i) => i % 10 === 9 ? 'y=(x' : `y=x^2-${i}x`).join('\n')); await count(45)
+  const used = Date.now() - t; assert.ok(used < 4000, '粘贴 50 行 ' + used); await shot('fifty')
+  await page.evaluate(() => geo.call('new')); await page.click('#b-input'); await area.waitFor({ state: 'hidden' })
+}
+
+// 输入区和工具分开；按类别显示；网格工具；自定义工具和插件
 async function checkGroupFeatures(page, native) {
   const canvas = page.locator('#canvas'), pick = t => page.click(`#palette [data-t="${t}"]`)
   const objects = () => page.evaluate(() => JSON.parse(geo.call('save')).objects)
   const kinds = async () => (await objects()).map(o => Object.keys(o.definition)[0])
   await page.evaluate(() => geo.call('new'))
-  await pick('function')
-  await page.locator('#curve').waitFor()
-  // 换工具：面板不动，两个按钮各亮各的
+  const field = '#input [data-key=new] math-field', focused = () => page.waitForFunction(s => { const m = document.querySelector(s); return m?.dataset.ready && document.activeElement === m }, field)
+  await pick('function')   // 等于新写一行 y=
+  await focused()
+  await page.keyboard.type('x+1', { delay: 20 })
+  // 换工具：输入区不动，写对了的先用上
   await pick('point')
   await page.locator('#palette [data-t="point"].on').waitFor()
-  const cls = t => page.locator(`#palette [data-t="${t}"]`).getAttribute('class')
-  assert.ok(await page.locator('#curve').evaluate(c => !c.classList.contains('parked') && c.offsetHeight > 150))
-  assert.deepEqual([await cls('function'), await cls('point')], ['open', 'on'])
-  // 收成一行还能写；画布上按 Esc 只退出工具
-  await page.click('#curve-park')
-  await page.waitForFunction(() => document.querySelector('#curve.parked math-field[data-ready]'))
-  const parked = () => page.locator('#curve').evaluate(c => [c.offsetHeight, c.querySelector('math-field').offsetWidth])
-  assert.ok((await parked())[0] < 64 && (await parked())[1] > 300, '收成一行 ' + await parked())
-  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-row.png' })
-  await page.keyboard.press('Escape')
-  assert.ok(await page.locator('#curve').isVisible())
-  await page.locator('#curve math-field').evaluate(m => { m.focus(); m.executeCommand('selectAll') })
-  await page.keyboard.type('x+1', { delay: 20 })
-  await page.keyboard.press('Enter')
   await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 1)
-  await page.locator('#curve-ok').getByText('新建下一条').waitFor()
-  await page.click('#curve-park')
-  await page.waitForFunction(() => document.querySelector('#curve:not(.parked) math-field[data-ready]'))
-  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/c-full.png' })
-  // 光标在式子框里时点一下画布，单字母快捷键就归画布；F 是面板的开关
-  await page.locator('#curve math-field').first().evaluate(m => m.focus())
+  assert.ok(await page.locator('#input').isVisible())
+  // 画布上按 Esc 只退出工具；光标在框里时点一下画布，单字母快捷键就归画布
+  await page.keyboard.press('Escape')
+  assert.ok(await page.locator('#input').isVisible())
+  await page.locator('#input .in-tex.hint').click(); await focused()
   await canvas.click({ position: { x: 60, y: 60 } })
   await page.keyboard.press('p')
   await page.locator('#palette [data-t="point"].on').waitFor()
-  assert.ok(await page.locator('#curve').isVisible())
-  await page.keyboard.press('f')
-  await page.locator('#curve').waitFor({ state: 'hidden' })
+  await page.click('#b-input')
+  await page.locator('#input').waitFor({ state: 'hidden' })
   await page.locator('#palette [data-t="point"].on').waitFor()
   assert.equal((await kinds()).length, 1)
   await pick('grid')
@@ -555,18 +723,15 @@ async function checkGroupFeatures(page, native) {
   await pick('point')
   await canvas.click({ position: { x: 300, y: 300 } })
   await pick('function')
-  await page.waitForFunction(() => document.querySelector('#curve math-field[data-ready]'))
-  const write = async t => {
-    await page.locator('#curve math-field').first().evaluate(m => { m.focus(); m.executeCommand('selectAll') })
-    await page.keyboard.type(t, { delay: 20 })
-  }
+  await focused()
+  const write = async v => { await page.locator(field).evaluate(m => { m.focus(); m.executeCommand('selectAll') }); await page.keyboard.type(v, { delay: 20 }) }
   await write('y=x+y(Q)')
-  await page.locator('#curve').getByText('画板上没有叫 Q 的点').waitFor()
+  await page.locator('#input').getByText('画板上没有叫 Q 的点').waitFor()
   await write('y=5x+y(A)-x(A)')
-  await page.locator('#curve').getByText('画板上没有叫 Q 的点').waitFor({ state: 'hidden' })
-  await page.click('#curve-ok')
+  await page.locator('#input').getByText('画板上没有叫 Q 的点').waitFor({ state: 'hidden' })
+  await page.keyboard.press('Enter')
   await page.waitForFunction(() => JSON.parse(geo.call('save')).objects.length === 2)
-  await page.click('#curve-cancel')
+  await page.click('#b-input'); await page.locator('#input').waitFor({ state: 'hidden' })
   await pick('select')
   const shot = () => canvas.screenshot({ clip: undefined })
   const before = await shot()
@@ -594,7 +759,7 @@ async function checkGroupFeatures(page, native) {
   // 参数：填错了说明原因，填对了下一次就用上；带的设置可以一起改
   const withParams = JSON.stringify({ name: '测试插件', version: '2', tools: [{ name: '定长圆', inputs: ['A'], script: 'A=(0,0)\nc=circleRadius(A,"@r")', params: [{ name: 'r', title: '半径', value: 2, max: 9 }] }], preset: { settings: { labelSize: 21 } } })
   assert.equal(await page.evaluate(v => geo.call('installPlugin', { v }), withParams), '')
-  await page.locator('#modal').getByText('16 → 21').waitFor()
+  await page.locator('#modal').getByText('20 → 21').waitFor()
   await page.locator('#modal').getByRole('button', { name: '更新', exact: true }).click()
   await page.locator('#modal').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('#palette [data-t^="plugin:"]').count(), 1)
@@ -637,6 +802,349 @@ async function checkGroupFeatures(page, native) {
   assert.ok((await said).startsWith('已经是最新版'))
 }
 
+// 吸附落点：线段从圆心拉到离圆 -9…9 像素内落到圆上；20 像素外和按住暂停吸附键（Mac 为 Alt、Windows 为 Shift）离圆 4 像素都是自由点
+async function checkSnapLanding(browser, page, native) {
+  const runOn = async (p, pauseKey, zooms, onlyPause = false) => {
+    const box = await p.locator('#canvas').boundingBox()
+    const reset = async zoom => {
+      await p.evaluate(z => {
+        geo.call('new')
+        geo.call('script', { v: 'O = point(0, 0)\nc = circleRadius(O, "3")' })
+        geo.call('run', { v: 'cmd:standardView' })
+        geo.call('zoomTo', { x: z })
+      }, zoom)
+      await p.click('#palette [data-t="segment"]')
+      return p.evaluate(() => {
+        const [qx, qy] = geo.call('where', { v: 'O' })
+        const scale = JSON.parse(geo.call('save')).view.scale
+        return { qx, qy, rPx: 3 * scale }
+      })
+    }
+    const drawTo = async (geom, angle, dp, holdKey = null) => {
+      const ox = box.x + geom.qx, oy = box.y + box.height - geom.qy
+      const dist = geom.rPx + dp
+      const tx = ox + Math.cos(angle) * dist, ty = oy - Math.sin(angle) * dist
+      await p.mouse.click(ox, oy)
+      if (holdKey) await p.keyboard.down(holdKey)
+      try {
+        await p.mouse.move(tx, ty)
+        await p.mouse.click(tx, ty)
+      } finally {
+        if (holdKey) await p.keyboard.up(holdKey)
+      }
+      return p.evaluate(() => {
+        const objs = JSON.parse(geo.call('save')).objects
+        const seg = objs.find(o => o.definition.lineThrough)
+        const end = objs.find(o => o.id === seg?.definition.lineThrough.b)
+        const [, , wx, wy] = end ? geo.call('where', { v: end.name }) : []
+        return { def: end ? Object.keys(end.definition)[0] : '', dist: end ? Math.hypot(wx, wy) : NaN }
+      })
+    }
+    const cases = [[-9, 0.35], [-4, 1.2], [0, 2.35], [5, 3.85], [9, 5.25]]
+    for (const zoom of zooms) {
+      if (!onlyPause) {
+        for (const [dp, angle] of cases) {
+          const g = await reset(zoom)
+          const got = await drawTo(g, angle, dp)
+          assert.equal(got.def, 'pointOnCircle', `缩放 ${zoom}% 偏移 ${dp}px 应吸到圆上`)
+          assert.ok(Math.abs(got.dist - 3) < 1e-6, `缩放 ${zoom}% 偏移 ${dp}px 距离偏差：${got.dist}`)
+        }
+        for (const [dp, angle] of [[22, 0.8], [-22, 2.1]]) {
+          const g = await reset(zoom)
+          const got = await drawTo(g, angle, dp)
+          assert.equal(got.def, 'freePoint', `缩放 ${zoom}% 偏移 ${dp}px 应是自由点`)
+          assert.ok(Math.abs(got.dist - 3) > 0.2, `缩放 ${zoom}% 偏移 ${dp}px 不应贴到圆上：${got.dist}`)
+        }
+      }
+      for (const [dp, angle] of [[4, 1.45], [-4, 4.45]]) {
+        const g = await reset(zoom)
+        const got = await drawTo(g, angle, dp, pauseKey)
+        assert.equal(got.def, 'freePoint', `缩放 ${zoom}% 按 ${pauseKey} 偏移 ${dp}px 应是自由点`)
+        assert.ok(Math.abs(got.dist - 3) > 0.03, `缩放 ${zoom}% 按 ${pauseKey} 偏移 ${dp}px 不应贴到圆上：${got.dist}`)
+      }
+    }
+  }
+  // 当前页模拟 Win32（默认暂停吸附键为 Shift）
+  await runOn(page, 'Shift', [100, 140])
+  await page.evaluate(() => { geo.call('new'); geo.call('run', { v: 'cmd:standardView' }) })
+  // Mac 平台下默认暂停吸附键为 Alt（⌥）
+  const ctx = await browser.newContext({ viewport: { width: 1420, height: 900 }, deviceScaleFactor: 1.25 })
+  const macPage = await ctx.newPage()
+  macPage.setDefaultTimeout(7000)
+  await macPage.addInitScript(() => {
+    if (window !== window.top) return
+    localStorage.clear()
+    localStorage.setItem('geosketch-intro-shown', '1'); localStorage.setItem('geosketch.guideShown', '{"v":"layout-1"}')
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+  })
+  try {
+    if (native) {
+      await macPage.route('https://geosketch.test/**', r => r.fulfill({ path: path.join(windowsSite, new URL(r.request().url()).pathname) }))
+      await macPage.goto('https://geosketch.test/index.html')
+    } else await macPage.goto(pathToFileURL(path.join(site, 'GeoSketch.html')).href)
+    await macPage.waitForFunction(() => window.geo)
+    await runOn(macPage, 'Alt', [100, 140], true)
+  } finally { await ctx.close() }
+}
+
+
+// 重排后的界面：新用户的默认、全部工具面板（搜索、拖进工具栏、换工作区）、更多、右侧栏折叠和模板页
+// 从旧版升级来的：先问要不要换成“标准”，再走引导；第二次打开不再出现
+async function checkUpgrade(browser) {
+  for (const yes of [true, false]) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }), page = await ctx.newPage()
+    await page.addInitScript(() => { if (window === window.top && !localStorage.getItem('geosketch-intro-shown')) { localStorage.setItem('geosketch-intro-shown', '1') } })
+    const open = async () => { await page.goto(pathToFileURL(path.join(site, 'GeoSketch.html')).href); await page.waitForFunction(() => window.geo && !document.getElementById('app').hidden) }
+    const ws = () => page.evaluate(() => geo.call('workspaces').find(w => w[2] === '1')[1])
+    await open(); assert.equal(await ws(), '常用')
+    await page.locator('.g-card b', { hasText: '界面重新排过了' }).waitFor()
+    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/w-ask.png' })
+    await page.getByRole('button', { name: yes ? '换成“标准”' : '保持原来的' }).click()
+    await page.locator('.g-card b', { hasText: '选工具' }).waitFor(); assert.equal(await ws(), yes ? '标准' : '常用')
+    await page.getByRole('button', { name: '跳过' }).click(); await page.locator('#guide').waitFor({ state: 'detached' })
+    await open(); await page.waitForTimeout(300)
+    assert.equal(await page.locator('#guide').count(), 0); assert.equal(await ws(), yes ? '标准' : '常用')
+    await ctx.close()
+  }
+}
+
+// “构造”“变换”两个菜单；单栏：一格一组，停上去往右展开剩下的，点了就换成它；窗口矮了不用滚动
+async function checkMenusAndSingle(page, native) {
+  const menu = page.locator('.menu'), cells = () => page.locator('#palette button').evaluateAll(l => l.map(b => b.dataset.t)), fly = page.locator('.fly'), tool = () => page.evaluate(() => geo.call('state', { p: [0, 0] }).tool)
+  const shot = async n => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + n + (native ? '-win' : '') + '.png' }) }
+  await page.click('#menus [data-m="构造"]'); await menu.waitFor(); await shot('bar-menu')
+  assert.deepEqual((await menu.locator('.mt').allInnerTexts()).slice(0, 4), ['中点', '等分点', '交点', '垂线']); assert.ok(await menu.locator('.mi path, .mi circle').count() > 10)
+  await page.hover('#menus [data-m="变换"]'); await menu.locator('.mt', { hasText: '自由变换' }).waitFor(); assert.equal(await menu.count(), 1); assert.equal(await page.locator('#menus .open').innerText(), '变换')
+  await page.click('#menus [data-m="变换"]'); assert.equal(await menu.count(), 0); assert.equal(await page.locator('#menus .open').count(), 0)
+  await page.click('#menus [data-m="构造"]'); await menu.locator('.mt', { hasText: '平行线' }).click(); assert.equal(await tool(), 'parallel')
+  await page.locator('#b-tools.on', { hasText: '平行线' }).waitFor()
+  // 单栏
+  const two = await cells()
+  await page.click('#palette', { button: 'right', position: { x: 60, y: 2 } }); await menu.locator('.mt', { hasText: '单栏' }).click(); await page.locator('#tools.one').waitFor()
+  const one = await cells(); assert.equal(one.length, 17); assert.deepEqual(one.slice(0, 3), ['select', 'trim', 'point'])
+  assert.equal(await page.locator('#tools').evaluate(e => e.offsetWidth), await page.locator('#tools.names').count() ? 62 : 48)
+  await page.hover('#palette [data-t="circle"]'); await fly.waitFor(); await shot('bar-single')
+  assert.deepEqual(await fly.locator('span').allInnerTexts(), ['定半径圆', '过三点圆']); assert.equal(await page.locator('.tool-hint').count(), 0)
+  // 移到旁边一格换过去；经过缝隙移到展开的那一排不收起
+  await page.hover('#palette [data-t="line"]'); await fly.locator('[data-t="ray"]').waitFor(); await page.hover('#palette [data-t="circle"]'); await fly.locator('[data-t="circle3"]').waitFor()
+  await fly.locator('[data-t="circle3"]').hover(); await page.waitForTimeout(260); await fly.locator('[data-t="circle3"]').click()
+  assert.equal(await tool(), 'circle3'); await fly.waitFor({ state: 'detached' }); await page.locator('#palette [data-t="circle3"].on').waitFor()
+  await page.mouse.move(700, 400); await page.hover('#palette [data-t="ellipse"]'); await fly.waitFor(); await page.mouse.move(700, 400); await fly.waitFor({ state: 'detached' })
+  // 只有一个工具的格子还是提示卡片
+  await page.hover('#palette [data-t="arc"]'); await page.locator('.tool-hint').waitFor(); await page.mouse.move(700, 400)
+  const size = page.viewportSize(), slack = () => page.locator('#palette').evaluate(p => p.scrollHeight - p.clientHeight)
+  for (const h of [680, 720, 800, 1100]) { await page.setViewportSize({ width: 1100, height: h }); await page.waitForTimeout(80); assert.ok(await slack() <= 1, '单栏 ' + h); await shot('bar-single-' + h) }
+  await page.evaluate(() => geo.call('toggleSingle')); await page.locator('#tools:not(.one)').waitFor(); assert.equal((await cells()).length, two.length)
+  for (const h of [680, 720, 800]) { await page.setViewportSize({ width: 1100, height: h }); await page.waitForTimeout(80); assert.ok(await slack() <= 1, '双栏 ' + h); await shot('bar-double-' + h) }
+  await page.setViewportSize(size); await page.click('#palette [data-t="select"]')
+}
+
+// Windows：第一行顶栏，第二行标签；切换、关闭、换位置、改名、拖动窗口都交给窗口那边
+async function checkTabs(page) {
+  const tabs = page.locator('#tabs .tab'), log = async () => page.evaluate(() => host.log.splice(0).filter(l => l[0] !== 'title' || l[1].name !== '未命名')), item = t => page.locator('.menu .mt', { hasText: t }).first()
+  const box = q => page.locator(q).first().boundingBox(), names = () => page.locator('#tabs .tab span').allInnerTexts()
+  // 按钮的大小跟着网页；引导开着时一起变暗，结束后恢复
+  const start = await log(); assert.deepEqual(start[0], ['window', { op: 'scale', scale: 1.25 }]); assert.deepEqual(start.slice(1).map(l => l[1].op + l[1].v), ['dim60', 'dim0', 'dim60', 'dim0'])
+  assert.deepEqual(await names(), ['圆锥曲线', '未命名', '● 导数大题']); assert.equal(await page.locator('#tabs .on').innerText().then(t => t.split('\n')[0]), '未命名')
+  const h = await box('header'), t = await box('#tabs'), m = await box('main'), side = await box('#b-side')
+  assert.deepEqual([h.y, h.height, t.y, t.height, m.y], [0, 42, 42, 34, 76]); assert.ok(side.x + side.width <= 1420 - 138, '给窗口按钮留的地方'); assert.ok(!await page.locator('#doc-name').isVisible())
+  await tabs.nth(0).click(); assert.deepEqual(await log(), [['tab', { op: 'pick', id: 7, x: 0 }]])
+  await tabs.nth(1).click(); assert.deepEqual(await log(), [])
+  await tabs.nth(2).hover(); await tabs.nth(2).locator('.x').click(); await tabs.nth(0).click({ button: 'middle' }); await page.click('[aria-label="新建画板"]')
+  assert.deepEqual(await log(), [['tab', { op: 'close', id: 3 }], ['tab', { op: 'close', id: 7 }], ['tab', { op: 'new' }]])
+  // 拖第一张到最后：松手才说，并切过去
+  const a = await tabs.nth(0).boundingBox(), c = await tabs.nth(2).boundingBox()
+  await page.mouse.move(a.x + 30, a.y + 12); await page.mouse.down(); await page.mouse.move(a.x + 80, a.y + 12); await page.mouse.move(c.x + c.width - 5, c.y + 12, { steps: 4 }); assert.deepEqual(await log(), [])
+  await page.mouse.up(); assert.deepEqual(await log(), [['tab', { op: 'move', id: 7, to: 2 }], ['tab', { op: 'pick', id: 7, x: 0 }]]); assert.deepEqual(await names(), ['未命名', '● 导数大题', '圆锥曲线'])
+  // 改名：双击自己；Esc 不改；别的标签不能改
+  await tabs.nth(0).dblclick(); const input = page.locator('#tabs input'); await input.fill('外接圆'); await input.press('Enter')
+  assert.deepEqual(await log(), [['title', { name: '外接圆', changed: false }]]); assert.equal(await page.locator('#doc-name').inputValue(), '外接圆'); assert.equal((await names())[0], '外接圆')
+  await tabs.nth(0).click({ button: 'right' }); await item('改名').click(); await input.fill('不要'); await input.press('Escape'); assert.equal((await names())[0], '外接圆'); assert.equal((await log()).length, 0)
+  await tabs.nth(1).click({ button: 'right' }); assert.equal(await item('改名').count(), 0); await item('移到新窗口').click(); await tabs.nth(1).click({ button: 'right' }); await item('关闭其他画板').click()
+  assert.deepEqual(await log(), [['tab', { op: 'detach', id: 3 }], ['tab', { op: 'closeOthers', id: 3 }]])
+  // 空处：拖动、双击、右键归窗口；按钮、标签上不算
+  for (const y of [20, 60]) { await page.mouse.move(700, y); await page.mouse.down(); await page.mouse.move(702, y); await page.mouse.move(712, y + 3); await page.mouse.move(730, y); await page.mouse.up() }
+  await page.mouse.dblclick(700, 20); await page.mouse.click(700, 60, { button: 'right' })
+  assert.deepEqual(await log(), [['window', { op: 'drag' }], ['window', { op: 'drag' }], ['window', { op: 'zoom' }], ['window', { op: 'menu' }]]); assert.equal(await page.locator('.menu').count(), 0)
+  await page.mouse.move(60, 20); await page.mouse.down(); await page.mouse.move(120, 20, { steps: 3 }); await page.mouse.up(); await page.keyboard.press('Escape'); await page.mouse.move(700, 400); assert.deepEqual(await log(), [])
+  // 很多张：左右滚，自己这张露出来，有“全部画板”
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/tabs-3.png' })
+  await page.evaluate(() => { host.list = Array.from({ length: 40 }, (_, i) => ({ id: i === 33 ? 1 : 100 + i, title: i === 33 ? '外接圆' : '画板 ' + (i + 1), changed: i % 9 === 0 })); host.send() })
+  assert.equal(await tabs.count(), 40); const on = await box('#tabs .on'), all = await box('[aria-label="全部画板"]')
+  assert.ok(on.x >= 0 && on.x + on.width <= all.x + 1 && all.x + all.width < 1420 - 40, JSON.stringify([on, all]))
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/tabs-40.png' })
+  await page.click('[aria-label="全部画板"]'); assert.equal((await log())[0][1].op, 'list')
+  await page.mouse.move(400, 60); await page.mouse.wheel(0, -5000); await page.waitForTimeout(60); assert.equal(await page.locator('.tabs-row').evaluate(e => e.scrollLeft), 0)
+  await page.evaluate(() => { host.list = [{ id: 1, title: '未命名', changed: false }]; host.send(); document.getElementById('doc-name').value = '未命名' })
+  assert.equal(await tabs.count(), 1); assert.ok(!await page.locator('[aria-label="全部画板"]').isVisible())
+}
+
+async function checkLayout(page, native) {
+  const bar = () => page.locator('#palette button').evaluateAll(l => l.map(b => b.dataset.t)), item = t => page.locator('.menu .mt', { hasText: t }).first()
+  const visible = id => page.locator('#' + id).isVisible(), ws = () => page.evaluate(() => geo.call('workspaces').find(w => w[2] === '1')[1])
+  let first = await bar()
+  assert.equal(await ws(), '标准'); assert.equal(first.length, 22); assert.deepEqual(first.slice(0, 4), ['trim', 'select', 'ellipse', 'point'])
+  assert.equal(await page.locator('#palette [data-t="segment"] .tname').innerText(), '线段')
+  for (const id of ['b-motion', 'b-help']) assert.ok(!await visible(id), id)
+  // 新用户：六步引导，不问工作区；演示时工具栏临时换成“立体几何”，演示完换回来，设置没动
+  const card = page.locator('.g-card b'), next = () => page.locator('.g-card .primary').click()
+  assert.equal(await card.innerText(), '选工具，到画布上点'); await page.locator('.g-pop').waitFor()
+  await next(); await page.locator('.g-card b', { hasText: '直接写式子' }).waitFor()
+  await next(); await page.locator('.g-snap').waitFor(); await next(); await page.locator('#guide .tool-hint').waitFor()
+  await next(); await page.locator('#palette [data-t="section"]').waitFor(); assert.ok(await visible('toolpanel')); await page.locator('#palette [data-t="triangleCenters"]').waitFor()
+  await page.keyboard.press('ArrowRight'); await page.locator('.g-card b', { hasText: '放进试卷' }).waitFor(); assert.ok(!await visible('toolpanel'))
+  await next(); await page.locator('#guide').waitFor({ state: 'detached' }); await page.waitForTimeout(60)
+  assert.deepEqual(await bar(), first); assert.equal(await ws(), '标准')
+  assert.equal(await page.evaluate(() => geo.call('guide').length), 0)                 // 看过就不再来
+  await page.click('#b-more'); await item('新手引导').click(); await page.locator('#guide').waitFor(); await page.keyboard.press('Escape'); await page.locator('#guide').waitFor({ state: 'detached' })
+  await page.locator('#blank').waitFor()
+  if (native) await checkTabs(page)
+  await checkMenusAndSingle(page, native)
+  await page.evaluate(() => geo.call('workspace', { v: 'builtin.basic' })); await page.locator('#palette [data-t="midpoint"]').waitFor()
+  first = await bar(); assert.equal(first.length, 16)
+  // 搜索，回车就用；不在工具栏里的工具写在最下面
+  await page.click('#b-tools'); await page.fill('#tp-q', '轨迹'); await page.keyboard.press('Enter')
+  assert.ok(!await visible('toolpanel')); await page.locator('#b-tools.on', { hasText: '轨迹' }).waitFor()
+  await page.click('#palette [data-t="select"]')
+  // Esc 先清空搜索，再收起；点外面也收起
+  await page.click('#b-tools'); await page.fill('#tp-q', '没有这个'); await page.locator('#tp-list .cap').waitFor()
+  await page.keyboard.press('Escape'); assert.equal(await page.locator('#tp-list h3').count(), 6)
+  await page.keyboard.press('Escape'); assert.ok(!await visible('toolpanel'))
+  await page.click('#b-tools'); await page.mouse.click(1000, 300); assert.ok(!await visible('toolpanel'))
+  // 拖到“中点”上：放在它后面；右键去掉；恢复
+  await page.click('#b-tools'); await page.locator('#tp-list [data-t="solid"]').dragTo(page.locator('#palette [data-t="midpoint"]'))
+  await page.locator('#palette [data-t="solid"]').waitFor()
+  let now = await bar(); assert.equal(now.indexOf('solid'), now.indexOf('midpoint') + 1); assert.ok(await visible('toolpanel'))
+  await page.locator('#tp-list [data-t="solid"].pinned').click({ button: 'right' }); await item('从工具栏去掉').click()
+  await page.locator('#palette [data-t="solid"]').waitFor({ state: 'detached' })
+  await page.locator('#tp-ws .chip', { hasText: '新建' }).click(); assert.equal(await ws(), '我的工作区')
+  page.once('dialog', d => d.accept())
+  await page.locator('#tp-ws .chip.on').click({ button: 'right' }); await item('删除').click()
+  await page.locator('#tp-ws .chip', { hasText: '简洁' }).click()
+  await page.locator('#tp-list [data-t="solid"]').click({ button: 'right' }); await item('放进工具栏').click(); await page.locator('#palette [data-t="solid"]').waitFor()
+  await page.locator('#tp-ws .chip.on', { hasText: '简洁' }).click({ button: 'right' }); await item('恢复').click(); await page.waitForTimeout(50); assert.deepEqual(await bar(), first)
+  await page.click('#tp-names'); await page.locator('.tname').first().waitFor({ state: 'hidden' }); await page.click('#tp-names')
+  await page.keyboard.press('Escape')
+  // 单击空白处，在画板属性里开关坐标轴、网格，各管各的；全关了再开不会多出一套
+  const sw = n => page.locator('#p-i .tog', { hasText: n }).filter({ hasNotText: '对齐' }).locator('input').first(), axes = () => page.evaluate(() => [...document.querySelectorAll('#p-i .tog')].filter(x => /^(坐标轴|网格)/.test(x.textContent)).map(x => x.querySelector('input').checked).join())
+  assert.equal(await axes(), 'false,false')
+  await sw('网格').click(); await page.locator('#blank').waitFor({ state: 'hidden' }); assert.equal(await axes(), 'false,true')
+  await sw('坐标轴').click(); await page.waitForTimeout(60); assert.equal(await axes(), 'true,true')
+  await sw('网格').click(); await page.waitForTimeout(60); assert.equal(await axes(), 'true,false')
+  await sw('坐标轴').click(); await page.waitForTimeout(60); assert.equal(await axes(), 'false,false')
+  await sw('坐标轴').click(); await page.waitForTimeout(60); assert.equal(await axes(), 'true,false')
+  // 更多：模板；右侧栏标题跟着换
+  await page.click('#b-more'); assert.equal(await item('坐标系').count(), 0); await page.keyboard.press('Escape')
+  await page.evaluate(() => geo.call('new'))
+  await page.click('#b-more'); await item('模板').click(); await page.locator('#side-title', { hasText: '模板' }).waitFor()
+  await page.click('#side-back'); await page.locator('#side-title', { hasText: '画板' }).waitFor()
+  await page.locator('#p-i .item', { hasText: '模板' }).click(); await page.click('#side-back')
+  await page.evaluate(() => { geo.call('new'); geo.call('script', { v: 'A = (0,0)\nB = (4,0)\nC = (1,3)\nt = polygon(A,B,C)' }) })
+  await page.mouse.click(1000, 850); await page.keyboard.press('Control+a'); await page.locator('#side-title', { hasText: '选中了 4 个' }).waitFor()
+  const fold = page.locator('#p-i h3.fold button', { hasText: '隐藏、锁定' })
+  assert.equal(await page.locator('#p-i .row', { hasText: '显示条件' }).count(), 0)
+  await fold.click(); await page.locator('#p-i .row', { hasText: '显示条件' }).waitFor()
+  await fold.click(); await page.locator('#p-i .row', { hasText: '显示条件' }).waitFor({ state: 'detached' })
+  // 输入：开、关输入区
+  await page.click('#b-input'); await page.locator('#input').waitFor(); await page.click('#b-input'); await page.locator('#input').waitFor({ state: 'hidden' })
+  assert.deepEqual(await page.locator('#menus button').allInnerTexts(), ['文件', '编辑', '显示', '构造', '变换', '插件', '帮助'])
+  await page.click('#menus [data-m="编辑"]'); await item('隐藏和显示').waitFor(); await page.keyboard.press('Escape')
+  // 后面的检查用“常用”、每个工具一格
+  await page.evaluate(() => { geo.call('new'); geo.call('workspace', { v: 'builtin.common' }); geo.call('toggleFolded') })
+  await page.locator('#palette [data-t="rotate"]').waitFor()
+}
+
+async function checkBatch23(page, native) {
+  const canvas = page.locator('#canvas'), hint = page.locator('.tool-hint')
+  const segment = page.locator('#palette [data-t="segment"]')
+  const item = text => page.locator('.menu .mt', { hasText: text })
+  const shot = async (name, clip) => {
+    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + name + '-' + (native ? 'dark' : 'light') + '.png', clip })
+  }
+  await page.emulateMedia({ colorScheme: native ? 'dark' : 'light' })
+  await segment.hover()
+  assert.equal(await hint.count(), 0)
+  await hint.waitFor()
+  assert.match(await hint.innerText(), /依次点击两点/)
+  const box = await hint.boundingBox(), bar = await page.locator('#palette').boundingBox()
+  assert.ok(box.x >= bar.x + bar.width)
+  await shot('card', { x: 0, y: Math.max(0, box.y - 54), width: 391, height: 275 })
+  await page.locator('#palette [data-t="point"]').hover()
+  await hint.locator('b', { hasText: '点' }).waitFor({ timeout: 500 })
+  await page.mouse.down()
+  assert.equal(await hint.count(), 0)
+  await page.mouse.up()
+  await page.mouse.move(1,1)
+  const assign = async v => {
+    await page.evaluate(v => {
+      geo.call('openSettings')
+      geo.call('assign', { k: 'tool:midpoint', v })
+      geo.call('saveSettings')
+    }, v)
+    await page.waitForTimeout(150)
+  }
+  await assign('opt+shift+j')
+  const midpoint = page.locator('#palette [data-t="midpoint"]')
+  await midpoint.evaluate(b => {
+    const buttons = [...document.querySelectorAll('#palette button')]
+    buttons[buttons.indexOf(b) - 1].focus()
+  })
+  await page.keyboard.press('Tab')
+  await hint.waitFor()
+  assert.match(await hint.innerText(), /Alt\+Shift\+J/)
+  await segment.click()
+  await canvas.click({ position: { x: 200, y: 340 } })
+  await canvas.click({ position: { x: 600, y: 340 } })
+  await page.locator('#palette [data-t="select"]').click()
+  await canvas.click({ button: 'right', position: { x: 400, y: 340 } })
+  await shot('right')
+  await item('线段 AB').waitFor()
+  assert.match(await item('中点').innerText(), /Alt\+Shift\+J/)
+  await item('图形变换').hover()
+  await item('旋转').waitFor()
+  await shot('segment-menu')
+  await item('中点').click()
+  assert.equal((await page.evaluate(() => geo.call('names'))).length, 4)
+  await assign('')
+  await midpoint.hover()
+  await hint.waitFor()
+  assert.equal(await hint.locator('span').count(), 0)
+  await assign(null)
+  await page.mouse.move(1,1)
+  await page.evaluate(() => geo.call('new'))
+  await page.emulateMedia({ colorScheme: 'light' })
+}
+
+async function checkBatch24(page) {
+  const side = page.locator('#side')
+  const script = 'A=(-3,-2)\nB=(3,-2)\nC=(2,2)\nD=(-3,2)\np=polygon(A,B,C,D) [fill=0.12,width=2]'
+  assert.equal(await page.evaluate(v => geo.call('script', { v }), script), '')
+  await page.locator('#canvas').click()
+  const button = name => side.getByRole('button', { name, exact: true }).first()
+  const info = () => page.evaluate(() => JSON.parse(geo.call('save')).objects.find(o => o.name === 'p').polygonInfo)
+  await button('修改 AB').click(); await page.waitForFunction(() => document.activeElement.matches('#p-i .value input'))
+  await side.getByRole('textbox', { name: 'AB', exact: true }).fill('5')
+  await page.keyboard.press('Enter')
+  await button('隐藏已标出的边长').waitFor()
+  assert.deepEqual((await info()).marked, [0])
+  await side.locator('h3.fold button', { hasText: '内角' }).click()
+  await button('修改 ∠A').click(); await page.waitForFunction(() => document.activeElement.matches('#p-i .value input')); await page.keyboard.press('Escape'); await side.locator('.value input').waitFor({ state: 'detached' })
+  await button('修改 ∠A').click()
+  await side.getByRole('textbox', { name: '∠A', exact: true }).fill('75')
+  await button('确定').click()
+  await button('隐藏已标出的内角').waitFor()
+  assert.deepEqual((await info()).marked, [0, -1])
+  assert.equal(await button('修改 AB').getAttribute('aria-description'), '5')
+  await button('锁定 AB').click()
+  await button('解锁 AB').waitFor()
+  assert.equal((await info()).locks.length, 1)
+  await button('解锁 AB').click()
+  await side.locator('select[aria-label="设为特殊图形"]').selectOption({ label: '矩形' })
+  await side.locator('select[aria-label="设为 · 矩形"]').waitFor()
+  assert.equal((await info()).shape, 'rectangle')
+  await page.evaluate(() => geo.call('new'))
+}
+
 async function check(browser, native) {
   const page = await browser.newPage({ viewport: { width: 1420, height: 900 }, deviceScaleFactor: 1.25 })
   const errors = []
@@ -644,11 +1152,12 @@ async function check(browser, native) {
   page.setDefaultTimeout(7000)
   await page.addInitScript(win => {
     if (window !== window.top) return // 假剪贴板和偏好只注入画板，沙盒子页面不能访问存储
-    localStorage.setItem('geosketch-intro-shown', '1')
     if (win) localStorage.setItem('geosketch.aiConfig', JSON.stringify({ v: btoa(JSON.stringify({ provider: 'custom', entries: { custom: { key: '', model: 'fake', baseURL: 'http://127.0.0.1:9/v1', vision: true } }, confirms: true })) }))
     Object.defineProperty(navigator, 'platform', { value: 'Win32' })
     window.copies = []
-    if (win) window.geoNative = { slot: 1, version: '0.4.2-dev+test.1224', title() {}, write: async r => { copies.push([r.png, r.flat]); (window.vectors ??= []).push(r.svg); (window.emfs ??= []).push(!!r.emf) } }
+    // 桌面端的窗口：三张画板，网页是第二张；操作都记下来
+    const host = window.host = { log: [], list: [{ id: 7, title: '圆锥曲线', changed: false }, { id: 1, title: '未命名', changed: false }, { id: 3, title: '导数大题', changed: true }], now: 1, send() { geoNative.onboards({ list: this.list.map(b => ({ ...b })), now: this.now, x: 0 }) } }
+    if (win) window.geoNative = { window: async a => { host.log.push(['window', a]); return true }, tab: async a => { if (a.op === 'state') return { list: host.list, now: host.now, x: null }; host.log.push(['tab', a]); return true }, slot: 1, version: '0.4.2-dev+test.1224', title(a) { host.log.push(['title', a]) }, write: async r => { copies.push([r.png, r.flat]); (window.vectors ??= []).push(r.svg); (window.emfs ??= []).push(!!r.emf) } }
     else Object.defineProperty(navigator, 'clipboard', { value: { async write([item]) {
       const reader = new FileReader()
       reader.onload = () => copies.push([reader.result.split(',')[1]])
@@ -660,21 +1169,28 @@ async function check(browser, native) {
     await page.goto('https://geosketch.test/index.html')
   } else await page.goto(pathToFileURL(path.join(site, 'GeoSketch.html')).href)
   await page.waitForFunction(() => window.geo)
+  if (!native) await checkUpgrade(browser)
+  await checkLayout(page, native)
+  await checkBatch23(page, native)
+  await checkBatch24(page)
   await checkWheel(page)
+  await checkSnapLanding(browser, page, native)
   await checkRotationInput(page)
   await checkColorInput(page, native)
   await checkImageAngle(page, native)
   if (!native) await checkSpaceToolbar(page)   // Windows 上新建三维画板由桌面程序开标签页，这里没有
   await checkCopyPart(page)
   if (native) await checkEE(page)
+  await checkBoardStyles(page)
   await checkSegmentHover(page)
   assert.equal(await page.evaluate(() => geo.call('script', { v: 'A = (-2,0)\nB = (2,0)\ns = segment(A,B)\nC = midpoint(A,B)' })), '')
   const canvas = page.locator('#canvas')
   await canvas.click()
   const row = page.locator('#p-i .item').first()
   const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await openFold(page, '父对象和子对象')
   for (const label of ['父对象', '子对象']) {
-    await page.locator('#p-i h3').filter({ hasText: label }).waitFor()
+    await page.locator('#p-i .cap').filter({ hasText: label + '（' }).waitFor()
     await row.scrollIntoViewIfNeeded()
     await page.mouse.move(10, 10)
     await frames()
@@ -745,38 +1261,23 @@ async function check(browser, native) {
     })
     assert.ok(bitmap, '含导入位图时使用 PNG')
   }
+  // 慢慢打字：框不动、不丢光标，画布不闪白
   await page.click('[data-t=function]')
-  // 第一种的名字是排好的公式
-  await page.locator('#curve .seg button.on svg[aria-label="y=f(x)"]').waitFor()
-  for (const mode of ['参数方程', '分段']) {
-    await page.locator('#curve button').getByText(mode, { exact: true }).click()
-    await page.locator('#curve .seg button.on').getByText(mode, { exact: true }).waitFor()
-    await page.waitForFunction(() => document.querySelector('#curve math-field') && !document.querySelector('#curve math-field:not([data-ready])'))
-    const field = page.locator('#curve math-field').first()
-    await field.evaluate(m => { m.focus(); m.executeCommand('selectAll') })
-    await frames()
-    await page.evaluate(() => {
-      const fields = [...document.querySelectorAll('#curve math-field')], m = fields[0]
-      const c = document.querySelector('#canvas')
-      const y = m.getBoundingClientRect().y
-      const stats = { blank: 0, moved: 0, lost: 0 }
-      const observer = new ResizeObserver(() => {
-        if (!c.getContext('2d').getImageData(5, 5, 1, 1).data[3]) stats.blank++
-      })
-      observer.observe(c)
-      let frame
-      function sample() {
-        if (fields.some(f => !f.isConnected) || document.activeElement !== m) stats.lost++
-        if (Math.abs(m.getBoundingClientRect().y - y) > 1) stats.moved++
-        frame = requestAnimationFrame(sample)
-      }
-      sample()
-      window.stopSampling = () => { observer.disconnect(); cancelAnimationFrame(frame); return stats }
-    })
-    await page.keyboard.type(mode === '参数方程' ? 't+2+t+3' : 'x+2+x+3', { delay: 90 })
-    await frames()
-    assert.deepEqual(await page.evaluate(() => stopSampling()), { blank: 0, moved: 0, lost: 0 }, mode)
-  }
+  await page.waitForFunction(() => { const m = document.querySelector('#input [data-key=new] math-field'); return m?.dataset.ready && document.activeElement === m })
+  await frames()
+  await page.evaluate(() => {
+    const m = document.querySelector('#input [data-key=new] math-field'), c = document.querySelector('#canvas'), y = m.getBoundingClientRect().y, stats = { blank: 0, moved: 0, lost: 0 }
+    const observer = new ResizeObserver(() => { if (!c.getContext('2d').getImageData(5, 5, 1, 1).data[3]) stats.blank++ }); observer.observe(c)
+    let frame
+    const sample = () => { if (!m.isConnected || document.activeElement !== m) stats.lost++; if (Math.abs(m.getBoundingClientRect().y - y) > 1) stats.moved++; frame = requestAnimationFrame(sample) }
+    sample()
+    window.stopSampling = () => { observer.disconnect(); cancelAnimationFrame(frame); return stats }
+  })
+  await page.keyboard.type('x+2+x+3', { delay: 90 }); await frames()
+  assert.deepEqual(await page.evaluate(() => stopSampling()), { blank: 0, moved: 0, lost: 0 })
+  await page.keyboard.press('Escape'); await page.click('#b-input'); await page.locator('#input').waitFor({ state: 'hidden' })
+  await checkInputArea(page)
+  await checkShowWhen(page)
   await checkPDF(page, native)
   await checkPluginCommands(page)
   await checkGroupFeatures(page, native)
@@ -790,6 +1291,15 @@ async function check(browser, native) {
 
 ;(async () => {
   const browser = await chromium.launch({ channel: 'chrome' })
-  try { await check(browser, false); await check(browser, true) }
-  finally { await browser.close() }
-})().catch(e => { console.error(e); process.exitCode = 1 })
+  // ONLY=web、ONLY=win：只跑一种，两种可以同时跑；ONLY=input：只查输入区
+  const only = process.env.ONLY
+  if (only === 'input') {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 860 } }); page.setDefaultTimeout(7000)
+    await page.addInitScript(() => { localStorage['geosketch-intro-shown'] = '1'; localStorage['geosketch.guideShown'] = '{"v":"layout-1"}' })
+    try { await page.goto('file://' + require('path').resolve(__dirname, '../../build/web-dist/GeoSketch.html')); await page.waitForFunction(() => window.geo); await checkInputArea(page); console.log('输入区 通过') } finally { await browser.close() }
+    return
+  }
+  try { if (only !== 'win') await check(browser, false); if (only !== 'web') await check(browser, true) }
+  finally { await Promise.race([browser.close(), new Promise(r => setTimeout(r, 3000))]) }   // 两份同时跑时，关浏览器偶尔等不到回音
+  process.exit(0)
+})().catch(e => { console.error(e); process.exit(1) })

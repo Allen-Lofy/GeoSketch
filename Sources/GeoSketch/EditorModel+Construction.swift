@@ -159,7 +159,7 @@ extension EditorModel {
         let plain = Double(value.trimmingCharacters(in: .whitespaces)) != nil
         let text = plain ? "\(AxesLayoutFormat.format(abs(degrees), decimals: 1))^\\circ" : "{{abs(\(value)):0}}^\\circ"
         s.add(.angleMark(a: a.id, vertex: center, c: image, radius: 24),
-              label: LabelSpec(text: text, visible: true, offset: .zero, fontSize: 14, auto: prefs.labelAuto))
+              label: LabelSpec(text: text, visible: true, offset: .zero, fontSize: LabelSpec.angleSize, auto: prefs.labelAuto))
     }
 
     // MARK: 拖动旋转
@@ -370,7 +370,7 @@ extension EditorModel {
 
     // MARK: - 坐标系按钮
 
-    /// 有坐标系就显示 / 隐藏它，没有就插入一个（顶栏的“坐标系”按钮）
+    /// 有坐标系就显示 / 隐藏它，没有就插入一个（菜单和右键里的“坐标系”）
     func toggleAxes() {
         if let ax = sketch.objects.first(where: { $0.kind == .axes }) {
             let hide = !ax.hidden
@@ -383,6 +383,53 @@ extension EditorModel {
     }
 
     var hasVisibleAxes: Bool { sketch.objects.contains { $0.kind == .axes && !$0.hidden } }
+
+    /// 画板属性里的两个开关：坐标轴、网格，各管各的
+    var showsBoardAxes: Bool { visibleAxesSpec.map { $0.showXAxis || $0.showYAxis } ?? false }
+    var showsBoardGrid: Bool { visibleAxesSpec?.showGrid ?? false }
+    private var visibleAxesSpec: AxesSpec? {
+        guard let o = sketch.objects.first(where: { $0.kind == .axes }), !o.hidden, case .axes(let s) = o.definition else { return nil }
+        return s
+    }
+
+    func setBoardAxes(_ on: Bool) {
+        guard on != showsBoardAxes else { return }
+        guard let ax = sketch.objects.first(where: { $0.kind == .axes }) else {
+            toggleAxes()
+            selection = []   // 插入后会选中它；开关在画板属性里，别跳走
+            return
+        }
+        perform(on ? "显示坐标轴" : "隐藏坐标轴") { s in
+            guard case .axes(var spec)? = s[ax.id]?.definition else { return }
+            if on {
+                if !spec.showXAxis, !spec.showYAxis { spec.showXAxis = true; spec.showYAxis = true }
+                s[ax.id]?.hidden = false
+            } else if spec.showGrid {
+                spec.showXAxis = false; spec.showYAxis = false
+            } else {
+                s[ax.id]?.hidden = true   // 网格也没开：整个藏起来，只开着一根轴的下次还是那一根
+            }
+            s[ax.id]?.definition = .axes(spec)
+        }
+    }
+
+    func setBoardGrid(_ on: Bool) {
+        guard on != showsBoardGrid else { return }
+        guard let ax = sketch.objects.first(where: { $0.kind == .axes }) else {
+            guard var objs = try? ConstructionScript.parse("ax = axes()") else { return }
+            for i in objs.indices { objs[i].definition.axesPart?.showXAxis = false; objs[i].definition.axesPart?.showYAxis = false; objs[i].definition.axesPart?.showGrid = true }
+            insertTemplate(SketchTemplate(name: "网格", category: "坐标系", objects: objs, view: nil))
+            selection = []
+            return
+        }
+        perform(on ? "显示网格" : "隐藏网格") { s in
+            guard case .axes(var spec)? = s[ax.id]?.definition else { return }
+            spec.showGrid = on
+            if on, ax.hidden { spec.showXAxis = false; spec.showYAxis = false }
+            s[ax.id]?.hidden = on ? false : !(spec.showXAxis || spec.showYAxis)
+            s[ax.id]?.definition = .axes(spec)
+        }
+    }
 
     // MARK: - 定角：弧度、用已有的角
 
@@ -492,6 +539,11 @@ extension EditorModel {
                     if !exists { s.add(.lineThrough(a: p, b: q, kind: .segment), style: edgeStyle) }
                 }
                 poly = s.add(.polygon(points: pts), style: polyStyle)
+                if let poly {
+                    var info = PolygonInfo()
+                    info.shape = .regular
+                    s[poly]?.polygonInfo = info
+                }
             }
             if let poly { selection = [poly] }
         }
@@ -574,8 +626,8 @@ extension EditorModel {
                     }
                 }
             }
-            if choice.contains("circumcircle") { created.append(s.add(.circle3(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
-            if choice.contains("incircle") { created.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
+            if choice.contains("circumcircle") { created.append(s.add(.circle3(a: a, b: b, c: c), style: Style(color: .blue))) }
+            if choice.contains("incircle") { created.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue))) }
         }
         selection = Set(created)
     }
@@ -614,8 +666,8 @@ extension EditorModel {
                 let taken = s.objects.contains { $0.name == k.letter }
                 made.append(s.add(.triangleCenter(a: a, b: b, c: c, kind: k), name: taken ? s.nextName(for: .point) : k.letter))
             }
-            if circumcircle { made.append(s.add(.circle3(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
-            if incircle { made.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue, lineWidth: 1.5))) }
+            if circumcircle { made.append(s.add(.circle3(a: a, b: b, c: c), style: Style(color: .blue))) }
+            if incircle { made.append(s.add(.incircle(a: a, b: b, c: c), style: Style(color: .blue))) }
         }
         selection = Set(made)
     }

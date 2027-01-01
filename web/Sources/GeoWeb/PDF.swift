@@ -164,7 +164,7 @@ final class PDFWriter {
     // MARK: 文字、公式
 
     /// 基线左端在当前原点，y 向上
-    private func text(_ s: String, size z: Double, style: Int, _ c: [Double]) {
+    private func text(_ s: String, size z: Double, style: Int, bold: Double = 0, _ c: [Double]) {
         guard !s.isEmpty, z > 0 else { return }
         if let ops = try? JSONDecoder().decode([Double].self, from: Data(takeBytes(withBytes(s) { hostOutline($0, $1, Int32(style)) }))) {
             let old = now
@@ -187,7 +187,7 @@ final class PDFWriter {
         // 浏览器不给字的轮廓：画成够清楚的小图放进去
         let w = WebText.measure(s, z, style), k = min(12, 2000 / max(w.width, w.above + w.below, 1)), pad = z * 0.15
         let box = CGSize(width: w.width + 2 * pad, height: w.above + w.below + 2 * pad), ctx = CGContext()
-        ctx.text(s, size: z, style: style, color: CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1), at: CGPoint(x: pad, y: pad + w.below))
+        ctx.text(s, size: z, style: style, bold: bold, color: CGColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: 1), at: CGPoint(x: pad, y: pad + w.below))
         let pw = max(1, Int(box.width * k)), ph = max(1, Int(box.height * k)), old = now
         now.alpha *= c[3]
         place(image(ctx.pixels(pw, ph, sx: Double(pw) / box.width, sy: Double(ph) / box.height), pw, ph), CGRect(x: -pad, y: -pad - w.below, width: box.width, height: box.height))
@@ -195,7 +195,7 @@ final class PDFWriter {
     }
 
     private var formulas: [Int: [LatexRenderer.Part]] = [:]
-    private func math(_ id: Int, _ c: [Double]) {
+    private func math(_ id: Int, _ c: [Double], bold: Double) {
         let parts = formulas[id] ?? LatexRenderer.parts(id)
         formulas[id] = parts
         for part in parts {
@@ -209,10 +209,12 @@ final class PDFWriter {
             apply(LatexRenderer.affine(part.m))
             let color = part.c.flatMap { CSSColor.parse($0) }.map { $0 + [c[3]] } ?? c
             // 字按 y 向上画：在 m 下再翻一次
-            if let t = part.t { apply(CGAffineTransform(scaleX: 1, y: -1)); text(t, size: part.size ?? 884, style: 0, color) }
+            if let t = part.t { apply(CGAffineTransform(scaleX: 1, y: -1)); text(t, size: part.size ?? 884, style: 0, bold: bold, color) }
             else if let d = part.d {
                 clear(); svg(d)
-                if let w = part.s, w > 0 { now.width = w; now.dash = []; stroke(color) } else { fill("f", color) }
+                now.dash = []; now.join = 1
+                if let w = part.s, w > 0 { now.width = w + bold; stroke(color) }
+                else { fill("f", color); if bold > 0 { now.width = bold; stroke(color) } }
                 clear()
             }
             restore()
@@ -295,11 +297,11 @@ final class PDFWriter {
                 save(); apply(CGAffineTransform(scaleX: o[i + 4] / 1000, y: o[i + 4] / 1000).concatenating(CGAffineTransform(translationX: o[i + 2], y: o[i + 3])))
                 // 公式的路径 y 向下（和 host.js 的 scale(k, -k) 一样）
                 apply(CGAffineTransform(scaleX: 1, y: -1))
-                math(Int(o[i + 1]), Array(o[i + 5...i + 8])); restore(); i += 9
+                math(Int(o[i + 1]), Array(o[i + 5...i + 8]), bold: o[i + 9]); restore(); i += 10
             case 22:
                 let old = now
                 apply(CGAffineTransform(translationX: o[i + 2], y: o[i + 3]))
-                text(source.strings[Int(o[i + 1])], size: o[i + 4], style: Int(o[i + 5]), Array(o[i + 6...i + 9])); now = old; i += 10
+                text(source.strings[Int(o[i + 1])], size: o[i + 4], style: Int(o[i + 5]), bold: o[i + 10], Array(o[i + 6...i + 9])); now = old; i += 11
             case 23:
                 let id = Int(o[i + 1])
                 if let name = shown[id] ?? source.images[id].map({ m in

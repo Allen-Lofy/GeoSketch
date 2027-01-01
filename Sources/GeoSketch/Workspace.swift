@@ -30,7 +30,7 @@ struct WorkspacePane: View {
                         HStack(spacing: 6) {
                             Image(systemName: w.id == active.currentID ? "checkmark" : "clock")
                                 .frame(width: 12).opacity(w.id == store.currentID ? 1 : 0)
-                            Text(w.name).lineLimit(1).help(w.name)
+                            Text(w.name).lineLimit(1).help(w.note.map { w.name + "：" + $0 } ?? w.name)
                             Spacer(minLength: 0)
                             if store.state.isModified(w.id) { Image(systemName: "pencil").foregroundStyle(.secondary).help("已自定义此工作区") }
                         }
@@ -115,13 +115,15 @@ struct WorkspacePane: View {
                 }
                 Spacer(minLength: 12)
                 Text("工具栏").fixedSize()
-                Picker("工具栏", selection: $settings.value.toolbarFolded) {
-                    Text("展开").tag(false)
-                    Text("折叠").tag(true)
+                Picker("工具栏", selection: $settings.value.toolbarMode) {
+                    Text("展开").tag(AppSettings.ToolbarMode.expanded)
+                    Text("折叠").tag(AppSettings.ToolbarMode.folded)
+                    Text("单栏").tag(AppSettings.ToolbarMode.single)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
-                .help("折叠：每组只显示一个图标，右下角有小三角，双击、长按或右键换成同组的其他工具（像 Photoshop）")
+                .help("展开、折叠都是两列：折叠时每组只显示一个图标，右下角有小三角，双击、长按或右键换同组的。单栏只有一列，鼠标停上去展开同组的")
             }
+            if let note = w.note { Text(note).font(.callout).foregroundStyle(.secondary) }
             SectionEditor(store: store, workspaceID: w.id)
                 .id(w.id)
             Text("拖到图标前插入，拖到 + 新建组，拖到右侧隐藏工具。保存设置后生效。")

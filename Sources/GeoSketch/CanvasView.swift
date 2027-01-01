@@ -87,6 +87,7 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
                                pressedButton: editor.pressedButton, activeButtons: editor.activeButtons,
                                layout: d.preview == nil ? editor.labelLayout : nil)
         r.raster = true
+        r.editing = true
         let scale = window?.backingScaleFactor ?? 2
         let t0 = CACurrentMediaTime()
         // 整个画一遍本来就很快（< 4 ms）时不用缓存：贴一张整屏的图也要 1 ms 左右

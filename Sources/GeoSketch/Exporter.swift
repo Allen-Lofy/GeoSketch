@@ -8,7 +8,7 @@ enum Exporter {
     /// 导出用的渲染器和裁剪范围：有坐标轴时导出当前视图，否则裁到内容范围
     /// only：只画这些对象（拷贝所选）
     private static func prepare(_ editor: EditorModel, only: Set<UUID>? = nil) -> (SketchRenderer, CGRect)? {
-        var r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
+        var r = SketchRenderer(sketch: editor.exportSketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
                                showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         r.traces = editor.shownTraces(only: only)
         guard let content = r.contentBounds() else { return nil }

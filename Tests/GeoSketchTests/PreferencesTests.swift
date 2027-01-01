@@ -146,8 +146,8 @@ import GeoKernel
     @Test func editRenameDeleteRestoreBuiltins() {
         var s = WorkspaceState()
         let n = s.list.count
-        s.update(common) { $0.tools.append("locus"); $0.name = "我的常用" }
-        #expect(s[common]!.name == "我的常用" && s[common]!.tools.contains("locus") && s.isModified(common))
+        s.update(common) { $0.tools.append("harmonic"); $0.name = "我的常用" }
+        #expect(s[common]!.name == "我的常用" && s[common]!.tools.contains("harmonic") && s.isModified(common))
         let removed = s.delete("builtin.basic")
         #expect(removed && s.list.count == n - 1 && s["builtin.basic"] == nil)
         s.restoreBuiltins()

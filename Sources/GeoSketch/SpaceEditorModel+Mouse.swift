@@ -142,6 +142,7 @@ extension SpaceEditorModel {
         case corner(UUID, Int, base: SpaceBoard)
     }
 
+    var isDragging: Bool { drag != nil }
     var changingContinuously: Bool { drag != nil }
 
     func mouseDown(at p: CGPoint, clickCount: Int = 1, shift: Bool = false, command: Bool = false,
@@ -149,6 +150,7 @@ extension SpaceEditorModel {
         mouseScreen = p
         status.message = nil
         drag = nil
+        pressing = true
         dragShift = shift
         if panning || right { drag = .pan(p, right: right); return }
         if tool != .select { stopMotion() }
@@ -157,6 +159,7 @@ extension SpaceEditorModel {
         guard tool == .select else { toolClick(at: p); return }
         guard let id = hitTest(p) else { drag = .rotate(p); return }
         if clickCount >= 2 {
+            pressing = false
             selection = [id]
             switch object(id)?.definition {
             case .surface, .curve: activeSheet = .surface(edit: id)
@@ -401,7 +404,7 @@ extension SpaceEditorModel {
     }
 
     func mouseUp(at p: CGPoint) {
-        defer { drag = nil; moved = false; rotated = false; show(nil); canvasChanged.send() }
+        defer { pressing = false; drag = nil; moved = false; rotated = false; show(nil); canvasChanged.send(); refreshPanels() }
         switch drag {
         case .place(let start):
             let raised = raisedInput(from: start, to: p)

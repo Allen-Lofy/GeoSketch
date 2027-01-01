@@ -110,22 +110,24 @@ export function paint(ctx0, ops, strings, dpr) {
     case 21: {
       const parts = formulas[ops[i]], k = ops[i + 3] / 1000
       c.save(); c.translate(ops[i + 1], ops[i + 2]); c.scale(k, -k)
-      c.fillStyle = c.strokeStyle = rgba(ops, i + 4); c.setLineDash([])
+      c.fillStyle = c.strokeStyle = rgba(ops, i + 4); c.setLineDash([]); c.lineJoin = 'round'
+      const bold = ops[i + 8]
       for (const p of parts || []) {
         c.save()
         if (p.clip) { const q = new Path2D(), r = new Path2D(); r.rect(...p.clip.box); q.addPath(r, new DOMMatrix(p.clip.m)); c.clip(q) }
         c.transform(...p.m)
         if (p.color) c.fillStyle = c.strokeStyle = p.color
-        if (p.text !== undefined) { c.font = `${p.size}px ${families[0]}`; c.scale(1, 1); c.fillText(p.text, 0, 0) }
-        else if (p.stroke) { c.lineWidth = p.stroke; c.stroke(p.path) } else c.fill(p.path)
+        if (p.text !== undefined) { c.font = `${p.size}px ${families[0]}`; c.scale(1, 1); c.fillText(p.text, 0, 0); if (bold) { c.lineWidth = bold; c.strokeText(p.text, 0, 0) } }
+        else if (p.stroke) { c.lineWidth = p.stroke + bold; c.stroke(p.path) } else { c.fill(p.path); if (bold) { c.lineWidth = bold; c.stroke(p.path) } }
         c.restore()
       }
-      c.restore(); i += 8; break
+      c.restore(); i += 9; break
     }
     case 22: {
       c.save(); c.translate(ops[i + 1], ops[i + 2]); c.scale(1, -1)
       c.font = font(ops[i + 3], ops[i + 4]); c.fillStyle = rgba(ops, i + 5); c.fillText(strings[ops[i]], 0, 0)
-      c.restore(); i += 9; break
+      if (ops[i + 9]) { c.strokeStyle = c.fillStyle; c.lineJoin = 'round'; c.setLineDash([]); c.lineWidth = ops[i + 9] * ops[i + 3] / 1000; c.strokeText(strings[ops[i]], 0, 0) }
+      c.restore(); i += 10; break
     }
     case 23: {
       const im = images[ops[i]]
@@ -182,6 +184,9 @@ const geo = {
   },
   raster(op, n, sp, sn, w, h, scale) { lastText = rasterize(new Float64Array(mem.buffer, op, n).slice(), JSON.parse(str(sp, sn)), w, h, scale); return lastText.length },
   pixels(op, n, sp, sn, w, h, sx, sy) {
+    // 合成图片前等待原图解码，避免把空白位图永久缓存。
+    const ops = new Float64Array(mem.buffer, op, n)
+    if (ops[0] === 23 && images[ops[1]]?.complete === false) return 0
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h
     const c = cv.getContext('2d', { willReadFrequently: true }); c.setTransform(sx, 0, 0, -sy, 0, h)
     paint(c, new Float64Array(mem.buffer, op, n).slice(), JSON.parse(str(sp, sn)), Math.max(sx, sy))

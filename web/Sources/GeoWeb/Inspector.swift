@@ -35,37 +35,40 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             }
         }
         if e.tool.isCustom { customTools(p, e, app) }
-        if e.tool == .polygon || e.tool == .regularPolygon { p.section("新建多边形的样式"); polygonDefaults(p, e.settings) }
+        if e.tool == .polygon || e.tool == .regularPolygon, e.sketch.look == nil { p.section("新建多边形的样式"); polygonDefaults(p, e.settings) }
+        if e.tool != .ink { app.boardStyles(p, e) }
         p.section("画布")
+        p.toggle("坐标轴", e.showsBoardAxes) { e.setBoardAxes($0) }
+        p.toggle("网格", e.showsBoardGrid) { e.setBoardGrid($0) }
+        if e.hasVisibleAxes { p.button("范围、刻度、轴名…") { e.editAxes() } }
         p.color("底色", e.sketch.background, alpha: false) { e.setBackground($0) }
+        p.toggle("点画圆点", e.showsDots, tip: "关闭后只留字母；编辑时有个淡色小点，导出和打印没有") { e.setDots($0) }
         let grid = e.prefs.alignmentGrid
-        p.toggle("正交网格对齐", grid.enabled, tip: "辅助网格仅供编辑，不会导出") { e.settings.value.alignmentGrid.enabled = $0 }
+        p.toggle("对齐到网格", grid.enabled, tip: "辅助网格仅供编辑，不会导出") { e.settings.value.alignmentGrid.enabled = $0 }
         if grid.enabled {
             p.toggle("显示辅助网格", grid.visible, tip: "隐藏后仍可对齐") { e.settings.value.alignmentGrid.visible = $0 }
             p.number("格距", grid.spacing, AlignmentGrid.adjustmentRange, step: AlignmentGrid.adjustmentStep, limits: AlignmentGrid.spacingRange, decimals: 2) { e.settings.value.alignmentGrid.spacing = $0 }
         }
-        p.button(e.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系", tip: "范围、刻度、原点和轴名") { e.editAxes() }
         if e.hasLabels {
             let size = e.commonLabelSize
             p.section("标签")
             p.number("全部标签的字号", size, 8...48, step: 1, limits: 4...120, decimals: 0) { e.setAllLabelSizes($0) }
-            if size != e.prefs.labelSize { p.button("新建的标签也用 \(AxesLayoutFormat.format(size)) 号") { e.settings.value.labelSize = size } }
+            if size != e.prefs.labelSize, e.sketch.look == nil { p.button("新建的标签也用 \(AxesLayoutFormat.format(size)) 号") { e.settings.value.labelSize = size } }
         }
-        p.section("提示")
-        p.text("未选择对象", "")
-        let t: [(Tool, String)] = [(.select, "选择"), (.point, "点"), (.segment, "线段"), (.line, "直线"), (.circle, "圆"), (.polygon, "多边形"), (.midpoint, "中点"), (.intersection, "交点"), (.text, "文本")]
-        let keys = t.compactMap { tool, n in ShortcutStore.shared.combo(tool).map { "\($0.display) \(n)" } }.joined(separator: "，")
-        let tail = keys.isEmpty ? "快捷键在 设置（⌘,）里自定义" : "（可在 ⌘, 设置里改）"
-        for s in ["左侧选择工具后在画布上点击作图", keys + tail, "双击对象编辑 LaTeX 标注，拖动标注可调整位置", "Esc 取消当前构造，Delete 删除所选",
-                  "⌘ 或 ⇧ 单击多选；作图点错了，单击右键退回一步", "空格 / 右键拖动平移，滚轮或捏合缩放，底部划条双击回到 100%", "不知道某个工具怎么用？点右上角的 ? 看说明", "工具太多：工作区菜单里可以只显示常用的工具"] { p.caption("• " + s) }
+        p.section("")
+        p.item("模板", "点一下放进画板") { app.templatesAsk += 1; app.uiDirty = true }
         return p
     }
     func live(_ id: UUID, _ axis: Int) -> (String, String, (String) -> Void) {
         (axis == 0 ? "$x$" : "$y$", e.coordinateText(id, axis: axis), { e.setCoordinate(id, axis: axis, $0) })
     }
     if objs.count == 1, let o = objs.first {
-        p.section("对象")
-        p.text("类型", e.sketch.describeMath(o))
+        if o.kind == .polygon, let poly = PolygonEdit(e.sketch, o.id, e.geometry) {
+            polygonPanel(p, e, poly)
+        } else {
+            p.section("对象")
+            p.text("类型", e.sketch.describeMath(o))
+        }
         if o.kind != .axes { p.field("名称", o.name) { if !e.rename(o.id, to: $0) { app.uiDirty = true } } }
         switch o.definition {
         case .freePoint:
@@ -106,13 +109,6 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
         if o.kind == .button { button(p, e, o) }
         if o.kind == .iteration { iteration(p, e, o) }
         if o.kind == .sequence { sequence(p, e, o) }
-        if o.kind == .point {
-            p.section("运动")
-            if e.canAnimate(o) { animation(p, e, o) }
-            p.toggle("追踪（拖动或动画时留下痕迹）", e.traced.contains(o.id)) { _ in e.toggleTrace(o.id) }
-            if e.traced.contains(o.id) { p.button("清除痕迹") { e.clearTraces() } }
-            p.caption("想得到可导出的轨迹曲线，用“轨迹”工具：先点这个点，再点驱动它的点或滑块。")
-        }
         extra(p, e, o)
         if o.kind == .image, case .image(let spec) = o.definition {
             if let scene = spec.space { spaceFigure(p, e, app, o.id, scene) }
@@ -121,6 +117,7 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
             if spec.space == nil {
                 p.field("角度（°）", AxesLayoutFormat.format(spec.angle ?? 0, decimals: 3), live: true) { e.setImageAngle(o.id, $0) }
             }
+            if e.picture != nil { p.button("编辑图片…") { e.openPictureEditor() } }
             if spec.space == nil { p.caption("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。") }
             p.number("不透明度", spec.opacity, 0...1, step: 0.05) { v in
                 guard case .image(var s)? = e.sketch[o.id]?.definition else { return }
@@ -128,51 +125,66 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
                 e.edit([o.id], action: "图片不透明度", coalesce: true) { $0.definition = .image(s) }
             }
         }
-        measure(p, e, e.measurements(for: o), near: o)
     } else {
         p.section("所选")
         p.text("已选择 \(objs.count) 个对象", "")
-        if let d = e.twoPointDistance { measure(p, e, [d], near: nil) }
     }
     if let ax = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
         axes(p, e, ax.id)
     } else if objs.count == 1, objs[0].kind == .grid {
         grid(p, e, objs[0].id)
     } else {
-        if objs.contains(where: { ![.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
-            p.section("LaTeX 标注")
-            p.toggle("显示标注", e.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
-            if objs.count == 1, let o = objs.first {
-                p.latex(DynamicText.substitute(o.labelLatex, context: e.evalContext))
-                p.button("编辑…") { e.editRequest = LabelEditRequest(target: .object(o.id)) }
-            }
-            p.number("字号", e.binding(\.label.fontSize, fallback: 16, action: "标注字号"), 8...48, step: 1, limits: 4...120, decimals: 0)
-            p.color("标注颜色", objs.first?.label.color ?? SketchRenderer.labelDefault) { c in e.edit(e.selection, action: "标注颜色", coalesce: true) { $0.label.color = c } }
-            p.toggle("自动避让", e.binding(\.label.auto, fallback: false, action: "标注自动避让", coalesce: false), tip: "自动避开图形和其他标注；手动拖动标注后会关掉")
-        }
         if objs.contains(where: { $0.kind != .image && $0.kind != .iteration }) { style(p, e, objs) }
     }
-    for (title, list, cmd) in [("父对象", e.relatives(parents: true), EditorCommand.selectParents), ("子对象", e.relatives(parents: false), .selectChildren)] where !list.isEmpty {
-        p.section("\(title)（\(list.count)）")
-        for o in list.prefix(30) {
-            p.item(o.name, e.sketch.describeMath(o), hover: o.id) { e.selection = [o.id]; e.hover = nil }
-        }
-        if list.count > 1 { p.button("全部选中") { e.run(cmd) } }
+    if objs.count == 1, objs[0].kind == .polygon, let poly = PolygonEdit(e.sketch, objs[0].id, e.geometry), p.fold(.angles, "内角", summary: "\(poly.ids.count) 个") {
+        polygonValues(p, e, poly, angles: true)
     }
-    p.section("其他")
-    p.toggle("隐藏", e.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
-    if objs.contains(where: { $0.hidden && $0.showWhen?.off != true }) { p.caption("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。") }
-    p.field("显示条件", e.conditionText, live: true, placeholder: "一直显示") { t in app.conditionProblem = e.setCondition(t).map { (e.selection, $0) }; app.uiDirty = true }
-    if let c = app.conditionProblem, c.0 == e.selection { p.warn(c.1) }
-    else if objs.contains(where: { $0.showWhen?.off == true }) { p.caption("条件不成立，现在不显示。") }
-    if objs.contains(where: { $0.definition.isFree }) { p.toggle("锁定位置", e.binding(\.locked, fallback: false, action: "锁定", coalesce: false)) }
+    if labeled(objs), p.fold(.label, "标注", summary: e.labelSummary) {
+        if objs.count == 1, let o = objs.first {
+            p.latex(DynamicText.substitute(o.labelLatex, context: e.evalContext))
+            p.button("编辑…") { e.editRequest = LabelEditRequest(target: .object(o.id)) }
+        }
+        p.number("字号", e.binding(\.label.fontSize, fallback: 16, action: "标注字号"), 8...48, step: 1, limits: 4...120, decimals: 0)
+        p.color("标注颜色", objs.first?.label.color ?? SketchRenderer.labelDefault) { c in e.edit(e.selection, action: "标注颜色", coalesce: true) { $0.label.color = c } }
+        p.toggle("自动避让", e.binding(\.label.auto, fallback: false, action: "标注自动避让", coalesce: false), tip: "自动避开图形和其他标注；手动拖动标注后会关掉")
+    }
+    if objs.count == 1 { measure(p, e, e.measurements(for: objs[0]), near: objs[0]) } else if let d = e.twoPointDistance { measure(p, e, [d], near: nil) }
+    let parents = e.relatives(parents: true), children = e.relatives(parents: false)
+    if !(parents.isEmpty && children.isEmpty), p.fold(.relatives, "父对象和子对象", summary: "\(parents.count + children.count) 个") {
+        for (title, list, cmd) in [("父对象", parents, EditorCommand.selectParents), ("子对象", children, .selectChildren)] where !list.isEmpty {
+            p.caption("\(title)（\(list.count)）")
+            for o in list.prefix(30) {
+                p.item(o.name, e.sketch.describeMath(o), hover: o.id) { e.selection = [o.id]; e.hover = nil }
+            }
+            if list.count > 1 { p.button("全部选中\(title)") { e.run(cmd) } }
+        }
+    }
+    if objs.count == 1, let o = objs.first, o.kind == .point, p.fold(.motion, "运动", summary: e.traced.contains(o.id) ? "追踪中" : "") {
+        if e.canAnimate(o) { animation(p, e, o) }
+        p.toggle("追踪（拖动或动画时留下痕迹）", e.traced.contains(o.id)) { _ in e.toggleTrace(o.id) }
+        if e.traced.contains(o.id) { p.button("清除痕迹") { e.clearTraces() } }
+        p.caption("想得到可导出的轨迹曲线，用“轨迹”工具：先点这个点，再点驱动它的点或滑块。")
+    }
+    if p.fold(.state, "隐藏、锁定", summary: e.stateSummary) {
+        p.toggle("隐藏", e.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
+        if objs.contains(where: { $0.hidden && $0.showWhen?.off != true }) { p.caption("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。") }
+        p.field("显示条件", e.conditionText, live: true, placeholder: "一直显示") { t in app.conditionProblem = e.setCondition(t).map { (e.selection, $0) }; app.uiDirty = true }
+        if let c = app.conditionProblem, c.0 == e.selection { p.warn(c.1) }
+        else if objs.contains(where: { $0.showWhen?.off == true }) { p.caption("条件不成立，现在不显示。") }
+        if objs.contains(where: { $0.definition.isFree }) { p.toggle("锁定位置", e.binding(\.locked, fallback: false, action: "锁定", coalesce: false)) }
+    }
+    p.section("")
     p.buttons([("存为模板…", { app.saveTemplate(whole: false) }), ("删除", { e.deleteSelection() })])
     return p
 }
 
+/// 有标注可调的
+private func labeled(_ objs: [GeoObject]) -> Bool {
+    objs.contains { ![.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }
+}
+
 @MainActor private func measure(_ p: Panel, _ e: EditorModel, _ items: [EditorModel.Measurement], near o: GeoObject?) {
-    guard !items.isEmpty else { return }
-    p.section("测量")
+    guard !items.isEmpty, p.fold(.measure, "测量", summary: items.map(\.title).joined(separator: "、")) else { return }
     for m in items {
         if let ex = m.exact {
             p.measure(m.title.count == 1 ? "$\(m.title)$" : m.title, tex: ex + m.unit.replacingOccurrences(of: "°", with: "^\\circ"), "≈" + AxesLayoutFormat.format(m.value, decimals: 3)) { e.addMeasurementText(m, near: o) }
@@ -200,9 +212,6 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     if kinds.contains(.point) {
         p.toggle("显示圆点", e.pointStyleBinding(\.showDot, fallback: true, action: "显示圆点", coalesce: false), tip: "关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
         if objs.allSatisfy({ $0.kind != .point || $0.style.showDot }) {
-            p.toggle("空心点", e.pointStyleBinding(\.hollow, fallback: false, action: "空心点", coalesce: false))
-            let outline = e.pointStyleBinding(\.pointOutline, fallback: RGBA.black, action: "外圈颜色", coalesce: true)
-            p.color("外圈颜色", outline.wrappedValue) { outline.wrappedValue = $0 }
             p.number("点大小", e.pointStyleBinding(\.pointSize, fallback: 4, action: "点大小", coalesce: true), 1.5...9, step: 0.5, limits: CreationStyles.pointSizes)
         }
     } else if kinds.contains(.sequence) {
@@ -210,6 +219,14 @@ func buildInspector(_ e: EditorModel, _ app: WebApp) -> Panel {
     }
     if !kinds.isDisjoint(with: [.circle, .polygon, .angle, .conic, .arc]) {
         p.number("填充", e.binding(\.style.fillOpacity, fallback: 0, action: "填充"), 0...1, step: 0.05)
+    }
+    if labeled(objs) { p.toggle(kinds == [.function] ? "把式子标在图上" : "显示标注", e.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false)) }
+    let dots = kinds.contains(.point) && objs.allSatisfy { $0.kind != .point || $0.style.showDot }, one = objs.count == 1 ? objs[0].kind : nil
+    guard dots || !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) || one == .line, p.fold(.style, "更多样式") else { return }
+    if dots {
+        p.toggle("空心点", e.pointStyleBinding(\.hollow, fallback: false, action: "空心点", coalesce: false))
+        let outline = e.pointStyleBinding(\.pointOutline, fallback: RGBA.black, action: "外圈颜色", coalesce: true)
+        p.color("外圈颜色", outline.wrappedValue) { outline.wrappedValue = $0 }
     }
     if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
         p.picker("填充样式", FillPattern.allCases.map { ($0.title, $0) }, e.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false))
@@ -757,5 +774,48 @@ extension String {
         }
         let a = opt(\.from), b = opt(\.to)
         p.fields([("动画从（空着为 \(AxesLayoutFormat.format(min(f.min, f.max)))）", a.0, a.1), ("到（空着为 \(AxesLayoutFormat.format(max(f.min, f.max)))）", b.0, b.1)], live: false)
+    }
+}
+
+@MainActor private func polygonPanel(_ p: Panel, _ e: EditorModel, _ poly: PolygonEdit) {
+    let info = poly.info
+    p.section("形状")
+    let variants = poly.variants.filter { poly.reason($0.shape, in: e.sketch) == nil }
+    let reasons = Set(poly.variants.compactMap { poly.reason($0.shape, in: e.sketch) })
+    if !variants.isEmpty {
+        p.menu(info.shape == .free ? "设为特殊图形" : "设为 · " + info.shape.title, variants.map { variant in
+            (variant.title, { e.setShape(poly.id, variant.shape, variant.corner) })
+        })
+    }
+    for why in reasons.sorted() { p.caption("部分图形不可用 · " + why) }
+    p.section("边长")
+    polygonValues(p, e, poly, angles: false)
+    p.section("对象")
+}
+
+/// 多边形的边长或内角：显示、改、锁定
+@MainActor private func polygonValues(_ p: Panel, _ e: EditorModel, _ poly: PolygonEdit, angles: Bool) {
+    let info = poly.info
+    let title = angles ? "内角" : "边长"
+    p.toggle("显示" + title, angles ? info.showAngles : info.showLengths) { e.showPolygonValues(poly.id, angles: angles, visible: $0) }
+    if poly.partiallyShown(angles: angles) {
+        p.button("隐藏已标出的" + title) { e.showPolygonValues(poly.id, angles: angles, visible: false) }
+    }
+    for i in poly.ids.indices {
+        let k = angles ? ~i : i, name = "$\(poly.texName(k))$", choices = poly.choices(k, in: e.sketch)
+        if let input = e.polygonInput, input.id == poly.id, input.key == k {
+            // 正在改的那一个：原地变成输入框
+            p.editing(name, input.value, label: poly.name(k), unit: k < 0 ? "°" : "", { e.polygonInput?.value = $0 }, done: { e.commitPolygonEdit() }, cancel: { e.polygonInput = nil })
+            if choices.count > 1 {
+                p.picker("移动", choices.map { poly.names[$0] }, choices.firstIndex(of: input.moving) ?? 0, segmented: true) { e.polygonInput?.moving = choices[$0] }
+            } else if let i = choices.first { p.caption("移动 " + poly.names[i]) }
+            p.toggle("改完锁定这个数", input.locked) { e.polygonInput?.locked = $0 }
+            if !input.error.isEmpty { p.warn(input.error) }
+            p.buttons([("取消", { e.polygonInput = nil }), ("确定", { e.commitPolygonEdit() })])
+        } else if choices.isEmpty {
+            p.value(name, "$\(poly.tex(k))$", label: poly.name(k), why: poly.disabledReason(k))
+        } else {
+            p.value(name, "$\(poly.tex(k))$", label: poly.name(k), text: poly.text(k), locked: poly.lock(k) != nil, edit: { e.beginPolygonEdit(poly, k) }, lock: { e.togglePolygonLock(poly, k) })
+        }
     }
 }

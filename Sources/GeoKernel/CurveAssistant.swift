@@ -608,7 +608,7 @@ public enum CurveAssistant {
             expressions: expressions,
             independentVariables: independentVariables,
             existingVariables: Set(Solver.variables(of: sketch).keys),
-            existingObjectNames: Set(sketch.objects.map(\.name))
+            existingObjectNames: sketch.heldNames
         )
     }
 

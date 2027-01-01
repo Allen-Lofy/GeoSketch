@@ -250,7 +250,7 @@ private func cubeScene() -> (scene: SpaceScene, cube: SpaceObject, verts: [Space
     let f = SpaceObject(name: "F", definition: .frame(origin: v[0].id, x: v[1].id, y: v[3].id, z: v[4].id))
     scene.objects.append(f)
     #expect(f.definition.kind == .axes)
-    #expect(f.style == Style(color: .ink, lineWidth: 1))
+    #expect(f.style == Style(color: .ink, lineWidth: 1.4))
 
     let g = SpaceSolver.solve(scene)
     let view = SpaceView(preset: .oblique)

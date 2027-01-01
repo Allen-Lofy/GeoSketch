@@ -13,6 +13,10 @@ enum Host {
     /// 设置的值写成文字
     static func text(_ v: Any?) -> String {
         if let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+        // 几项合在一起的设置（网格对齐这类）写成 JSON，键的顺序固定，才能和默认值比较
+        if let v = v as? [String: Any], JSONSerialization.isValidJSONObject(v), let d = try? JSONSerialization.data(withJSONObject: v, options: .sortedKeys) {
+            return String(decoding: d, as: UTF8.self)
+        }
         return "\(v ?? "")"
     }
 }

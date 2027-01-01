@@ -67,6 +67,9 @@ struct MathField: NSViewRepresentable {
     var fontSize: CGFloat = 15
     var onSubmit: () -> Void
     var onCancel: () -> Void
+    /// 粘贴了好几行：返回 true 就不往框里粘
+    var onPaste: ((String) -> Bool)?
+    var onLeave: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -114,13 +117,16 @@ struct MathField: NSViewRepresentable {
 
         func controlTextDidChange(_ obj: Notification) {
             guard let f = obj.object as? NSTextField else { return }
+            // 粘进来的换行还在：几行一起交出去
+            if let onPaste = parent.onPaste, f.stringValue.contains(where: \.isNewline), onPaste(f.stringValue) { return }
             parent.text = f.stringValue
             parent.focus.remember(f)
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
             guard let f = obj.object as? NSTextField else { return }
-            parent.text = f.stringValue
+            if parent.text != f.stringValue { parent.text = f.stringValue }
+            parent.onLeave()
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {

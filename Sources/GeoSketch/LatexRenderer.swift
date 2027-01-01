@@ -8,6 +8,8 @@ import GeoKernel
 @MainActor
 final class LatexRenderer {
     static let shared = LatexRenderer()
+    /// 设置：笔画描粗多少，千分之一字号（见 TextWeight）
+    static var stroke = TextWeight.medium.stroke
 
     struct Key: Hashable {
         let latex: String
@@ -163,7 +165,7 @@ final class LatexRenderer {
     static func plainLine(_ text: String, size: Double, color: RGBA) -> CTLine {
         let font = NSFont(name: "PingFang SC", size: size) ?? NSFont.systemFont(ofSize: size)
         let attr = NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: color.nsColor,
+            .font: font, .foregroundColor: color.nsColor, .strokeWidth: -stroke / 10,
         ])
         return CTLineCreateWithAttributedString(attr)
     }

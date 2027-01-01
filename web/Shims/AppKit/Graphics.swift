@@ -133,10 +133,10 @@ public final class CGContext {
     public func beginTransparencyLayer(auxiliaryInfo: [String: Any]?) { ops.append(Op.beginLayer) }
     public func endTransparencyLayer() { ops.append(Op.endLayer) }
     /// 公式：基线左端在 p；id 由网页排版时给出
-    public func math(_ id: Int, size: Double, color c: CGColor, at p: CGPoint) { ops += [Op.math, Double(id), p.x, p.y, size, c.r, c.g, c.b, c.a] }
+    public func math(_ id: Int, size: Double, bold: Double = 0, color c: CGColor, at p: CGPoint) { ops += [Op.math, Double(id), p.x, p.y, size, c.r, c.g, c.b, c.a, bold] }
     /// 普通文字：基线左端在 p；style 0 正文字体，1 界面字体，2 界面中粗
-    public func text(_ s: String, size: Double, style: Int, color c: CGColor, at p: CGPoint) {
-        ops += [Op.text, Double(strings.count), p.x, p.y, size, Double(style), c.r, c.g, c.b, c.a]
+    public func text(_ s: String, size: Double, style: Int, bold: Double = 0, color c: CGColor, at p: CGPoint) {
+        ops += [Op.text, Double(strings.count), p.x, p.y, size, Double(style), c.r, c.g, c.b, c.a, bold]
         strings.append(s)
     }
     nonisolated(unsafe) public static var current: CGContext?

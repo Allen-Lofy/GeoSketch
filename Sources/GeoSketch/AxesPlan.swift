@@ -2,7 +2,7 @@ import AppKit
 import GeoKernel
 
 extension AxesSpec {
-    func defaultSize(_ t: AxisText) -> Double { t == .origin ? 14 : 16 }
+    func defaultSize(_ t: AxisText) -> Double { (t == .origin ? 14 : 16) * textScale }
     func size(_ t: AxisText) -> Double { self[style: t].size > 0 ? self[style: t].size : defaultSize(t) }
 }
 
@@ -35,7 +35,7 @@ struct AxesPlan {
     /// 有限时占的范围；伸到画面边缘时为 nil
     var frame: CGRect?
 
-    static let numberColor = RGBA(0.25, 0.25, 0.28)
+    static let numberColor = RGBA.black
 
     /// 坐标系，或者放在画板上的网格、坐标轴
     @MainActor
@@ -119,7 +119,7 @@ struct AxesPlan {
         /// 原点、轴名：能拖动，字号能改
         func named(_ t: AxisText, _ s: String, _ size: Double, _ color: RGBA, _ at: (CGSize) -> CGPoint) {
             guard !s.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-            let st = spec[style: t], size = st.size > 0 ? st.size : size
+            let st = spec[style: t], size = st.size > 0 ? st.size : size * spec.textScale
             text(s, size, color) { let p = at($0); return CGPoint(x: p.x + st.offset.x, y: p.y + st.offset.y) }
             plan.texts[plan.texts.count - 1].part = t
         }
@@ -133,7 +133,10 @@ struct AxesPlan {
         let originBox = plan.texts.first.map { CGRect(origin: $0.origin, size: $0.box).insetBy(dx: 1.5, dy: 1.5) }
         func number(_ s: String, _ size: Double, _ at: (CGSize) -> CGPoint) {
             text(s, size, numberColor, at)
-            if let b = originBox, let t = plan.texts.last, b.intersects(CGRect(origin: t.origin, size: t.box)) { plan.texts.removeLast() }
+            guard let t = plan.texts.last else { return }
+            let box = CGRect(origin: t.origin, size: t.box)
+            // 碰到原点的字、另一根轴的数字（分数高，原点左下角容易撞）就不写
+            if originBox?.intersects(box) == true || plan.texts.dropLast().contains(where: { $0.part == nil && CGRect(origin: $0.origin, size: $0.box).intersects(box.insetBy(dx: 1.5, dy: 1.5)) }) { plan.texts.removeLast() }
         }
 
         if showX {
@@ -242,7 +245,7 @@ struct AxesPlan {
         /// 原点、轴名：能拖动，字号能改
         func named(_ t: AxisText, _ s: String, _ size: Double, _ color: RGBA, _ at: (CGSize) -> CGPoint) {
             guard !s.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-            let st = spec[style: t], size = st.size > 0 ? st.size : size
+            let st = spec[style: t], size = st.size > 0 ? st.size : size * spec.textScale
             text(s, size, color) { let p = at($0); return CGPoint(x: p.x + st.offset.x, y: p.y + st.offset.y) }
             plan.texts[plan.texts.count - 1].part = t
         }
@@ -261,7 +264,7 @@ struct AxesPlan {
                     let u = (CGFloat(cos(a)), CGFloat(sin(a)))
                     let c = CGPoint(x: o.x + (rpx + 6) * u.0, y: o.y + (rpx + 6) * u.1)
                     // 标注框贴着圆外：沿方向往外推半个框
-                    text(angleLabel(i), 13, numberColor) { b in
+                    text(angleLabel(i), 13 * spec.textScale, numberColor) { b in
                         CGPoint(x: c.x - b.width / 2 + u.0 * b.width / 2, y: c.y - b.height / 2 + u.1 * b.height / 2)
                     }
                 }

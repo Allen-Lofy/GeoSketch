@@ -7,8 +7,8 @@ extension Array where Element == MenuEntry {
     /// 连同子菜单一起摊平
     var flattened: [MenuEntry] { flatMap { e -> [MenuEntry] in if case .submenu(let s) = e.kind { return [e] + s.flattened }; return [e] } }
 }
-@MainActor private func sub(_ m: [MenuEntry], _ t: String) -> [MenuEntry] { if case .submenu(let s)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { return s }; return [] }
-@MainActor private func fire(_ m: [MenuEntry], _ t: String) { if case .action(let f)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { f() } else { Issue.record("没有 \(t)：\(m.map(\.title))") } }
+@MainActor private func sub(_ m: [MenuEntry], _ t: String) -> [MenuEntry] { if case .submenu(let s)? = m.flattened.first(where: { $0.title.hasPrefix(t) })?.kind { return s }; return [] }
+@MainActor private func fire(_ m: [MenuEntry], _ t: String) { if case .action(let f)? = m.flattened.first(where: { $0.title.hasPrefix(t) })?.kind { f() } else { Issue.record("没有 \(t)：\(m.map(\.title))") } }
 
 @MainActor
 @Suite struct Dividing {

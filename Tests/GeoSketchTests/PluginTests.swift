@@ -214,7 +214,7 @@ import GeoKernel
         let e = try makeEditor("P = (0, 0)"), raw = Tool.plugin("test.t").rawValue
         let plan = try PluginPlan(p.file())
         #expect(plan.replacing == nil && plan.changes.count == 6, "\(plan.changes)")
-        #expect(plan.changes.contains { $0.contains("16 → 21") } && plan.changes.contains { $0.contains("实线 → 虚线") } && plan.changes.contains { $0.contains("测试工作区") } && !plan.changes.contains { $0.contains("自动回到选择") })
+        #expect(plan.changes.contains { $0.contains("20 → 21") } && plan.changes.contains { $0.contains("实线 → 虚线") } && plan.changes.contains { $0.contains("测试工作区") } && !plan.changes.contains { $0.contains("自动回到选择") })
         // 只装工具
         _ = try plan.install(into: e, preset: false)
         #expect(e.tool == .plugin("test.t") && st.value == before.3 && ws.currentID == before.2 && ws.current.tools.contains(raw) && ws.state["builtin.all"]!.tools.contains(raw))
@@ -261,7 +261,7 @@ import GeoKernel
 
     #if os(macOS)
     /// 用一个假的 App 和安装包走一遍：核对、换掉、旧的移走
-    @Test func installerReplacesTheApp() throws {
+    @Test nonisolated func installerReplacesTheApp() throws {
         let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("geosketch-update-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: dir) }
         func run(_ t: String, _ a: [String]) throws { let p = Process(); p.executableURL = URL(fileURLWithPath: t); p.arguments = a; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; try p.run(); p.waitUntilExit(); #expect(p.terminationStatus == 0) }

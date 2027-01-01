@@ -137,26 +137,23 @@ function build(kind) {
   return p
 }
 
-/** 曲线面板够宽时，键盘放在输入区右边，整个面板不变高，画面不变小；别的地方放在下面 */
+/** 够宽的地方铺成四行，窄的地方分两栏 */
 const watch = new ResizeObserver(() => arrange())
 function arrange() {
   if (!pad) return
-  const w = home.clientWidth, side = home.id === 'curve' && w >= 600 && !home.classList.contains('parked'), was = pad.className
-  home.classList.toggle('kp-side', side); home.classList.toggle('kp-tight', side && w < 860)
-  pad.classList.toggle('wide', !side && w >= 560)
+  const was = pad.className
+  pad.classList.toggle('wide', home.clientWidth >= 560)
   if (was !== pad.className || !pad.dataset.placed) { pad.dataset.placed = '1'; restorePage() }
 }
 
 export function showKeypad(f) {
-  const h = f?.closest('#curve,.sheet,#side')
+  const h = f?.closest('#input,.sheet,#side')
   if (!h) return
   field = f
   if (pad && home === h) return
   hideKeypad()
-  const tall = h.offsetHeight
-  field = f; home = h; pad = build(h.id === 'curve' ? 'curve' : 'text')
+  field = f; home = h; pad = build(h.id === 'input' ? 'curve' : 'text')
   h.classList.add('has-keypad')
-  if (h.id === 'curve') h.style.minHeight = Math.min(tall, 340) + 'px'   // 打开前后一样高，画面不跳
   const foot = h.querySelector(':scope>.foot')
   if (foot) foot.before(pad); else h.append(pad)
   arrange(); watch.observe(h)
@@ -164,7 +161,7 @@ export function showKeypad(f) {
 }
 export function hideKeypad() {
   if (!pad) return
-  watch.disconnect(); home.classList.remove('has-keypad', 'kp-side', 'kp-tight'); home.style.minHeight = ''; pad.remove(); pad = field = home = null
+  watch.disconnect(); home.classList.remove('has-keypad'); pad.remove(); pad = field = home = null
 }
 /** 输入框换了一个（切换曲线类型），键盘接着给新的用；面板关了，键盘跟着收起 */
 export function syncKeypad() {

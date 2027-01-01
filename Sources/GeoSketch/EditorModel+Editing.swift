@@ -99,7 +99,7 @@ extension EditorModel {
     func deleteSelection() {
         guard !selection.isEmpty else { return }
         // 删除多边形时连同它的边一起删除
-        var ids = selection
+        var ids = sketch.withImageLabels(selection)
         for o in selectedObjects where hasOwnEdges(o) { ids.formUnion(edges(ofPolygon: o.id)) }
         if prefs.deleteKeepsChildren {
             let g = geometry
@@ -126,6 +126,8 @@ extension EditorModel {
     }
 
     func nudge(by d: CGSize) {
+        holdingKey = true
+        defer { holdingKey = false }
         if freeTransform != nil { nudgeFreeTransform(by: Vec2(d.width, d.height) / sketch.view.scale); return }
         let handles = sketch.freeHandles(for: selection.filter { sketch[$0]?.locked == false })
         guard !handles.isEmpty else { return }
@@ -309,7 +311,7 @@ extension EditorModel {
         guard case .image(var s)? = sketch[id]?.definition, s.space == nil,
               let e = try? ExprParser.parse(text), let v = try? e.evaluate(evalContext), v.isFinite else { return }
         s.angle = v
-        edit([id], action: "图片角度", coalesce: true) { $0.definition = .image(s) }
+        perform("图片角度", group: "image-angle-\(id)") { $0.adjustPicture(id, to: s) }
     }
 
     /// 图片宽度（保持比例）
@@ -318,7 +320,7 @@ extension EditorModel {
               let v = try? e.evaluate(evalContext), v.isFinite, v > 0 else { return }
         s.height *= v / s.width
         s.width = v
-        edit([id], action: "图片大小", coalesce: true) { $0.definition = .image(s) }
+        perform("图片大小", group: "image-size-\(id)") { $0.adjustPicture(id, to: s) }
     }
 
     /// 有没有跟着三维画板变的图
@@ -445,7 +447,7 @@ extension EditorModel {
                 if g.plotStyle == .cobweb {
                     // 原点的字放在左上，不压在 y = x 上
                     own.showOrigin = true
-                    let h = LatexRenderer.shared.item("O", size: 14, color: AxesPlan.numberColor).size.height
+                    let h = LatexRenderer.shared.item("O", size: own.size(.origin), color: AxesPlan.numberColor).size.height
                     own.originStyle.offset = Vec2(2, 8 + Double(h))
                 }
                 spec = own
@@ -499,6 +501,10 @@ extension EditorModel {
     /// 处理标注编辑器的结果
     func commitLabelEdit(_ req: LabelEditRequest, text: String, fontSize: Double) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let replacement = req.replacement {
+            applyReplacement(replacement, text: trimmed, size: fontSize)
+            return
+        }
         switch req.target {
         case .newText(let w):
             guard !trimmed.isEmpty else { return }

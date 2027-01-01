@@ -127,7 +127,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
     ]
 
     /// 用路径画的图标：线宽 1.5、圆头，和二维工具图标一致；三维感用一个斜着的平面和虚线表示
-    func drawIcon(_ ctx: inout GraphicsContext, _ size: CGSize) {
+    func drawIcon(_ ctx: inout GraphicsContext, _ size: CGSize, points: GraphicsContext.Shading = .foreground) {
         let w = size.width, h = size.height
         let shading = GraphicsContext.Shading.foreground
         func P(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * h) }
@@ -136,7 +136,7 @@ enum SpaceTool: String, CaseIterable, Identifiable {
             ctx.stroke(p, with: shading, style: StrokeStyle(lineWidth: width, lineCap: .round, dash: dash ? [2.5, 2] : []))
         }
         func dot(_ c: CGPoint, _ r: CGFloat = 2.6) {
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: shading)
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)), with: points)
         }
         func poly(_ pts: [CGPoint], fill: Double = 0, dash: Bool = false) {
             var p = Path(); p.addLines(pts); p.closeSubpath()

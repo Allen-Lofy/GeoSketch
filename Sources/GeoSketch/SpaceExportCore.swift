@@ -10,8 +10,9 @@ enum SpaceExportCore {
     /// picked：只要所选的（拷贝用；什么都没选还是整个场景）
     static func prepare(_ editor: SpaceEditorModel, picked: Bool = false) -> (SpaceRenderer, CGRect)? {
         let size = editor.viewSize, part = picked && !editor.selection.isEmpty
-        let scene = part ? editor.picked : editor.scene
+        var scene = part ? editor.picked : editor.scene
         let plan = part ? SpacePlan.build(scene, editor.geometry, scene.view, size) : editor.plan(for: size)
+        if SettingsStore.shared.value.exportBlack { scene = scene.inBlack }
         var r = SpaceRenderer(scene: scene, geometry: editor.geometry, plan: plan, size: size)
         r.context = editor.evalContext
         r.forExport = true
@@ -107,7 +108,7 @@ enum SpaceExportCore {
         for (l, seen, behind) in plan.strokes(renderer.geometry) {
             let st: Style
             if let id = l.id, let o = objs[id] { st = o.style }
-            else if case .axis = l.source { st = Style(color: SpaceRenderer.axisColor, lineWidth: 1.1) }
+            else if case .axis = l.source { st = Style(color: SpaceRenderer.axisColor, lineWidth: SpaceRenderer.axisWidth) }
             else { continue }
             for (chain, visible) in seen.map({ ($0, true) }) + behind.map({ ($0, false) }) {
                 if !visible && !scene.axes.dashHidden { continue }

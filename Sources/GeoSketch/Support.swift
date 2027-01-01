@@ -73,6 +73,8 @@ enum AxesLayout {
         /// 一格是设定间距的几倍（设得太密时画疏一些）
         private let times: Int
         private let places: Int
+        /// 字的大小（倍数）
+        var textScale = 1.0
 
         /// 没设就自动；设得太密时画疏一些：有精确写法的取它的整数倍，小数的用自动
         init(_ v: Double, _ exact: AxisStep?, scale: Double) {
@@ -88,7 +90,7 @@ enum AxesLayout {
 
         private func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
         /// 分数会缩小一号，字号放大一点
-        var size: Double { exact.map { $0.latex(times)?.contains("\\frac") == true ? 15 : 13 } ?? 12 }
+        var size: Double { (exact.map { $0.latex(times)?.contains("\\frac") == true ? 15 : 13 } ?? 12) * textScale }
         func text(_ i: Int) -> String { exact?.latex(i * times) ?? AxesLayoutFormat.format(Double(i) * step, decimals: places) }
         /// 整格是小数时才画五等分的细网格
         var subdivides: Bool { exact == nil }
@@ -107,9 +109,10 @@ enum AxesLayout {
     }
 
     /// 横轴（极坐标为半径）的刻度
-    static func x(_ spec: AxesSpec, scale: Double) -> Labels { Labels(spec.tickStep, spec.xExact, scale: scale) }
+    static func x(_ spec: AxesSpec, scale: Double) -> Labels { sized(Labels(spec.tickStep, spec.xExact, scale: scale), spec) }
     /// 纵轴的刻度，和横轴互不相干
-    static func y(_ spec: AxesSpec, scale: Double) -> Labels { Labels(spec.polar ? spec.tickStep : spec.yTickStep, spec.yExact, scale: scale) }
+    static func y(_ spec: AxesSpec, scale: Double) -> Labels { sized(Labels(spec.polar ? spec.tickStep : spec.yTickStep, spec.yExact, scale: scale), spec) }
+    private static func sized(_ l: Labels, _ spec: AxesSpec) -> Labels { var l = l; l.textScale = spec.textScale; return l }
     static func xStep(_ spec: AxesSpec, scale: Double) -> Double { x(spec, scale: scale).step }
     static func yStep(_ spec: AxesSpec, scale: Double) -> Double { y(spec, scale: scale).step }
 

@@ -194,7 +194,7 @@ extension EditorModel {
         let n = selection.count
         edit(ids, action: "隐藏") { $0.hidden = true }
         if !showHidden { selection = [] }
-        status.message = "已隐藏 \(n) 个对象；“操作 → 取消全部隐藏”可以恢复"
+        status.message = "已隐藏 \(n) 个对象；“编辑 → 隐藏和显示 → 取消全部隐藏”可以恢复"
     }
 
     func hideAllPoints() {

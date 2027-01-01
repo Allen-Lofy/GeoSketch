@@ -10,6 +10,7 @@ struct PadSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmRestore = false
     @State private var path: [String] = []
+    private static let stylePage = "\u{0}样式"
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -64,12 +65,19 @@ struct PadSettingsView: View {
                     Text("用放大镜瞄准时范围会自动缩小。作图时按住左下角的“不吸附”可以临时关掉。")
                 }
 
-                Section("画板") {
+                Section {
+                    NavigationLink(value: Self.stylePage) { LabeledContent("样式", value: settings.value.style(settings.value.newLook)?.name ?? "") }
+                } footer: { Text("线宽、点、颜色、填充的整套搭配。自带四套，可以改，也可以自己建。") }
+
+                Section("画板与导出") {
                     Picker("二维标尺", selection: $settings.value.rulerUnit) {
                         ForEach(RulerUnit.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     Stepper(String(format: "每个数学单位 %.1f mm", settings.value.mmPerUnit), value: $settings.value.mmPerUnit, in: 0.1...100, step: 0.1)
                     Toggle("限制三维下方视角（俯仰角不低于 0°）", isOn: $settings.value.limitLowerView)
+                }
+                Section("标签") {
+                    Picker("字的粗细", selection: $settings.value.textWeight) { ForEach(TextWeight.allCases, id: \.self) { Text($0.title).tag($0) } }
                 }
                 Section("公式输入") {
                     Toggle("可视化编辑", isOn: $settings.value.visualFormula)
@@ -82,7 +90,10 @@ struct PadSettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }
-            .navigationDestination(for: String.self) { id in PadWorkspaceEditor(id: id) }
+            .navigationDestination(for: String.self) { id in
+                if id == Self.stylePage { StylePane(settings: settings).navigationTitle("样式").navigationBarTitleDisplayMode(.inline) } else { PadWorkspaceEditor(id: id) }
+            }
+            .onAppear { if StyleNavigation.shared.focus != nil { path = [Self.stylePage] } }
             .confirmationDialog("恢复自带工作区？", isPresented: $confirmRestore) {
                 Button("恢复", role: .destructive) { workspaces.change { $0.restoreBuiltins() } }
             } message: {

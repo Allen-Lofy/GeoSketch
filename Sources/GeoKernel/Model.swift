@@ -16,6 +16,8 @@ public struct Sketch: Codable, Equatable, Sendable {
     public var templateID: UUID?
     /// 题目栏里的文字，公式写在 $…$ 里。没有题目是 nil
     public var problem: String?
+    /// 整块画板用的样式；nil 是默认的“彩色”
+    public var look: BoardStyle?
 
     public init(objects: [GeoObject] = [], view: ViewState = ViewState(), space: SpaceBoard? = nil) {
         self.space = space
@@ -48,6 +50,11 @@ public struct GeoObject: Codable, Equatable, Identifiable, Sendable {
     public var name: String { didSet { name = plainPrimes(name) } }
     public var definition: Definition
     public var style: Style
+    /// 换字得到的普通文本，可单独改，也可随图移动。
+    public var imageOwner: UUID?
+    public var polygonInfo: PolygonInfo?
+    /// 输入区里写的原式（4x²+9y²=36）。只管显示，对不上现在的定义就不用
+    public var typed: String?
     public var label: LabelSpec
     public var hidden: Bool = false
     /// 锁定：不能被拖动
@@ -373,7 +380,31 @@ public enum Definition: Codable, Equatable, Sendable {
     }
 }
 
-/// 坐标轴对象的参数
+/// 原图左下角为 (0,0)，右上角为 (1,1)，与图片在画板上的位置、角度无关。
+public struct ImageBox: Codable, Equatable, Sendable {
+    public var lo, hi: Vec2
+    public init(_ a: Vec2, _ b: Vec2) {
+        lo = Vec2(min(a.x, b.x), min(a.y, b.y))
+        hi = Vec2(max(a.x, b.x), max(a.y, b.y))
+    }
+    public static let full = Self(.zero, Vec2(1, 1))
+    public var size: Vec2 { hi - lo }
+    public var middle: Vec2 { (lo + hi) / 2 }
+    public var valid: Bool { lo.x >= 0 && lo.y >= 0 && hi.x <= 1 && hi.y <= 1 && size.x > 1e-6 && size.y > 1e-6 }
+    public func clamp(_ p: Vec2) -> Vec2 { Vec2(min(hi.x, max(lo.x, p.x)), min(hi.y, max(lo.y, p.y))) }
+    public func corners() -> [Vec2] { [lo, Vec2(hi.x, lo.y), hi, Vec2(lo.x, hi.y)] }
+}
+
+public struct ImagePatch: Codable, Equatable, Sendable {
+    public enum Shape: Codable, Equatable, Sendable {
+        case box(ImageBox)
+        case stroke(points: [Vec2], radius: Vec2)
+    }
+    public var shape: Shape
+    public var color: RGBA
+    public init(_ shape: Shape, color: RGBA) { self.shape = shape; self.color = color }
+}
+
 /// 图片：中心和大小用数学单位，随画面一起缩放
 public struct ImageSpec: Codable, Equatable, Sendable {
     public var center: Vec2
@@ -383,6 +414,33 @@ public struct ImageSpec: Codable, Equatable, Sendable {
     /// 逆时针角度（度）。旧图片没有这个字段，三维场景只用自己的视角。
     public var angle: Double?
     public var radians: Double { space == nil ? (angle ?? 0).truncatingRemainder(dividingBy: 360) * .pi / 180 : 0 }
+    /// 中心和尺寸描述可见部分。原图数据始终保留。
+    public var crop: ImageBox?
+    public var patches: [ImagePatch]?
+    public var visibleBox: ImageBox { if let crop, crop.valid { return crop }; return .full }
+    public var edited: Bool { crop != nil || patches?.isEmpty == false }
+
+    public func world(_ p: Vec2) -> Vec2 {
+        let box = visibleBox, d = p - box.middle
+        let axis = Vec2(cos(radians), sin(radians))
+        return center + axis * (width * d.x / box.size.x) + axis.perp * (height * d.y / box.size.y)
+    }
+
+    public func local(_ p: Vec2) -> Vec2 {
+        let box = visibleBox, d = p - center
+        let axis = Vec2(cos(radians), sin(radians))
+        return box.middle + Vec2(d.dot(axis) * box.size.x / width, d.dot(axis.perp) * box.size.y / height)
+    }
+
+    public mutating func setCrop(_ box: ImageBox) {
+        guard box.valid, space == nil else { return }
+        let old = visibleBox
+        center = world(box.middle)
+        width *= box.size.x / old.size.x
+        height *= box.size.y / old.size.y
+        crop = box == .full ? nil : box
+    }
+
     /// PNG 或 JPEG
     public var data: Data
     /// 三维场景：不是图片，而是从三维画板放进来的图（data 为空），按这个场景和它的视角画
@@ -488,6 +546,8 @@ public struct AxesSpec: Codable, Equatable, Sendable {
     public var originStyle = AxisTextStyle()
     public var xLabelStyle = AxisTextStyle()
     public var yLabelStyle = AxisTextStyle()
+    /// 坐标轴上的字的大小（倍数）。旧文件是 1
+    public var textScale = 1.25
     /// 极坐标系：网格画成同心圆和每 15° 一条的射线，圆周外标角度；只打开 x 轴时画正向极轴
     public var polar: Bool = false
     public var showXAxis: Bool = true
@@ -678,8 +738,11 @@ public struct RGBA: Codable, Equatable, Hashable, Sendable {
         self.r = r; self.g = g; self.b = b; self.a = a
     }
     public static let white = RGBA(1, 1, 1)
-    public static let black = RGBA(0.1, 0.1, 0.12)
-    public static let ink = RGBA(0.16, 0.18, 0.24)
+    /// 黑就是纯黑。以前用深灰、深蓝灰，打印机要靠网点去凑，细线和小字会发虚
+    public static let black = RGBA(0, 0, 0)
+    public static let ink = RGBA(0, 0, 0)
+    /// 旧文件里的那两种深灰，读进来换成纯黑
+    var printable: RGBA { self == RGBA(0.1, 0.1, 0.12, a) || self == RGBA(0.16, 0.18, 0.24, a) ? RGBA(0, 0, 0, a) : self }
     public static let blue = RGBA(0.13, 0.40, 0.85)
     public static let gray = RGBA(0.35, 0.35, 0.38)
     public static let red = RGBA(0.85, 0.22, 0.2)
@@ -709,10 +772,12 @@ public enum FillPattern: String, Codable, Sendable, CaseIterable {
 
 public struct Style: Codable, Equatable, Sendable {
     public var color: RGBA
-    public var lineWidth: Double = 1.5
+    /// 新画的线、点的默认粗细。图放进 Word 常常要缩到一半，太细了打印不清楚
+    public static let standardWidth = 2.0, standardPoint = 4.5
+    public var lineWidth: Double = standardWidth
     public var dash: DashStyle = .solid
     /// 点的半径（屏幕点）
-    public var pointSize: Double = 4
+    public var pointSize: Double = standardPoint
     /// 多边形 / 圆的填充不透明度（0 = 不填充）
     public var fillOpacity: Double = 0
     /// 标记数：线段上的等长短线、角标记的弧数（0 = 无）
@@ -731,8 +796,8 @@ public struct Style: Codable, Equatable, Sendable {
     /// 角标记：90° 时画不画直角符号；nil 为跟随设置
     public var rightAngle: Bool? = nil
 
-    public init(color: RGBA, lineWidth: Double = 1.5, dash: DashStyle = .solid,
-                pointSize: Double = 4, fillOpacity: Double = 0, marks: Int = 0,
+    public init(color: RGBA, lineWidth: Double = standardWidth, dash: DashStyle = .solid,
+                pointSize: Double = standardPoint, fillOpacity: Double = 0, marks: Int = 0,
                 showDot: Bool = true, arrowSize: Double = 1, pattern: FillPattern = .solid) {
         self.color = color; self.lineWidth = lineWidth; self.dash = dash
         self.pointSize = pointSize; self.fillOpacity = fillOpacity; self.marks = marks
@@ -742,60 +807,62 @@ public struct Style: Codable, Equatable, Sendable {
     public static func `default`(for def: Definition) -> Style {
         switch def {
         case .freePoint, .pointOnLine, .pointOnCircle:
-            return Style(color: .blue, pointSize: 4)
+            return Style(color: .blue, pointSize: standardPoint)
         case .midpoint, .intersection, .tangentPoint, .regularVertex, .divisionPoint, .curveDivision, .footPoint, .harmonicPoint, .polarPoint, .computedPoint:
-            return Style(color: .gray, pointSize: 3.5)
+            return Style(color: .gray, pointSize: 4)
         case .functionPoint:
-            return Style(color: .red, pointSize: 3.5)
-        case .triangleCenter:
             return Style(color: .red, pointSize: 4)
+        case .triangleCenter:
+            return Style(color: .red, pointSize: standardPoint)
         case .region, .fillArea, .fillRegion:
             return Style(color: .blue, lineWidth: 0, fillOpacity: 0.25)
         case .polygon:
-            return Style(color: .brown, lineWidth: 1.5, fillOpacity: 0.15)
+            return Style(color: .brown, lineWidth: standardWidth, fillOpacity: 0.15)
         case .axes:
-            return Style(color: .gray, lineWidth: 1)
+            return Style(color: .ink, lineWidth: 1.4)
         case .grid(let s):
-            return s.hasAxes ? Style(color: .ink, lineWidth: 1.4) : Style(color: RGBA(0.6, 0.64, 0.7), lineWidth: 1)
+            return s.hasAxes ? Style(color: .ink, lineWidth: 1.6) : Style(color: RGBA(0.6, 0.64, 0.7), lineWidth: 1)
         case .text:
             return Style(color: .black)
         case .function, .piecewise, .parametric, .implicit, .polarCurve, .curvePiece:
-            return Style(color: .blue, lineWidth: 2)
+            return Style(color: .blue, lineWidth: 2.6)
         case .pointOnCurve:
-            return Style(color: .blue, pointSize: 4)
+            return Style(color: .blue, pointSize: standardPoint)
         case .angleMark:
-            return Style(color: .red, lineWidth: 1.2, fillOpacity: 0, marks: 1)   // [改动] 角标记默认不填充
+            return Style(color: .red, lineWidth: 1.6, fillOpacity: 0, marks: 1)   // [改动] 角标记默认不填充
         case .solid:
-            return Style(color: .ink, lineWidth: 1.5)
+            return Style(color: .ink, lineWidth: standardWidth)
         case .solidVertex:
-            return Style(color: .ink, pointSize: 2.5)
+            return Style(color: .ink, pointSize: 3)
         case .solidEdgePoint, .solidSurfacePoint:
-            return Style(color: .blue, pointSize: 3.5)
+            return Style(color: .blue, pointSize: 4)
         case .ellipse, .hyperbola, .parabola, .conicEquation:
-            return Style(color: RGBA(0.55, 0.25, 0.75), lineWidth: 2)
+            return Style(color: RGBA(0.55, 0.25, 0.75), lineWidth: 2.6)
         case .arc(_, _, _, let sector):
-            return Style(color: .ink, lineWidth: 1.5, fillOpacity: sector ? 0.15 : 0)
+            return Style(color: .ink, lineWidth: standardWidth, fillOpacity: sector ? 0.15 : 0)
         case .slider:
             return Style(color: .blue, lineWidth: 2)
         case .locus:
-            return Style(color: RGBA(0.9, 0.45, 0.1), lineWidth: 2)
+            return Style(color: RGBA(0.9, 0.45, 0.1), lineWidth: 2.6)
         case .section:
-            return Style(color: .red, lineWidth: 1.5, fillOpacity: 0.18)
+            return Style(color: .red, lineWidth: standardWidth, fillOpacity: 0.18)
         case .ink(let spec):
             return Style(color: spec.highlighter ? RGBA(0.95, 0.75, 0.1) : .red, lineWidth: 2.5)
         case .button:
             return Style(color: .ink, lineWidth: 1)
         case .iteration:
-            return Style(color: .ink, lineWidth: 1.5)
+            return Style(color: .ink, lineWidth: standardWidth)
         case .sequence:
-            return Style(color: .blue, lineWidth: 1.5, pointSize: 3.5)
+            return Style(color: .blue, lineWidth: standardWidth, pointSize: 4)
         default:
-            return Style(color: .ink, lineWidth: 1.5)
+            return Style(color: .ink, lineWidth: standardWidth)
         }
     }
 }
 
 public struct LabelSpec: Codable, Equatable, Sendable {
+    /// 标签、角标注的默认字号
+    public static let standardSize = 20.0, angleSize = 17.0
     /// LaTeX 文本；nil 或空表示使用对象名字
     public var text: String?
     public var visible: Bool
@@ -808,7 +875,7 @@ public struct LabelSpec: Codable, Equatable, Sendable {
     public var auto: Bool = false
 
     public init(text: String? = nil, visible: Bool = true, offset: Vec2 = Vec2(6, 6),
-                fontSize: Double = 16, color: RGBA? = nil, auto: Bool = false) {
+                fontSize: Double = standardSize, color: RGBA? = nil, auto: Bool = false) {
         self.text = text; self.visible = visible; self.offset = offset
         self.fontSize = fontSize; self.color = color; self.auto = auto
     }

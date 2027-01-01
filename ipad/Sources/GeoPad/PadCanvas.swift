@@ -103,6 +103,7 @@ final class PadCanvasView: UIView, UIContextMenuInteractionDelegate {
                                pressedButton: editor.pressedButton, activeButtons: editor.activeButtons,
                                layout: d.preview == nil ? editor.labelLayout : nil)
         r.raster = true
+        r.editing = true
         let t0 = CACurrentMediaTime()
         if cached, editor.changingContinuously, still.fullDrawTime > 0.004,
            let image = still.image(for: r, background: editor.sketch.background, size: bounds.size, scale: contentScaleFactor) {
@@ -197,7 +198,7 @@ final class PadCanvasView: UIView, UIContextMenuInteractionDelegate {
 
     /// 按在能拖的东西上（对象、标注、各种控制点）；不是的话一根手指拖动就是平移画布
     private func grabs(_ p: CGPoint) -> Bool {
-        if editor.rotating != nil || editor.freeTransform != nil { return true }
+        if editor.imageEdit != nil || editor.rotating != nil || editor.freeTransform != nil { return true }
         if let id = editor.hitTest(p) { return editor.sketch[id]?.kind != .axes || editor.axisText(at: p) != nil || editor.axisHandle(at: p) != nil }
         return editor.hitLabel(p) != nil || editor.axisText(at: p) != nil || editor.axisHandle(at: p) != nil || editor.circleHandle(at: p) != nil
             || editor.solidHandle(at: p) != nil || editor.imageCorners().contains { $0.point.distance(to: p) <= 9 * EditorModel.reach }
@@ -262,7 +263,9 @@ final class PadCanvasView: UIView, UIContextMenuInteractionDelegate {
                 editor.mouseDown(at: p, clickCount: 1, shift: false, panning: false)
                 editor.mouseUp(at: p)
             }
-        case .dragging: editor.mouseUp(at: p)
+        case .dragging:
+            if cancelled, editor.pictureDrag != nil { editor.pictureDrag = nil; editor.canvasChanged.send() }
+            else { editor.mouseUp(at: p) }
         default: break
         }
         if t.type != .indirectPointer {
@@ -353,20 +356,21 @@ final class PadCanvasView: UIView, UIContextMenuInteractionDelegate {
     /// 松手会落在哪里：智能吸附、已有的点、线和交点、网格。第三项是给放大镜标签的说明
     private func landing(_ p: CGPoint) -> (CGPoint, Bool, String?) {
         if let m = editor.smart { return (editor.viewport.toScreen(m.point), true, Self.short(m.hint)) }
-        if let id = editor.hitTest(p, kinds: [.point]), let q = editor.geometry[id]?.asPoint {
+        guard ![.fill, .trim, .select].contains(editor.tool) else { return (p, false, editor.snapPaused ? "不吸附" : nil) }
+        let l = editor.landing(at: p), q = editor.viewport.toScreen(l.point)
+        switch l.kind {
+        case .existing(let id):
             let name = editor.sketch[id]?.name ?? ""
-            return (editor.viewport.toScreen(q), true, name.isEmpty ? "已有的点" : "点 " + name)
+            return (q, true, name.isEmpty ? "已有的点" : "点 " + name)
+        case .smart(let m): return (q, true, Self.short(m.hint))
+        case .attached(let def):
+            if case .intersection = def { return (q, true, "交点") }
+            let name = def.dependencies.first.flatMap { editor.sketch[$0]?.name } ?? ""
+            return (q, true, name.isEmpty ? "在线上" : "在 \(name) 上")
+        case .free:
+            if editor.snapPaused { return (p, false, "不吸附") }
+            return (q, q.distance(to: p) > 1e-6, nil)
         }
-        if editor.snapPaused { return (p, false, "不吸附") }
-        guard ![.fill, .trim, .select].contains(editor.tool) else { return (p, false, nil) }
-        let w = editor.viewport.toWorld(p)
-        if let t = editor.attachTarget(for: w, excluding: []) {
-            let what: String
-            if case .intersection = t.definition { what = "交点" } else { let n = t.curves.first.flatMap { editor.sketch[$0]?.name } ?? ""; what = n.isEmpty ? "在线上" : "在 \(n) 上" }
-            return (editor.viewport.toScreen(t.point), true, what)
-        }
-        let s = editor.snap(w)
-        return (editor.viewport.toScreen(s.point), s.snapped, nil)
     }
     /// “△ABC 的重心” → 太长时只留“重心”这类
     static func short(_ hint: String) -> String {
@@ -426,6 +430,7 @@ final class PadCanvasView: UIView, UIContextMenuInteractionDelegate {
                 // 标题里的快捷键（⌘L）在这里没用
                 let title = e.title.firstIndex(of: "（").flatMap { i in e.title[i...].contains { "⌘⇧⌥⌃⌫".contains($0) } ? String(e.title[..<i]) : nil } ?? e.title
                 let a = UIAction(title: title) { _ in f() }
+                if !e.enabled { a.attributes = .disabled }
                 if title == "删除" { a.attributes = .destructive }
                 a.state = e.checked ? .on : .off
                 if let c = e.swatch { a.image = UIImage(systemName: "circle.fill")?.withTintColor(c.nsColor, renderingMode: .alwaysOriginal) }

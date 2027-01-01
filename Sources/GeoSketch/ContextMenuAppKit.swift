@@ -25,6 +25,7 @@ extension NSMenu {
                 addItem(.separator())
             case .action(let f):
                 let i = ClosureItem(e.title, f)
+                i.isEnabled = e.enabled
                 i.state = e.checked ? .on : .off
                 if let c = e.swatch {
                     i.image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { r in

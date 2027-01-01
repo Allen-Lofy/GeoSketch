@@ -64,6 +64,10 @@ struct SpaceContentView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { SpaceViewControls(editor: editor) }
             ToolbarItemGroup {
+                Button { undoManager?.undo() } label: { Label("撤销", systemImage: "arrow.uturn.backward") }
+                    .disabled(undoManager?.canUndo != true).help("撤销（⌘Z）")
+                Button { undoManager?.redo() } label: { Label("重做", systemImage: "arrow.uturn.forward") }
+                    .disabled(undoManager?.canRedo != true).help("重做（⇧⌘Z）")
                 if ProblemFeature.on {
                     Button { editor.toggleProblem() } label: { Label("题目", systemImage: "doc.plaintext") }.help("题目栏：把题目放在图旁边")
                 }
@@ -71,16 +75,6 @@ struct SpaceContentView: View {
                     Button(action: toggleAssistant) { Label("AI 助手", systemImage: "sparkles") }
                         .help("AI 助手：用一句话作图、改图" + (ShortcutStore.shared.combo(.assistant).map { "（\($0.display)）" } ?? ""))
                 }
-                Button { editor.toggleAxes() } label: {
-                    Label("坐标轴", icon: editor.scene.axes.showAxes ? .axes3D : .axes3DOff)
-                }
-                .help(editor.scene.axes.showAxes ? "隐藏坐标轴" : "显示坐标轴")
-                Button { editor.toggleGrid() } label: {
-                    Label("网格", icon: editor.scene.axes.showGrid ? .floor : .floorOff)
-                }
-                .help(editor.scene.axes.showGrid ? "隐藏 xOy 平面上的网格" : "显示 xOy 平面上的网格")
-                Button { editor.showMotion.toggle() } label: { Label("运动", systemImage: "play.circle") }
-                    .help("运动控制台：让视角、滑块、动点、展开图动起来，录成视频或 GIF")
                 Menu {
                     Button("导出 PDF…") { SpaceExporter.exportPDF(editor) }
                     Button("导出 PNG…") { SpaceExporter.exportPNG(editor) }
@@ -93,15 +87,21 @@ struct SpaceContentView: View {
                     Button("拷贝为 PDF") { SpaceExporter.copyPDF(editor) }
                     Divider()
                     Button("拷贝 TikZ 代码") { SpaceExporter.copyTikZ(editor) }
-                } label: {
-                    Label("导出", systemImage: "square.and.arrow.up")
-                }
-                .menuIndicator(.hidden)
-                Button { showHelp.toggle() } label: { Label("说明", systemImage: "questionmark.circle") }
-                    .help("三维画板怎么用")
-                    .popover(isPresented: $showHelp, arrowEdge: .bottom) { SpaceHelpPopover() }
-                Button { showInspector.toggle() } label: { Label("检查器", systemImage: "sidebar.right") }
-                    .help("显示 / 隐藏检查器")
+                } label: { Text("导出") }
+                .menuStyle(.button).buttonStyle(.borderedProminent).menuIndicator(.hidden)
+                .help("导出、拷贝，或放进二维画板")
+                Menu {
+                    Toggle("显示坐标轴", isOn: Binding(get: { editor.scene.axes.showAxes }, set: { _ in editor.toggleAxes() }))
+                    Toggle("显示底面网格", isOn: Binding(get: { editor.scene.axes.showGrid }, set: { _ in editor.toggleGrid() }))
+                    Toggle("运动控制台", isOn: $editor.showMotion)
+                    Divider()
+                    Button("说明") { showHelp = true }
+                    Button("设置…") { SettingsWindow.show() }
+                } label: { Label("更多", systemImage: "ellipsis") }
+                .menuIndicator(.hidden).help("坐标轴、网格、运动、说明、设置")
+                .popover(isPresented: $showHelp, arrowEdge: .bottom) { SpaceHelpPopover() }
+                Button { showInspector.toggle() } label: { Label("右侧栏", systemImage: "sidebar.right") }
+                    .help("显示 / 隐藏右侧栏")
             }
         }
         .onChange(of: editor.assistantRequest) { _, _ in toggleAssistant() }
@@ -123,6 +123,12 @@ struct SpaceContentView: View {
         .importNotice($importNotice)
         .onChange(of: undoManager) { _, new in editor.undoManager = new }
     }
+}
+
+/// 文档每次变化（拖动、旋转、缩放时每一帧），DocumentGroup 都会重新生成一遍 SpaceContentView。
+/// 同一个文档就不用跟着重建：里面该刷新的由 editor 通知。用的地方要写 .equatable()
+extension SpaceContentView: Equatable {
+    nonisolated static func == (a: SpaceContentView, b: SpaceContentView) -> Bool { a.document === b.document }
 }
 
 /// 说明：冒号前面的小标题加粗

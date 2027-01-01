@@ -48,7 +48,7 @@ enum Clipboard {
         var ids = e.selection
         if ids.isEmpty { return Set(e.sketch.objects.filter { !$0.hidden && ($0.kind != .ink || e.showInk) }.map(\.id)) }
         for o in e.selectedObjects where e.hasOwnEdges(o) { ids.formUnion(e.edges(ofPolygon: o.id)) }
-        return ids
+        return e.sketch.withImageLabels(ids)
     }
 
     @discardableResult
@@ -229,6 +229,8 @@ enum Clipboard {
             delta = e.sketch.view.center - b.center
         }
         var ids: [UUID] = []
+        e.pasting = true
+        defer { e.pasting = false }
         e.performKeepingLabels("粘贴") { s in
             ids = s.insert(f.objects)
             guard delta != .zero else { return }

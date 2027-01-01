@@ -55,6 +55,13 @@ final class Panel {
         scope = s
         rows.append(Row(t: "section", k: key("fold") { _ in f() }, s: s, u: "\(count)", d: collapsed, on: true))
     }
+    /// 不常用的一组：平时收着，右边写一句现在是什么样。返回开着没有，开着才加内容
+    @MainActor func fold(_ id: SidebarFolds.ID, _ title: String, summary: String = "") -> Bool {
+        let folds = SidebarFolds.shared, open = folds.isOpen(id)
+        scope = title
+        rows.append(Row(t: "section", k: key("fold") { _ in folds.toggle(id) }, s: title, u: open ? "" : summary, d: !open, on: true))
+        return open
+    }
     func text(_ s: String, _ v: String) { rows.append(Row(t: "text", s: s, v: v)) }
     func caption(_ s: String) { rows.append(Row(t: "caption", s: s)) }
     /// 打开网页的链接（由系统浏览器打开）；primary 为醒目的按钮样式
@@ -63,6 +70,19 @@ final class Panel {
     func latex(_ s: String) { rows.append(Row(t: "latex", v: s, macros: LatexRenderer.macros.mathLive)) }
     func button(_ s: String, danger: Bool = false, disabled: Bool = false, tip: String = "", _ f: @escaping () -> Void) {
         rows.append(Row(t: "button", k: key(s) { _ in f() }, s: s, d: disabled, on: danger, tip: tip))
+    }
+    /// 一个能改的数：公式排好，点一下原地改；右边是锁。改不了的写明原因
+    func value(_ s: String, _ tex: String, label: String, text: String, locked: Bool = false, edit: @escaping () -> Void, lock: @escaping () -> Void) {
+        rows.append(Row(t: "value", k: key(s) { _ in edit() }, s: s, v: tex, o: [Row(t: "text", s: text)], u: key(s + "锁") { _ in lock() }, on: locked, tip: label))
+    }
+    func value(_ s: String, _ tex: String, label: String, why: String) { rows.append(Row(t: "value", s: s, v: tex, d: true, tip: why)) }
+    /// 正在改的那个数：回车生效，Esc 取消
+    func editing(_ s: String, _ v: String, label: String, unit: String, _ f: @escaping (String) -> Void, done: @escaping () -> Void, cancel: @escaping () -> Void) {
+        rows.append(Row(t: "editing", k: key(s + "改", f), s: s, v: v, o: [Row(t: "button", k: key(s + "好") { _ in done() }), Row(t: "button", k: key(s + "不改") { _ in cancel() })], u: unit, tip: label))
+    }
+    /// 几选一的一排按钮，放不下就换行：名字、提示、选中没有
+    func chips(_ list: [(String, String, Bool, () -> Void)]) {
+        rows.append(Row(t: "chips", o: list.map { c in Row(t: "button", k: key(c.0) { _ in c.3() }, s: c.0, on: c.2, tip: c.1) }))
     }
     func buttons(_ list: [(String, () -> Void)], label: String = "") {
         rows.append(Row(t: "buttons", s: label, o: list.map { b in Row(t: "button", k: key(label + b.0) { _ in b.1() }, s: b.0) }))
@@ -119,7 +139,7 @@ final class Panel {
         rows.append(Row(t: "item", k: k, s: s, v: v, u: hover?.uuidString ?? "", on: on))
     }
     /// 多行输入；插入模板的符号键
-    func area(_ v: String, lines: Int = 3, placeholder: String = "", _ f: @escaping (String) -> Void) { rows.append(Row(t: "area", k: key("area", f), v: v, lo: Double(lines), u: placeholder)) }
+    func area(_ v: String, lines: Int = 3, placeholder: String = "", submitOnEnter: Bool = false, _ f: @escaping (String) -> Void) { rows.append(Row(t: "area", k: key("area", f), v: v, lo: Double(lines), u: placeholder, on: submitOnEnter)) }
     func keys(_ list: [(String, String, String)], target: String) {
         rows.append(Row(t: "keys", o: list.map { Row(t: "key", s: $0.0, v: $0.1, u: MathFieldLatex.template($0.1), tip: $0.2) }, u: target))
     }
@@ -133,46 +153,6 @@ final class Panel {
         if SettingsStore.shared.value.visualFormula { math(s, v, expression: expression, size: size, placeholder: placeholder, f) }
         else { field(s, v, live: true, placeholder: placeholder, f) }
     }
-    /// 分段函数的一段：表达式（可视化或源码）+ 左括号切换 + 左端点 + 右端点 + 右括号切换 + 删除
-    func piece(id: String, expr: String, lo: String, hi: String, loClosed: Bool, hiClosed: Bool, canDelete: Bool,
-               onExpr: @escaping (String) -> Void, onLo: @escaping (String) -> Void, onHi: @escaping (String) -> Void,
-               onToggleLo: @escaping () -> Void, onToggleHi: @escaping () -> Void, onDelete: @escaping () -> Void) {
-        let visual = SettingsStore.shared.value.visualFormula
-        let exprRow: Row = visual
-            ? Row(t: "math", k: key("pExpr:\(id)") { onExpr(MathFieldLatex.fromField($0, expression: true)) }, s: "表达式",
-                  v: MathFieldLatex.toField(expr, expression: true), lo: 15, on: true, macros: LatexRenderer.macros.mathLive)
-            : Row(t: "field", k: key("pExpr:\(id)", onExpr), s: "表达式", v: expr, on: true)
-        let interval = intervalControls(id, lo, hi, loClosed, hiClosed, onLo, onHi, onToggleLo, onToggleHi)
-        let delBtn = Row(t: "button", k: key("pDel:\(id)") { _ in onDelete() }, s: "✕", d: !canDelete, tip: "删除这一段")
-        rows.append(Row(t: "piece", k: "piece:\(id)", o: [exprRow] + interval + [delBtn]))
-    }
-
-    private func intervalControls(_ id: String, _ lo: String, _ hi: String, _ loClosed: Bool, _ hiClosed: Bool,
-                                  _ onLo: @escaping (String) -> Void, _ onHi: @escaping (String) -> Void,
-                                  _ onToggleLo: @escaping () -> Void, _ onToggleHi: @escaping () -> Void) -> [Row] {
-        [
-            Row(t: "button", k: key("pLoBr:\(id)") { _ in onToggleLo() }, s: loClosed ? "[" : "(", tip: "切换左端点闭/开区间"),
-            Row(t: "field", k: key("pLo:\(id)", onLo), s: "左端点", v: lo, u: id == "period" ? "左端" : "-∞", on: true),
-            Row(t: "field", k: key("pHi:\(id)", onHi), s: "右端点", v: hi, u: id == "period" ? "右端" : "+∞", on: true),
-            Row(t: "button", k: key("pHiBr:\(id)") { _ in onToggleHi() }, s: hiClosed ? "]" : ")", tip: "切换右端点闭/开区间")
-        ]
-    }
-
-    func periodRows(_ p: PeriodDraft, length: String?, endpoints: Bool,
-                    onLo: @escaping (String) -> Void, onHi: @escaping (String) -> Void,
-                    onToggleLo: @escaping () -> Void, onToggleHi: @escaping () -> Void,
-                    onRangeLo: @escaping (String) -> Void, onRangeHi: @escaping (String) -> Void,
-                    onEndpoints: @escaping (Bool) -> Void) {
-        let interval = intervalControls("period", p.lo, p.hi, p.loClosed, p.hiClosed, onLo, onHi, onToggleLo, onToggleHi)
-        rows.append(Row(t: "period", s: "周期区间", v: length.map { "T = \($0)" } ?? "留空不延拓", o: interval))
-        rows.append(Row(t: "periodRange", o: [
-            Row(t: "field", k: key("rangeLo", onRangeLo), s: "延拓范围 从", v: p.rangeLo, u: "不限", on: true),
-            Row(t: "field", k: key("rangeHi", onRangeHi), s: "到", v: p.rangeHi, u: "不限", on: true),
-            Row(t: "toggle", k: key("endpoints") { onEndpoints($0 == "true") }, s: "端点画实心/空心点", on: endpoints)
-        ]))
-    }
-
-    func periodHint(_ text: String, warning: Bool) { rows.append(Row(t: "periodHint", s: text, on: warning)) }
     func code(_ s: String) { rows.append(Row(t: "code", v: s)) }
     /// 菜单项
     struct Item {
@@ -187,9 +167,11 @@ final class Panel {
     }
     /// 一整行宽的预览图（内容由 thumb(id) 画）。version 变了就重画
     func figure(_ id: String, version: Int) { rows.append(Row(t: "figure", v: id, lo: Double(version))) }
-    /// 缩略图卡片。version 变了就重画缩略图
-    func card(_ s: String, id: String, version: Int = 0, badge: String = "", star: Bool = false, toggleStar: (() -> Void)? = nil, menu: [Item] = [], _ f: @escaping () -> Void) {
-        rows.append(Row(t: "card", k: key("card" + id) { _ in f() }, s: s, v: id, o: items(menu, "menu" + id), lo: Double(version), u: badge, on: star,
+    /// 并排的几张
+    func figures(_ ids: [String], version: Int) { rows.append(Row(t: "figures", v: ids.joined(separator: "\n"), lo: Double(version))) }
+    /// 缩略图卡片。tip 是鼠标停着时的提示（不写就是“插入…”），selected 画成选中的。version 变了就重画缩略图
+    func card(_ s: String, id: String, version: Int = 0, badge: String = "", star: Bool = false, toggleStar: (() -> Void)? = nil, tip: String? = nil, selected: Bool = false, menu: [Item] = [], _ f: @escaping () -> Void) {
+        rows.append(Row(t: "card", k: key("card" + id) { _ in f() }, s: s, v: id, o: items(menu, "menu" + id), lo: Double(version), hi: selected ? 1 : 0, st: tip == nil ? 0 : 1, u: tip == nil ? badge : [tip!, badge].joined(separator: "\n"), on: star,
                         tip: toggleStar.map { t in key("star" + id) { _ in t() } } ?? ""))
     }
     func shortcut(_ s: String, _ v: String, id: String, icon: String, modified: Bool, reset: String, clear: Bool) {

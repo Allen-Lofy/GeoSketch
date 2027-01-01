@@ -8,6 +8,7 @@ struct LabelEditRequest: Identifiable {
     enum Target { case object(UUID), newText(Vec2), axisText(UUID, AxisText) }
     let id = UUID()
     let target: Target
+    var replacement: ImageReplacement?
 }
 
 /// 画布下方的曲线输入面板（新建或编辑曲线、数列）
@@ -113,15 +114,19 @@ final class EditorModel: ObservableObject {
     @Published var helpRequest = 0
     /// 菜单“帮助 → 入门”：打开说明页，展开入门
     @Published var introRequest = 0
+    /// 帮助 → 新手引导
+    @Published var guideRequest = 0
     /// 菜单“AI 助手”“检查器”
     @Published var assistantRequest = 0
     @Published var inspectorRequest = 0
+    @Published var polygonInput: PolygonInput?
+    @Published var revealProperties = 0
 
     @Published var tool: Tool = .select {
         didSet {
             guard oldValue != tool, oldValue != .function else { return }
             // “曲线”是输入面板的开关，不是工具：正在用的工具和作到一半的图都不变
-            if tool == .function { tool = oldValue; toggleCurvePanel(); return }
+            if tool == .function { tool = oldValue; if let inputArea { inputArea.startFunction() } else { toggleCurvePanel() }; return }
             cancelSession()
             rotating = nil
             freeTransform = nil
@@ -191,8 +196,11 @@ final class EditorModel: ObservableObject {
     /// 不用 @Published：拖框选时每移动一下都会变，只重画画布，面板等松手再刷新
     /// （属性栏跟着换内容一次要几十毫秒，会让选框一顿一顿的）
     var selection: Set<UUID> = [] {
-        willSet { if case .marquee = drag { canvasChanged.send() } else { objectWillChange.send() } }
+        // 按着鼠标时先只重画画布，松手再刷新面板：按下、松开各重建一次，点起来就顿两下
+        willSet { if case .marquee = drag { canvasChanged.send() } else if press != nil { canvasChanged.send(); refreshPanelsLater() } else { objectWillChange.send() } }
         didSet {
+            if selection != oldValue && imageEdit != nil { finishPictureTool() }
+            if let input = polygonInput, selection != [input.id] { polygonInput = nil }
             syncSelectionOrder()
             if selection != oldValue, freeTransform != nil { finishFreeTransform() }   // 在别处换了选中的对象，变换就此结束
         }
@@ -233,9 +241,25 @@ final class EditorModel: ObservableObject {
     var activeSeries: [ActiveSeries] = []
     /// 最近一次系列按钮实际触发的子按钮顺序（按执行先后，供测试和调试查看）
     var lastSeriesExecuted: [UUID] = []
-    @Published var hover: UUID?
+    /// 只影响画布，面板用不到：不用 @Published，免得鼠标每划过一个对象就重建一次面板
+    var hover: UUID? { willSet { if newValue != hover { canvasChanged.send() } } }
+    @Published var pictureSession: PictureSession?
+    @Published var imageEdit: PictureTool?
+    @Published var picturePen = RGBA(0.86, 0.15, 0.18)
+    @Published var pictureMarker = RGBA(1, 0.81, 0.05)
+    @Published var picturePenWidth = 4.0
+    @Published var pictureMarkerWidth = 24.0
+    var pictureFontScale = 1.0
+    @Published var imageBrush = 18.0
+    @Published var imagePaint: RGBA?
+    var previousPictureTool: PictureTool?
+    var pictureDrag: PictureDrag?
+    var wordBoxes: [ImageBox] = []
+    var imageSearchID: UUID?
     @Published var editRequest: LabelEditRequest?
     @Published var activeSheet: ActiveSheet?
+    /// 输入区（Mac、网页）；iPad 没有，用下面的曲线面板
+    var inputArea: InputArea?
     /// 曲线输入面板；打开时输入的内容实时画在画布上（curvePreview）
     @Published var curveInput: CurveInput? {
         didSet {
@@ -430,7 +454,8 @@ final class EditorModel: ObservableObject {
     /// 自定义工具作到一半时已经放进画板的部分：工具里的对象 → 画板上的对象
     var toolParts: [UUID: UUID] = [:]
 
-    @Published var rotating: DragRotation?
+    /// 拖动时每一下都变：只有开始、结束才刷新面板
+    var rotating: DragRotation? { willSet { if (newValue == nil) == (rotating == nil) { canvasChanged.send() } else { objectWillChange.send() } } }
     /// 正在自由变换（拖动时每帧都变，所以不用 @Published，画布跟着画板重画）
     var freeTransform: FreeTransform?
     var shownDegrees = 0.0
@@ -444,20 +469,37 @@ final class EditorModel: ObservableObject {
 
     // MARK: - 画板更新与初始化
 
-    /// 画布要重画：画板每次变化都发。面板（属性栏、工具栏……）跟着 objectWillChange 刷新，
-    /// 拖动、动画时最多每 1/15 秒一次：每帧都重建整个界面会让拖动发卡（松手时会再刷新一次）
+    /// 画布要重画：画板每次变化都发。面板（属性栏、工具栏……）跟着 objectWillChange 刷新，重建一次要几十毫秒，
+    /// 所以平移缩放、拖动时不跟着每帧刷新：停下来或松手才刷新。拖动时也要跟着变的几个数自己跟着画布走（见 followsDrag）
     let canvasChanged = ObservableObjectPublisher()
-    private var lastPanelRefresh = Date.distantPast
+    private var panelsDue: Date?
+    /// 方向键微调：按住不放时一秒几十下，和拖动一样停下再刷新面板
+    var holdingKey = false
+    static let panelDelay = 0.12
+
+    /// 画面停下 panelDelay 秒后刷新面板；一直在变就一直往后推
+    func refreshPanelsLater() {
+        let waiting = panelsDue != nil
+        panelsDue = Date().addingTimeInterval(Self.panelDelay)
+        if !waiting { waitForPanels(Self.panelDelay) }
+    }
+    private func waitForPanels(_ s: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) { [weak self] in
+            guard let self, let due = self.panelsDue else { return }
+            let left = due.timeIntervalSince(Date())
+            if left > 0.001 { self.waitForPanels(left) } else { self.refreshPanels() }
+        }
+    }
+    private func refreshPanels() { panelsDue = nil; objectWillChange.send() }
 
     private func documentWillChange() {
         canvasChanged.send()
+        // 平移缩放：只有状态栏的百分比要马上跟着变
+        if document.changingView { status.objectWillChange.send(); refreshPanelsLater(); return }
         // 动画走一帧时面板不跟着刷新（一直在播，重建面板会让动画周期性地顿一下），暂停、停止时再刷新；
         // 播放中改设置（速度、方向）照常刷新
         if inAnimationFrame { return }
-        let now = Date()
-        if case .none = drag {} else if now.timeIntervalSince(lastPanelRefresh) < 1.0 / 15 { return }   // 拖动时限速
-        lastPanelRefresh = now
-        objectWillChange.send()
+        if isDragging || holdingKey { refreshPanelsLater() } else { objectWillChange.send() }
     }
 
     init(document: SketchDocument) {
@@ -481,12 +523,15 @@ final class EditorModel: ObservableObject {
 
     var sketch: Sketch { document.sketch }
 
+    /// 导出、拷贝时画的那一份：开了“黑白”就换成纯黑。写进文件里、能拖回来改的还是原来的颜色
+    var exportSketch: Sketch { prefs.exportBlack ? sketch.inBlack : sketch }
+
     var solved: SolveResult {
-        if cachedRevision != document.revision {
+        if cachedRevision != document.content {
             cachedSolve = Solver.solve(document.sketch, reusing: previousSolve)
             cachedSketch = document.sketch
             cachedContext = EvalContext.of(document.sketch, result: cachedSolve)
-            cachedRevision = document.revision
+            cachedRevision = document.content
         }
         return cachedSolve
     }
@@ -524,7 +569,7 @@ final class EditorModel: ObservableObject {
         cachedSolve = result
         cachedSketch = document.sketch
         cachedContext = EvalContext.of(s, result: result)
-        cachedRevision = document.revision
+        cachedRevision = document.content
     }
 
     /// 正在拖动或播放动画：这时不推导精确值（每一帧函数都在变），松手后再算
@@ -533,13 +578,13 @@ final class EditorModel: ObservableObject {
         return true
     }
 
-    /// 连续变化结束（松手、动画停止）
-    func endContinuousChange() {
+    /// 连续变化结束（松手、动画停止）。pressing：刚按下鼠标，面板等松手再刷新
+    func endContinuousChange(pressing: Bool = false) {
         memoryNeedsRefresh = true
         cachedLayout = nil        // 拖动时标签沿用了上一帧的方向，停下后按正常规则重排
-        objectWillChange.send()   // 拖动时面板可能少刷新了最后几帧
+        if pressing { canvasChanged.send() } else if holdingKey { refreshPanelsLater() } else { refreshPanels() }   // 拖动时面板没有刷新
         // 拖动时轨迹 / 迭代可能是草稿：按正常精度补全一次（交点仍跟着这一帧的位置配对）
-        guard !cachedSolve.draftLoci.isEmpty || !cachedSolve.draftIterations.isEmpty, cachedRevision == document.revision else { return }
+        guard !cachedSolve.draftLoci.isEmpty || !cachedSolve.draftIterations.isEmpty, cachedRevision == document.content else { return }
         let r = Solver.solve(sketch, following: intersectionMemory ?? Continuity(), reusing: previousSolve).result
         cachedSolve = r
         cachedSketch = sketch
@@ -613,6 +658,20 @@ final class EditorModel: ObservableObject {
             out.append(o)
         }
         return out
+    }
+
+    /// 框选没有点选顺序，按重心极角排列。其余对象仍保持原次序。
+    func orderMarqueePoints() {
+        let g = geometry
+        let points = selectionOrder.compactMap { id in g[id]?.asPoint.map { (id, $0) } }
+        guard points.count >= 3 else { return }
+        let center = points.reduce(Vec2.zero) { $0 + $1.1 } / Double(points.count)
+        let sorted = points.sorted { l,r in
+            let u = l.1 - center, v = r.1 - center
+            let a = atan2(u.y, u.x), b = atan2(v.y, v.x)
+            return a == b ? u.length < v.length : a < b
+        }
+        selectionOrder = sorted.map { $0.0 } + selectionOrder.filter { g[$0]?.asPoint == nil }
     }
 
     private func syncSelectionOrder() {
@@ -696,6 +755,7 @@ final class EditorModel: ObservableObject {
     var openSpaceScene: ((SpaceScene) -> Void)?
 
     func restore(_ target: Sketch, action: String) {
+        if imageEdit != nil { finishPictureTool() }
         defer { refreshFollowing?() }
         // 播放中撤销：先停下（不再记“动画”这一步）
         if !animating.isEmpty || animationStart != nil || !activeMoves.isEmpty || !activeSeries.isEmpty {
@@ -725,21 +785,34 @@ final class EditorModel: ObservableObject {
 
     /// 插入模板、输入脚本：对象的标签由它们自己决定，不套用“新建对象”的设置
     var keepsOwnLabels = false
+    var pasting = false
 
     /// 新建的对象按设置显示标签、自动避让。只管还是默认样子的标签
     private func applyCreationDefaults(since old: Sketch) {
-        guard !keepsOwnLabels, document.sketch.objects.count > old.objects.count else { return }
+        guard document.sketch.objects.count > old.objects.count else { return }
+        guard !keepsOwnLabels else {
+            // 模板、脚本作的图也听“不画圆点”的；粘贴的照原样
+            guard !pasting else { return }
+            let before = Set(old.objects.map(\.id))
+            defer { dressNew(since: before) }
+            guard !prefs.pointDots else { return }
+            for (i, o) in document.sketch.objects.enumerated() where o.kind == .point && o.style.showDot && !o.hidden && !before.contains(o.id) {
+                document.sketch.objects[i].style.showDot = false
+            }
+            return
+        }
         let before = Set(old.objects.map(\.id))
         var s = document.sketch
         var changed = false
         for i in s.objects.indices where !before.contains(s.objects[i].id) {
             var o = s.objects[i]
             o.style = prefs.creationStyles.applying(to: o)
+            if o.kind == .point, !prefs.pointDots, !o.hidden { o.style.showDot = false }
             if o.style != s.objects[i].style { s.objects[i].style = o.style; changed = true }
             // 函数的标签在输入面板里已经定好了，只管位置
             let ownText = (o.kind == .function || o.kind == .sequence) && o.label == LabelSpec(text: o.label.text, visible: o.label.visible)
             let untouched = o.label == LabelSpec(visible: o.kind == .point)
-                || o.kind == .angle && o.label == LabelSpec(visible: false, offset: .zero, fontSize: 14)
+                || o.kind == .angle && o.label == LabelSpec(visible: false, offset: .zero, fontSize: LabelSpec.angleSize)
             guard ownText || untouched else { continue }
             switch o.kind {
             case .point: o.label.visible = prefs.labelPoints
@@ -755,6 +828,13 @@ final class EditorModel: ObservableObject {
             if o != s.objects[i] { s.objects[i] = o; changed = true }
         }
         if changed { document.sketch = s }
+        dressNew(since: before)
+    }
+
+    /// 画板选了样式：新画的按它来
+    private func dressNew(since before: Set<UUID>) {
+        guard document.sketch.look != nil else { return }
+        document.sketch.dress(Set(document.sketch.objects.map(\.id)).subtracting(before), base: prefs.baseStyle)
     }
 
     /// 粘贴：标签保持原样
@@ -861,7 +941,7 @@ final class EditorModel: ObservableObject {
     func pan(byScreen d: CGSize) {
         var v = document.sketch.view
         v.center = v.center - Vec2(d.width, d.height) / v.scale
-        document.sketch.view = v
+        document.setView(v)
     }
 
     func zoom(by factor: Double, around p: CGPoint? = nil) {
@@ -871,7 +951,7 @@ final class EditorModel: ObservableObject {
         var v = document.sketch.view
         v.scale = min(5000, max(2, v.scale * factor))
         v.center = w - Vec2(anchor.x - vp.size.width / 2, anchor.y - vp.size.height / 2) / v.scale
-        document.sketch.view = v
+        document.setView(v)
     }
 
     // MARK: 缩放档位
@@ -931,13 +1011,13 @@ final class EditorModel: ObservableObject {
             let centered = b.map { max(abs($0.lo.x), abs($0.hi.x)) <= half.x && max(abs($0.lo.y), abs($0.hi.y)) <= half.y } ?? true
             if !(axes && centered) { v.center = fit.center }
         }
-        document.sketch.view = v
+        document.setView(v)
     }
 
     /// 适应画面（⌘0，和 Photoshop 一样）：全部图形正好放满，会放大也会缩小
     func zoomToFit() {
         stopZooming()
-        document.sketch.view = FigureChecks.viewAll(self) ?? ViewState()
+        document.setView(FigureChecks.viewAll(self) ?? ViewState())
     }
 }
 

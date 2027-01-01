@@ -44,11 +44,13 @@ struct PadEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.visible, for: .navigationBar)
         .sheet(item: $editor.activeSheet) { sheet($0) }
+        .sheet(item: $editor.pictureSession) { PictureEditorSheet(owner: editor, session: $0) }
         .sheet(item: $editor.editRequest) { LabelEditorSheet(editor: editor, request: $0).modifier(PadSheet()) }
         .sheet(isPresented: $showSettings) { PadSettingsView().modifier(PageSheet()) }
         .onAppear {
             editor.undoManager = undoManager
             EditorModel.current = editor
+            StyleNavigation.shared.open = { showSettings = true }
             if let r = document.importReport {
                 document.importReport = nil
                 editor.status.message = r.summary
@@ -57,6 +59,7 @@ struct PadEditor: View {
             DispatchQueue.main.async { editor.startAutoplay() }
         }
         .onChange(of: undoManager) { _, new in if let new { editor.undoManager = new } }
+        .onChange(of: editor.revealProperties) { _, _ in state.showInspector = true }
         .onChange(of: editor.inspectorRequest) { _, _ in state.showInspector.toggle() }
         .alert(importNotice?.summary ?? "", isPresented: Binding(get: { importNotice != nil }, set: { if !$0 { importNotice = nil } })) {
             Button("好") {}
@@ -96,7 +99,10 @@ struct PadEditor: View {
             Button { editor.run(.zoomFit) } label: { Label("适应画面", systemImage: "arrow.up.left.and.arrow.down.right") }
             Button { editor.run(.toggleAxes) } label: { Label("坐标系", systemImage: "move.3d") }
             Button { editor.showMotionConsole.toggle() } label: { Label("运动控制台", systemImage: editor.showMotionConsole ? "play.circle.fill" : "play.circle") }
+            StyleMenu(editor: editor)
             Menu {
+                Toggle("黑白（打印用）", isOn: Binding(get: { editor.settings.value.exportBlack }, set: { editor.settings.value.exportBlack = $0 }))
+                Divider()
                 Button("导出 PDF…") { Exporter.exportPDF(editor) }
                 Button("导出 PNG…") { Exporter.exportPNG(editor) }
                 Button("导出 SVG…") { Exporter.exportSVG(editor) }
@@ -134,7 +140,7 @@ struct PadEditor: View {
 }
 
 /// Mac 的弹窗内容宽度是定死的：窗口跟着内容大小走
-private struct PadSheet: ViewModifier {
+struct PadSheet: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18, *) { content.presentationSizing(.fitted) } else { content }
     }

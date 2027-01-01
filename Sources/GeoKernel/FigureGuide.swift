@@ -37,17 +37,17 @@ public enum FigureGuide {
       彩色：第一主角 #b5524a，第二主角 #3d6a94；确实有第三样要区分时才用 #5b8266。不要用别的颜色，不要更鲜艳的。
       点跟着它所属的主角上色，不要一类点一种颜色；标签一律不写 labelColor（深色字），靠名字区分类别。
     - 层次靠粗细和明暗：主体线 width=1.8，主角 width=2，背景性的圆 1.3，辅助虚线 1.1；点 size=3 到 3.2；只给第一主角（圆或区域）加很浅的填充 fill=0.04，别的不填充；直角标记 angleMark(…, radius=8) [color=#9aa4b0, fill=0, showLabel=false]。
-    - 定理说到的每个点都要有标签，同类的点用下标命名（M_a、M_b、M_c），顶点 fontSize=18，其余 16。点挤在一起时，把三角形调得更不对称一些。
+    - 定理说到的每个点都要有标签，同类的点用下标命名（M_a、M_b、M_c），顶点 fontSize=22，其余 20。点挤在一起时，把三角形调得更不对称一些。
     - 文字要少：左上方标题 fontSize=24、#2b3440，下面一行结论 fontSize=15、#6b7683（公式用 LaTeX，中文放在 \text{} 里，字母用数学字体）。右侧图例按主角分组：组名用主角的颜色、fontSize=17，下面每行说明用 #6b7683、fontSize=15，一共不超过 7 行，每行不超过 14 个字。图上不另加小标注。
       文字的 (x, y) 是它左下角的位置，大小不随缩放变：缩放 60 时 15 号汉字每个宽约 0.25。行距 0.55，组间 1。图例放在图形右边之外 0.8 处，标题放在图形上边之外 0.9 处，左对齐。
     - 例（九点圆与欧拉线，每类只写了一行，其余同类的行也要有）：
-      A = point(-1.6, 3.2) [color=#2b3440, size=3, fontSize=18, autoLabel]
+      A = point(-1.6, 3.2) [color=#2b3440, size=3, fontSize=22, autoLabel]
       w = circle3(A, B, C) [color=#b8c0ca, width=1.3]
       c = segment(A, B) [color=#2b3440, width=1.8]
-      O = triangleCenter(A, B, C, circumcenter) [color=#3d6a94, size=3.2, fontSize=16, autoLabel]
-      M_a = midpoint(B, C) [color=#b5524a, size=3.2, fontSize=16, autoLabel]
-      D = foot(A, B, C) [color=#b5524a, size=3.2, fontSize=16, autoLabel]
-      P_a = midpoint(A, H) [color=#b5524a, size=3.2, fontSize=16, autoLabel]
+      O = triangleCenter(A, B, C, circumcenter) [color=#3d6a94, size=3.2, fontSize=20, autoLabel]
+      M_a = midpoint(B, C) [color=#b5524a, size=3.2, fontSize=20, autoLabel]
+      D = foot(A, B, C) [color=#b5524a, size=3.2, fontSize=20, autoLabel]
+      P_a = midpoint(A, H) [color=#b5524a, size=3.2, fontSize=20, autoLabel]
       n = circle3(M_a, M_b, M_c) [color=#b5524a, width=2, fill=0.04]
       h1 = segment(A, D) [color=#9aa4b0, width=1.1, dash=dashed]
       r1 = angleMark(A, D, C, radius=8) [color=#9aa4b0, fill=0, showLabel=false]

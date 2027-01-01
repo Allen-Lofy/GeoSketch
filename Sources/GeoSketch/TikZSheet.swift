@@ -6,6 +6,7 @@ import GeoKernel
 /// 导出 TikZ：选比例 → 预览代码 → 拷贝 / 存储
 struct TikZSheet: View {
     @ObservedObject var editor: EditorModel
+    @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tikzFactor") private var percent = 60.0
     @AppStorage("tikzDocumentFont") private var documentFont = false

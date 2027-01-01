@@ -155,7 +155,11 @@ struct AxesEditingTests {
         let back = try ConstructionScript.parse(ConstructionScript.export(k.objects))
         #expect(back.contains { $0.definition == .axes(s) })
         #expect(try JSONDecoder().decode(AxesSpec.self, from: try JSONEncoder().encode(s)) == s)
-        #expect(try JSONDecoder().decode(AxesSpec.self, from: Data("{}".utf8)) == AxesSpec())
+        // 旧文件没有字的大小：保持原来的
+        var old = AxesSpec(); old.textScale = 1
+        #expect(try JSONDecoder().decode(AxesSpec.self, from: Data("{}".utf8)) == old)
+        s.textScale = 1; k.objects[0].definition = .axes(s)
+        #expect(try ConstructionScript.parse(ConstructionScript.export(k.objects)).contains { $0.definition == .axes(s) })
     }
 
     /// 蛛网图自带的坐标轴 → 可编辑的坐标系：范围、轴名不变，图形不跑出去；能撤销

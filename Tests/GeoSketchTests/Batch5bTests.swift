@@ -31,7 +31,7 @@ import GeoKernel
     let script = "A = (-3.6, 1.2)\nB = (3.8, 1.7)\nC = (0.5, -1.8)\na = segment(B, C)\nb = segment(A, C)\nc = segment(A, B)\npoly = polygon(A, B, C)\nD = midpoint(A, C)\nd = segment(B, D)"
     func sub(_ e: EditorModel) -> [MenuEntry]? {
         let m = e.contextMenu(at: e.point(3.8, 1.7))
-        if case .submenu(let s)? = m.first(where: { $0.title.hasSuffix("的心") })?.kind { return s }
+        if case .submenu(let s)? = m.flattened.first(where: { $0.title.hasSuffix("的心") })?.kind { return s }
         return nil
     }
     func fire(_ m: [MenuEntry], _ t: String) { if case .action(let f)? = m.first(where: { $0.title.hasPrefix(t) })?.kind { f() } else { Issue.record("没有 \(t)") } }

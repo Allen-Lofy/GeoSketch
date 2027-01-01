@@ -70,12 +70,12 @@ import GeoKernel
         func why(_ r: [String: Any]) -> String { message(["op": "workspace.change", "action": "update", "workspace": "常用"].merging(r) { $1 }) }
         var w: ToolWorkspace { p.workspaces.state["builtin.common"]! }
         func cell(_ t: String) -> [String] { w.layout.flatMap(\.groups).first { $0.contains(t) } ?? [] }
-        try change(["group": ["线段", "直线", "射线"], "folded": true])
-        #expect(cell("line") == ["segment", "line", "ray", "fixedSegment"] && w.tools.contains("ray") && p.settings.value.toolbarFolded)
+        try change(["group": ["线段", "向量", "调和点 / 调和线"], "folded": true])
+        #expect(cell("vector") == ["segment", "vector", "harmonic", "line", "ray", "fixedSegment"] && w.tools.contains("harmonic") && p.settings.value.toolbarFolded)
         #expect(w.layout.map(\.name) == ToolWorkspace.common.layout.map(\.name))
-        try change(["ungroup": ["直线"]])
-        #expect(cell("line") == ["line"] && cell("segment") == ["segment", "ray", "fixedSegment"])
-        try change(["reset_layout": true, "remove": ["射线"], "folded": false])
+        try change(["ungroup": ["向量"]])
+        #expect(cell("vector") == ["vector"] && cell("segment") == ["segment", "harmonic", "line", "ray", "fixedSegment"])
+        try change(["reset_layout": true, "remove": ["调和点 / 调和线"], "folded": false])
         #expect(w == .common && !p.settings.value.toolbarFolded)
         try change(["sections": [["name": "圆和线", "groups": [["circle", "circle3"], "线段", ["直线"]]], ["name": "曲线", "groups": [["function", "tangent"]]]]])
         #expect(w.sections?.map(\.name) == ["圆和线", "曲线"] && w.sections?[1].id == "s2")

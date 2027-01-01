@@ -10,7 +10,8 @@ let package = Package(
         .executable(name: "geosketch-mcp", targets: ["GeoSketchMCP"]),
     ],
     targets: [
-        .target(name: "GeoKernel", path: "Sources/GeoKernel"),
+        // 调试时内核也开优化：全是数值计算，不开的话测试要慢好几倍（断言、越界检查照旧）
+        .target(name: "GeoKernel", path: "Sources/GeoKernel", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
         .executableTarget(
             name: "GeoSketch",
             dependencies: ["GeoKernel"],

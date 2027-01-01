@@ -11,27 +11,27 @@ import GeoKernel
     /// 改了 C# 那边要重新算：TikzWsd.Convert(tex) 的字节；ToObjectsFromWsd 的 JSON 把 id 按出现顺序换成 #0、#1…，-0 写成 0（.NET Framework 就是这样写的）
     static let reference: [(name: String, wsd: String, json: String)] = [
         ("各种写法", "5a1a80cfdd0909f7d857cd1d83388ff84a85a1a3a3d57d91fc8d79d6b9866a32",
-         "994ba4fb1988997747e237f46d6a202fd8a0511f5aa03189ae2763c5e6abe499"),
+         "1d5a87f2216ad4b4c92e79e44dfbd476288bc6fd92b462bc6f2af8c4f5026b5a"),
         ("圆和弧", "748703990a67be3da9857c1c9bf28bba5d756d80107b8a0af5121a71008a811f",
-         "3c208674e007e1a075e382f0fe95d46544402a2853e5ce90abbcc4ad09968623"),
+         "da74ac447478a35ff96153e23d0793040916fd5428d405267811880a69af68c3"),
         ("坐标轴和函数", "39da75a04267d2842cdc7f8b09bd70045de42544d743b613451570ec12d46548",
-         "373dcbd7e0e531231cd7e24ff931a83af4672f3f85aa3198901bf59d0d5ca9d6"),
+         "435af89ccec2d08f432d461db8c2cb31e16bf05e5a63794e9852ab0118d12616"),
         ("多边形和文字", "905d54d085831a29acb4777fe1b22dd89d92913f2e077e15a019bfe0b05b6e35",
-         "270d7ed8aa3a21c696cedc232bfbc854484ee440797ed63e641879767d5c696c"),
+         "6befd75a5615f9ba669ef6d8dbbc3f42dc386e655c99089ccf54ab398576b635"),
         ("标注", "3163207bb1fed9c2b95a34b9f4f36cc206b4498737c9d4f9ade8a439fdce21ef",
-         "dca6f7f5c43faf067768c21e1c3b4bd877eccbb77b0240b6e2e6c680bb3900f8"),
+         "4123c76aed3f5a52f33eed8d3d6b388fe5e0255d412550f92a9266e835e30655"),
         ("点和填充", "bf89d191125b16c52706c85cc80a807dae2d03315939a846da498b722f3d10ec",
-         "785b9f9a8506664c8cf68ee75ad586b196d9e30a7b342a1eabed560cc7e2b09b"),
+         "238739eb6a7100685d47892448a0258b4b7bb9a1fa47f5e58ebfac72285f93cd"),
         ("点和线", "2f0994fd77ab2c88cb7784a4b039099170299c0f5bbcb49681f10888bf366a62",
-         "a8aebacf45ebeeca678ce6da8aa50e7da211b67b2d8e7f2a0dc8f29e61919a23"),
+         "859355322a43d65800eee78c29c7e8ee943e55340797c2fd45af3b844f88a86e"),
         ("网格", "ccc0b5aca5a2e87fd944c5665bbdedc9bd3d2d0e1f6e819b798fda20f1669e81",
-         "eff65ad01675c48f87292e42c01bbbd1bf52ce931d158fbcf73a94a23a2717a3"),
+         "98697b4f10814c32f5796cc4a9df660ee849e1f2039b94a797c5971934ba37ae"),
         ("自带坐标轴", "85826c8eb1a1bb9802b6b1ab18dcbf7719b898cc41d83a2d2ae34516526dcff9",
-         "1b52c1e16dab1e73d38c59772a69c56aa873c61730bf6ed060578beaf86fdeef"),
+         "088e74d2d2858183a8afbb520383606da884de7ad8e24ee7f5f2bc60ccfe381b"),
     ]
 
     private func sha(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
-    private func fixture(_ name: String) throws -> String {
+    private nonisolated func fixture(_ name: String) throws -> String {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         return try String(contentsOf: root.appendingPathComponent("wsd/\(name).tex"), encoding: .utf8)
     }
@@ -122,7 +122,7 @@ import GeoKernel
         let moved = try out { $0.originStyle.offset = Vec2(-20, -15) }
         #expect(moved.line.contains("{}|{x}|{y}") && moved.code.contains("{$O$}"))
         #expect(try out { $0.showOrigin = false }.line.contains("{}|{x}|{y}"))
-        #expect(try out { $0.showGrid = false; $0.showNumbers = false; $0.showArrows = false }.line.contains("[gsGray, ticks=1, xstep=1, ystep=1]"))
+        #expect(try out { $0.showGrid = false; $0.showNumbers = false; $0.showArrows = false }.line.contains("[gsInk, ticks=1, xstep=1, ystep=1]"))
         // 小数、分数的刻度 EE 写不好：照画，读回来还是坐标轴的刻度
         let half = try out { $0.tickStep = 2.5 }
         #expect(!half.line.contains("ticks") && half.line.contains("xstep=2.5, ystep=1") && half.code.contains("{$2.5$}"))
@@ -484,9 +484,11 @@ import GeoKernel
     }
 
     /// 截断、改坏的文件不能让程序崩溃
-    @Test func damagedFiles() throws {
+    @Test nonisolated func damagedFiles() throws {
         let wsd = [UInt8](try #require(try WsdExport.convert(fixture("圆和弧"))).data), start = WsdData.fileHeader.count + 14
-        for i in start..<wsd.count {
+        // 每个字节坏一次、截断一次：几千次，分到各个核上跑
+        DispatchQueue.concurrentPerform(iterations: wsd.count - start) { k in
+            let i = start + k
             var bad = wsd
             bad[i] = 0xff
             _ = WsdImport.objects(Data(bad[(start - 60)...]))

@@ -193,7 +193,7 @@ extension SpaceEditorModel {
             touching = plane
         } else { end = vertex(clearestVertex(body, from: ball.center)) }
         let line = SpaceDefinition.segment(a: center, b: end)
-        let segment = SpaceObject(name: scene.nextName(for: line, excluding: Set(added.map(\.name))), definition: line, style: Style(color: .red, lineWidth: 1.5),
+        let segment = SpaceObject(name: scene.nextName(for: line, excluding: Set(added.map(\.name))), definition: line, style: Style(color: .red, lineWidth: Style.standardWidth),
                                   label: LabelSpec(text: touching == nil ? "R" : "r", visible: true, auto: true))
         added.append(segment)
         if let touching { added.append(rightMark(segment.id, touching)) }

@@ -93,8 +93,9 @@ final class WebApp {
     func videoEnd() { clip = nil; video?.player.stopAllAnimations(); video = nil }
 
     private var sheetCache: SheetModel?
-    private(set) var curve: CurveModel?
-    var curveModel: CurveModel? { curve }
+    /// 样式页：选中哪套、展开了哪几类；小样的版本号
+    var styleID = StylePreset.plainID, styleOpen: Set<StyleClass> = [], prefsRequest = 0
+    var styleVersions: [String: (StylePreset, StylePreset, Int)] = [:], styleCount = 0
     var settingsPage = 0, shortcutQuery = "", shortcutNotice: (id: String, text: String, bad: Bool)?
     var workspaceID = WorkspaceStore.shared.currentID
     /// “存为模板”里的预览
@@ -111,6 +112,7 @@ final class WebApp {
     init() {
         editor = EditorModel(document: SketchDocument.fresh())
         editor.undoManager = undo
+        editor.inputArea = InputArea(editor)
         undo.onChange = { [weak self] in self?.uiDirty = true }
         let touch = { [weak self] (_: ()) in self?.canvasDirty = true; self?.uiDirty = true }
         editor.objectWillChange.sink(touch).store(in: &subs)
@@ -149,8 +151,9 @@ final class WebApp {
             sheetCache = nil
             return nil
         }
-        if let r = editor.editRequest {
-            if sheetCache?.id != "label" + r.id.uuidString { sheetCache = labelSheet(r, editor) }
+        let target = editor.pictureSession?.editor ?? editor
+        if let r = target.editRequest {
+            if sheetCache?.id != "label" + r.id.uuidString { sheetCache = labelSheet(r, target) }
             return sheetCache
         }
         if let a = editor.activeSheet {
@@ -164,7 +167,6 @@ final class WebApp {
     // MARK: 状态
 
     struct SheetState: Codable { var id, title, ok: String, wide, enabled, hasOK: Bool, hasCancel: Bool = true, rows: [Row] }
-    struct CurveState: Codable { var id: String, rows: [Row], enabled, parked: Bool, ok, cancel: String }
     struct SpaceSceneTab: Codable { var id, name: String }
     struct SpaceState: Codable {
         var preset: String
@@ -178,13 +180,16 @@ final class WebApp {
         var tool, hint, coord: String, zoom: Int, undo, redo, smart, animating, traced: Bool, cursor: String, selected, objects: Int
         /// 动画控制条：有暂停的动画、全部动画的速度倍数
         var paused = false, rate = 1.0
+        /// 右侧栏的标题（选中了什么）；点了属性栏里的“模板”就加一
+        var sideTitle = "", templatesAsk = 0
         /// 设置页有没保存的改动
-        var settingsDirty = false
+        var settingsDirty = false, exportBlack = false
+        var properties = 0
         /// 运动控制台（打开时才有）
         var motion: [Row]? = nil
         var groups: [[String]], workspace: String, background: String
         /// 工具栏的分栏（名字 + 分组）；folded：折叠，每组只显示一个
-        var sections: [PaletteSection] = [], folded = false
+        var sections: [PaletteSection] = [], folded = false, single = false, toolNames = false, toolCards = true, shortcutRevision = 0
         var inspector: [Row], templates: [Row]?, settings: [Row]?, settingsPage: Int
         var commandInput, showInspector, showHidden: Bool, banner: String?, bannerOK: String
         /// 是否显示手写批注、画板上是否有手写批注
@@ -193,10 +198,10 @@ final class WebApp {
         var problem: String? = nil, showProblem = false, problemOn = ProblemFeature.on
         /// 迭代工具选完原象点后，状态栏显示“下一步”按钮
         var iterNext = false
-        var sheet: SheetState?, curve: CurveState?, help: Int
+        var sheet: SheetState?, input: InputState?, help: Int
         /// 录 MP4 的请求（加一时网页开始录）
         var videoRequest = 0
-        var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, pluginPick: Int, updateCheck: Int, toolbar: [String: Bool]
+        var assistant: Int, sideToggle: Int, aiCheck: Int, aiFind: Int, pluginPick: Int, updateCheck: Int, prefs: Int, toolbar: [String: Bool]
         /// 装、停用插件后加一：网页重新取图标和工具名
         var plugins = 0
         /// 插件程序要运行或要选文件时加一（见 PluginWeb.swift）
@@ -209,8 +214,14 @@ final class WebApp {
         var openScene = 0, followAsk = 0
         /// 自由变换的数值条（没在变换时没有）
         var transform: TransformState? = nil
+        var picture: PictureState? = nil
+    }
+    struct PictureState: Codable {
+        var tools: [String], active: String, hint: String, controls: [Row]
+        var undo, redo, edited: Bool
     }
     struct TransformState: Codable { var w, h, a: String, linked, canRotate: Bool }
+    var templatesAsk = 0
     var wantsTemplates = false, wantsSettings = false
 
     func state() -> State {
@@ -230,26 +241,42 @@ final class WebApp {
             panels["s"] = p
             ss = SheetState(id: m.id, title: m.title, ok: m.okTitle, wide: m.wide, enabled: m.enabled(), hasOK: m.ok != nil, hasCancel: m.hasCancel, rows: p.rows)
         }
-        if let c = editor.curveInput { if curve?.id != c.id { curve = CurveModel(editor, c) } } else { curve = nil }
-        var cs: CurveState?
-        if let c = curve { let p = c.build(); panels["c"] = p; cs = CurveState(id: c.id.uuidString, rows: p.rows, enabled: c.error == nil, parked: editor.curveParked, ok: editor.curveMainTitle, cancel: editor.curveCancelTitle) }
-        let w = WorkspaceStore.shared.current
+        let w = WorkspaceStore.shared.shown
         let st = editor.status
         var state = State(tool: editor.tool.rawValue, hint: st.smartHint ?? st.message ?? editor.hint,
                      coord: SettingsStore.shared.value.showCoordinates ? st.coordinate.map { "$x$: " + String(format: "%.2f", $0.x) + "   $y$: " + String(format: "%.2f", $0.y) } ?? "" : "",
-                     zoom: Int((editor.sketch.view.scale / 50 * 100).rounded()), undo: undo.canUndo, redo: undo.canRedo, smart: st.smartHint != nil,
+                     zoom: Int((editor.sketch.view.scale / 50 * 100).rounded()), undo: undo.canUndo || editor.inputArea?.draft != nil, redo: undo.canRedo, smart: st.smartHint != nil,
                      animating: !editor.animating.isEmpty, traced: !editor.traced.isEmpty, cursor: cursor, selected: editor.selection.count, objects: editor.sketch.objects.count,
                      groups: Tool.groups.map { $0.filter(w.contains).map(\.rawValue) }.filter { !$0.isEmpty }, workspace: w.name, background: "#" + editor.sketch.background.hex,
                      inspector: ins.rows, templates: tr, settings: gr, settingsPage: settingsPage,
                      commandInput: SettingsStore.shared.value.showCommandInput, showInspector: SettingsStore.shared.value.showInspector, showHidden: editor.showHidden,
-                     banner: banner.0, bannerOK: banner.1, sheet: ss, curve: cs, help: editor.helpRequest,
-                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck, aiFind: aiFind, pluginPick: pluginPick, updateCheck: updateCheck,
+                     banner: banner.0, bannerOK: banner.1, sheet: ss, input: editor.inputArea.flatMap(inputState), help: editor.helpRequest,
+                     assistant: editor.assistantRequest, sideToggle: editor.inspectorRequest, aiCheck: aiCheck, aiFind: aiFind, pluginPick: pluginPick, updateCheck: updateCheck, prefs: prefsRequest,
                      toolbar: ["ai": native && SettingsStore.shared.value.toolbarAssistant, "export": SettingsStore.shared.value.toolbarExport,
-                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "axes": SettingsStore.shared.value.toolbarAxes, "axesOn": editor.hasVisibleAxes, "side": SettingsStore.shared.value.toolbarInspector],
+                               "help": SettingsStore.shared.value.toolbarHelp, "motion": SettingsStore.shared.value.toolbarMotion, "side": SettingsStore.shared.value.toolbarInspector],
                      appearance: SettingsStore.shared.value.appearance.rawValue)
+        if let session = editor.pictureSession, let mode = session.editor.imageEdit {
+            let d = session.editor, p = Panel("picture")
+            if mode.brush {
+                p.number("粗细", d.pictureDiameter, 1...90, step: 1, unit: "px", decimals: 0) { d.pictureDiameter = $0 }
+            }
+            if mode != .crop && mode != .pick {
+                let ink = mode == .pen || mode == .marker
+                p.color(ink ? "笔色" : d.imagePaint == nil ? "自动底色" : "指定底色", d.pictureColor, alpha: false) { d.pictureColor = $0 }
+                if !ink { p.button("自动取色") { d.imagePaint = nil } }
+            }
+            panels["picture"] = p
+            state.picture = PictureState(tools: PictureTool.available.map(\.rawValue), active: mode.rawValue,
+                hint: mode.hint, controls: p.rows, undo: session.undo.canUndo, redo: session.undo.canRedo,
+                edited: d.picture?.1.edited == true)
+        }
+        state.sideTitle = editor.sidebarTitle; state.templatesAsk = templatesAsk; state.toolNames = SettingsStore.shared.value.toolNames
+        state.properties = editor.revealProperties
+        state.exportBlack = SettingsStore.shared.value.exportBlack
         state.paused = !editor.pausedAnimations.isEmpty
-        state.sections = w.layout.map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
-        state.folded = SettingsStore.shared.value.toolbarFolded
+        state.sections = w.layout(single: SettingsStore.shared.value.toolbarSingle).map { PaletteSection(name: $0.name, groups: $0.groups.map { $0.filter { Tool(rawValue: $0) != nil } }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
+        state.folded = SettingsStore.shared.value.toolbarFolds; state.single = SettingsStore.shared.value.toolbarSingle
+        state.toolCards = SettingsStore.shared.value.toolCards
         state.plugins = PluginStore.shared.revision
         state.pluginAsk = PluginHost.askCount
         if gr != nil { state.settingsDirty = settingsSession.dirty }
@@ -336,18 +363,16 @@ final class WebApp {
             banner: banner.0,
             bannerOK: banner.1,
             sheet: ss,
-            curve: nil,
+            input: nil,
             help: editor.helpRequest,
             assistant: editor.assistantRequest,
             sideToggle: editor.inspectorRequest,
-            aiCheck: aiCheck, aiFind: aiFind, pluginPick: pluginPick, updateCheck: updateCheck,
+            aiCheck: aiCheck, aiFind: aiFind, pluginPick: pluginPick, updateCheck: updateCheck, prefs: prefsRequest,
             toolbar: [
                 "ai": native && settings.toolbarAssistant,
                 "export": settings.toolbarExport,
                 "help": settings.toolbarHelp,
-                "motion": true,
-                "axes": false,
-                "axesOn": false,
+                "motion": settings.toolbarMotion,
                 "side": settings.toolbarInspector
             ],
             appearance: settings.appearance.rawValue
@@ -356,7 +381,12 @@ final class WebApp {
         st.sections = WorkspaceStore.shared.state.spaceBar.spaceLayout.map { sec in
             PaletteSection(name: sec.name, groups: sec.groups.map { $0.map(\.rawValue) })
         }
-        st.folded = settings.toolbarFolded
+        st.folded = settings.toolbarFolds; st.single = settings.toolbarSingle
+        st.templatesAsk = templatesAsk
+        let picked = sp.selectedObjects
+        st.sideTitle = picked.isEmpty ? s.name : picked.count == 1 ? picked[0].name : "选中了 \(picked.count) 个"
+        st.toolCards = settings.toolCards
+        st.shortcutRevision = ShortcutStore.shared.revision
         if gr != nil { st.settingsDirty = settingsSession.dirty }
         st.videoRequest = videoRequest
         st.is3D = true
@@ -435,21 +465,22 @@ final class WebApp {
 
     // MARK: 菜单
 
-    struct MenuItem: Codable { var t: String, sep, on: Bool, c: String, sub: [MenuItem]? }
+    struct MenuItem: Codable { var t: String, sep, on: Bool, c: String, sub: [MenuItem]?, off = false, clipboard: String? = nil }
     private func describe(_ es: [MenuEntry]) -> [MenuItem] {
         es.map { e in
             switch e.kind {
             case .separator: MenuItem(t: "", sep: true, on: false, c: "", sub: nil)
             case .submenu(let s): MenuItem(t: e.title, sep: false, on: false, c: "", sub: describe(s))
-            case .action: MenuItem(t: e.title, sep: false, on: e.checked, c: e.swatch.map { "#" + $0.hex } ?? "", sub: nil)
+            case .action: MenuItem(t: e.title, sep: false, on: e.checked, c: e.swatch.map { "#" + $0.hex } ?? "", sub: nil, off: !e.enabled, clipboard: e.clipboard?.rawValue)
             }
         }
     }
-    func openMenu(_ x: Double, _ y: Double) -> [MenuItem] { menu = editor.contextMenu(at: CGPoint(x: x, y: y)); return describe(menu) }
+    var skippedSpaceMenu = false
+    func openMenu(_ x: Double, _ y: Double) -> [MenuItem] { let p = CGPoint(x: x, y: y); menu = space?.contextMenu(at: p) ?? editor.contextMenu(at: p); return describe(menu) }
     func pick(_ path: [Int]) {
         var list = menu
         for (d, i) in path.enumerated() {
-            guard list.indices.contains(i) else { return }
+            guard list.indices.contains(i), list[i].enabled else { return }
             switch list[i].kind {
             case .submenu(let s): list = s
             case .action(let f): if d == path.count - 1 { f() }
@@ -515,6 +546,7 @@ final class WebApp {
         if id.hasPrefix("surface:"), let x = SpaceSurfaceExample.find(String(id.dropFirst(8))) { return framed(176) { x.drawThumbnail(in: $0, size: $1) } }
         if id == "surface", let (e, d) = surfacePreview { return framed(480) { e.drawSurfacePreview(d, in: $0, size: $1) } }
         if let s = (id == "draft" ? draft : UUID(uuidString: id).flatMap(templates.find))?.space { return framed(200) { SpacePreset.draw(s, in: $0, size: $1, shrink: 1) } }
+        if id.hasPrefix("style:") || id.hasPrefix("draft-style:") { return styleThumb(id, w, h) }
         if id == "flat" {
             let c = CGContext()
             c.setFillColor(.white)
@@ -596,8 +628,9 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
             switch type {
             case 0:
                 if panning == 2 {
+                    app.skippedSpaceMenu = false
                     // 作图途中右键退回一步；否则右键拖动平移
-                    if sp.tool != .select, sp.stepBack() { app.canvasDirty = true; app.uiDirty = true; return }
+                    if sp.tool != .select, sp.stepBack() { app.skippedSpaceMenu = true; app.canvasDirty = true; app.uiDirty = true; return }
                     sp.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: cmd, panning: false, right: true)
                 } else {
                     sp.mouseDown(at: p, clickCount: Int(clicks), shift: m.contains(.shift), command: cmd, panning: panning != 0, right: false)
@@ -641,6 +674,39 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
     }
 }
 
+/// 图片编辑器有独立画布，鼠标和绘制都只交给草稿。
+@_expose(wasm, "pictureRender") public func pictureRender(_ w: Double, _ h: Double) -> Int32 {
+    onMain {
+        let c = CGContext()
+        if let session = app.editor.pictureSession {
+            let size = CGSize(width: w, height: h)
+            if session.editor.viewSize != size { session.resize(size) }
+            CGContext.current = c
+            session.draw(in: c)
+            CGContext.current = nil
+        }
+        return put(c)
+    }
+}
+
+@_expose(wasm, "pictureMouse") public func pictureMouse(_ type: Int32, _ x: Double, _ y: Double) {
+    onMain {
+        guard let session = app.editor.pictureSession, session.editor.editRequest == nil else { return }
+        let e = session.editor, p = CGPoint(x: x, y: y)
+        switch type {
+        case 0: _ = e.pictureDown(p)
+        case 1: e.pictureMove(p)
+        case 2:
+            e.pictureUp(p)
+            if e.imageEdit == .crop { session.resize(e.viewSize) }
+            app.uiDirty = true
+        case 3: e.mouseScreen = p
+        case 4: e.mouseScreen = nil
+        default: e.pictureDrag = nil; e.mouseScreen = nil
+        }
+    }
+}
+
 /// 画一帧：返回文字表的长度，指令在 opsPtr
 @_expose(wasm, "render") public func render() -> Int32 {
     onMain {
@@ -661,7 +727,7 @@ private func put(_ c: CGContext) -> Int32 { opsBuffer = c.ops; output = Array((t
         SketchRenderer(sketch: d.sketch, geometry: d.geometry, viewport: e.viewport, selection: e.shownHighlight(preview: d.preview),
                        hover: app.inspectorHover ?? e.hover, showHidden: e.showHidden, showInk: e.showInk,
                        pressedButton: e.pressedButton, activeButtons: e.activeButtons,
-                       layout: d.preview == nil ? e.labelLayout : nil).draw(in: c)
+                       layout: d.preview == nil ? e.labelLayout : nil, editing: true).draw(in: c)
         e.drawOverlay(in: c)
         CGContext.current = nil
         return put(c)
@@ -698,6 +764,17 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         let n = reply(app.state())
         app.uiDirty = false
         return n
+    case "picture":
+        guard let session = e.pictureSession, session.editor.editRequest == nil else { return reply(false) }
+        switch r.k {
+        case "save", "cancel": e.closePictureEditor(save: r.k == "save")
+        case "undo", "redo": session.changeHistory(redo: r.k == "redo")
+        case "restore": session.restore()
+        case "tool":
+            if let t = PictureTool(rawValue: r.v ?? ""), PictureTool.available.contains(t) { session.editor.startPictureTool(t) }
+        default: return reply(false)
+        }
+        return done()
     case "inspectorHover":
         let id = r.v.flatMap(UUID.init(uuidString:))
         if id != app.inspectorHover { app.inspectorHover = id; app.canvasDirty = true }
@@ -706,16 +783,17 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "sheetOK": app.sheetOK(); return done()
     case "hasFigure": return reply(app.figure != nil)
     case "sheetPick": e.sheetPick(at: CGPoint(x: r.x ?? 0, y: r.y ?? 0)); return done()
+    case "exportBlack": e.settings.value.exportBlack.toggle(); return done()
+    case "keepSettings": app.editor.settings.save(); return done()
     case "eeImportUnit": return reply(e.prefs.eeImportUnit)
     case "tikzTex": return reply(tikzTeXForExport(e) ?? "")   // [改动] 给转 WSD 用
     case "sheetCancel": app.sheetCancel(); return done()
-    case "curveOK": app.commitCurve(enter: false); return done()
-    case "curveEnter": app.commitCurve(enter: true); return done()
-    case "curveCancel": e.cancelCurve(); return done()
-    case "curvePark": e.curveParked = true; return done()
-    case "curveOpen":
-        e.curveParked = false
-        return done()
+    case "inputArea":   // 返回：新的一行是不是已经空出来了（回车以后马上接着打字用）
+        guard let a = e.inputArea else { return reply(false) }
+        inputOp(a, r.v ?? ""); _ = done()
+        return reply(a.draft == .new(""))
+    case "guideInput": return reply(GuideStep.inputDemo.map { [$0.tex, "#" + String($0.color, radix: 16)] })
+    case "inputTemplates": return reply(e.inputArea.map(inputTemplates) ?? [])
     case "tool":
         if let sp = app.space {
             if let t = SpaceTool(rawValue: r.v ?? "") { FieldCommit.flush(); sp.tool = t }
@@ -764,6 +842,38 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "inputHistory": return reply(e.inputHistory)
     case "hideTool": if app.space != nil { if let t = SpaceTool(rawValue: r.v ?? "") { WorkspaceStore.shared.hideSpace(t) } } else if let t = Tool(rawValue: r.v ?? "") { WorkspaceStore.shared.hide(t) }; return done()
     case "toggleFolded": SettingsStore.shared.value.toolbarFolded.toggle(); return done()
+    case "toggleSingle": SettingsStore.shared.value.toolbarSingle.toggle(); return done()
+    // 菜单栏里的“构造”“变换”：[标题, [[[工具, 名字, 快捷键]]]]
+    case "toolMenus":
+        struct Menu: Encodable { let title: String, groups: [[[String]]] }
+        return reply(Tool.menus.map { m in Menu(title: m.title, groups: m.groups.map { $0.map { [$0.rawValue, $0.menuName, ShortcutStore.shared.combo($0)?.display ?? ""] } }) })
+    case "toggleNames": SettingsStore.shared.value.toolNames.toggle(); return done()
+    case "curvePanel": e.toggleCurvePanel(); return done()
+    case "shortNames": return reply(Dictionary(uniqueKeysWithValues: Tool.available.map { ($0.rawValue, $0.shortName) }))
+    // “全部工具”面板（见 app.js 的 drawToolPanel）
+    case "toolPanel":
+        struct Sec: Encodable { let name: String, tools: [String] }
+        struct Panel: Encodable { let sections: [Sec], shown: [String], note: String, custom: [String], changed: [String] }
+        let ws = WorkspaceStore.shared
+        return reply(Panel(sections: Tool.search(r.v ?? "").map { Sec(name: $0.name, tools: $0.tools.map(\.rawValue)) }, shown: ws.shown.layout.flatMap(\.tools), note: ws.shown.note ?? "",
+                           custom: ws.all.filter { !$0.builtin }.map(\.id), changed: ws.all.map(\.id).filter(ws.state.isModified)))
+    case "placeTool":
+        WorkspaceStore.shared.place(r.v ?? "", after: r.k)
+        if let t = Tool(rawValue: r.v ?? "") { e.status.message = "“\(t.shortName)”放进工具栏了。右键它可以去掉" }
+        return done()
+    // 新引导（见 app.js 的 startGuide）：没看过才有内容；again 是从帮助里再看一遍
+    case "guide":
+        if r.v == "adopt" { GuideStep.adopt(); return done() }
+        if r.v == "again" { return reply(GuideStep.steps(asks: false)) }
+        guard GuideStep.pending() else { return reply([GuideStep]()) }
+        let asks = GuideStep.asks()
+        GuideStep.markShown()
+        return reply(GuideStep.steps(asks: asks))
+    case "guideDemo": GuideStep.demo(Int(limited: r.x ?? 0)); return done()
+    case "newWorkspace": e.status.message = "另存成“\(WorkspaceStore.shared.duplicateCurrent())”了，加减工具只改它。右键它的名字可以改名"; return done()
+    case "restoreWorkspace": WorkspaceStore.shared.change { $0.restore(r.v ?? "") }; return done()
+    case "deleteWorkspace": WorkspaceStore.shared.change { $0.delete(r.v ?? "") }; return done()
+    case "focusWorkspace": app.settingsSession.workspaces.focus = r.v; return done()
     case "menu": let m = app.openMenu(r.x ?? 0, r.y ?? 0); app.canvasDirty = true; app.uiDirty = true; return reply(m)
     case "installPlugin":
         do { app.askInstall(try PluginPlan(Data((r.v ?? "").utf8))); _ = done(); return reply("") }
@@ -780,7 +890,6 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "toggleLayer":
         if let l = r.k.flatMap(FigureLayer.init(rawValue:)) { e.toggleLayer(l) }
         return done()
-    case "transforms": return reply(Tool.allCases.filter { $0.isTransform || $0 == .iterate || $0 == .freeTransform }.map { ["tool:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? ""] })
     case "delete":
         if let sp = app.space { sp.deleteSelection() } else { e.deleteSelection() }
         return done()
@@ -799,7 +908,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "nudge":
         if app.space == nil { e.nudge(by: CGSize(width: r.x ?? 0, height: r.y ?? 0)) }
         return done()
-    case "undo": FieldCommit.flush(); app.undo.undo(); return done()
+    case "undo": FieldCommit.flush(); if e.inputArea?.undoTyping() != true { app.undo.undo() }; return done()
     case "redo": FieldCommit.flush(); app.undo.redo(); return done()
     case "selectAll":
         if let sp = app.space { sp.selection = Set(sp.scene.objects.map(\.id)) } else { e.selectAll() }
@@ -898,7 +1007,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "clearTraces": e.clearTraces(); return done()
     case "right":   // 右键单击：能退回一步就退回，否则给出菜单
         if e.rotating != nil { e.cancelDragRotation(); _ = done(); return reply([WebApp.MenuItem]()) }
-        if e.stepBack() { _ = done(); return reply([WebApp.MenuItem]()) }
+        if app.space != nil ? app.skippedSpaceMenu : e.stepBack() { _ = done(); return reply([WebApp.MenuItem]()) }
         let m = app.openMenu(r.x ?? 0, r.y ?? 0)
         app.canvasDirty = true; app.uiDirty = true
         return reply(m)
@@ -1034,6 +1143,27 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
             out[t.rawValue] = g.svg
         }
         return reply(out)
+    case "toolCards":
+        struct Card: Encodable {
+            let title, key, summary, diagram: String
+            let captions: [ToolExample.Caption]
+            init(_ info: ToolCard) {
+                title = info.title; key = info.key; summary = info.summary
+                var g = GraphicsContext()
+                captions = info.example?.captions ?? []
+                if let example = info.example {
+                    example.draw(&g)
+                    diagram = g.svg
+                } else {
+                    info.draw(&g)
+                    diagram = "<g transform=\"translate(75 12) scale(3)\">" + g.svg + "</g>"
+                }
+            }
+        }
+        if app.space != nil {
+            return reply(Dictionary(uniqueKeysWithValues: SpaceTool.allCases.map { ($0.rawValue, Card(ToolCard($0))) }))
+        }
+        return reply(Dictionary(uniqueKeysWithValues: Tool.available.map { ($0.rawValue, Card(ToolCard($0, shortcuts: .shared))) }))
     case "tools":
         if app.space != nil {
             return reply(Dictionary(uniqueKeysWithValues: SpaceTool.allCases.map { ($0.rawValue, $0.title + ($0.defaultKey.map { "（\($0.uppercased())）" } ?? "")) }))
@@ -1042,7 +1172,11 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "commands":
         return reply(EditorCommand.allCases.map { ["cmd:" + $0.rawValue, $0.title, ShortcutStore.shared.combo($0)?.display ?? "", $0.group.rawValue] })
     case "help": return reply(app.help)
-    case "workspaces": return reply(WorkspaceStore.shared.all.map { [$0.id, $0.name, $0.id == WorkspaceStore.shared.currentID ? "1" : ""] })
+    case "styles": return reply(e.prefs.styles.map { [$0.id, $0.name, $0.note ?? "", $0.id == e.boardStyle.id ? "1" : ""] })
+    case "style": e.applyStyle(r.v ?? "", force: r.x == 1); return done()
+    case "saveStyle": app.editStyle(e.saveBoardStyle()); return done()
+    case "editStyle": app.editStyle(e.boardStyle.id); return done()
+    case "workspaces": return reply(WorkspaceStore.shared.all.map { [$0.id, $0.name, $0.id == WorkspaceStore.shared.shown.id ? "1" : ""] })
     case "workspace": if WorkspaceStore.shared.state[r.v ?? ""] != nil { WorkspaceStore.shared.currentID = r.v! }; return done()
     case "measure": return reply(SketchEdit.measure(e.sketch, expressions: [r.v ?? ""]))
     case "names": return reply((app.space?.scene.objects.map(\.name)) ?? e.sketch.objects.map(\.name))
@@ -1060,4 +1194,3 @@ struct AnyEncodable: Encodable {
     init(_ v: Encodable) { self.v = v }
     func encode(to e: Encoder) throws { try v.encode(to: e) }
 }
-extension WebApp { func commitCurve(enter: Bool) { if let c = curveModel { c.commit(enter: enter) } } }

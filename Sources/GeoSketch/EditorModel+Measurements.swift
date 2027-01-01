@@ -52,7 +52,7 @@ extension EditorModel {
             perform("作导函数") { s in
                 newId = s.add(.function(expr: d.latex, xMin: lo, xMax: hi),
                               style: Style(color: RGBA(0.92, 0.47, 0.12), lineWidth: 2),
-                              label: LabelSpec(text: label, visible: true, offset: Vec2(6, 6), fontSize: 16))
+                              label: LabelSpec(text: label, visible: true, offset: Vec2(6, 6)))
             }
             if let newId { selection = [newId] }
             status.message = "已作出 \(obj.name)'(x) 的图像"
@@ -220,7 +220,7 @@ extension EditorModel {
         }
         var newId: UUID?
         perform("添加度量") { s in
-            newId = s.add(.text(x: w.x, y: w.y), label: LabelSpec(text: m.text, offset: .zero, fontSize: 16))
+            newId = s.add(.text(x: w.x, y: w.y), label: LabelSpec(text: m.text, offset: .zero))
         }
         if let newId { selection = [newId] }
     }

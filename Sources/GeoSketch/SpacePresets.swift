@@ -48,7 +48,7 @@ extension SpaceEditorModel: TemplateHost {
                 if case .angle? = geometry[o.id] { return o.label.visible && canEditAngle(o.id) } else { return false }
             }
             status.message = (angle ? "单击标着度数的角，右侧可以改度数；点、线的端点、平面的角都能拖" : "点、线的端点、平面的角都能拖")
-                + (s.axes.showAxes ? "" : "；坐标轴已收起，顶栏可以再打开")
+                + (s.axes.showAxes ? "" : "；坐标轴已收起，右侧可以再打开")
         } else { status.message = "已放入“\(t.name)”" }
         // 新图形在画面外时把图放回画面
         let bounds = CGRect(origin: .zero, size: viewSize).insetBy(dx: -1, dy: -1)

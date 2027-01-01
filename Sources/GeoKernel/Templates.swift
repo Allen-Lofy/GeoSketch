@@ -116,10 +116,10 @@ public enum BuiltinTemplates {
         s.add(.lineThrough(a: o, b: p, kind: .segment))
         let perp = s.add(.perpendicular(line: xAxis, point: p), hidden: true)
         let m = s.add(.intersection(a: perp, b: xAxis, branch: 0), name: "M", label: LabelSpec(offset: Vec2(4, -20)))
-        var dashed = Style(color: .ink, lineWidth: 1.2, dash: .dashed)
+        var dashed = Style(color: .ink, lineWidth: 1.6, dash: .dashed)
         s.add(.lineThrough(a: p, b: m, kind: .segment), style: dashed)
         dashed.color = .red
-        s.add(.lineThrough(a: o, b: m, kind: .segment), style: Style(color: .red, lineWidth: 2))
+        s.add(.lineThrough(a: o, b: m, kind: .segment), style: Style(color: .red, lineWidth: 2.6))
         return SketchTemplate(id: tid(4), name: "单位圆", category: "函数与三角",
                               objects: s.objects, view: ViewState(center: .zero, scale: 150))
     }
@@ -143,11 +143,11 @@ public enum BuiltinTemplates {
     static func circumcircle() -> SketchTemplate {
         var s = Sketch()
         let (a, b, c) = baseTriangle(&s)
-        let dashed = Style(color: .gray, lineWidth: 1, dash: .dashed)
+        let dashed = Style(color: .gray, lineWidth: 1.4, dash: .dashed)
         let m1 = s.add(.perpendicularBisector(a: a, b: b), style: dashed)
         let m2 = s.add(.perpendicularBisector(a: b, b: c), style: dashed)
         let o = s.add(.intersection(a: m1, b: m2, branch: 0), name: "O")
-        s.add(.circle(center: o, through: a), style: Style(color: .blue, lineWidth: 1.5))
+        s.add(.circle(center: o, through: a), style: Style(color: .blue, lineWidth: 2))
         return SketchTemplate(id: tid(6), name: "三角形外接圆", category: "平面几何", objects: s.objects)
     }
 
@@ -157,7 +157,7 @@ public enum BuiltinTemplates {
         let d = s.add(.midpoint(a: b, b: c), name: "D", label: LabelSpec(offset: Vec2(2, -20)))
         let e = s.add(.midpoint(a: c, b: a), name: "E")
         let f = s.add(.midpoint(a: a, b: b), name: "F", label: LabelSpec(offset: Vec2(-18, 4)))
-        let med = Style(color: .gray, lineWidth: 1.2, dash: .dashed)
+        let med = Style(color: .gray, lineWidth: 1.6, dash: .dashed)
         let ad = s.add(.lineThrough(a: a, b: d, kind: .segment), style: med)
         let be = s.add(.lineThrough(a: b, b: e, kind: .segment), style: med)
         s.add(.lineThrough(a: c, b: f, kind: .segment), style: med)

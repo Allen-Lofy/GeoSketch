@@ -45,6 +45,8 @@ enum Host {
         case nil, is NSNull: return ""
         case let b as Bool: return b ? "true" : "false"
         case let d as Double: return String(format: "%.10g", d)
+        case let o as [String: Any]:   // 键的顺序固定，才能和默认值比较
+            return (try? JSONSerialization.data(withJSONObject: o, options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "\(o)"
         case let v?: return "\(v)"
         }
     }

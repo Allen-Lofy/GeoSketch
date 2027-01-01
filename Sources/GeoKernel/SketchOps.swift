@@ -52,14 +52,40 @@ extension Sketch {
         return result
     }
 
+    public func withImageLabels(_ ids: Set<UUID>) -> Set<UUID> {
+        ids.union(objects.compactMap { o in
+            guard o.kind == .text, let id = o.imageOwner, ids.contains(id) else { return nil }
+            return o.id
+        })
+    }
+
     /// 拖动这些对象时实际要平移的自由对象（自身或祖先中未锁定的自由点 / 文本；按钮只移动自身，不连带拖动目标）
     public func freeHandles(for ids: Set<UUID>) -> Set<UUID> {
         let nonButtons = ids.filter { self[$0]?.kind != .button }
-        let all = ids.union(ancestors(of: nonButtons, named: false))   // 拖曲线不该把式子里用到的点也拖走
+        let all = withImageLabels(ids).union(ancestors(of: nonButtons, named: false))   // 拖曲线不该把式子里用到的点也拖走
         return Set(objects.filter { all.contains($0.id) && $0.definition.isFree && !$0.locked }.map(\.id))
     }
 
     // MARK: 命名
+
+    /// 名字是自动取的、图上又没写出来：别人要用这个名字时可以让出去。
+    /// 画过线段、写过 x=2 以后，a 就被占了，再写 a=1、y=ax^2 不该说“已经有叫 a 的直线”
+    static func givesWay(_ o: GeoObject) -> Bool {
+        guard !o.label.visible, let c = o.name.first, o.name.count == 1 || o.name.dropFirst().first == "_" else { return false }
+        switch o.kind {
+        case .line: return c.isLowercase
+        case .circle: return c == "c"
+        case .function: return o.typed == nil && "pqrsuvw".contains(c)
+        default: return false
+        }
+    }
+    /// 真正占着的名字
+    var heldNames: Set<String> { Set(objects.filter { !Self.givesWay($0) }.map(\.name)) }
+    /// 要用 name 这个名字：占着它又能让的，换一个
+    mutating func takeName(_ name: String) {
+        guard let o = objects.first(where: { $0.name == name }), Self.givesWay(o) else { return }
+        rename(o.id, to: nextName(for: o.kind))
+    }
 
     public func nextName(for kind: ObjectKind) -> String {
         let used = Set(objects.map(\.name))
@@ -295,7 +321,7 @@ extension Sketch {
 
     /// 取出这些对象及其全部祖先（保持顺序），用于保存模板
     public func extract(_ ids: Set<UUID>) -> [GeoObject] {
-        var all = ids.union(ancestors(of: ids))
+        var all = withImageLabels(ids).union(ancestors(of: ids))
         // 按条件显示的，条件里用到的图形也带上
         let more = Set(objects.filter { all.contains($0.id) && $0.showWhen != nil }.flatMap { namedParents(in: ShowCondition.sides($0.showWhen!.text)) })
         if !more.isSubset(of: all) { all.formUnion(more); all.formUnion(ancestors(of: more)) }
@@ -334,6 +360,7 @@ extension Sketch {
             let newId = UUID()
             map[obj.id] = newId
             obj.id = newId
+            obj.imageOwner = obj.imageOwner.flatMap { map[$0] }
             obj.definition = obj.definition.remapped(map)
             // 依赖缺失（被跳过的对象）则丢弃
             guard obj.parents.allSatisfy({ contains($0) }) else { continue }

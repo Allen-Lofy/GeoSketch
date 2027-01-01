@@ -25,7 +25,7 @@ public enum ConstructionScript {
         switch def {
         case .solid, .axes, .grid, .slider, .axisLine, .image, .ink, .button, .iteration: return LabelSpec(visible: false)
         case .solidVertex: return LabelSpec(offset: .zero, auto: true)
-        case .angleMark: return LabelSpec(visible: false, offset: .zero, fontSize: 14)
+        case .angleMark: return LabelSpec(visible: false, offset: .zero, fontSize: LabelSpec.angleSize)
         case .text: return LabelSpec(offset: .zero)
         default: return LabelSpec(visible: def.kind == .point || def.kind == .text)
         }
@@ -41,7 +41,7 @@ public enum ConstructionScript {
         [("xLabel", \.xLabel), ("yLabel", \.yLabel), ("originLabel", \.originLabel)]
     }
     private static func axisTextOptions(_ s: AxesSpec) -> [String] {
-        axisTextNames.flatMap { t, name -> [String] in
+        (s.textScale == AxesSpec().textScale ? [] : ["textScale=\(num(s.textScale))"]) + axisTextNames.flatMap { t, name -> [String] in
             let st = s[style: t]
             return [("Dx", st.offset.x), ("Dy", st.offset.y), ("Size", st.size)].filter { $0.1 != 0 }.map { "\(name)\($0.0)=\(num($0.1))" }
         }
@@ -84,6 +84,17 @@ public enum ConstructionScript {
             var axesStyle: Style?
             if case .axisLine(let a, _) = o.definition { axesStyle = byId[a]?.style }
             attrs += styleAttrs(o.style, default: defaultStyle(for: o.definition, axesStyle: axesStyle))
+            if let info = o.polygonInfo {
+                if info.showLengths { attrs.append("showLengths=true") }
+                if info.showAngles { attrs.append("showAngles=true") }
+                if info.shape != .free || !info.marked.isEmpty || !info.locks.isEmpty {
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = .sortedKeys
+                    if let data = try? encoder.encode(info) {
+                        attrs.append("polygonData=" + quote(data.base64EncodedString()))
+                    }
+                }
+            }
             attrs += labelAttrs(o.label, default: defaultLabel(for: o.definition))
             if let c = o.showWhen { attrs.append("showWhen=\(quote(c.text))") }
             if o.hidden, o.showWhen?.off != true { attrs.append("hidden") }
@@ -689,6 +700,8 @@ public enum ConstructionScript {
                     sketch[old] = GeoObject(id: old, name: name, definition: def, style: style, label: label,
                                             hidden: hidden, locked: locked)
                     let anim = try animation(st, base: obj.animation)
+                    let poly = try polygonInfo(st, def, base: obj.definition == def ? obj.polygonInfo : nil)
+                    sketch[old]?.polygonInfo = poly
                     sketch[old]?.animation = anim
                     let when = try condition(st, base: obj.showWhen)
                     sketch[old]?.showWhen = when
@@ -700,6 +713,8 @@ public enum ConstructionScript {
                 let (name, style, label, hidden, locked) = try attributes(st, def, baseName: auto, base: nil)
                 let id = sketch.add(def, name: name, style: style, label: label, hidden: hidden, locked: locked)
                 let anim = try animation(st, base: nil)
+                let poly = try polygonInfo(st, def, base: nil)
+                sketch[id]?.polygonInfo = poly
                 sketch[id]?.animation = anim
                 let when = try condition(st, base: nil)
                 sketch[id]?.showWhen = when
@@ -898,6 +913,7 @@ public enum ConstructionScript {
                     s[style: t] = AxisTextStyle(offset: Vec2(try a.number("\(name)Dx", default: 0), try a.number("\(name)Dy", default: 0)),
                                                 size: try a.number("\(name)Size", default: 0))
                 }
+                s.textScale = min(4, max(0.4, try a.number("textScale", default: s.textScale)))
                 s.showXAxis = try a.bool("xAxis", default: s.showXAxis)
                 s.showYAxis = try a.bool("yAxis", default: s.showYAxis)
                 // 写了范围就是有限延伸，两端要一起写
@@ -929,6 +945,7 @@ public enum ConstructionScript {
                     g.axes[style: t] = AxisTextStyle(offset: Vec2(try a.number("\(name)Dx", default: 0), try a.number("\(name)Dy", default: 0)),
                                                 size: try a.number("\(name)Size", default: 0))
                 }
+                g.axes.textScale = min(4, max(0.4, try a.number("textScale", default: g.axes.textScale)))
                 g.normalize()
                 return .grid(g)
             case "xAxis", "yAxis": return .axisLine(axes: try a.ref(0, kinds: [.axes]), axis: ctor == "xAxis" ? 0 : 1)
@@ -1324,6 +1341,28 @@ public enum ConstructionScript {
         }
 
         /// base 不为空时（重新定义）：在原有样式上修改
+        func polygonInfo(_ st: Statement, _ def: Definition, base: PolygonInfo?) throws -> PolygonInfo? {
+            let attrs = st.attrs.filter { ["showLengths", "showAngles", "polygonData"].contains($0.key ?? "") }
+            guard !attrs.isEmpty else { return base }
+            guard case .polygon(let pts) = def else { throw fail("边长、内角标注只用于多边形") }
+            var info = base ?? PolygonInfo()
+            if let raw = attrs.first(where: { $0.key == "polygonData" })?.text {
+                guard let bytes = Data(base64Encoded: ConstructionScript.unquote(raw) ?? raw),
+                      let meta = try? JSONDecoder().decode(PolygonInfo.self, from: bytes),
+                      PolygonInfo.Shape.choices(pts.count).contains(meta.shape), (0...2).contains(meta.corner),
+                      meta.locks.allSatisfy({ pts.indices.contains($0.moved) && (-pts.count..<pts.count).contains($0.key) })
+                else { throw fail("多边形编辑信息无效") }
+                info = meta
+            }
+            for attr in attrs where attr.key != "polygonData" {
+                let angles = attr.key == "showAngles"
+                let on = try bool(attr.text, attr.key ?? "")
+                if angles { info.showAngles = on } else { info.showLengths = on }
+                if !on { info.show(false, angles: angles) }
+            }
+            return info
+        }
+
         func attributes(_ st: Statement, _ def: Definition, baseName: String, base: GeoObject?) throws
             -> (String, Style, LabelSpec, Bool, Bool) {
             var axesStyle: Style?
@@ -1358,6 +1397,7 @@ public enum ConstructionScript {
                     style.dash = d
                 case "size": style.pointSize = try number(v, key)
                 case "fill": style.fillOpacity = try number(v, key)
+                case "showLengths", "showAngles", "polygonData": break
                 case "marks": style.marks = Int(max(0, min(20, try number(v, key).rounded(.towardZero))))
                 case "hollow": style.hollow = try bool(v, key)
                 case "outline": style.pointOutline = try parseColor(v)
@@ -1380,7 +1420,7 @@ public enum ConstructionScript {
                 case "locked": locked = try bool(v, key)
                 case "anim", "animDir", "animSpeed", "animOnce", "animFrom", "animTo", "autoplay", "showWhen": break   // 见 animation(_:base:)、condition(_:base:)
                 default:
-                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill pattern marks dot arrow right label showLabel labelDx labelDy fontSize labelColor autoLabel hidden showWhen locked")
+                    throw fail("不认识的属性 \(key)。可用：name color width dash size fill pattern marks dot arrow right label showLabel showLengths showAngles labelDx labelDy fontSize labelColor autoLabel hidden showWhen locked")
                 }
             }
             // 写了 label 却没说显示与否：默认显示

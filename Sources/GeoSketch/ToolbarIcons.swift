@@ -3,13 +3,11 @@ import SwiftUI
 
 /// 顶栏、状态栏自己画的图标。路径和网页版 index.html 里的同名按钮一样（22×22 的格子）
 enum ToolbarIcon: String {
-    /// 平面坐标系、三维坐标轴、三维的地面网格；后面带 off 的是“现在没显示”，多一个小叉
-    case axes, axesOff, axes3D, axes3DOff, floor, floorOff
+    /// 三维坐标轴、三维的地面网格；后面带 off 的是“现在没显示”，多一个小叉
+    case axes3D, axes3DOff, floor, floorOff
 
     private var paths: String {
         switch self {
-        case .axes: return "M3 15.5h16M16.4 12.9l2.6 2.6-2.6 2.6M6.5 19V3M3.9 5.6 6.5 3l2.6 2.6M10.3 14v3M13.8 14v3M5 11.7h3M5 8.6h3"
-        case .axesOff: return "M3 15.5h16M16.4 12.9l2.6 2.6-2.6 2.6M6.5 19V3M3.9 5.6 6.5 3l2.6 2.6M12.6 4.6l5 5M17.6 4.6l-5 5"
         case .axes3D: return "M9 12.5V2.5M6.6 4.9 9 2.5l2.4 2.4M9 12.5h10.5M17.1 10.1l2.4 2.4-2.4 2.4M9 12.5l-6 6M3 15.1v3.4h3.4"
         case .axes3DOff: return "M9 12.5V2.5M6.6 4.9 9 2.5l2.4 2.4M9 12.5h10.5M17.1 10.1l2.4 2.4-2.4 2.4M9 12.5l-6 6M3 15.1v3.4h3.4M14.2 3l4.6 4.6M18.8 3l-4.6 4.6"
         case .floor: return "M7.5 6H20l-5.5 10H2zM11.7 6 6.2 16M15.8 6l-5.5 10M5.7 9.3h12.5M3.8 12.7h12.5"

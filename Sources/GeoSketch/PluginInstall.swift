@@ -69,7 +69,7 @@ extension Plugin {
 @MainActor
 enum PluginPreset {
     /// 只能改和作图样式有关的，不能碰更新检查、快捷操作习惯这些
-    static let keys = ["labelPoints", "labelLines", "labelCircles", "labelFunctions", "labelAngles", "labelAuto", "labelSize", "functionLabelsFollowView",
+    static let keys = ["labelPoints", "labelLines", "labelCircles", "labelFunctions", "labelAngles", "labelAuto", "labelSize", "textWeight", "functionLabelsFollowView",
                        "rightAngleSymbol", "polygonColor", "polygonFill", "polygonWidth", "polygonDash", "polygonPattern", "polygonMarks", "newGrid", "newFrame",
                        "rotateKeepsOriginal", "rotateMarksAngle", "extensionDash", "solidKeepsShape", "axesFinite", "newBackground", "exportBackground",
                        "lineWidthUnit", "rulerUnit", "mmPerUnit", "wsdLineWidth", "eeLabelSize"]

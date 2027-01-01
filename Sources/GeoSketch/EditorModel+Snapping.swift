@@ -45,6 +45,12 @@ extension EditorModel {
 
     /// 把附着在线 / 圆上的点（或交点）变回自由点，位置不变
     func detach(_ id: UUID) {
+        for o in sketch.objects where o.polygonInfo != nil {
+            if let poly = PolygonEdit(sketch, o.id, geometry), poly.ownsVertex(id) {
+                status.message = "请先在" + poly.title + "里解锁数值或选择“恢复任意”"
+                return
+            }
+        }
         guard let p = geometry[id]?.asPoint else { return }
         edit([id], action: "变为自由点") { $0.definition = .freePoint(x: p.x, y: p.y) }
     }
@@ -253,7 +259,7 @@ extension EditorModel {
         smart = new
         status.smartHint = new.map { $0.hint + (makesCircle($0) ? "：单击作\(circleTitle($0))" : "") }
         if let new { feedback(key: "smart-\(new.recipe)\(new.curve?.uuidString ?? "")") } else { lastSnapKey = nil }
-        objectWillChange.send()
+        canvasChanged.send()   // 提示在状态栏里，它自己会刷新
     }
 
     /// 圆工具上吸到外心、内心：单击直接作外接圆、内切圆

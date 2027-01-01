@@ -72,8 +72,48 @@ static class Tests
         finally { SharedStore.Changed -= hear; SharedStore.Folder = old; SharedStore.Forget(); if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
 
+    /// 标签栏：标签放不下时滚动，当前这张和 ＋ 总能看到、点到
+    static void CaptionTests()
+    {
+        foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0, 2.25 })
+        {
+            int w = Caption.Px(1000, scale), edge = Caption.Px(Caption.Edge, scale), b = 3 * Caption.Px(Caption.Button, scale);
+            Check(Caption.EdgeAt(0, 0, w, scale, false) == Caption.TopLeft && Caption.EdgeAt(w / 2, edge - 1, w, scale, false) == Caption.Top && Caption.EdgeAt(w - 1, 0, w, scale, false) == Caption.TopRight
+                  && Caption.EdgeAt(w / 2, edge, w, scale, false) == 0 && Caption.EdgeAt(w / 2, -1, w, scale, false) == 0 && Caption.EdgeAt(w - 1, 0, w, scale, true) == 0, "上边能拉、最大化时不能：缩放 " + scale);
+            var codes = Enumerable.Range(0, b).Select(x => Caption.ButtonAt(x, b)).ToArray();
+            Check(codes.Count(c => c == Caption.Min) == b / 3 && codes.Count(c => c == Caption.Max) == b / 3 && codes[0] == Caption.Min && codes[b - 1] == Caption.Close && codes.All(Caption.IsButton), "三个窗口按钮一样宽：缩放 " + scale);
+        }
+        // 网页给按钮留的地方、顶栏的高要和这边一致
+        var css = File.ReadAllText(Path.Combine(Root(), "web/site/style.css"));
+        var m = System.Text.RegularExpressions.Regex.Match(css, @"\.desk header\{height:(\d+)px;margin-bottom:34px;padding:0 (\d+)px");
+        Check(m.Success && double.Parse(m.Groups[1].Value) == Caption.Header && double.Parse(m.Groups[2].Value) >= 3 * Caption.Button, "网页顶栏和窗口按钮对得上：" + m.Value);
+    }
+    /// 画图指令：内核写几个数，Windows 的 MCP（Painter.cs）就要读几个数。对不上时后面全部读错，图画不出来
+    static void OpsTests()
+    {
+        string read(string f) => File.ReadAllText(Path.Combine(Root(), f));
+        var kernel = read("web/Shims/AppKit/Graphics.swift"); var painter = read("windows/Painter.cs");
+        foreach (var (name, op) in new[] { ("math", 21), ("text", 22), ("image", 23) })
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(kernel, @"ops \+= \[Op\." + name + @",((?:[^\[\]])*)\]");
+            // 括号里的逗号不算
+            var list = m.Groups[1].Value; while (System.Text.RegularExpressions.Regex.IsMatch(list, @"\([^()]*\)")) list = System.Text.RegularExpressions.Regex.Replace(list, @"\([^()]*\)", "");
+            var p = System.Text.RegularExpressions.Regex.Match(painter, @"((?:case \d+: )+)return (\d+);".Replace("(?:case \\d+: )+", @"(?:case \d+: )*case " + op + @": (?:case \d+: )*"));
+            Check(m.Success && p.Success && list.Split(',').Length == int.Parse(p.Groups[2].Value), "画图指令 " + name + " 的长短两边一致：" + list.Split(',').Length + " / " + p.Groups[2].Value);
+        }
+    }
+    /// 工程根目录：从程序所在的地方往上找
+    static string Root()
+    {
+        var d = new DirectoryInfo(AppContext.BaseDirectory);
+        while (d != null && !File.Exists(Path.Combine(d.FullName, "web/site/style.css"))) d = d.Parent;
+        return d?.FullName ?? ".";
+    }
+
     static int Main(string[] args)
     {
+        CaptionTests();
+        OpsTests();
         SvgTests(args.Length > 2 ? args[2] : null);
         WsdDashTests();
         WsdAxesTests();

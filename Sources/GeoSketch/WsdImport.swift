@@ -277,7 +277,7 @@ enum WsdImport {
             func style(_ s: Stroke) -> String {
                 style(s.color, Double(s.width) * 72.0 / 25.4 / 400.0, dash: s.dash == 0 ? "solid" : s.dash == 1 ? "dotted" : "dashed")
             }
-            func label(_ visible: Bool) -> String { "{\"visible\":\(visible),\"offset\":{\"x\":6,\"y\":6},\"fontSize\":16,\"auto\":false}" }
+            func label(_ visible: Bool) -> String { "{\"visible\":\(visible),\"offset\":{\"x\":6,\"y\":6},\"fontSize\":20,\"auto\":false}" }
 
             // 先是坐标轴、点，再依次是线段、圆、圆弧、文字
             var out: [String] = []
@@ -352,7 +352,7 @@ enum WsdImport {
                 // 位置是字的正中，画板从左下角放起：按 16 号字往左、往下挪半个字框
                 let left = number(-WsdDimensions.width(t.text) * 8 / 1481.7)
                 out.append(object(newID().uuidString, name, "\"text\":{\"x\":\(number((t.x - ox) / unit)),\"y\":\(number(-(t.y - oy) / unit))}", style([0x29, 0x2e, 0x3d, 0xff], 1.5),
-                                  "{\"visible\":true,\"offset\":{\"x\":\(left),\"y\":-6},\"fontSize\":16,\"auto\":false,\"text\":\"\(escaped(latex))\"}"))
+                                  "{\"visible\":true,\"offset\":{\"x\":\(left),\"y\":-6},\"fontSize\":20,\"auto\":false,\"text\":\"\(escaped(latex))\"}"))
             }
             return "{" + (axes == nil ? "" : "\"fixed\":true,") + "\"objects\":[" + out.joined(separator: ",") + "]}"
         }

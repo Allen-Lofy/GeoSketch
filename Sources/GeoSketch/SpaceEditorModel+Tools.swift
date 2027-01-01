@@ -3,17 +3,24 @@ import GeoKernel
 
 extension SpaceEditorModel {
     func cancelSession() {
-        if case .move(_, let base, _, _) = drag, moved, base.scenes[base.current].id == scene.id {
-            updateScene { $0.objects = base.scenes[base.current].objects }
-        }
+        let wasDragging = drag != nil || pressing
+        let restoreMove: [SpaceObject]? = {
+            if case .move(_, let base, _, _) = drag, moved, base.scenes[base.current].id == scene.id {
+                return base.scenes[base.current].objects
+            }
+            return nil
+        }()
+        pressing = false
         drag = nil
         moved = false
         rotated = false
+        if let objects = restoreMove { updateScene { $0.objects = objects } }
         activeSheet = nil
         editRequest = nil
         hover = nil
         show(nil)
         clearDraft()
+        if wasDragging && restoreMove == nil { refreshPanels() }
     }
 
     private func clearDraft() {
@@ -275,7 +282,7 @@ extension SpaceEditorModel {
         case .measure: measure(at: p); return
         case .circumsphere, .insphere, .completion:
             if let body = sphereBody(at: p) { makeSphere([body]); return }
-        case .midpoint where pending.isEmpty && hitTest(p, kinds: [.point]) == nil:
+        case .midpoint where given == nil && pending.isEmpty && hitTest(p, kinds: [.point]) == nil:
             if let line = target(p, kinds: [.line]),
                case .segment(let a, let b) = (line.added.last ?? object(line.id))?.definition {
                 draft += line.added.filter { $0.id != line.id }
@@ -349,7 +356,7 @@ extension SpaceEditorModel {
                     return
                 }
                 let name = scene.nextName(for: def)
-                create(def, action: tool.title, label: LabelSpec(text: "{{angle3(\(name))}}°", fontSize: 14, color: .red, auto: true))
+                create(def, action: tool.title, label: LabelSpec(text: "{{angle3(\(name))}}°", fontSize: LabelSpec.angleSize, color: .red, auto: true))
             } else {
                 let id = create(def, action: tool.title)
                 markFoot(of: id, def, next: next)

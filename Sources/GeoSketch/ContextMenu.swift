@@ -10,13 +10,31 @@ struct MenuEntry {
     }
     var title = ""
     var kind: Kind
+    var enabled = true
+    enum ClipboardAction: String { case copy, cut }
+    var clipboard: ClipboardAction?
     var checked = false
     var swatch: RGBA?
 
-    static func item(_ t: String, checked: Bool = false, swatch: RGBA? = nil, _ f: @escaping () -> Void) -> MenuEntry {
-        MenuEntry(title: t, kind: .action(f), checked: checked, swatch: swatch)
+    static func item(_ t: String, clipboard: ClipboardAction? = nil, checked: Bool = false, swatch: RGBA? = nil, _ f: @escaping () -> Void) -> MenuEntry {
+        MenuEntry(title: t, kind: .action(f), clipboard: clipboard, checked: checked, swatch: swatch)
     }
     static func submenu(_ t: String, _ items: [MenuEntry]) -> MenuEntry { MenuEntry(title: t, kind: .submenu(items)) }
+    static func note(_ title: String) -> MenuEntry { MenuEntry(title: title, kind: .action({}), enabled: false) }
+
+    /// 对象、作图、外观和常用操作。首层留出空间给变换和删除。
+    static func object(_ name: String, actions: [MenuEntry], appearance: [MenuEntry], common: [MenuEntry]) -> [MenuEntry] {
+        var m: [MenuEntry] = [.note(name)]
+        let items = actions.filter { if case .separator = $0.kind { return false }; return true }
+        let limit = items.first?.title == "设为" ? 8 : min(6, max(3, 13 - appearance.count - common.count))
+        if items.count > limit {
+            m += items.prefix(limit - 1)
+            m.append(.submenu("更多作图", Array(items.dropFirst(limit - 1))))
+        } else { m += items }
+        if !appearance.isEmpty { m += [.separator] + appearance }
+        return m + [.separator] + common
+    }
+
     static let separator = MenuEntry(kind: .separator)
 }
 
@@ -31,11 +49,7 @@ extension EditorModel {
         }
         // 选中的对象已经删掉、看不见时不算
         if selectedObjects.isEmpty { return blankMenu(at: p) }
-        guard hit == nil else { return objectMenu() }
-        let w = viewport.toWorld(p)
-        var m = objectMenu() + [.separator]
-        if Clipboard.canPaste() { m.append(.item("粘贴到这里") { [weak self] in if let self { Clipboard.paste(self, at: w) } }) }
-        return m + [.item("取消选择") { [weak self] in self?.selection = [] }]
+        return objectMenu(at: p, onBlank: hit == nil)
     }
 
     private func command(_ c: EditorCommand, _ title: String? = nil) -> MenuEntry {
@@ -54,7 +68,7 @@ extension EditorModel {
         // 填充：点在线围成的区域里
         if fillArrangement().face(at: w) != nil {
             m += [.separator, .item("填充这块区域") { [weak self] in self?.fillClick(at: p) },
-                  .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
+                  toolItem(.fill, "用填充工具点选区域") { $0.tool = .fill }]
         }
         m += [.separator, axesMenu()]
         let programs = pluginMenu()
@@ -96,7 +110,7 @@ extension EditorModel {
         ])
     }
 
-    private func objectMenu() -> [MenuEntry] {
+    private func objectMenu(at p: CGPoint, onBlank: Bool) -> [MenuEntry] {
         let objs = selectedObjects
         let kinds = Set(objs.map(\.kind))
         var m: [MenuEntry] = []
@@ -109,10 +123,9 @@ extension EditorModel {
         if !kinds.isSubset(of: [.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration]) {
             m += [command(.toggleLabels, objs.contains { !$0.label.visible } ? "显示标签" : "取消标签"), command(.resetLabels)]
         }
-        if !m.isEmpty { m.append(.separator) }
-
         // 样式
-        let styleCount = m.count
+        var labels = m
+        m = []
         func style<T: Equatable>(_ title: String, _ kp: WritableKeyPath<Style, T>, _ fallback: T, stroke: Bool, _ options: [(String, T)]) -> MenuEntry {
             let b = styleBinding(kp, fallback: fallback, action: title, stroke: stroke, coalesce: false)
             return .submenu(title, options.map { name, v in .item(name, checked: b.wrappedValue == v) { b.wrappedValue = v } })
@@ -167,10 +180,16 @@ extension EditorModel {
             fillItems.append(command(.fillCommon))
         }
         if !fillItems.isEmpty {
-            fillItems += [.separator, .item("用填充工具点选区域（B）") { [weak self] in self?.tool = .fill }]
+            fillItems += [.separator, toolItem(.fill, "用填充工具点选区域") { $0.tool = .fill }]
             m.append(.submenu("填充", fillItems))
         }
-        if m.count > styleCount { m.append(.separator) }
+        var appearance: [MenuEntry] = []
+        if !m.isEmpty { appearance.append(.submenu("样式", m)) }
+        m = constructionItems(at: p)
+        if let o = objs.first, objs.count == 1, o.kind == .text || o.kind == .image {
+            m = labels + m
+            labels = []
+        }
 
         // 三角形的心：选中三个不共线的点，或一个三角形
         if let t = selectedTriangle {
@@ -209,29 +228,35 @@ extension EditorModel {
             m.append(.separator)
         }
 
-        // 设为定值：线段设长度、角设角度
-        let fixes = fixedValueMenu()
-        if !fixes.isEmpty { m += fixes + [.separator] }
-
         // 等分、变换（填充在上面的“填充”子菜单里）
-        let extra = m.count
+
         if let t = divideTarget {
             m.append(.submenu("等分", [2, 3, 4, 5, 6, 8].map { n in .item("\(n) 等分") { [weak self] in self?.divide(t, into: n) } }
                 + [.separator, command(.divide, "其他…")]))
         }
         if objs.contains(where: Sketch.isTransformable) {
-            let key = ShortcutStore.shared.combo(.freeTransform).map { "（\($0.display)）" } ?? ""
-            m += [.item("自由变换" + key) { [weak self] in self?.tool = .freeTransform }, command(.rotate, "旋转…"),
-                  .submenu("其他变换", Tool.allCases.filter { $0.isTransform && $0 != .rotate }.map { t in .item(t.title + "…") { [weak self] in self?.tool = t } })]
+            let transforms: [Tool] = [.freeTransform, .translate, .rotate, .reflect, .centralSymmetry, .dilate, .invert, .matrix]
+            let options: [MenuEntry] = transforms.map { t in
+                let title = t == .freeTransform ? "自由变换" : t.title + "…"
+                if t == .rotate && ShortcutStore.shared.combo(t) == nil { return command(.rotate, title) }
+                return toolItem(t, title) { editor in
+                    if editor.tool == t { editor.tool = .select }
+                    editor.tool = t
+                }
+            }
+            appearance.insert(.submenu("图形变换", options), at: 0)
         }
+        if !labels.isEmpty { appearance.append(.submenu("标签", labels)) }
         if !objs.isEmpty && objs.allSatisfy({ $0.kind == .point }) {
             let pointIDs = orderedSelectedObjects.map(\.id)
             m.append(.item("迭代…") { [weak self] in self?.startIteration(sources: pointIDs) })
         }
+        let actions = m
+        m = []
         let programs = pluginMenu()
         if !programs.isEmpty { m.append(.submenu("插件", programs)) }
         if canMakeTool { m.append(.item("把所选做成自定义工具") { [weak self] in self?.makeToolFromSelection() }) }
-        if m.count > extra { m.append(.separator) }
+
 
         // 操作按钮
         let btnMenu = addButtonMenu()
@@ -250,17 +275,21 @@ extension EditorModel {
         }
         let rel = [list("父对象", parents, .selectParents), list("子对象", children, .selectChildren)].compactMap { $0 }
         m += rel
-        if !rel.isEmpty { m.append(.separator) }
-
-        m.append(command(.hideSelection, objs.allSatisfy(\.hidden) ? "取消隐藏" : "隐藏"))
+        if !m.isEmpty { m.append(.separator) }
+        m += [.item("拷贝（⌘C）", clipboard: .copy) { [weak self] in if let self { Clipboard.copy(self) } },
+              .item("剪切（⌘X）", clipboard: .cut) { [weak self] in if let self { Clipboard.cut(self) } }]
+        var common = [command(.hideSelection, objs.allSatisfy(\.hidden) ? "取消隐藏" : "隐藏")]
         if objs.contains(where: \.definition.isFree) {
-            m.append(command(.toggleLock, objs.filter(\.definition.isFree).contains { !$0.locked } ? "锁定位置" : "解锁"))
+            common.append(command(.toggleLock, objs.filter(\.definition.isFree).contains { !$0.locked } ? "锁定位置" : "解锁"))
         }
-        m += [.separator,
-              .item("拷贝") { [weak self] in if let self { Clipboard.copy(self) } },
-              .item("剪切") { [weak self] in if let self { Clipboard.cut(self) } },
-              .item("删除") { [weak self] in self?.deleteSelection() }]
-        return m
+        if onBlank {
+            let w = viewport.toWorld(p)
+            if Clipboard.canPaste() { m.append(.item("粘贴到这里") { [weak self] in if let self { Clipboard.paste(self, at: w) } }) }
+            m.append(.item("取消选择") { [weak self] in self?.selection = [] })
+        }
+        common.append(.submenu("更多操作", m))
+        common.append(.item("删除") { [weak self] in self?.deleteSelection() })
+        return MenuEntry.object(selectionTitle, actions: actions, appearance: appearance, common: common)
     }
 
     /// 直接的父对象 / 子对象（看得见的；不含坐标轴）
@@ -268,7 +297,7 @@ extension EditorModel {
         let ids = ids ?? selection
         let wanted = Set(sketch.objects.filter { ids.contains($0.id) }.flatMap(\.parents))
         return sketch.objects.filter { o in
-            (parents ? wanted.contains(o.id) : o.parents.contains(where: ids.contains)) && isListed(o) && o.kind != .axes && !ids.contains(o.id)
+            (parents ? wanted.contains(o.id) : o.parents.contains(where: ids.contains)) && isListed(o) && !SmartSnap.isHelper(o) && o.kind != .axes && !ids.contains(o.id)
         }
     }
 

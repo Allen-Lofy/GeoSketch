@@ -3,7 +3,7 @@ import Foundation
 // 宽松解码：缺失的字段使用默认值，保证以后加字段时旧文件 / 旧模板仍能打开。
 
 extension GeoObject {
-    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked, animation, showWhen }
+    enum CodingKeys: String, CodingKey { case id, name, definition, style, label, hidden, locked, animation, showWhen, imageOwner, polygonInfo, typed }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -14,6 +14,9 @@ extension GeoObject {
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
         animation = try? c.decodeIfPresent(AnimationSpec.self, forKey: .animation)
+        polygonInfo = try? c.decodeIfPresent(PolygonInfo.self, forKey: .polygonInfo)
+        imageOwner = try? c.decodeIfPresent(UUID.self, forKey: .imageOwner)
+        typed = try? c.decodeIfPresent(String.self, forKey: .typed)
         showWhen = try? c.decodeIfPresent(ShowCondition.self, forKey: .showWhen)
         // 旧文件中的立体顶点：标注改为自动避让
         if case .solidVertex = definition,
@@ -27,7 +30,7 @@ extension Style {
     enum CodingKeys: String, CodingKey { case color, lineWidth, dash, pointSize, fillOpacity, marks, showDot, hollow, pointOutline, arrowSize, pattern, rightAngle }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        color = try c.decodeIfPresent(RGBA.self, forKey: .color) ?? .ink
+        color = try c.decodeIfPresent(RGBA.self, forKey: .color)?.printable ?? .ink
         lineWidth = try c.decodeIfPresent(Double.self, forKey: .lineWidth) ?? 1.5
         dash = try c.decodeIfPresent(DashStyle.self, forKey: .dash) ?? .solid
         pointSize = try c.decodeIfPresent(Double.self, forKey: .pointSize) ?? 4
@@ -35,7 +38,7 @@ extension Style {
         marks = try c.decodeIfPresent(Int.self, forKey: .marks) ?? 0
         showDot = try c.decodeIfPresent(Bool.self, forKey: .showDot) ?? true
         hollow = try c.decodeIfPresent(Bool.self, forKey: .hollow) ?? hollow
-        pointOutline = try c.decodeIfPresent(RGBA.self, forKey: .pointOutline) ?? pointOutline
+        pointOutline = try c.decodeIfPresent(RGBA.self, forKey: .pointOutline)?.printable ?? pointOutline
         arrowSize = try c.decodeIfPresent(Double.self, forKey: .arrowSize) ?? 1
         pattern = (try? c.decodeIfPresent(FillPattern.self, forKey: .pattern)) ?? .solid
         rightAngle = try? c.decodeIfPresent(Bool.self, forKey: .rightAngle)
@@ -50,7 +53,7 @@ extension LabelSpec {
         visible = try c.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         offset = try c.decodeIfPresent(Vec2.self, forKey: .offset) ?? Vec2(6, 6)
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 16
-        color = try c.decodeIfPresent(RGBA.self, forKey: .color)
+        color = try c.decodeIfPresent(RGBA.self, forKey: .color)?.printable
         auto = try c.decodeIfPresent(Bool.self, forKey: .auto) ?? false
     }
 }
@@ -59,7 +62,7 @@ extension AxesSpec {
     enum CodingKeys: String, CodingKey {
         case showGrid, showTicks, showNumbers, showArrows, tickStep, xLabel, yLabel, showOrigin, showXAxis, showYAxis
         case xFinite, yFinite, xMin, xMax, yMin, yMax, polar
-        case yTickStep, tickText, yTickText, ownSteps, originLabel, originStyle, xLabelStyle, yLabelStyle
+        case yTickStep, tickText, yTickText, ownSteps, originLabel, originStyle, xLabelStyle, yLabelStyle, textScale
     }
     /// 旧文件里“横轴按 π 标刻度”的开关：现在就是间距 π/2
     private enum LegacyKeys: String, CodingKey { case xPiTicks }
@@ -94,11 +97,12 @@ extension AxesSpec {
         originStyle = try c.decodeIfPresent(AxisTextStyle.self, forKey: .originStyle) ?? originStyle
         xLabelStyle = try c.decodeIfPresent(AxisTextStyle.self, forKey: .xLabelStyle) ?? xLabelStyle
         yLabelStyle = try c.decodeIfPresent(AxisTextStyle.self, forKey: .yLabelStyle) ?? yLabelStyle
+        textScale = try c.decodeIfPresent(Double.self, forKey: .textScale) ?? 1
     }
 }
 
 extension Sketch {
-    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, background, templateID, space, problem }
+    enum CodingKeys: String, CodingKey { case formatVersion, objects, view, background, templateID, space, problem, look }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(space == nil ? formatVersion : 2, forKey: .formatVersion)
@@ -108,6 +112,7 @@ extension Sketch {
         try c.encodeIfPresent(templateID, forKey: .templateID)
         try c.encodeIfPresent(space, forKey: .space)
         try c.encodeIfPresent(problem, forKey: .problem)
+        try c.encodeIfPresent(look, forKey: .look)
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -119,6 +124,7 @@ extension Sketch {
         templateID = try c.decodeIfPresent(UUID.self, forKey: .templateID)
         space = try c.decodeIfPresent(SpaceBoard.self, forKey: .space)
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        look = try? c.decodeIfPresent(BoardStyle.self, forKey: .look)
         if space != nil { formatVersion = 2 }
     }
 }

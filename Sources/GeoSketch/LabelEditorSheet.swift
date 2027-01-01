@@ -8,17 +8,18 @@ struct LabelEditorSheet: View {
     let request: LabelEditRequest
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    @State private var fontSize = 16.0
+    @State private var fontSize = LabelSpec.standardSize
     @FocusState private var focused: Bool
     @StateObject private var focus = MathFocus()
     @ObservedObject private var settings = SettingsStore.shared
     @State private var done = false
 
-    @State private var visualOverride: Bool?
+    @AppStorage("labelShowsSource") private var showSource = false
+    @FocusState private var sourceFocused: Bool
     @State private var command: FormulaCandidate?
-    private var visual: Bool { (visualOverride ?? settings.value.visualFormula) && VisualMathField.available }
+    private var visual: Bool { settings.value.visualFormula && VisualMathField.available }
 
-    private static let snippets = LabelSnippets.all
+    private static let snippets = LabelSnippets.dynamic
 
     private var object: GeoObject? {
         if case .object(let id) = request.target { return editor.sketch[id] }
@@ -33,7 +34,7 @@ struct LabelEditorSheet: View {
 
     private var title: String {
         switch request.target {
-        case .newText: return "新建 LaTeX 文本"
+        case .newText: return request.replacement == nil ? "新建 LaTeX 文本" : "图片换字（留空只擦除）"
         case .axisText(_, let part): return "编辑" + part.title
         case .object: return object?.kind == .text ? "编辑 LaTeX 文本" : "编辑标注：\(object?.name ?? "")"
         }
@@ -52,21 +53,19 @@ struct LabelEditorSheet: View {
                     }
                 }
                 .fixedSize()
-                if VisualMathField.available {
-                    Picker("输入方式", selection: Binding(get: { visual }, set: { visualOverride = $0 })) {
-                        Text("可视化").tag(true)
-                        Text("LaTeX 源码").tag(false)
-                    }
-                    .labelsHidden().pickerStyle(.segmented).fixedSize()
-                    .disabled(command != nil)
-                    .help("仅切换本次编辑的输入方式")
-                }
             }
 
             Group {
                 if visual {
-                    VisualMathField(text: $text, fontSize: 22, autofocus: true, focus: focus,
+                    // 正在改源代码时，框里整理过的写法不倒灌回来，不然光标会跳
+                    VisualMathField(text: Binding(get: { text }, set: { if !sourceFocused { text = $0 } }), fontSize: 22, autofocus: true, focus: focus,
                                     onCommand: { command = $0 }, onSubmit: commit, onCancel: { dismiss() })
+                } else if request.replacement != nil {
+                    TextField("留空只擦除", text: $text)
+                        .font(.system(.body, design: .monospaced))
+                        .focused($focused)
+                        .onAppear { focused = true }
+                        .onSubmit(commit)
                 } else {
                     TextEditor(text: $text)
                         .font(.system(.body, design: .monospaced))
@@ -88,21 +87,29 @@ struct LabelEditorSheet: View {
                     } else {
                         Text(#"/ 分式    ^ 上标    _ 下标    \ 命令补全    Tab 下一个空位"#)
                             .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(showSource ? "收起源代码" : "源代码") { showSource.toggle() }
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(Color.accentColor)
+                            .focusable(false).help("直接改 LaTeX")
                     }
                 }.frame(height: 26)
             }
 
-            // 仅纯 LaTeX 源码模式保留常用符号键；可视化模式只显示动态数值
-            if !visual {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 10), spacing: 5) {
-                    ForEach(Self.snippets.prefix(20), id: \.1) { snippet($0) }
-                }
+            // 源代码是给会写 LaTeX 的人直接改的：和上面的框同一份内容，改哪边都一样
+            if visual, showSource {
+                TextEditor(text: Binding(get: { text }, set: { text = $0 }))
+                    .font(.system(.callout, design: .monospaced))
+                    .focused($sourceFocused)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 4).padding(.vertical, 5)
+                    .frame(height: 50)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
             }
             if axisPart == nil {
                 HStack(spacing: 6) {
                     Text("动态数值").font(.callout).foregroundStyle(.secondary)
                         .help("拖动图形时数值自动更新。可在表达式后加 :3 保留三位小数，例如 {{len(A,B):3}}。")
-                    ForEach(Self.snippets.dropFirst(20), id: \.1) { snippet($0) }
+                    ForEach(Self.snippets, id: \.1) { snippet($0) }
                 }
             }
 
@@ -149,15 +156,15 @@ struct LabelEditorSheet: View {
         .onAppear {
             switch request.target {
             case .newText:
-                text = "f(x)=x^2"
-                fontSize = 20
+                text = request.replacement == nil ? "f(x)=x^2" : ""
+                fontSize = request.replacement?.size ?? 20
             case .axisText(let id, let part):
                 guard let spec = editor.sketch[id]?.definition.axesPart else { break }
                 text = spec[text: part]
                 fontSize = spec.size(part)
             case .object:
                 text = object?.label.text ?? ""
-                fontSize = object?.label.fontSize ?? 16
+                fontSize = object?.label.fontSize ?? LabelSpec.standardSize
             }
         }
     }
@@ -171,7 +178,7 @@ struct LabelEditorSheet: View {
 
     private func snippet(_ s: (String, String)) -> some View {
         Button {
-            if visual { focus.insert(template: s.1) } else { text += s.1; focused = true }
+            if visual, !sourceFocused { focus.insert(template: s.1) } else { text += s.1; if !visual { focused = true } }
         } label: {
             Text(s.0).lineLimit(1).frame(maxWidth: .infinity, minHeight: 18)
         }

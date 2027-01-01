@@ -150,6 +150,7 @@ public final class UserDefaults: @unchecked Sendable {
         storage[k] = v.flatMap { try? JSONEncoder().encode(Box(v: $0)) }.map { String(decoding: $0, as: UTF8.self) }
         onChange?(k, storage[k])
     }
+    public func object(forKey k: String) -> Any? { storage[k] }
     public func data(forKey k: String) -> Data? { get(k) }
     public func string(forKey k: String) -> String? { get(k) }
     public func dictionary(forKey k: String) -> [String: Any]? { (get(k) as [String: String]?) }

@@ -40,6 +40,11 @@ func handOver<T>(_ c: CGContext, _ f: (UnsafePointer<Double>?, Int32, UnsafePoin
     return c.ops.withUnsafeBufferPointer { o in s.withUnsafeBufferPointer { f(o.baseAddress, Int32(o.count), $0.baseAddress, Int32($0.count)) } }
 }
 extension CGContext {
+    func imageBytes(_ w: Int, _ h: Int) -> [UInt8]? {
+        let n = handOver(self) { hostPixels($0, $1, $2, $3, Int32(w), Int32(h), 1, 1) }
+        guard n == w * h * 4 else { return nil }
+        return takeBytes(n)
+    }
     func pixels(_ w: Int, _ h: Int, sx: Double = 1, sy: Double = 1) -> [UInt8] {
         let n = handOver(self) { hostPixels($0, $1, $2, $3, Int32(w), Int32(h), sx, sy) }
         let b = takeBytes(n)
@@ -73,6 +78,8 @@ func installHost() {
 @MainActor
 final class LatexRenderer {
     static let shared = LatexRenderer()
+    /// 设置：笔画描粗多少，千分之一字号（见 TextWeight）
+    static var stroke = TextWeight.medium.stroke
 
     struct Piece {
         enum Content { case math(Int), text(String) }
@@ -140,8 +147,8 @@ final class LatexRenderer {
         let y = origin.y + item.baseline
         for p in item.pieces {
             switch p.content {
-            case .math(let id): ctx.math(id, size: item.fontSize, color: item.color.cgColor, at: CGPoint(x: x, y: y))
-            case .text(let s): ctx.text(s, size: item.fontSize, style: 0, color: item.color.cgColor, at: CGPoint(x: x, y: y))
+            case .math(let id): ctx.math(id, size: item.fontSize, bold: Self.stroke, color: item.color.cgColor, at: CGPoint(x: x, y: y))
+            case .text(let s): ctx.text(s, size: item.fontSize, style: 0, bold: Self.stroke, color: item.color.cgColor, at: CGPoint(x: x, y: y))
             }
             x += p.width
         }
@@ -180,7 +187,7 @@ extension LatexRenderer {
                         let clip = part.k.map { c -> (rect: CGRect, transform: CGAffineTransform) in
                             (CGRect(x: c.box[0], y: c.box[1], width: c.box[2], height: c.box[3]), Self.affine(c.m).concatenating(base))
                         }
-                        svg.rawPath(d, transform: m, stroke: (part.s ?? 0) > 0 ? part.s : nil, color: color, css: part.c, clip: clip)
+                        svg.rawPath(d, transform: m, stroke: (part.s ?? 0) > 0 ? part.s : nil, bold: Self.stroke, color: color, css: part.c, clip: clip)
                     } else if let t = part.t {
                         // 字按 y 向上画：在 m 下再翻一次
                         svg.saveGState()
@@ -203,7 +210,15 @@ extension SVGSurface {
     static func rgba(_ c: CGColor) -> (Double, Double, Double, Double) { (c.r, c.g, c.b, c.a) }
     static func imageURL(_ image: CGImage) -> String? {
         // 无需等浏览器异步解码完成，按原格式嵌入，避免再次压缩。
-        guard let data = image.source else { return nil }
+        let data: Data
+        if let source = image.source { data = source }
+        else {
+            let c = CGContext()
+            c.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let n = handOver(c) { hostRaster($0, $1, $2, $3, Int32(image.width), Int32(image.height), 1) }
+            guard n > 0 else { return nil }
+            data = Data(takeBytes(n))
+        }
         let mime = PNGMetadata.isPNG(data) ? "image/png" : "image/jpeg"
         return "data:" + mime + ";base64," + data.base64EncodedString()
     }
@@ -258,12 +273,28 @@ extension SVGSurface {
 // MARK: 文档
 
 final class SketchDocument: ObservableObject {
-    @Published var sketch: Sketch { didSet { revision &+= 1 } }
+    @Published private var stored = Sketch() { didSet { revision &+= 1; if !changingView { content &+= 1 } } }
+    /// 每次改完都按“显示条件”把图形显示或隐藏（和 Mac 的一样）
+    var sketch: Sketch {
+        get { stored }
+        set { var s = newValue; s.settleConditions(); stored = s }
+    }
     private(set) var revision = 0
+    /// 图形改了才递增；平移缩放只递增 revision（和 Mac 的一样）
+    private(set) var content = 0
+    private(set) var changingView = false
+    func setView(_ v: ViewState) {
+        guard v != stored.view else { return }
+        changingView = true
+        stored.view = v
+        changingView = false
+    }
     init(sketch: Sketch = Sketch()) { self.sketch = sketch }
     static func fresh() -> SketchDocument {
         var s = Sketch()
-        s.background = SettingsStore.stored().newBackground
+        let prefs = SettingsStore.stored()
+        s.background = prefs.newBackground
+        s.look = prefs.freshLook
         return SketchDocument(sketch: s)
     }
     /// 新建的三维画板：一个场景，课本斜二测视角，显示坐标轴和网格
@@ -291,7 +322,7 @@ enum Exporter {
     }
     /// 导出范围的大小，和把它画出来的办法（批量出图时直接画进总览图）
     static func prepare(_ editor: EditorModel, only: Set<UUID>? = nil, opaque: Bool = false) -> (size: CGSize, draw: (CGContext) -> Void)? {
-        var sketch = editor.sketch
+        var sketch = editor.exportSketch
         if let only { for i in sketch.objects.indices where !only.contains(sketch.objects[i].id) { sketch.objects[i].hidden = true } }
         var r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport,
                                showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
@@ -331,7 +362,7 @@ enum Exporter {
     }
     /// SVG：和画布上一样，每个对象一组；带着图形数据，拖回 GeoSketch 可以继续编辑
     static func svgData(_ editor: EditorModel, only: Set<UUID>? = nil) -> Data? {
-        var r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
+        var r = SketchRenderer(sketch: editor.exportSketch.showing(only: only), geometry: editor.geometry, viewport: editor.viewport,
                                showInk: editor.showInk, showButtons: editor.settings.value.exportButtons)
         r.traces = editor.shownTraces(only: only)
         guard let content = r.contentBounds() else { return nil }

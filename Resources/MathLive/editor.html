@@ -32,6 +32,25 @@ mf.macros = { ...builtinMacros, dyn: dynamicMacro }
 mf.mathVirtualKeyboardPolicy = 'manual'
 mf.smartFence = true
 mf.menuItems = []
+// 写式子的框（函数、方程、数），不是标注。网页版 ui.js 里有一样的一份，改的时候一起改
+function expressionTyping(m) {
+  // 只留式子里用得到的缩写：不然 midpoint、line 里的 int、in 会变成 ∫、∈，nn、or 会变成 ∩、∨
+  const keep = /^((arc)?(sin|cos|tan)|cot|sec|csc|sinh|cosh|tanh|ln|log|lg|exp|sqrt|cbrt|nthroot|frac|floor|ceil|mod|deg|oo|infty|infinity|pi|theta|(var)?(phi|epsilon)|alpha|beta|gamma|[dD]elta|zeta|eta|iota|kappa|lambda|mu|nu|xi|rho|sigma|tau|chi|psi|omega|Omega)$/
+  m.inlineShortcuts = { ...Object.fromEntries(Object.entries(m.inlineShortcuts).filter(([k]) => !/^[a-z]+$/i.test(k) || keep.test(k))), log: '\\log' }   // 自带的会先放一个空下标，再打 _2 就套了两层
+  // 空格走出分式、指数，但不走出括号：(2cos t, sin t) 要能照着打
+  m.addEventListener('keydown', e => {
+    if (!' =/*'.includes(e.key) || m.mode === 'latex' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || !m.selectionIsCollapsed) return
+    const at = m.position, before0 = () => m.getValue(0, m.position, 'latex')
+    // 等号不会写在分式、下标里：先走到最外面（a_n=1/n）
+    if (e.key === '=') { for (let p = -1, n = 0; p !== m.position && n < 9; n++) { p = m.position; m.executeCommand('moveAfterParent') } return }
+    // 下标里不会有乘除（a_n/2）
+    if (e.key !== ' ') { m.executeCommand('moveAfterParent'); if (m.position !== at && !/_(\\?[a-z0-9]|\{[^{}]*\})$/i.test(before0())) m.position = at; return }
+    e.preventDefault(); e.stopPropagation()
+    const closed = () => /\\m?right(\\?.|\\[a-z]+)$/i.test(before0()), before = closed()
+    m.executeCommand('moveAfterParent')
+    if (!before && closed()) m.position = at
+  }, true)
+}
 document.body.addEventListener('pointerdown', e => {
   if (e.target === document.body) { e.preventDefault(); mf.focus() }
 })
@@ -68,6 +87,13 @@ function complete() {
   if (mf.mode === 'latex') mf.executeCommand(['complete', 'accept-all'])
 }
 mf.addEventListener('focusin', () => post({ t: 'focus' }))
+mf.addEventListener('focusout', () => post({ t: 'leave' }))
+// 输入区：粘贴好几行时一行一个，不塞进这一个框
+window.addEventListener('paste', e => {
+  const t = e.clipboardData?.getData('text/plain') ?? ''
+  if (!geo.takesLines || !/\n|;|；|\\\\/.test(t.trim())) return
+  e.preventDefault(); e.stopImmediatePropagation(); post({ t: 'paste', v: t })
+}, true)
 mf.addEventListener('keydown', e => {
   if (mf.mode === 'latex' || e.isComposing) return
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); post({ t: 'input', v: mf.getValue('latex') }); post({ t: 'submit' }) }
@@ -92,7 +118,7 @@ window.geo = {
   },
   complete() { mf.focus(); complete(); sync() },
   insert(t) { mf.focus(); complete(); mf.insert(t, { insertionMode: 'replaceSelection', selectionMode: /#[0?]/.test(t) ? 'placeholder' : 'after', format: 'latex' }); post({ t: 'input', v: mf.getValue('latex') }) },
-  focus(all) { mf.focus(); if (all) mf.executeCommand('selectAll') },
+  focus(all) { mf.focus(); mf.executeCommand(all ? 'selectAll' : 'moveToMathfieldEnd') },
   // iPad 的原生公式键盘：退格、左右移、清空
   cmd(name) { mf.focus(); complete(); mf.executeCommand(name); post({ t: 'input', v: mf.getValue('latex') }) },
   blur() { mf.blur() },

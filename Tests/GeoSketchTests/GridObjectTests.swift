@@ -191,7 +191,7 @@ struct GridObjectTests {
         }
         let poly = try #require(e.sketch.objects.first { $0.kind == .polygon })
         #expect(poly.style.color == .blue && poly.style.fillOpacity == 0.4 && poly.style.lineWidth == 0)
-        #expect(e.sketch.objects.filter { $0.kind == .line }.allSatisfy { $0.style.dash == .dashed && $0.style.color == .blue && $0.style.lineWidth == 1.5 })
+        #expect(e.sketch.objects.filter { $0.kind == .line }.allSatisfy { $0.style.dash == .dashed && $0.style.color == .blue && $0.style.lineWidth == Style.standardWidth })
         #expect(e.sketch.objects.filter { $0.kind == .point }.allSatisfy { $0.label.fontSize == 20 } && e.commonLabelSize == 20)
         e.setAllLabelSizes(12)
         #expect(e.commonLabelSize == 12 && e.prefs.labelSize == 20)

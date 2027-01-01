@@ -85,11 +85,30 @@ import GeoKernel
         #expect(e.hasVisibleAxes)
     }
 
+    /// 画板属性里坐标轴、网格两个开关：各管各的，都关了整个藏起来，不会多插一套
+    @Test func boardAxesAndGridSwitches() throws {
+        let e = try makeEditor("A = (1, 1)")
+        func now() -> [Bool] { [e.showsBoardAxes, e.showsBoardGrid, e.hasVisibleAxes] }
+        #expect(now() == [false, false, false])
+        e.setBoardGrid(true); #expect(now() == [false, true, true] && e.selection.isEmpty)
+        e.setBoardAxes(true); #expect(now() == [true, true, true])
+        e.setBoardAxes(false); #expect(now() == [false, true, true])
+        e.setBoardGrid(false); #expect(now() == [false, false, false])
+        e.setBoardAxes(true); #expect(now() == [true, false, true])
+        // 只开着 x 轴的，关了再开还是只有 x 轴
+        let id = try #require(e.sketch.objects.first { $0.kind == .axes }?.id)
+        e.axesBinding(id, \.showYAxis, fallback: true).wrappedValue = false
+        e.setBoardAxes(false); e.setBoardAxes(true)
+        #expect(e.sketch[id]?.definition.axesPart?.showYAxis == false && e.showsBoardAxes)
+        e.setBoardAxes(false); e.setBoardGrid(true); #expect(now() == [false, true, true])
+        #expect(e.sketch.objects.filter { $0.kind == .axes }.count == 1 && e.sketch.isWellFormed)
+    }
+
     @Test func fillMenuHasPatternsAndOldCommands() throws {
         let e = try makeEditor("O = (0, 0)\nA = (3, 0)\nk = circle(O, A)\nP = (-1, -1)\nQ = (1, -1)\nR = (1, 1)\nT = (-1, 1)\np = polygon(P, Q, R, T)")
         e.selection = [e.id("k"), e.id("p")]
         let menu = e.contextMenu(at: e.point(2, 2))
-        guard case .submenu(let fill)? = menu.first(where: { $0.title == "填充" })?.kind else { Issue.record("没有填充子菜单"); return }
+        guard case .submenu(let fill)? = menu.flattened.first(where: { $0.title == "填充" })?.kind else { Issue.record("没有填充子菜单"); return }
         #expect(fill.contains { $0.title.hasPrefix("挖空填充") } && fill.contains { $0.title == "填充公共部分" })
         #expect(!menu.contains { $0.title.hasPrefix("挖空") })                  // 不再放在最外层
         guard case .submenu(let styles)? = fill.first(where: { $0.title == "样式" })?.kind,

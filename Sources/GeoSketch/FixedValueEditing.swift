@@ -44,6 +44,16 @@ extension EditorModel {
             switch vp {
             case .setLength(let a, let b):
                 let r = try FixedValue.setLength(&s, a, b, value: value)
+                // 从线段菜单设定多边形的边长，也要在图上标出这一条。
+                for o in s.objects {
+                    guard case .polygon(let ids) = o.definition, let i = ids.indices.first(where: {
+                        Set([ids[$0], ids[($0+1) % ids.count]]) == Set([a,b])
+                    }) else { continue }
+                    var meta = o.polygonInfo ?? PolygonInfo()
+                    if !meta.visible(i) { meta.marked.append(i) }
+                    s[o.id]?.polygonInfo = meta
+                    break
+                }
                 perform("设长度") { $0 = s }
                 selection = [r.moved]
                 status.message = "\(n(a))\(n(b)) 的长度设为 \(value)；改动的是 \(n(r.moved))"
@@ -74,6 +84,13 @@ extension EditorModel {
 
     /// 取消定值：点回到原来的状态（原来在线上的仍在线上，否则是自由点），位置不变
     func unfixPoint(_ x: UUID) {
+        for o in sketch.objects where o.polygonInfo != nil {
+            if let poly = PolygonEdit(sketch, o.id, geometry), let i = poly.ids.firstIndex(of: x),
+               let lock = poly.info.locks.last(where: { $0.moved == i }) {
+                togglePolygonLock(poly, lock.key)
+                return
+            }
+        }
         var s = sketch
         FixedValue.unfix(&s, x)
         perform("取消定值") { $0 = s }

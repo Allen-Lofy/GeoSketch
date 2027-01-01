@@ -617,6 +617,8 @@ public struct AngleGeom: Equatable, Sendable {
 public struct ImageGeom: Equatable, Sendable {
     public var center, u, v: Vec2
     public let data: Data
+    public let crop: ImageBox
+    public let patches: [ImagePatch]
     public let opacity: Double
 
     public init(_ s: ImageSpec) {
@@ -625,6 +627,8 @@ public struct ImageGeom: Equatable, Sendable {
         u = axis * (s.width / 2)
         v = axis.perp * (s.height / 2)
         data = s.data
+        crop = s.visibleBox
+        patches = s.patches ?? []
         opacity = s.opacity
     }
 

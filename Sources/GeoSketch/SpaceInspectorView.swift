@@ -22,28 +22,32 @@ struct SpaceSidePanel: View {
 
     private var properties: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                Text("属性").tag(0)
-                Text("模板").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(10)
-            Divider()
-            if tab == 1 { TemplateLibraryView(editor: editor) } else { SpaceInspectorView(editor: editor) }
+            SpaceSidebarHeader(editor: editor, tab: $tab)
+            if tab == 1 { TemplateLibraryView(editor: editor) } else { SpaceInspectorView(editor: editor, openTemplates: { tab = 1 }) }
         }
+    }
+}
+
+private struct SpaceSidebarHeader: View {
+    @ObservedObject var editor: SpaceEditorModel
+    @Binding var tab: Int
+    var body: some View {
+        let objs = editor.selectedObjects
+        SidebarHeader(title: objs.isEmpty ? editor.scene.name : objs.count == 1 ? objs[0].name : "选中了 \(objs.count) 个", tab: $tab)
     }
 }
 
 /// 三维画板的属性栏：选中对象时显示它的属性和样式；没选中时显示场景、视角、坐标轴
 struct SpaceInspectorView: View {
     @ObservedObject var editor: SpaceEditorModel
+    var openTemplates: (() -> Void)?
 
     var body: some View {
         Form {
             let objs = editor.selectedObjects
             if objs.isEmpty {
                 SpaceSceneSection(editor: editor)
+                if let openTemplates { Section { TemplatesRow(open: openTemplates) } }
             } else if objs.count == 1, let o = objs.first {
                 SpaceObjectSection(editor: editor, object: o)
                 SpaceSphereSection(editor: editor)
@@ -144,9 +148,6 @@ private struct SpaceObjectSection: View {
     @ObservedObject var editor: SpaceEditorModel
     let object: SpaceObject
     @State private var name = ""
-    @State private var x = ""
-    @State private var y = ""
-    @State private var z = ""
 
     var body: some View {
         let g = editor.geometry[object.id] ?? .undefined
@@ -159,27 +160,13 @@ private struct SpaceObjectSection: View {
             }
             Toggle("隐藏", isOn: Binding(get: { object.hidden }, set: { editor.setHidden(object.id, $0) }))
         }
-        .onAppear { name = object.name; loadCoordinates() }
-        .onChange(of: object.id) { _, _ in name = object.name; loadCoordinates() }
+        .onAppear { name = object.name }
+        .onChange(of: object.id) { _, _ in name = object.name }
         .onChange(of: object.name) { _, n in name = n }
-        .onChange(of: object.definition) { _, _ in loadCoordinates() }
 
         switch g {
-        case .point(let p):
-            Section {
-                if case .point = object.definition {
-                    coordField("x", $x); coordField("y", $y); coordField("z", $z)
-                } else {
-                    LabeledContent("坐标", value: fmt(p))
-                }
-            } header: {
-                Text("坐标")
-            } footer: {
-                if case .point = object.definition {
-                    Text("可以写表达式或滑块名字，回车生效。").font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
+        case .point:
+            SpacePointCoordinates(editor: editor, id: object.id)
         case .line(_, let d, let kind):
             // 方向、坐标在下面的“坐标和向量”里
             if kind == .segment || kind == .vector { Section("测量") { LabeledContent("长度", value: fmt(d.length)) } }
@@ -254,26 +241,77 @@ private struct SpaceObjectSection: View {
         }
     }
 
+    static func area(_ pts: [Vec3]) -> Double {
+        guard pts.count >= 3 else { return 0 }
+        var s = Vec3(0, 0, 0)
+        for i in 1..<(pts.count - 1) { s = s + (pts[i] - pts[0]).cross(pts[i + 1] - pts[0]) }
+        return s.length / 2
+    }
+}
+
+/// 点的坐标：拖动时面板停着不刷新，这里自己跟着画布走（每秒最多 15 次）
+private struct SpacePointCoordinates: View {
+    @ObservedObject var editor: SpaceEditorModel
+    let id: UUID
+    @State private var x = ""
+    @State private var y = ""
+    @State private var z = ""
+    @State private var tick = 0
+
+    var body: some View {
+        let _ = tick
+        let def = editor.object(id)?.definition
+        let point = editor.geometry[id]?.asPoint
+        Section {
+            if case .point = def {
+                coordField("x", $x); coordField("y", $y); coordField("z", $z)
+            } else if let point {
+                LabeledContent("坐标", value: fmt(point))
+            }
+        } header: {
+            // 挂在标题上：挂在整个 Section 上会给每一行都装一份
+            Text("坐标")
+                .onAppear { loadCoordinates(def) }
+                .onChange(of: id) { _, _ in loadCoordinates(editor.object(id)?.definition) }
+                .onChange(of: def) { _, d in loadCoordinates(d) }
+                .followsDrag(editor, $tick)
+        } footer: {
+            if case .point = def {
+                Text("可以写表达式或滑块名字，回车生效。").font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
     private func coordField(_ label: String, _ text: Binding<String>) -> some View {
         LabeledContent {
             TextField("", text: text)
                 .multilineTextAlignment(.trailing)
                 .font(.system(.body, design: .monospaced))
                 .onSubmit {
-                    if !editor.setPointCoordinates(object.id, x: x, y: y, z: z) { loadCoordinates() }
+                    if !editor.setPointCoordinates(id, x: x, y: y, z: z) { loadCoordinates(editor.object(id)?.definition) }
                 }
         } label: { MathText("$\(label)$") }
     }
 
-    private func loadCoordinates() {
-        if case .point(let px, let py, let pz) = object.definition { x = px; y = py; z = pz }
+    private func loadCoordinates(_ def: SpaceDefinition?) {
+        if case .point(let px, let py, let pz)? = def { x = px; y = py; z = pz }
     }
+}
 
-    static func area(_ pts: [Vec3]) -> Double {
-        guard pts.count >= 3 else { return 0 }
-        var s = Vec3(0, 0, 0)
-        for i in 1..<(pts.count - 1) { s = s + (pts[i] - pts[0]).cross(pts[i + 1] - pts[0]) }
-        return s.length / 2
+extension View {
+    /// 拖动时面板停着不刷新，这里面的数自己跟着画布走，每秒最多 15 次（body 里要读一下 tick）
+    func followsDrag(_ editor: SpaceEditorModel, _ tick: Binding<Int>) -> some View { modifier(SpaceFollowsDrag(editor: editor, tick: tick)) }
+}
+private struct SpaceFollowsDrag: ViewModifier {
+    let editor: SpaceEditorModel
+    @Binding var tick: Int
+    @State private var last = Date.distantPast
+    func body(content: Content) -> some View {
+        content.onReceive(editor.canvasChanged) {
+            guard editor.isDragging, Date().timeIntervalSince(last) >= 1.0 / 15 else { return }
+            last = Date(); tick &+= 1
+        }
     }
 }
 

@@ -76,6 +76,10 @@ extension FigureBatch {
 
     /// 图里的字和位置（系统自带的文字识别，在本机上算）
     nonisolated static func words(_ img: CGImage, units: CGSize) -> [(text: String, at: CGPoint)] {
+        recognizedBoxes(img).map { ($0.text, CGPoint(x: $0.box.midX * units.width, y: $0.box.midY * units.height)) }
+    }
+
+    nonisolated static func recognizedBoxes(_ img: CGImage) -> [(text: String, box: CGRect)] {
         let r = VNRecognizeTextRequest()
         r.recognitionLevel = .accurate
         r.usesLanguageCorrection = false
@@ -84,7 +88,7 @@ extension FigureBatch {
         try? VNImageRequestHandler(cgImage: img).perform([r])
         return (r.results ?? []).compactMap { o in
             guard let t = o.topCandidates(1).first, t.confidence > 0.25 else { return nil }
-            return (t.string, CGPoint(x: o.boundingBox.midX * units.width, y: o.boundingBox.midY * units.height))
+            return (t.string, o.boundingBox)
         }
     }
 

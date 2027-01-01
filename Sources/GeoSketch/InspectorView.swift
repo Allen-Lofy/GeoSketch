@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import GeoKernel
 
-/// 盖在 属性 / 模板 上面的页，从顶栏的按钮打开
+/// 盖在属性上面的页，从顶栏的按钮打开
 enum SidePage {
     case help, assistant
 
@@ -56,20 +56,77 @@ struct InspectorView: View {
                     }
                 }
             } else {
-                Picker("", selection: $tab) {
-                    Text("属性").tag(0)
-                    Text("模板").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(10)
-                Divider()
+                SidebarHeader(title: editor.sidebarTitle, tab: $tab)
                 if tab == 1 {
                     TemplateLibraryView(editor: editor)
                 } else {
-                    PropertiesView(editor: editor)
+                    PropertiesView(editor: editor, openTemplates: { tab = 1 })
                 }
             }
+        }
+    }
+}
+
+/// 右栏最上面：选中了什么；在模板页时是返回按钮（二维、三维共用）
+struct SidebarHeader: View {
+    let title: String
+    @Binding var tab: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if tab == 1 {
+                Button { tab = 0 } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22).contentShape(Rectangle()) }
+                    .buttonStyle(.borderless).help("返回").accessibilityLabel("返回")
+                Text("模板").font(.headline)
+            } else {
+                Text(title).font(.headline).lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 14).frame(height: 42)
+        Divider()
+    }
+}
+
+/// 右栏里“模板”那一行：点了换到模板页
+struct TemplatesRow: View {
+    let open: () -> Void
+    var body: some View {
+        Button(action: open) {
+            HStack {
+                Text("模板")
+                Spacer()
+                Text("点一下放进画板").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 右栏里不常用的一组：平时收着，右边写一句现在是什么样；开没开都记得
+struct SidebarFold<Content: View>: View {
+    let id: SidebarFolds.ID, title: String
+    var summary = ""
+    @ObservedObject private var folds = SidebarFolds.shared
+    @ViewBuilder let content: Content
+
+    init(_ id: SidebarFolds.ID, _ title: String, summary: String = "", @ViewBuilder content: () -> Content) {
+        self.id = id; self.title = title; self.summary = summary; self.content = content()
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: Binding(get: { folds.isOpen(id) }, set: { folds.set(id, $0) })) {
+            content
+        } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                if !folds.isOpen(id) { Text(summary).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { folds.toggle(id) }
         }
     }
 }
@@ -78,7 +135,8 @@ struct InspectorView: View {
 
 struct PropertiesView: View {
     @ObservedObject var editor: EditorModel
-    @ObservedObject private var shortcuts = ShortcutStore.shared
+    /// 换到模板页（iPad 上模板是单独一页，不用这一行）
+    var openTemplates: (() -> Void)?
     @State private var askTemplateName = false
 
     var body: some View {
@@ -89,39 +147,44 @@ struct PropertiesView: View {
                     InkToolSection(editor: editor)
                 }
                 if editor.tool.isCustom { CustomToolSection(editor: editor) }
-                if editor.tool == .polygon || editor.tool == .regularPolygon { PolygonToolSection() }
+                if editor.tool == .polygon || editor.tool == .regularPolygon, editor.sketch.look == nil { PolygonToolSection() }
+                if editor.tool != .ink { BoardStyleSection(editor: editor) }
                 BackgroundSection(editor: editor)
                 if editor.hasLabels { LabelSizeSection(editor: editor) }
-                emptyState
+                if let openTemplates { Section { TemplatesRow(open: openTemplates) } }
             } else {
                 if objs.count == 1, let obj = objs.first {
-                    ObjectSection(editor: editor, obj: obj)
+                    if obj.kind == .polygon, let poly = PolygonEdit(editor.sketch, obj.id, editor.geometry) {
+                        PolygonSection(editor: editor, poly: poly)
+                    }
+                    if obj.kind != .polygon { ObjectSection(editor: editor, obj: obj) }
                     if obj.kind == .solid { SolidSection(editor: editor, id: obj.id) }
                     if obj.kind == .angle { AngleSection(editor: editor, obj: obj) }
                     if obj.kind == .slider { SliderSection(editor: editor, obj: obj) }
                     if obj.kind == .button { ButtonSection(editor: editor, obj: obj) }
                     if obj.kind == .iteration { IterationSection(editor: editor, obj: obj) }
                     if obj.kind == .sequence { SequenceSection(editor: editor, obj: obj) }
-                    if obj.kind == .point { MotionSection(editor: editor, obj: obj) }
                     ExtraDefinitionSection(editor: editor, obj: obj)
                     if obj.kind == .image { ImageSection(editor: editor, id: obj.id) }
-                    MeasureSection(editor: editor, obj: obj, extra: nil)
-                } else {
-                    Section { Text("已选择 \(objs.count) 个对象").foregroundStyle(.secondary) }
-                    if let d = editor.twoPointDistance { MeasureSection(editor: editor, obj: nil, extra: d) }
                 }
                 if let axes = objs.first(where: { $0.kind == .axes }), objs.count == 1 {
                     AxesSection(editor: editor, id: axes.id)
                 } else if objs.count == 1, objs[0].kind == .grid {
                     GridSection(editor: editor, id: objs[0].id)
                 } else {
-                    if objs.contains(where: { ![.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }) {
-                        LabelSection(editor: editor, objs: objs)
-                    }
                     if objs.contains(where: { $0.kind != .image && $0.kind != .iteration }) { StyleSection(editor: editor, objs: objs) }
                 }
-                RelativesSection(editor: editor)
+                if objs.count == 1, objs[0].kind == .polygon { ObjectSection(editor: editor, obj: objs[0]) }
                 Section {
+                    if objs.count == 1, objs[0].kind == .polygon, let poly = PolygonEdit(editor.sketch, objs[0].id, editor.geometry) {
+                        SidebarFold(.angles, "内角", summary: "\(poly.ids.count) 个") { PolygonValues(editor: editor, poly: poly, angles: true) }
+                    }
+                    if labeled(objs) { LabelFold(editor: editor, objs: objs) }
+                    if objs.count == 1 { MeasureFold(editor: editor, obj: objs[0], extra: nil) }
+                    else if let d = editor.twoPointDistance { MeasureFold(editor: editor, obj: nil, extra: d) }
+                    RelativesFold(editor: editor)
+                    if objs.count == 1, objs[0].kind == .point { MotionFold(editor: editor, obj: objs[0]) }
+                    SidebarFold(.state, "隐藏、锁定", summary: editor.stateSummary) {
                     Toggle("隐藏", isOn: editor.binding(\.hidden, fallback: false, action: "隐藏", coalesce: false))
                     if objs.contains(where: { $0.hidden && $0.showWhen?.off != true }) {
                         Text("隐藏的对象不显示、也不能拖动。要临时显示并编辑：显示 → 显示隐藏对象（⇧⌘H）。只想不画点、仍能拖动：在“样式”里关掉“显示圆点”。")
@@ -131,6 +194,9 @@ struct PropertiesView: View {
                     if objs.contains(where: { $0.definition.isFree }) {
                         Toggle("锁定位置", isOn: editor.binding(\.locked, fallback: false, action: "锁定", coalesce: false))
                     }
+                    }
+                }
+                Section {
                     HStack {
                         Button("存为模板…") { askTemplateName = true }
                         Spacer()
@@ -142,33 +208,6 @@ struct PropertiesView: View {
         .formStyle(.grouped)
         .sheet(isPresented: $askTemplateName) {
             SaveTemplateSheet(editor: editor, wholeSketch: false)
-        }
-    }
-
-    private var toolKeys: String {
-        let t: [(Tool, String)] = [(.select, "选择"), (.point, "点"), (.segment, "线段"), (.line, "直线"), (.circle, "圆"),
-                                   (.polygon, "多边形"), (.midpoint, "中点"), (.intersection, "交点"), (.text, "文本")]
-        let parts = t.compactMap { tool, name in shortcuts.combo(tool).map { "\($0.display) \(name)" } }
-        return parts.joined(separator: "，") + (parts.isEmpty ? "快捷键在 设置（⌘,）里自定义" : "（可在 ⌘, 设置里改）")
-    }
-
-    private var emptyState: some View {
-        Section("提示") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("未选择对象").font(.headline)
-                Group {
-                    Text("• 左侧选择工具后在画布上点击作图")
-                    Text("• " + toolKeys)
-                    Text("• 双击对象编辑 LaTeX 标注，拖动标注可调整位置")
-                    Text("• Esc 取消当前构造，Delete 删除所选")
-                    Text("• ⌘ 或 ⇧ 单击多选；作图点错了，单击右键退回一步")
-                    Text("• 空格 / 右键拖动平移，捏合或 ⌘ / ⌥ + 滚轮缩放，底部划条双击回到 100%")
-                    Text("• 不知道某个工具怎么用？点右上角的 ? 看说明")
-                    Text("• 工具太多：窗口 → 工作区，只显示常用的工具")
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            }
         }
     }
 }
@@ -230,8 +269,10 @@ private struct ObjectSection: View {
 private struct CoordinateFields: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
+    @State private var tick = 0
 
     var body: some View {
+        let _ = tick
         HStack {
             MathText("$x$", dim: true)
             LiveField(value: editor.coordinateText(id, axis: 0)) { editor.setCoordinate(id, axis: 0, $0) }
@@ -240,6 +281,7 @@ private struct CoordinateFields: View {
         }
         .help("可以写式子。写了滑块或别的点的坐标，如 a+1、2*x(A)，这个点就跟着变")
         .id(id)
+        .followsDrag(editor, $tick)
     }
 }
 
@@ -265,6 +307,7 @@ private struct ConditionRow: View {
 private struct PolarFields: View {
     @ObservedObject var editor: EditorModel
     let id: UUID
+    @State private var tick = 0
 
     private func value(_ s: String) -> Double? {
         guard editor.evaluates(s), let e = try? ExprParser.parse(s) else { return nil }
@@ -272,6 +315,7 @@ private struct PolarFields: View {
     }
 
     var body: some View {
+        let _ = tick
         let pc = editor.polarCoordinates(of: id)
         HStack {
             MathText("$r$", dim: true)
@@ -285,6 +329,40 @@ private struct PolarFields: View {
         }
         .help("极坐标：到原点的距离 r，方向 θ（从 x 轴正方向逆时针，度）")
         .id("polar-\(id)")
+        .followsDrag(editor, $tick)
+    }
+}
+
+/// 圆的半径
+private struct RadiusField: View {
+    @ObservedObject var editor: EditorModel
+    let id: UUID
+    @State private var tick = 0
+
+    var body: some View {
+        let _ = tick
+        HStack {
+            MathText("$r=$")
+            if case .circleRadius(_, let r)? = editor.sketch[id]?.definition { LiveField(value: r) { editor.editRadius(id, $0) } }
+        }
+        .id(id)
+        .followsDrag(editor, $tick)
+    }
+}
+
+extension View {
+    /// 拖动时面板停着不刷新，这里面的数自己跟着画布走，每秒最多 15 次（body 里要读一下 tick）
+    func followsDrag(_ editor: EditorModel, _ tick: Binding<Int>) -> some View { modifier(FollowsDrag(editor: editor, tick: tick)) }
+}
+private struct FollowsDrag: ViewModifier {
+    let editor: EditorModel
+    @Binding var tick: Int
+    @State private var last = Date.distantPast
+    func body(content: Content) -> some View {
+        content.onReceive(editor.canvasChanged) {
+            guard editor.isDragging, Date().timeIntervalSince(last) >= 1.0 / 15 else { return }
+            last = Date(); tick &+= 1
+        }
     }
 }
 
@@ -314,13 +392,17 @@ struct LiveField: View {
     }
 }
 
-private struct LabelSection: View {
+/// 有标注可调的
+private func labeled(_ objs: [GeoObject]) -> Bool {
+    objs.contains { ![.text, .axes, .grid, .solid, .slider, .image, .ink, .button, .iteration].contains($0.kind) }
+}
+
+private struct LabelFold: View {
     @ObservedObject var editor: EditorModel
     let objs: [GeoObject]
 
     var body: some View {
-        Section("LaTeX 标注") {
-            Toggle("显示标注", isOn: editor.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
+        SidebarFold(.label, "标注", summary: editor.labelSummary) {
             if objs.count == 1, let obj = objs.first {
                 HStack {
                     LatexView(latex: obj.labelLatex, fontSize: 18, color: (obj.label.color ?? SketchRenderer.labelDefault).nsColor)
@@ -362,6 +444,7 @@ private struct StyleSection: View {
 
     var body: some View {
         let kinds = Set(objs.map(\.kind))
+        let dots = kinds.contains(.point) && objs.allSatisfy { $0.kind != .point || $0.style.showDot }
         Section("样式") {
             let color = editor.styleBinding(\.color, fallback: RGBA.ink, action: "颜色", stroke: false)
             ColorField(kinds.contains(.polygon) ? "颜色（含边）" : "颜色", color: color)
@@ -390,9 +473,7 @@ private struct StyleSection: View {
             if kinds.contains(.point) {
                 Toggle("显示圆点", isOn: editor.pointStyleBinding(\.showDot, fallback: true, action: "显示圆点", coalesce: false))
                     .help("关掉后点不画出来，但仍然可以拖动（例如向量的终点）；和“隐藏”不同")
-                if objs.allSatisfy({ $0.kind != .point || $0.style.showDot }) {
-                    Toggle("空心点", isOn: editor.pointStyleBinding(\.hollow, fallback: false, action: "空心点", coalesce: false))
-                    ColorField("外圈颜色", color: editor.pointStyleBinding(\.pointOutline, fallback: .black, action: "外圈颜色", coalesce: true))
+                if dots {
                     NumberField(title: "点大小", value: editor.pointStyleBinding(\.pointSize, fallback: 4, action: "点大小", coalesce: true),
                                 range: 1.5...9, step: 0.5, limits: CreationStyles.pointSizes)
                 }
@@ -404,22 +485,34 @@ private struct StyleSection: View {
                 NumberField(title: "填充", value: editor.binding(\.style.fillOpacity, fallback: 0, action: "填充"),
                             range: 0...1, step: 0.05)
             }
-            if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
-                Picker("填充样式", selection: editor.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false)) {
-                    ForEach(FillPattern.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .help("斜线、交叉线等适合黑白讲义。图案时“填充”控制线的深浅（0.25 以上为实线）")
+            if labeled(objs) {
+                Toggle(kinds == [.function] ? "把式子标在图上" : "显示标注", isOn: editor.binding(\.label.visible, fallback: true, action: "显示标注", coalesce: false))
             }
-            if objs.count == 1, let obj = objs.first, obj.kind == .point || obj.kind == .line {
-                let name = obj.kind == .point ? "点" : "线"
-                let defaults = editor.prefs.creationStyles
-                Button("新建的\(name)都用这个样式") { editor.rememberStyle(obj.id) }
-                if (obj.kind == .point ? defaults.point : defaults.line) != nil {
-                    Button("恢复新建\(name)的默认样式") { editor.resetStyle(obj.kind) }
+            let one = objs.count == 1 ? objs[0].kind : nil
+            if dots || !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) || one == .line {
+                SidebarFold(.style, "更多样式") {
+                    if dots {
+                        Toggle("空心点", isOn: editor.pointStyleBinding(\.hollow, fallback: false, action: "空心点", coalesce: false))
+                        ColorField("外圈颜色", color: editor.pointStyleBinding(\.pointOutline, fallback: .black, action: "外圈颜色", coalesce: true))
+                    }
+                    if !kinds.isDisjoint(with: [.circle, .polygon, .conic, .arc]) {
+                        Picker("填充样式", selection: editor.binding(\.style.pattern, fallback: .solid, action: "填充样式", coalesce: false)) {
+                            ForEach(FillPattern.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .help("斜线、交叉线等适合黑白讲义。图案时“填充”控制线的深浅（0.25 以上为实线）")
+                    }
+                    if objs.count == 1, let obj = objs.first, obj.kind == .point || obj.kind == .line {
+                        let name = obj.kind == .point ? "点" : "线"
+                        let defaults = editor.prefs.creationStyles
+                        Button("新建的\(name)都用这个样式") { editor.rememberStyle(obj.id) }
+                        if (obj.kind == .point ? defaults.point : defaults.line) != nil {
+                            Button("恢复新建\(name)的默认样式") { editor.resetStyle(obj.kind) }
+                        }
+                    }
+                    if objs.count == 1, objs[0].kind == .polygon {
+                        Button("新建的多边形都用这个样式") { editor.rememberPolygonStyle(objs[0].id) }
+                    }
                 }
-            }
-            if objs.count == 1, objs[0].kind == .polygon {
-                Button("新建的多边形都用这个样式") { editor.rememberPolygonStyle(objs[0].id) }
             }
         }
     }
@@ -451,6 +544,7 @@ private struct ImageSection: View {
                     editor.edit([id], action: "图片不透明度", coalesce: true) { $0.definition = .image(s) }
                 }), range: 0...1, step: 0.05)
                 if spec.space == nil {
+                    if editor.picture != nil { Button("编辑图片…") { editor.openPictureEditor() }.buttonStyle(.bordered) }
                     Text("当背景描图时可以锁定位置：锁定后点不到它，右键单击它可以解锁。").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -504,13 +598,13 @@ private struct SpaceFigureSection: View {
 }
 
 /// 父对象、子对象：鼠标移上去在画布上高亮，点一下选中
-private struct RelativesSection: View {
+private struct RelativesFold: View {
     @ObservedObject var editor: EditorModel
 
     var body: some View {
         let parents = editor.relatives(parents: true), children = editor.relatives(parents: false)
         if !parents.isEmpty || !children.isEmpty {
-            Section("父子对象") {
+            SidebarFold(.relatives, "父对象和子对象", summary: "\(parents.count + children.count) 个") {
                 row("父对象", parents)
                 row("子对象", children)
             }
@@ -520,7 +614,8 @@ private struct RelativesSection: View {
     @ViewBuilder
     private func row(_ title: String, _ objs: [GeoObject]) -> some View {
         if !objs.isEmpty {
-            DisclosureGroup("\(title)（\(objs.count)）") {
+            Text("\(title)（\(objs.count)）").font(.callout).foregroundStyle(.secondary)
+            Group {
                 ForEach(objs.prefix(30)) { o in
                     Button { editor.selection = [o.id]; editor.hover = nil } label: {
                         HStack {
@@ -548,10 +643,17 @@ private struct BackgroundSection: View {
     @ObservedObject private var settings = SettingsStore.shared
 
     var body: some View {
-        Section("画布") {
+        Section {
+            Toggle("坐标轴", isOn: Binding(get: { editor.showsBoardAxes }, set: { editor.setBoardAxes($0) }))
+            Toggle("网格", isOn: Binding(get: { editor.showsBoardGrid }, set: { editor.setBoardGrid($0) }))
+            if editor.hasVisibleAxes {
+                Button("范围、刻度、轴名…") { editor.editAxes() }
+            }
             ColorField("底色", color: Binding(get: { editor.sketch.background }, set: { editor.setBackground($0) }), allowsAlpha: false)
                 .help("白色在导出时是透明底")
-            Toggle("正交网格对齐", isOn: $settings.value.alignmentGrid.enabled)
+            Toggle("点画圆点", isOn: Binding(get: { editor.showsDots }, set: { editor.setDots($0) }))
+                .help("关闭后只留字母；编辑时有个淡色小点，导出和打印没有")
+            Toggle("对齐到网格", isOn: $settings.value.alignmentGrid.enabled)
                 .help("辅助网格仅供编辑，不会导出。吸附开关在设置中。")
             if settings.value.alignmentGrid.enabled {
                 Toggle("显示辅助网格", isOn: $settings.value.alignmentGrid.visible)
@@ -560,10 +662,6 @@ private struct BackgroundSection: View {
                             range: AlignmentGrid.adjustmentRange, step: AlignmentGrid.adjustmentStep, limits: AlignmentGrid.spacingRange, decimals: 2)
                 if !settings.value.snapGrid { Text("已关闭吸附到网格").font(.caption).foregroundStyle(.secondary) }
             }
-        }
-        Section("坐标系") {
-            Button(editor.sketch.objects.contains { $0.kind == .axes } ? "编辑坐标系…" : "插入坐标系") { editor.editAxes() }
-                .help("范围、刻度、原点和轴名")
         }
     }
 }
@@ -656,7 +754,7 @@ private struct AxesSection: View {
 
 // MARK: - 度量
 
-private struct MeasureSection: View {
+private struct MeasureFold: View {
     @ObservedObject var editor: EditorModel
     let obj: GeoObject?
     let extra: EditorModel.Measurement?
@@ -664,7 +762,7 @@ private struct MeasureSection: View {
     var body: some View {
         let items = (obj.map { editor.measurements(for: $0) } ?? []) + (extra.map { [$0] } ?? [])
         if !items.isEmpty {
-            Section("测量") {
+            SidebarFold(.measure, "测量", summary: items.map(\.title).joined(separator: "、")) {
                 ForEach(items) { m in
                     if let ex = m.exact {
                         // 精确值（1/3、e²−1、π/4…）+ 近似值；公式长的单独占一行
@@ -885,12 +983,12 @@ private struct AnimationControls: View {
 
 // MARK: - 点的动画与追踪
 
-private struct MotionSection: View {
+private struct MotionFold: View {
     @ObservedObject var editor: EditorModel
     let obj: GeoObject
 
     var body: some View {
-        Section("运动") {
+        SidebarFold(.motion, "运动", summary: editor.traced.contains(obj.id) ? "追踪中" : "") {
             if editor.canAnimate(obj) { AnimationControls(editor: editor, obj: obj) }
             Toggle("追踪（拖动或动画时留下痕迹）", isOn: Binding(
                 get: { editor.traced.contains(obj.id) },
@@ -948,13 +1046,9 @@ private struct ExtraDefinitionSection: View {
                 .id(obj.id)
                 Text(#"可以写表达式（\sqrt{7}、e、\pi）或滑块名字，输入后立即生效。"#).font(.caption).foregroundStyle(.secondary)
             }
-        case .circleRadius(_, let r):
+        case .circleRadius:
             Section("半径") {
-                HStack {
-                    MathText("$r=$")
-                    LiveField(value: r) { editor.editRadius(obj.id, $0) }
-                }
-                .id(obj.id)
+                RadiusField(editor: editor, id: obj.id)
                 Text("可以写表达式或滑块名字，输入后立即生效。").font(.caption).foregroundStyle(.secondary)
             }
         case .ink(let spec):
@@ -1027,6 +1121,111 @@ private struct DerivativeRow: View {
             }
         case .failure(let e):
             Text(e.description).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct PolygonSection: View {
+    @ObservedObject var editor: EditorModel
+    let poly: PolygonEdit
+
+    var body: some View {
+        Section {
+            let choices = poly.variants
+            Menu(poly.info.shape == .free ? "设为特殊图形" : "设为 · " + poly.info.shape.title) {
+                ForEach(choices.indices, id: \.self) { i in
+                    let choice = choices[i]
+                    let reason = poly.reason(choice.shape, in: editor.sketch)
+                    Button(choice.title + (reason.map { "（\($0)）" } ?? "")) {
+                        editor.setShape(poly.id, choice.shape, choice.corner)
+                    }.disabled(reason != nil)
+                }
+            }
+        }
+        Section("边长") { PolygonValues(editor: editor, poly: poly, angles: false) }
+    }
+}
+
+/// 正在改的那条边、那个角：回车生效，Esc 取消
+private struct PolygonEditRow: View {
+    @ObservedObject var editor: EditorModel
+    let poly: PolygonEdit
+    let input: PolygonInput
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let k = input.key, choices = poly.choices(k, in: editor.sketch)
+        HStack {
+            MathText("$\(poly.texName(k))$")
+            TextField(poly.name(k), text: Binding(get: { editor.polygonInput?.value ?? "" }, set: { editor.polygonInput?.value = $0 }), prompt: Text("数或式子"))
+                .labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).focused($focused)
+                .onSubmit { editor.commitPolygonEdit() }
+                #if os(macOS)
+                .onExitCommand { editor.polygonInput = nil }
+                #endif
+            if k < 0 { Text("°").foregroundStyle(.secondary) }
+        }
+        .onAppear { DispatchQueue.main.async { focused = true } }
+        .onChange(of: k) { _, _ in focused = true }
+        if choices.count > 1 {
+            Picker("移动", selection: Binding(get: { input.moving }, set: { editor.polygonInput?.moving = $0 })) {
+                ForEach(choices, id: \.self) { i in Text(poly.names[i]).tag(i) }
+            }.pickerStyle(.segmented)
+        } else if let i = choices.first { Text("移动 " + poly.names[i]).font(.caption).foregroundStyle(.secondary) }
+        Toggle("改完锁定这个数", isOn: Binding(get: { input.locked }, set: { editor.polygonInput?.locked = $0 }))
+        if !input.error.isEmpty { Text(input.error).foregroundStyle(.red) }
+        HStack {
+            Button("取消") { editor.polygonInput = nil }
+            Spacer()
+            Button("确定") { editor.commitPolygonEdit() }
+        }.buttonStyle(.borderless)
+    }
+}
+
+/// 多边形的边长或内角：显示、改、锁定
+private struct PolygonValues: View {
+    @ObservedObject var editor: EditorModel
+    let poly: PolygonEdit
+    let angles: Bool
+
+    var body: some View {
+        let title = angles ? "内角" : "边长"
+        Group {
+            Toggle("显示" + title, isOn: Binding(get: { angles ? poly.info.showAngles : poly.info.showLengths }, set: {
+                editor.showPolygonValues(poly.id, angles: angles, visible: $0)
+            }))
+            if poly.partiallyShown(angles: angles) {
+                Button("隐藏已标出的" + title) { editor.showPolygonValues(poly.id, angles: angles, visible: false) }
+            }
+            ForEach(poly.ids.indices, id: \.self) { i in
+                let key = angles ? ~i : i
+                let locked = poly.lock(key) != nil
+                if let input = editor.polygonInput, input.id == poly.id, input.key == key {
+                    PolygonEditRow(editor: editor, poly: poly, input: input)
+                } else {
+                    HStack {
+                        MathText("$\(poly.texName(key))$")
+                        Spacer()
+                        if poly.choices(key, in: editor.sketch).isEmpty {
+                            MathText("$\(poly.tex(key))$", dim: true)
+                            Image(systemName: "info.circle").foregroundStyle(.secondary).help(poly.disabledReason(key)).accessibilityLabel(poly.disabledReason(key))
+                        } else {
+                            // 像输入框一样：点一下原地改
+                            Button { editor.beginPolygonEdit(poly, key) } label: {
+                                MathText("$\(poly.tex(key))$").frame(minWidth: 70, minHeight: 20, alignment: .trailing).padding(.horizontal, 7).padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .textBackgroundColor)))
+                                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.secondary.opacity(0.3)))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help("点一下修改").accessibilityLabel("\(poly.name(key))，\(poly.text(key))，点一下修改")
+                            Button { editor.togglePolygonLock(poly, key) } label: {
+                                Image(systemName: locked ? "lock.fill" : "lock.open").foregroundStyle(locked ? Color.accentColor : .secondary)
+                            }
+                            .help(locked ? "已锁定，拖动时保持不变；点一下解锁" : "锁定：拖动时保持这个数").accessibilityLabel(locked ? "解锁" : "锁定")
+                        }
+                    }.buttonStyle(.borderless)
+                }
+            }
         }
     }
 }

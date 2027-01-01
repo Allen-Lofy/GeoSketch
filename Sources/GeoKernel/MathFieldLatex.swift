@@ -58,6 +58,9 @@ public enum MathFieldLatex {
         return t.trimmingCharacters(in: .whitespaces)
     }
 
+    /// 去掉 \mathrm{…} 这样的外壳，留里面的字
+    static func unwrapping(_ command: String, in s: String) -> String { replacingCommand(command, in: s) { $0 } }
+
     /// MathLive 可用的符号别名。用标准命令排版，避免 MathJax 把整条标注显示成红色源码。
     private static let aliases: [String: String] = [
         "dag": #"\dagger"#, "ddag": #"\ddagger"#,

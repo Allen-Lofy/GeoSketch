@@ -22,7 +22,7 @@ final class SketchDocument: ReferenceFileDocument {
     static var writableContentTypes: [UTType] { [.geoSketch] }
 
     @Published private var stored = Sketch() {
-        didSet { revision &+= 1 }
+        didSet { revision &+= 1; if !changingView { content &+= 1 } }
     }
     /// 画板的内容。每次改完都按条件把图形显示或隐藏，别处不用另外管
     var sketch: Sketch {
@@ -33,8 +33,18 @@ final class SketchDocument: ReferenceFileDocument {
             stored = s
         }
     }
-    /// 每次修改递增，用于几何缓存失效
+    /// 每次修改递增，画面平移缩放也算
     private(set) var revision = 0
+    /// 图形改了才递增，用于几何缓存失效：平移缩放时图形不变，不用重算
+    private(set) var content = 0
+    /// 正在平移缩放：只换画面，图形没动
+    private(set) var changingView = false
+    func setView(_ v: ViewState) {
+        guard v != stored.view else { return }
+        changingView = true
+        stored.view = v
+        changingView = false
+    }
     /// 从 GeoGebra 文件转换来的：转换结果，窗口打开时显示
     var importReport: GeoGebraImport.Report?
 
@@ -52,9 +62,10 @@ final class SketchDocument: ReferenceFileDocument {
 
     /// 新建的画板：底色用设置里的
     static func fresh() -> SketchDocument {
-
         var s = Sketch()
-        s.background = SettingsStore.stored().newBackground
+        let prefs = SettingsStore.stored()
+        s.background = prefs.newBackground
+        s.look = prefs.freshLook
         return SketchDocument(sketch: s)
     }
 

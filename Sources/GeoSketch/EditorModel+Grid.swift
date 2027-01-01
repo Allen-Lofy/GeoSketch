@@ -158,6 +158,14 @@ extension EditorModel {
 
     func rememberStyle(_ id: UUID) {
         guard let obj = sketch[id] else { return }
+        if let look = sketch.look {
+            let s = obj.style
+            keepInStyle(look, obj.kind == .point ? [.point, .made] : [.line]) { l in
+                l.color = s.color; l.outline = s.pointOutline
+                if obj.kind == .point { l.size = s.pointSize; l.dot = s.showDot; l.hollow = s.hollow } else { l.width = s.lineWidth; l.dash = s.dash; l.arrow = s.arrowSize }
+            }
+            return
+        }
         var styles = prefs.creationStyles
         switch obj.kind {
         case .point: styles.point = obj.style
@@ -170,7 +178,24 @@ extension EditorModel {
         objectWillChange.send()
     }
 
+    /// 画板选了样式时，“以后新建的都用这个样子”记进那套样式里
+    private func keepInStyle(_ look: BoardStyle, _ classes: [StyleClass], _ body: (inout Look) -> Void) {
+        tweakBoardStyle { p in for c in classes { body(&p[c]) } }
+        if var p = prefs.style(look.preset.id) {
+            for c in classes { body(&p[c]) }
+            settings.value.saveStyle(p)
+        }
+        status.message = "已记进“\(look.preset.name)”样式：以后新建的\(classes[0].title)都这样"
+        objectWillChange.send()
+    }
+
     func resetStyle(_ kind: ObjectKind) {
+        if let look = sketch.look {
+            let was = StylePreset.builtins.first { $0.id == look.preset.id }, classes: [StyleClass] = kind == .point ? [.point, .made] : [.line]
+            for c in classes { keepInStyle(look, [c]) { $0 = was?[c] ?? Look() } }
+            status.message = "已恢复“\(look.preset.name)”样式里\(kind == .point ? "点" : "线")的样子"
+            return
+        }
         switch kind {
         case .point: settings.value.creationStyles.point = nil
         case .line: settings.value.creationStyles.line = nil
@@ -186,6 +211,12 @@ extension EditorModel {
     func rememberPolygonStyle(_ id: UUID) {
         guard let o = sketch[id], o.kind == .polygon else { return }
         let edge = (hasOwnEdges(o) ? edges(ofPolygon: id).first.flatMap { sketch[$0]?.style } : nil) ?? o.style
+        if let look = sketch.look {
+            keepInStyle(look, [.polygon]) { l in
+                l.color = o.style.color; l.fill = o.style.fillOpacity; l.pattern = o.style.pattern; l.width = edge.lineWidth; l.dash = edge.dash
+            }
+            return
+        }
         settings.value.polygonColor = o.style.color
         settings.value.polygonFill = o.style.fillOpacity
         settings.value.polygonPattern = o.style.pattern
@@ -208,8 +239,19 @@ extension EditorModel {
         return sizes.max { ($0.value.count, -$0.key) < ($1.value.count, -$1.key) }?.key ?? prefs.labelSize
     }
 
+    /// 画板上的点画不画圆点。改了以后新建的点也这样
+    var showsDots: Bool {
+        let points = sketch.objects.filter { $0.kind == .point && !$0.hidden }
+        return points.isEmpty ? boardStyle.over(prefs.baseStyle).shown(.point).dot ?? true : points.contains { $0.style.showDot }
+    }
+    func setDots(_ on: Bool) {
+        if !tweakBoardStyle({ $0[.point].dot = on; $0[.made].dot = on }) { settings.value.pointDots = on }
+        edit(Set(sketch.objects.filter { $0.kind == .point }.map(\.id)), action: on ? "点画圆点" : "点只留字母") { $0.style.showDot = on }
+    }
+
     /// 已画图形的标签统一成一个字号；“文本”对象不动
     func setAllLabelSizes(_ size: Double) {
         edit(Set(labeled.map(\.id)), action: "全部标签字号", coalesce: true) { $0.label.fontSize = min(120, max(4, size)) }
+        tweakBoardStyle { $0.labelSize = min(120, max(4, size)) }
     }
 }

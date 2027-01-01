@@ -4,6 +4,7 @@ import GeoKernel
 // MARK: - 工具说明内容
 
 struct ToolHelp {
+    var summary = ""
     /// 操作步骤
     var steps: [String]
     /// 小技巧 / 注意事项
@@ -20,6 +21,12 @@ extension Tool {
     static let groupTitles = ["基本作图", "尺规构造", "曲线", "变换", "标注与参数", "立体几何"]
 
     var help: ToolHelp {
+        var result = detailedHelp
+        result.summary = briefUsage
+        return result
+    }
+
+    private var detailedHelp: ToolHelp {
         switch self {
         case .select:
             return ToolHelp(steps: [
@@ -154,6 +161,7 @@ extension Tool {
             return ToolHelp(steps: ["单击焦点", "单击准线（一条直线，可以先用直线工具画好），两步顺序不限"],
                             tips: ["按方程画（例如 y² = 4x）用“函数图像 / 曲线方程”工具"])
         case .function:
+            #if os(iOS)   // iPad 用自己的曲线面板
             return ToolHelp(steps: [
                 "点一下（或按快捷键）打开画布下方的输入面板，边输入边在画布上看到曲线；再点一下关上。它和作图工具互不影响：面板开着照样能作图、换工具",
                 #"选“y = f(x)”输入函数，用 LaTeX 写法，例如 x^{2}-2x、2\sin(x+\frac{\pi}{3})、\sqrt{x}、|x-1|"#,
@@ -173,6 +181,23 @@ extension Tool {
                 "定义域可以留空（不限）；选中图像后在属性里点“编辑函数…”修改",
                 "在图像上用点工具单击，得到可以沿图像移动的点",
             ])
+            #else
+            return ToolHelp(steps: [
+                "点一下（或按快捷键）在左边的输入区新写一行，边写边在画布上看到图像，回车画出来，接着写下一行。它不是作图工具：开着照样能作图、换工具",
+                #"一行写一个：y=x^{2}-2x、f(x)=2\sin x、x^{2}/9+y^{2}/4=1、x=2、r=1+\cos\theta、(2\cos t, \sin t)、P=(0,3)、a=1、a_n=1/n，也可以写 正方形ABCD、circle(A,B)"#,
+                "点一行就地修改：函数有定义域、零点、极值点，圆锥曲线有 a、b、中心和焦点，分段函数有每一段和周期，数列有画法、前 n 项和、极限带",
+                "行首的圆点是颜色，点一下隐藏或显示；滑块可以在行里直接拖。用工具作出来的折在最下面",
+                "左边的“＋”里有各种曲线的常用例子；把好几行一起粘贴进来就一行画一个，写错的留着标红，撤销一次全部撤掉",
+                "写到一半点画布、换工具，写对了的会画出来，没写完的留在框里。Esc 丢弃正在写的",
+            ], tips: [
+                "可视化输入（默认）：/ 变分式、^ 上标，写完按空格或 → 出来，例如 x^2/9 空格 +y^2/4 空格 =1；打 \\ 开头的命令有补全。式子里有新字母（如 a、b）时回车会顺便建好滑块。想写纯文字，在设置里关掉“可视化公式输入”",
+                #"取整一类：\lfloor x\rfloor（向下取整）、\lceil x\rceil（向上取整）、\{x\}（小数部分）、\operatorname{round}(x)、\operatorname{sgn}(x)、x \bmod 3"#,
+                #"还支持 \sqrt[3]{x}、\log_{2}(x)、\sin^{2}x、e^{x}；隐式乘法 2x、3(x+1)；不带反斜杠的旧写法 sqrt(x)、pi 也照样能用"#,
+                "定义域、分段端点、周期都可以写表达式或滑块名；定义域留空表示不限",
+                "也可以用点的坐标和测量：x(A)、y(A)（或 x_A、y_A）、dist(A,B)、angle(A,B,C)、radius(c)。例如 y=5x+y(A)-x(A)，拖动点 A 图像跟着变",
+                "在图像上用点工具单击，得到可以沿图像移动的点",
+            ])
+            #endif
         case .tangent:
             return ToolHelp(steps: [
                 "单击一条曲线：圆、圆弧、椭圆、双曲线、抛物线、函数图像或参数曲线",
@@ -318,19 +343,20 @@ struct HelpTopic: Identifiable {
         let k = smartKeys, menuBar = settingsInMenuBar
         return [
             HelpTopic(id: "intro-ui", title: "界面", icon: "rectangle.3.group", lines: [
-                "左边是工具栏：选一个工具，在画布上单击作图；底部状态栏会提示下一步点哪里",
-                menuBar ? "右上角：✦ AI 助手、导出、? 说明（就是这里）、显示或隐藏右侧栏"
-                        : "右上角从左到右：撤销、重做、✦ AI 助手、导出、设置、? 说明（就是这里）、右侧栏",
-                "右侧栏的“属性”改所选对象的颜色、线型、标注；“模板”单击插入现成的图形",
+                "左边是工具栏：选一个工具，在画布上单击作图；底部状态栏会提示下一步点哪里。垂线、平行线、角平分线这些在“构造”菜单，平移、旋转、对称在“变换”菜单。带小三角的双击或长按换同组的工具，最下面的“全部工具”能搜索、能整套换",
+                "工具栏最上面的“输入”：写函数、方程、数列",
+                menuBar ? "右上角：撤销、重做、样式、✦ AI 助手、导出、⋯ 更多（运动、模板、说明、设置）、右侧栏"
+                        : "右上角从左到右：撤销、重做、样式、✦ AI 助手、导出、⋯ 更多（运动、模板、说明、设置）、右侧栏",
+                "右侧栏：选中对象时改它的颜色、线型、标注，不常用的收在下面；什么都不选时是画板的样式、坐标系，和现成的模板",
             ]),
             HelpTopic(id: "intro-settings", title: "设置在哪", icon: "gearshape", lines: [
                 menuBar ? "在屏幕最上方的菜单栏：GeoSketch → 设置…，或者按 ⌘,"
-                        : "右上角像两个滑块的按钮，或者按 ⌘,",
+                        : "右上角的 ⋯ → 设置，或者按 ⌘,",
                 "常规：顶栏显示哪些按钮；吸附：智能吸附用哪个键；快捷键：全部可以改；AI 助手：填密钥",
             ]),
             HelpTopic(id: "intro-first", title: "画第一张图", icon: "pencil.and.outline", lines: [
                 "选“多边形”（G），依次单击三个点，再单击第一个点闭合",
-                "选“三角形的心”，单击这个三角形，勾选外心和外接圆",
+                "点左下角的“全部工具”，搜“外接圆”，选“四心”，单击这个三角形，勾选外心和外接圆",
                 "按 V 回到选择工具，拖动顶点，外接圆跟着变；双击一个点可以改标注，直接写 LaTeX",
                 "点错了：作图途中单击右键退回一步；⌘Z 撤销",
             ]),
@@ -385,7 +411,8 @@ struct HelpTopic: Identifiable {
             "Esc 取消正在进行的构造，再按一次回到选择工具；Delete 删除所选",
             "每次单击单独记一步撤销：⌘Z 只撤销上一下，不会把整个图形一起撤掉",
             "⌘0 适应画面（全部图形正好放满，三维里角度不变），⌥⌘0 回到标准视图（100%，图形放正中，放不下就缩小；状态栏的小房子），⌘= / ⌘- 放大缩小一档（100%、125%、150%…），⇧⌘H 显示被隐藏的对象",
-            "工具太多：窗口 → 工作区，切换到“简洁”“平面几何”“立体几何”等，只显示常用工具；也可以编辑、存储自己的工作区，或在工具栏上右键隐藏某个工具",
+            "工具栏最下面的“全部工具”：能搜索（写“外接圆”“中垂线”也找得到），单击临时用一次，拖到左边就固定在工具栏里；右键工具栏里的工具可以去掉",
+            "按上课内容换工具：在“全部工具”里点“平面几何”“函数与解析几何”“立体几何”，左边整套换掉；“＋ 新建”另存一套自己的",
         ]),
         HelpTopic(id: "input", title: "输入栏", icon: "chevron.right.square", lines: [
             "默认不显示；在 设置（⌘,）→ 常规 里打开",
@@ -404,10 +431,10 @@ struct HelpTopic: Identifiable {
             #"把 \usepackage{amssymb} 等写入“TikZ 导言区附加内容”，导出时会和宏原文一起加入导言区。附加宏包只在 LaTeX 编译时加载。"#,
             #"公式由 MathJax 排版，常用宏包都能用：amsmath、mathtools、physics（\abs、\norm、\dv）、cancel，还有 \vv{AB}（esvect）、\xLongrightarrow{…}（extarrows）"#,
             "标注默认自动避开连线；手动拖动后就固定在拖到的位置",
-            "属性里的“标注”可以改字号、颜色，或隐藏标注",
+            "右侧“样式”里可以关掉标注，展开“标注”可以改字号、颜色",
         ]),
         HelpTopic(id: "sequence", title: "数列", icon: "chart.dots.scatter", lines: [
-            "入口：选“函数图像 / 曲线方程”工具，在底部面板切到“数列”",
+            "入口：点工具栏最上面的“输入”，直接写 a_n=1/n 或 a_{n+1}=a_n/2+1，或者在“＋”里选“数列”；点开那一行改首项、项数和画法",
             "通项：写 aₙ = f(n)（自变量用 n，例如 1/n、(-1)^n/n）",
             "递推：写 aₙ₊₁ = g(aₙ, aₙ₋₁, …, n)，用 a_n 表示前一项、a_{n-1} 表示再前一项（最多 4 阶，也兼容旧写法 a；单字母对象名如 b 可写 b_n、b_{n-1}）。高阶递推的首项用逗号分隔，例如斐波那契 a_n+a_{n-1}，首项写 1, 1",
             "五种画法：点列 (n, aₙ)、折线（点列连线）、竖条（柱状图）、数轴（画在 x 轴上的 (aₙ, 0)，观察收敛）、蛛网图（仅一阶递推，画 y=g(x)、y=x 与蛛网折线）",
@@ -423,7 +450,7 @@ struct HelpTopic: Identifiable {
             "len3d(A,C_1)、angle3d(A,B,C)：立体图形中的真实空间长度和角度",
             "数列：a(5) 取数列 a 的第 5 项，S_a(5) 或 S(5) 取前 5 项和（也可用滑块作项号，如 a(k)）",
             "也可以直接用滑块名字，例如 {{2a+1}}",
-            "选中对象后，右侧“测量”里点气泡按钮，一键把数值加到画布上",
+            "选中对象后，展开右侧的“测量”，点气泡按钮，一键把数值加到画布上",
         ]),
         HelpTopic(id: "buttons", title: "操作按钮", icon: "button.horizontal", lines: [
             "上课演示用：选中对象后右键 →“添加按钮”，可添加“显示 / 隐藏所选”“让所选动起来”（含可动点或滑块时）“移动 A 到 B”（恰好选中两点且第一个是自由点时）；选中多个按钮后可“合成系列按钮”",
@@ -434,7 +461,7 @@ struct HelpTopic: Identifiable {
             "导出（PNG / PDF / SVG / TikZ / CeTZ）和 ⌘C 拷贝图片默认不含按钮；如需导出可在 设置 → 画布与导出 中打开“导出时包含按钮”",
         ]),
         HelpTopic(id: "templates", title: "模板", icon: "square.grid.2x2", lines: [
-            "右侧“模板”页单击插入；常用的点星标收藏",
+            "什么都不选，点右侧的“模板”，单击插入；常用的点星标收藏",
             "选中对象后点“存为模板…”，或者在模板页点“存整个画板”，保存时选择分类",
             "标着“三维”的是三维画板的模板：在二维画板里单击，放进来的是一张三维图，可以换视角，双击到三维画板里改",
             "每个模板的 ⋯ 菜单里可以编辑、重命名、移动分类、复制、删除；内置模板也能编辑，可随时恢复默认",
@@ -462,19 +489,135 @@ struct HelpTopic: Identifiable {
             "⌘, 打开设置：常规、吸附、快捷键、工作区；改完点右下角“保存”（⌘S）生效，可以导出成文件、在另一台电脑上导入",
             "工作区决定工具栏显示哪些工具。自带的工作区也可以改名、增减工具、删除；“恢复自带工作区”可以还原",
             "工具栏的分栏、分组可以自己排：设置 → 工作区里把工具拖到别的组、别的栏，或拖进“未用的工具”隐藏。三维画板的工具栏在同一页的“三维工具栏”里排，所有三维画板共用",
-            "折叠工具栏（设置 → 常规，或在工具栏上右键）：同一组只显示一个工具，双击、长按或右键换成同组的别的工具，像 Photoshop",
-            "菜单栏“操作”：批量隐藏、显示 / 取消标签、选择父对象或子对象、反选、锁定",
+            "工具栏默认一格收着一组工具，带小三角的双击、长按或右键换同组的别的；想每个工具占一格、只要一列（单栏：鼠标停上去往右展开同组的），或者不要图标下面的名字，在“全部工具”面板底部改",
+            "“编辑”菜单里：批量隐藏、显示 / 取消标签、选择父对象或子对象、反选、锁定。构造和变换的工具各有一个菜单",
             "智能吸附（作图时按住，按键可在 设置 → 吸附 里改）：\(smartKeys.relation) 吸到线段中点、垂足、与已有线段平行的方向、平行四边形的第四个顶点；\(smartKeys.direction) 让线水平、竖直或与别的线垂直；这个方向碰到圆、线或曲线时，吸到它们的交点",
             "按住 \(smartKeys.direction) 指向三角形：吸到外心、内心、重心或垂心，被线分出来的小三角形也认；圆工具里单击外心、内心直接作外接圆、内切圆",
             "选中三个不共线的点（或一个三角形）后右键：标出四心、作外接圆、内切圆",
             "右键线段“设长度…”、右键多边形 / 顶点 / 角标记“设角度…”：只改一个端点，其他关系都保持；右键这个点“取消定值”可以恢复",
             "挖空填充：选中两个以上封闭图形（用线段首尾相接围成的也行），右键选“挖空填充”；“填充公共部分”填重叠的地方。可以改颜色、透明度，能量面积，能导出 TikZ",
-            "旋转：选中图形后右键“旋转…”，单击中心再输角度或拖动旋转；要不要保留原图形、标旋转角在 设置 → 变换",
+            "旋转：选中图形后右键“图形变换 → 旋转…”，单击中心再输角度或拖动旋转；要不要保留原图形、标旋转角在 设置 → 变换",
             "右键单击：对象上是颜色、粗细、线型、父子对象等，空白处：有选中的对象时仍是它们的菜单，没有时是粘贴、插入图片等；右键拖动仍是平移；作图途中单击右键是退回一步",
-            "标签：新建的对象会自动避开图形和其他标签，拖动标签可以手动放置；“操作 → 自动重排标签”恢复自动",
+            "标签：新建的对象会自动避开图形和其他标签，拖动标签可以手动放置；“编辑 → 标签 → 自动重排标签”恢复自动",
             "坐标轴：选中后在属性栏选“无限”或“有限”延伸，有限时可以拖动端点，也可以填数值",
             "底色：不选任何对象时，在属性栏改画布底色。白色在导出时是透明底，其他颜色会一起导出（可在 设置 → 画布与导出 里关掉）",
             "框选：整个落在框里的图形会选中；函数图像、坐标轴这种伸出画面的，看得见的部分有一半以上在框里就会选中",
         ]),
     ] }
+}
+
+extension Tool {
+    var briefUsage: String {
+        switch self {
+        case .select: "点击选中对象，拖动调整位置。"
+        case .point: "点击空白处或曲线，放置一个点。"
+        case .segment: "依次点击两点，连接成线段。"
+        case .fixedSegment: "点击起点，再输入线段长度。"
+        case .line: "依次点击两点，作过两点的直线。"
+        case .ray: "先点端点，再点射线经过的点。"
+        case .vector: "从起点点到终点，画出向量。"
+        case .vectorAt: "选择向量和新起点，平移向量。"
+        case .circle: "先点圆心，再点圆上一点。"
+        case .circleRadius: "点击圆心，再输入半径。"
+        case .circle3: "依次点击圆上的三个点。"
+        case .arc: "点圆心、起点，再点终点方向。"
+        case .polygon: "依次点各顶点，回到起点闭合。"
+        case .regularPolygon: "选一条边的两端，再输入边数。"
+        case .midpoint: "点线段或两个点，作出中点。"
+        case .divide: "选线段、弧或圆，再输入份数。"
+        case .intersection: "点交叉处，或分别点两条线。"
+        case .perpendicular: "选一条线和一点，过点作垂线。"
+        case .parallel: "选一条线和一点，过点作平行线。"
+        case .perpBisector: "点线段或两端，作垂直平分线。"
+        case .angleBisector: "依次点三点，中间点是角的顶点。"
+        case .triangleCenters: "选三角形或三点，再选要作的心。"
+        case .angleWithSize: "点顶点和边上一点，再输入角度。"
+        case .compass: "选线段作半径，再点圆心。"
+        case .harmonic: "选三点或三条共点线，作调和共轭。"
+        case .ellipse, .hyperbola: "点两个焦点，再点曲线经过的点。"
+        case .parabola: "选择焦点和准线，作抛物线。"
+        case .function: "输入函数式，绘制曲线。"
+        case .tangent: "选一个点和一条曲线，作切线。"
+        case .functionPoints: "点函数图像，标出零点和极值点。"
+        case .region: "选择边界曲线，设置填充范围。"
+        case .freeTransform: "选中图形，拖动手柄缩放或旋转。"
+        case .translate: "选图形，再指定平移向量。"
+        case .rotate: "选图形，点旋转中心，指定角度。"
+        case .reflect: "选图形，再点对称轴。"
+        case .centralSymmetry: "选图形，再点对称中心。"
+        case .dilate: "选图形，指定中心和缩放倍数。"
+        case .invert: "选图形，再点反演圆。"
+        case .matrix: "选图形，再输入变换矩阵。"
+        case .iterate: "指定原像、像和迭代次数。"
+        case .angleMark: "依次点三点，第二点是角的顶点。"
+        case .fill: "点击线或曲线围成的区域填色。"
+        case .trim: "点击变红的部分，剪掉这一段。"
+        case .slider: "点击放置滑块，设置参数范围。"
+        case .locus: "先选描迹点，再选驱动点。"
+        case .solid: "点击放置底面中心，再选立体。"
+        case .section: "依次点立体上的三点，作截面。"
+        case .text: "点击指定位置，输入文字或公式。"
+        case .ink: "在画板上拖动，写字或批注。"
+        case .grid: "点击放置网格的左下角。"
+        case .frame: "点击放置坐标系的原点。"
+        case .custom: "选择已保存的工具，依次点已知对象。"
+        case .plugin(let id): PluginRegistry.entry(id)?.tool.help ?? "依次点击工具所需的对象。"
+        }
+    }
+}
+
+extension SpaceTool {
+    var briefUsage: String {
+        switch self {
+        case .point: "点击工作平面或已有图形放置点。"
+        case .planePatch: "单击放置平面，或拖出所需大小。"
+        case .plane: "选三个不共线的点确定平面。"
+        case .intersection: "选择两个相交对象，求交点或交线。"
+        case .perpSegment: "选点和直线或平面，作垂线段。"
+        case .perpendicular: "选点和直线或平面，作垂线。"
+        case .parallelPlane: "选一点和一个平面，作平行平面。"
+        case .foot: "选点和直线或平面，作垂足。"
+        case .solid: "点击放置底面中心，再选立体和尺寸。"
+        case .preset: "选择常用图形，放置后调整参数。"
+        case .frame: "依次点原点、x 轴和 y 轴上的点。"
+        case .surface: "输入式子和范围，绘制空间图形。"
+        case .extrude: "选择底面，指定拉伸高度。"
+        case .measure: "选中要测量的对象，标出数值。"
+        case .angle: "选三点或两个对象，标出夹角。"
+        case .normalVector: "选择平面，作法向量。"
+        case .circumsphere: "选择立体，作它的外接球。"
+        case .insphere: "选择立体，作它的内切球。"
+        case .completion: "选中立体，再选择补形方式。"
+        case .threeViews: "选择立体，生成三视图。"
+        case .net: "选择立体，生成展开图。"
+        default: Tool(rawValue: rawValue)?.briefUsage ?? ""
+        }
+    }
+}
+
+/// 卡片和简短提示共用当前按键。常见构造用横排示意图，其他工具沿用绘图器。
+struct ToolCard {
+    let title: String
+    let key: String
+    let summary: String
+    let example: ToolExample?
+    let draw: (inout GraphicsContext) -> Void
+
+    @MainActor init(_ tool: Tool, shortcuts: ShortcutStore) {
+        title = tool.title
+        key = shortcuts.combo(tool)?.display ?? ""
+        summary = tool.briefUsage
+        example = ToolExample(rawValue: tool.rawValue)
+        draw = { tool.drawIcon(&$0, CGSize(width: 22, height: 22), points: .color(.blue)) }
+    }
+
+    init(_ tool: SpaceTool) {
+        title = tool.title
+        key = tool.defaultKey?.uppercased() ?? ""
+        summary = tool.briefUsage
+        example = ToolExample(rawValue: tool.rawValue)
+        draw = { tool.drawIcon(&$0, CGSize(width: 22, height: 22), points: .color(.blue)) }
+    }
+
+    var shortTitle: String { title + (key.isEmpty ? "" : "（" + key + "）") }
 }

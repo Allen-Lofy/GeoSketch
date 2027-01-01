@@ -16,7 +16,7 @@ extension BuiltinTemplates {
         return space ? out : out + spaceCategories
     }
 
-    private static let deg = #"[label="{{angle3(k)}}°", fontSize=14, labelColor=#d93833, autoLabel=true]"#
+    private static let deg = #"[label="{{angle3(k)}}°", fontSize=17, labelColor=#d93833, autoLabel=true]"#
     private static let right = "[color=#292e3d, width=1.1, fill=0]"
 
     private static func make(_ n: Int, _ key: String, _ name: String, _ category: String, _ script: String) -> (key: String, template: SketchTemplate) {

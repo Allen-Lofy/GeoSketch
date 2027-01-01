@@ -75,11 +75,17 @@ struct VisualMathField: NSViewRepresentable {
     var fontSize: CGFloat = 18
     var placeholder = ""
     var autofocus = false
+    /// 获得光标时全选；写了一半的（y=）把光标放在最后
+    var selectsAll = true
     /// 符号键插到最近获得焦点的输入框
     var focus: MathFocus? = nil
     var onCommand: (FormulaCandidate?) -> Void = { _ in }
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
+    /// 粘贴了好几行：返回 true 就不往框里粘
+    var onPaste: ((String) -> Bool)?
+    /// 光标去了窗口里别的地方
+    var onLeave: () -> Void = {}
 
     static let resourceDir: URL? = {
         let fm = FileManager.default
@@ -184,11 +190,13 @@ struct VisualMathField: NSViewRepresentable {
                 value = parent.text
                 shownSize = parent.fontSize
                 js("geo.size(\(parent.fontSize))")
+                if parent.expression { js("expressionTyping(mf)") }
+                if parent.onPaste != nil { js("geo.takesLines = true") }
                 if !parent.placeholder.isEmpty { js("geo.placeholder(\(Self.quote(parent.placeholder)))") }
                 push()
                 if parent.autofocus {
                     focusWeb()
-                    js("geo.focus(true)")
+                    js("geo.focus(\(parent.selectsAll))")
                     parent.focus?.visual = self
                 }
             case "command":
@@ -207,6 +215,15 @@ struct VisualMathField: NSViewRepresentable {
                 parent.focus?.visual = self
             case "submit": parent.onSubmit()
             case "cancel": parent.onCancel()
+            case "paste": _ = parent.onPaste?(body["v"] as? String ?? "")
+            case "leave":
+                #if os(macOS)
+                // 切到别的窗口、别的软件不算离开
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let w = self.web, let win = w.window, win.isKeyWindow, let r = win.firstResponder as? NSView, !r.isDescendant(of: w) else { return }
+                    self.parent.onLeave()
+                }
+                #endif
             default: break
             }
         }

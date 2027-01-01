@@ -84,7 +84,7 @@ struct TikZExporter {
     /// 导出 TikZ / CeTZ 窗口用的设置。percent 100 与导出的 PDF 一样大；only：只画这些对象
     static func sheet(_ editor: EditorModel, percent: Double, documentFont: Bool, only: Set<UUID>? = nil) -> TikZExporter? {
         let buttons = editor.settings.value.exportButtons
-        let sketch = editor.sketch.showing(only: only)
+        let sketch = editor.exportSketch.showing(only: only)
         let r = SketchRenderer(sketch: sketch, geometry: editor.geometry, viewport: editor.viewport, showInk: editor.showInk, showButtons: buttons)
         guard let rect = exportRect(r) else { return nil }
         var opt = Options(settings: editor.settings)
@@ -111,7 +111,7 @@ struct TikZExporter {
         opt.ee = .init(line: prefs.wsdLineWidth, label: prefs.eeLabelSize)
         opt.background = prefs.exportBackground
         opt.documentFontSize = documentFont
-        let r = SketchRenderer(sketch: editor.sketch.showing(only: only), geometry: editor.geometry, viewport: vp, showInk: editor.showInk, showButtons: prefs.exportButtons)
+        let r = SketchRenderer(sketch: editor.exportSketch.showing(only: only), geometry: editor.geometry, viewport: vp, showInk: editor.showInk, showButtons: prefs.exportButtons)
         guard let rect = exportRect(r) else { return nil }
         return TikZExporter(sketch: r.sketch, geometry: r.geometry, viewport: vp, rect: rect, options: opt,
                             showInk: editor.showInk, showButtons: prefs.exportButtons).export()
@@ -172,6 +172,10 @@ struct TikZExporter {
         var labelLines: [String] = []
         let layout = SketchRenderer.autoLayout(sketch: sketch, geometry: geometry, viewport: viewport, context: context)
         for obj in objs {
+            for mark in SketchRenderer.polygonLabels(obj, sketch: sketch, geometry: geometry, viewport: viewport) {
+                labelLines.append(node(mark.latex, at: mark.rect.origin, size: mark.rect.size, fontSize: obj.label.fontSize,
+                                       color: obj.label.color ?? SketchRenderer.labelDefault, out: out))
+            }
             if let l = label(obj, out: out, context: context, layout: layout) { labelLines.append(l) }
         }
 

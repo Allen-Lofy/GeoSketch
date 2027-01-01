@@ -30,12 +30,8 @@ enum CurveInputExamples {
 
 /// 标注编辑器里的常用片段
 enum LabelSnippets {
-    static let all: [(String, String)] = [
-        ("∠", "\\angle "), ("△", "\\triangle "), ("°", "^\\circ"), ("⊥", "\\perp "),
-        ("∥", "\\parallel "), ("≅", "\\cong "), ("∽", "\\sim "), ("AB̄", "\\overline{AB}"),
-        ("AB⃗", "\\vec{AB}"), ("a/b", "\\frac{a}{b}"), ("√", "\\sqrt{x}"), ("x²", "^{2}"),
-        ("xᵢ", "_{1}"), ("α", "\\alpha"), ("β", "\\beta"), ("θ", "\\theta"),
-        ("π", "\\pi"), ("±", "\\pm "), ("≤", "\\le "), ("文字", "\\text{文字}"),
+    /// 跟着图形变的数值；符号用输入框里的命令补全，不另放按键
+    static let dynamic: [(String, String)] = [
         ("长度值", "{{len(A,B)}}"), ("角度值", "{{angle(A,B,C)}}^\\circ"), ("面积值", "{{area(poly1)}}"),
         ("坐标", "({{x(A)}},{{y(A)}})"), ("空间长度", "{{len3d(A,C_1)}}"), ("滑块值", "{{a}}"),
     ]

@@ -10,6 +10,7 @@
     <Compile Include="Tests.cs" />
     <Compile Include="../Formats.cs" />
     <Compile Include="../SvgScene.cs" />
+    <Compile Include="../Caption.cs" />
     <Compile Include="../TikzWsd.cs" />
     <Compile Include="../TikzWsdData.cs" />
     <Compile Include="../SdeImport.cs" />

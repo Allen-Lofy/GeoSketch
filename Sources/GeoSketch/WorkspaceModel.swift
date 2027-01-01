@@ -84,7 +84,18 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
     var defaultTitles: [String] { isSpace ? SpaceTool.defaultLayout.map(\.name) : Tool.groupTitles }
 
     /// 工具栏实际的排列
-    var layout: [ToolSection] { sections ?? (isSpace ? SpaceTool.defaultSections(tools: Set(tools)) : Tool.defaultLayout(tools: Set(tools))) }
+    var layout: [ToolSection] {
+        if let sections { return sections }
+        if isSpace { return SpaceTool.defaultSections(tools: Set(tools)) }
+        // 自带的只增减过工具、没排过：照它自己的排法，多出来的放回默认的那一栏
+        if let b = Self.builtins.first(where: { $0.id == id })?.sections {
+            var w = self
+            w.sections = b
+            w.syncSections()
+            return w.sections ?? []
+        }
+        return Tool.defaultLayout(tools: Set(tools))
+    }
     /// 三维工具栏画出来的样子（空的栏不要）
     var spaceLayout: [(name: String, groups: [[SpaceTool]])] {
         layout.map { sec in (sec.name, sec.groups.map { $0.compactMap(SpaceTool.init(rawValue:)) }.filter { !$0.isEmpty }) }.filter { !$0.groups.isEmpty }
@@ -168,17 +179,102 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         setLayout(secs)
     }
 
+    /// 单栏时的排列：一格一组往下排。“标准”双栏时左右两列各成一路，直接拆成一列会穿插着来，所以另有一份
+    func layout(single: Bool) -> [ToolSection] {
+        single && id == Self.standard.id && layout == Self.standard.sections ? Self.standardSingle : layout
+    }
+
     static let allTools = ToolWorkspace(id: "builtin.all", name: "全部工具", tools: Tool.allCases.map(\.rawValue))
 
-    /// 默认工作区：平面、函数、立体各取最常用的，其余在“全部工具”里
-    static let common = ToolWorkspace(id: "builtin.common", name: "常用", tools: [
-        "point", "segment", "fixedSegment", "line", "circle", "circleRadius", "polygon", "regularPolygon", "vector",
-        "midpoint", "divide", "intersection", "perpendicular", "parallel", "triangleCenters", "angleWithSize", "compass",
-        "function", "tangent", "functionPoints", "region",
-        "freeTransform", "rotate", "reflect", "iterate",
-        "angleMark", "fill", "trim", "slider", "text", "ink", "grid", "frame", "custom",
-        "solid", "section",
+    // 除了“标准”，自带的几套按同一条规矩排，换来换去手感不变：
+    // 1. 开头总是 选择、点、线段、向量、圆、多边形，结尾总是 角标记、填充、修剪、滑块、文本、手写；
+    // 2. 同类的冷门工具收在常用的那个后面（折叠时在小三角里），每组第一个是最常用的；
+    // 3. 折叠后都不超过 24 格，800 高的窗口里一屏放得下。
+    // 栏的编号和默认分栏一致（s0…s5），以后加工具才知道放回哪一栏
+
+    /// 一套自带的工作区：sections 里是（第几个默认分栏, 分组）
+    private static func preset(_ id: String, _ name: String, _ sections: [(Int, [[Tool]])]) -> ToolWorkspace {
+        let s = sections.map { i, g in ToolSection(id: "s\(i)", name: Tool.groupTitles[i], groups: g.map { $0.map(\.rawValue) }) }
+        return ToolWorkspace(id: "builtin." + id, name: name, tools: s.flatMap(\.tools), sections: s)
+    }
+
+    /// 新用户用的这套（用户画的图）：双栏时右边一列画图形，左边一列画曲线，剪刀和选择在最上面。
+    /// 尺规构造、变换不放进来，在菜单栏里（Tool.menus）
+    static let standard: ToolWorkspace = {
+        let main: [[Tool]] = [
+            [.trim], [.select], [.ellipse], [.point], [.hyperbola], [.segment, .fixedSegment], [.parabola], [.line, .ray],
+            [.function], [.vector, .vectorAt], [.tangent], [.circle, .circleRadius, .circle3], [.functionPoints], [.arc],
+            [.region], [.polygon, .regularPolygon], [.section], [.text, .ink], [.solid], [.fill, .angleMark],
+        ]
+        let s = [ToolSection(id: "s0", name: "作图和曲线", groups: main.map { $0.map(\.rawValue) }),
+                 ToolSection(id: "s4", name: Tool.groupTitles[4], groups: [[Tool.slider, .locus], [.custom]].map { $0.map(\.rawValue) })]
+        return ToolWorkspace(id: "builtin.standard", name: "标准", tools: s.flatMap(\.tools), sections: s)
+    }()
+    static let standardSingle: [ToolSection] = preset("", "", [
+        (0, [[.select], [.trim]]),
+        (0, [[.point], [.segment, .fixedSegment], [.line, .ray], [.vector, .vectorAt], [.circle, .circleRadius, .circle3], [.arc], [.polygon, .regularPolygon]]),
+        (2, [[.ellipse, .hyperbola, .parabola], [.function, .region], [.tangent, .functionPoints]]),
+        (4, [[.text, .ink], [.fill, .angleMark], [.solid, .section], [.slider, .locus], [.custom]]),
+    ]).sections!
+
+    /// 什么都教一点：平面、函数、圆锥曲线、立体都有。以前没换过工作区的人用的就是它，工具栏展开时别太长，专门的工具放进别的几套
+    static let common = preset("common", "常用", [
+        (0, [[.select], [.point], [.segment, .line, .ray, .fixedSegment], [.vector], [.circle, .circleRadius, .compass],
+             [.polygon, .regularPolygon]]),
+        (1, [[.midpoint, .divide, .triangleCenters], [.intersection], [.perpendicular, .perpBisector, .angleBisector], [.parallel]]),
+        (2, [[.function], [.ellipse, .hyperbola, .parabola], [.tangent, .functionPoints], [.region]]),
+        (3, [[.freeTransform], [.reflect, .rotate, .iterate]]),
+        (4, [[.angleMark, .angleWithSize], [.fill], [.trim], [.slider], [.text], [.ink]]),
+        (5, [[.solid, .section], [.grid, .frame, .custom]]),
     ])
+
+    /// 刚上手：十六格
+    static let basic = preset("basic", "简洁", [
+        (0, [[.select], [.point], [.segment, .line, .ray], [.vector], [.circle, .circleRadius, .circle3], [.polygon, .regularPolygon]]),
+        (1, [[.midpoint], [.intersection], [.perpendicular, .perpBisector, .angleBisector], [.parallel]]),
+        (3, [[.freeTransform, .reflect, .rotate]]),
+        (4, [[.angleMark], [.fill], [.trim], [.text], [.ink]]),
+    ])
+
+    static let plane = preset("plane", "平面几何", [
+        (0, [[.select], [.point], [.segment, .line, .ray, .fixedSegment], [.vector, .vectorAt],
+             [.circle, .circleRadius, .circle3, .arc, .compass], [.polygon, .regularPolygon]]),
+        (1, [[.midpoint, .divide], [.intersection], [.perpendicular], [.parallel], [.perpBisector], [.angleBisector],
+             [.triangleCenters], [.tangent, .harmonic]]),
+        (3, [[.freeTransform], [.reflect, .centralSymmetry], [.rotate, .translate], [.dilate, .invert, .matrix, .iterate]]),
+        (4, [[.angleMark, .angleWithSize], [.fill], [.trim], [.slider, .locus], [.text], [.ink]]),
+    ])
+
+    static let analytic = preset("analytic", "函数与解析几何", [
+        (0, [[.select], [.point], [.segment, .line, .ray], [.vector, .vectorAt], [.circle, .circleRadius, .circle3], [.polygon]]),
+        (2, [[.function], [.tangent, .functionPoints], [.ellipse], [.hyperbola], [.parabola], [.region]]),
+        (1, [[.midpoint, .divide], [.intersection], [.perpendicular, .perpBisector], [.parallel]]),
+        (3, [[.freeTransform], [.translate, .reflect, .centralSymmetry, .dilate]]),
+        (4, [[.angleMark], [.fill], [.trim], [.slider, .locus], [.text], [.ink]]),
+    ])
+
+    static let solid = preset("solid", "立体几何", [
+        (0, [[.select], [.point], [.segment, .line, .ray], [.vector], [.circle, .circleRadius], [.polygon]]),
+        (5, [[.solid], [.section]]),
+        (1, [[.midpoint, .divide], [.intersection], [.perpendicular], [.parallel]]),
+        (3, [[.freeTransform], [.translate, .rotate, .reflect]]),
+        (4, [[.angleMark], [.fill], [.trim], [.slider], [.text], [.ink]]),
+    ])
+
+    /// 自带的各套适合做什么（设置里、换工作区时显示）
+    var note: String? {
+        switch id {
+        case "builtin.standard": return "画图形和画曲线各一列；尺规构造、变换在菜单栏里"
+        case "builtin.basic": return "刚上手：十六格，画简单图形够用"
+        case "builtin.common": return "平面、函数、圆锥曲线、立体都有"
+        case "builtin.plane": return "三角形和圆、四心、定角、几何变换、轨迹"
+        case "builtin.analytic": return "函数图像、圆锥曲线、切线、定积分、滑块"
+        case "builtin.solid": return "在平面画板上画直观图：立体图形、截面、辅助线"
+        case "builtin.all": return "全部工具都在，可以从这里删减"
+        case "builtin.pad": return "十一格放下全部工具，长按换同组的"
+        default: return nil
+        }
+    }
 
     /// iPad 的常用栏：一格一组，单击用、双击或长按换同组的，十一格放下全部工具
     static let pad: ToolWorkspace = {
@@ -195,7 +291,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         return ToolWorkspace(id: "builtin.pad", name: "iPad 常用栏", tools: sections.flatMap(\.tools), sections: sections)
     }()
 
-    static let builtins: [ToolWorkspace] = onPad ? [pad] + desktop : desktop
+    static let builtins: [ToolWorkspace] = onPad ? [pad] + desktop.filter { $0.id != standard.id } : desktop   // iPad 没有菜单栏，“标准”里缺的构造、变换没处找
     static let onPad: Bool = {
         #if os(iOS)
         return true
@@ -203,28 +299,7 @@ struct ToolWorkspace: Codable, Identifiable, Equatable {
         return false
         #endif
     }()
-    private static let desktop: [ToolWorkspace] = [
-        common,
-        allTools,
-        ToolWorkspace(id: "builtin.basic", name: "简洁", tools: [
-            "point", "segment", "line", "circle", "polygon", "midpoint", "intersection",
-            "perpendicular", "parallel", "freeTransform", "angleMark", "fill", "trim", "text", "ink",
-        ]),
-        ToolWorkspace(id: "builtin.plane", name: "平面几何", tools: [
-            "point", "segment", "fixedSegment", "line", "ray", "vector", "vectorAt", "circle", "circleRadius", "circle3", "arc",
-            "polygon", "regularPolygon", "midpoint", "divide", "intersection", "perpendicular", "parallel", "perpBisector", "angleBisector", "harmonic",
-            "tangent", "freeTransform", "translate", "rotate", "reflect", "centralSymmetry", "dilate", "invert", "matrix", "iterate", "angleMark", "fill", "trim", "text", "ink",
-        ]),
-        ToolWorkspace(id: "builtin.analytic", name: "函数与解析几何", tools: [
-            "point", "segment", "line", "vector", "vectorAt", "circle", "circleRadius", "polygon", "intersection", "perpendicular", "parallel",
-            "ellipse", "hyperbola", "parabola", "function", "tangent", "functionPoints", "region", "freeTransform",
-            "angleMark", "fill", "trim", "slider", "locus", "text", "ink",
-        ]),
-        ToolWorkspace(id: "builtin.solid", name: "立体几何", tools: [
-            "point", "segment", "line", "polygon", "midpoint", "intersection", "perpendicular",
-            "freeTransform", "angleMark", "fill", "solid", "section", "text", "ink",
-        ]),
-    ]
+    private static let desktop: [ToolWorkspace] = [standard, basic, common, plane, analytic, solid, allTools]
 }
 
 /// 工作区列表。自带的也可以改名、改工具、删除：只记录和自带不同的部分，没改过的自带工作区跟着 App 更新
@@ -285,7 +360,8 @@ struct WorkspaceState: Codable, Equatable {
         w.name = uniqueName(w.name, excluding: id)
         if let b = ToolWorkspace.builtins.first(where: { $0.id == id }) {
             let defaultOrder = w.sections == b.sections || w.sections == nil || (b.sections == nil && w.sections == Tool.defaultLayout(tools: Set(w.tools)))
-            overrides[id] = (w.name == b.name && Set(w.tools) == Set(b.tools) && defaultOrder) ? nil : w
+            let same = Set(w.tools).subtracting([Tool.select.rawValue]) == Set(b.tools).subtracting([Tool.select.rawValue])
+            overrides[id] = (w.name == b.name && same && defaultOrder) ? nil : w
         } else if let i = custom.firstIndex(where: { $0.id == id }) {
             custom[i] = w
         }
@@ -401,6 +477,18 @@ final class WorkspaceStore: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         (state, currentID) = Self.stored(defaults)
+        // 记下来：新用户存过设置以后，下次打开不会被当成老用户
+        if defaults.string(forKey: "toolWorkspace") == nil { defaults.set(currentID, forKey: "toolWorkspace") }
+    }
+
+    /// 没选过工作区的：以前用过的人保持“常用”，新用户从“标准”开始
+    private static func first(_ defaults: UserDefaults) -> ToolWorkspace {
+        if ToolWorkspace.onPad { return .pad }
+        return usedBefore(defaults) ? .common : .standard
+    }
+    /// 以前打开过 GeoSketch
+    static func usedBefore(_ defaults: UserDefaults = .standard) -> Bool {
+        [SettingsStore.key, Self.key, "customToolWorkspaces", HelpTopic.introShownKey].contains { defaults.object(forKey: $0) != nil }
     }
 
     private static func stored(_ defaults: UserDefaults) -> (WorkspaceState, String) {
@@ -412,12 +500,15 @@ final class WorkspaceStore: ObservableObject {
             st.custom = list
         }
         st.sanitize()
-        let id = defaults.string(forKey: "toolWorkspace") ?? (ToolWorkspace.onPad ? ToolWorkspace.pad : .common).id
+        let id = defaults.string(forKey: "toolWorkspace") ?? first(defaults).id
         return (st, st[id] != nil ? id : st.list[0].id)
     }
 
     var all: [ToolWorkspace] { state.list }
     var current: ToolWorkspace { state[currentID] ?? state.list[0] }
+    /// 工具栏现在显示的：引导里演示换工作区时临时是另一套，不存
+    @Published var demo: ToolWorkspace?
+    var shown: ToolWorkspace { demo ?? current }
 
     func change(_ body: (inout WorkspaceState) -> Void) {
         var s = state

@@ -4,8 +4,10 @@ import GeoKernel
 /// 自由变换时画布上方的数值条：宽、高的百分比，角度，取消和完成
 struct FreeTransformBar: View {
     @ObservedObject var editor: EditorModel
+    @State private var tick = 0
 
     var body: some View {
+        let _ = tick
         if let ft = editor.freeTransform {
             HStack(spacing: 8) {
                 field("宽", ft.factor.x * 100, "%") { editor.setFreeTransform(width: $0) }
@@ -35,6 +37,7 @@ struct FreeTransformBar: View {
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.12)))
             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
             .padding(.top, 10)
+            .followsDrag(editor, $tick)
         }
     }
 

@@ -10,6 +10,7 @@
 
 public struct Angle { let deg: Double; public static func degrees(_ d: Double) -> Angle { Angle(deg: d) } }
 public struct Color { let css: String
+    public static let blue = Color(css: "var(--tip-point)")
     public static let primary = Color(css: "currentColor"), red = Color(css: "#d93832")
     var alpha = 1.0
     public func opacity(_ a: Double) -> Color { Color(css: css, alpha: a) } }

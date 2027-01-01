@@ -386,7 +386,7 @@ private func png(_ w: Int, _ h: Int) -> Data {
 @MainActor
 @Suite struct ContextMenus {
     func titles(_ m: [MenuEntry]) -> [String] { m.map(\.title) }
-    func find(_ m: [MenuEntry], _ t: String) -> MenuEntry? { m.first { $0.title.hasPrefix(t) } }
+    func find(_ m: [MenuEntry], _ t: String) -> MenuEntry? { m.flattened.first { $0.title.hasPrefix(t) } }
     func sub(_ m: [MenuEntry], _ t: String) -> [MenuEntry] { if case .submenu(let s)? = find(m, t)?.kind { return s }; return [] }
     func fire(_ e: MenuEntry?) { if case .action(let f)? = e?.kind { f() } else { Issue.record("没有这一项") } }
 
@@ -459,7 +459,8 @@ private func png(_ w: Int, _ h: Int) -> Data {
         let e = try makeEditor(script)
         e.selection = [e.id("s")]
         let menu = NSMenu(entries: e.contextMenu(at: e.point(1, 0)))
-        let color = menu.items.first { $0.title == "颜色" }!.submenu!
+        let style = try #require(menu.item(withTitle: "样式")?.submenu)
+        let color = try #require(style.item(withTitle: "颜色")?.submenu)
         #expect(color.items.allSatisfy { $0.image != nil })
         let red = color.items.first { $0.title == "红" }!
         _ = red.target?.perform(red.action!)                           // 真的点菜单项

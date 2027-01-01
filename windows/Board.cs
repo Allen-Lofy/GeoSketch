@@ -43,6 +43,8 @@ namespace GeoSketch
         public event Action CloseCancelled;
         /// Ctrl+Tab 这类归窗口管的键；返回 true 表示用掉了
         public Func<Keys, bool> WindowKey;
+        /// 网页里的标签栏、顶栏要窗口做的事（MainWindow.FromPage）
+        public Func<Board, string, Args, object> Ask;
 
         public Board(int slot, bool first, Document initial)
         {
@@ -347,6 +349,7 @@ namespace GeoSketch
                     try { File.WriteAllText(ThemeFile, dark ? "dark" : "light"); } catch { }
                     return true;
                 case "title": Title = s("name"); Changed = a["changed"] is true; TitleChanged?.Invoke(); return true;
+                case "tab": case "window": return Ask?.Invoke(this, cmd + " " + s("op"), a);
                 case "ask":
                     switch (MessageBox.Show(this, "要存储对“" + s("name") + "”的修改吗？", "GeoSketch", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question))
                     {
@@ -367,7 +370,7 @@ namespace GeoSketch
         }
 
         /// 主动推给网页的消息
-        void Post(string name, Args args)
+        public void Post(string name, Args args)
         {
             if (InvokeRequired) { BeginInvoke((Action)(() => Post(name, args))); return; }
             if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(Json.Serialize(new Args { ["event"] = name, ["args"] = args }));

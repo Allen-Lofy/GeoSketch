@@ -48,7 +48,7 @@ const say = (tag, cls, s) => { const e = el(tag, cls); if (s?.includes('$')) e.a
 export const keys = s => isMac ? s : s.replace(/[⌃⌥⇧⌘](?=[\s，、。；）)+]|$)/g, k => pcNames[k]).replace(/⌃/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌫/g, 'Backspace').replace(/⎋/g, 'Esc')
 export const el = (tag, cls = '', text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e }
 const act = (k, v = '') => { call('act', { k, v: String(v) }); ui.afterAct(); ui.changed() }
-export const ui = { changed() {}, afterAct() {}, focusCanvas() {}, curveEnter() {}, record() {}, assign() {}, icon: () => '' }
+export const ui = { changed() {}, afterAct() {}, focusCanvas() {}, note() {}, record() {}, assign() {}, icon: () => '' }
 
 let lastField = null   // 符号键插到这里
 document.addEventListener('focusin', e => { if (e.target.matches('input[type=text],textarea,math-field')) lastField = e.target })
@@ -80,24 +80,45 @@ export function loadMathLive() {
   }).then(() => customElements.whenDefined('math-field')).then(() => { MathfieldElement.soundsDirectory = null; setupKeypad() })
   return mathLive
 }
-function mathField(r) {
-  const m = el('math-field'); m.dataset.k = r.k; m.setAttribute('aria-label', plainMath(r.s || 'LaTeX')); m.style.fontSize = (r.lo || 18) + 'px'
+/** 写式子的框（函数、方程、数），不是标注。Mac 版 Resources/MathLive/editor.html 里有一样的一份，改的时候一起改 */
+function expressionTyping(m) {
+  // 只留式子里用得到的缩写：不然 midpoint、line 里的 int、in 会变成 ∫、∈，nn、or 会变成 ∩、∨
+  const keep = /^((arc)?(sin|cos|tan)|cot|sec|csc|sinh|cosh|tanh|ln|log|lg|exp|sqrt|cbrt|nthroot|frac|floor|ceil|mod|deg|oo|infty|infinity|pi|theta|(var)?(phi|epsilon)|alpha|beta|gamma|[dD]elta|zeta|eta|iota|kappa|lambda|mu|nu|xi|rho|sigma|tau|chi|psi|omega|Omega)$/
+  m.inlineShortcuts = { ...Object.fromEntries(Object.entries(m.inlineShortcuts).filter(([k]) => !/^[a-z]+$/i.test(k) || keep.test(k))), log: '\\log' }   // 自带的会先放一个空下标，再打 _2 就套了两层
+  // 空格走出分式、指数，但不走出括号：(2cos t, sin t) 要能照着打
+  m.addEventListener('keydown', e => {
+    if (!' =/*'.includes(e.key) || m.mode === 'latex' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || !m.selectionIsCollapsed) return
+    const at = m.position, before0 = () => m.getValue(0, m.position, 'latex')
+    // 等号不会写在分式、下标里：先走到最外面（a_n=1/n）
+    if (e.key === '=') { for (let p = -1, n = 0; p !== m.position && n < 9; n++) { p = m.position; m.executeCommand('moveAfterParent') } return }
+    // 下标里不会有乘除（a_n/2）
+    if (e.key !== ' ') { m.executeCommand('moveAfterParent'); if (m.position !== at && !/_(\\?[a-z0-9]|\{[^{}]*\})$/i.test(before0())) m.position = at; return }
+    e.preventDefault(); e.stopPropagation()
+    const closed = () => /\\m?right(\\?.|\\[a-z]+)$/i.test(before0()), before = closed()
+    m.executeCommand('moveAfterParent')
+    if (!before && closed()) m.position = at
+  }, true)
+}
+/** h：不走 act 的输入框自己处理 {input, enter}（输入区用） */
+export function mathField(r, h) {
+  const send = v => h ? h.input(v) : act(r.k, v)
+  const m = el('math-field'); if (r.k) m.dataset.k = r.k; m.setAttribute('aria-label', plainMath(r.s || 'LaTeX')); m.style.fontSize = (r.lo || 18) + 'px'
   if (r.u) m.setAttribute('placeholder', r.u)
   // 要等它放进页面（mount）后才能设置；还没放进去就被换掉的，什么也不做
   const setup = () => {
     m.macros = { ...m.macros, ...r.macros, dyn: { args: 1, def: '\\boxed{\\mathtt{#1}}', captureSelection: false, expand: false } }
     m.mathVirtualKeyboardPolicy = 'manual'   // 用自己的键盘（keypad.js）
     m.smartFence = true
-    if (r.on) m.menuItems = []   // 曲线只接受标量表达式，去掉矩阵等排版菜单
+    if (r.on) { m.menuItems = []; expressionTyping(m) }   // 曲线只接受标量表达式，去掉矩阵等排版菜单
     m.setValue(r.v, { silenceNotifications: true })
     const tg = m.shadowRoot?.querySelector('[part=virtual-keyboard-toggle]')
     if (tg) { tg.removeAttribute('data-l10n-tooltip'); tg.removeAttribute('data-tooltip'); tg.title = '公式键盘'; tg.setAttribute('aria-label', '公式键盘') }
     m.dataset.ready = '1'
-    if (m.dataset.focus) { delete m.dataset.focus; m.focus(); m.executeCommand('selectAll') }
+    if (m.dataset.focus) { const end = m.dataset.focus === 'end'; delete m.dataset.focus; m.focus(); m.executeCommand(end ? 'moveToMathfieldEnd' : 'selectAll') }
   }
   loadMathLive().then(() => { if (!m.isConnected) return; try { setup() } catch { m.addEventListener('mount', setup, { once: true }) } })
   // 补全中的命令尚未进入公式值，避免用不完整的公式覆盖预览。
-  const sync = () => { if (m.isConnected && m.mode !== 'latex') act(r.k, m.getValue('latex')) }
+  const sync = () => { if (m.isConnected && m.mode !== 'latex') send(m.getValue('latex')) }
   m.addEventListener('input', sync)
   m.addEventListener('mode-change', () => queueMicrotask(sync))
   // 回车确定；在打 \ 命令（补全列表开着）时，回车、Esc 留给输入框自己
@@ -106,8 +127,10 @@ function mathField(r) {
     latex = m.mode === 'latex'
     if (latex || e.isComposing) return
     if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault(); e.stopPropagation(); act(r.k, m.getValue('latex'))
-      if (m.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (m.closest('#curve')) ui.curveEnter(); else { m.blur(); ui.focusCanvas() }
+      e.preventDefault(); e.stopPropagation()
+      if (h) return h.enter(m.getValue('latex'))
+      send(m.getValue('latex'))
+      if (m.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else { m.blur(); ui.focusCanvas() }
     }
   }, true)
   m.addEventListener('keydown', e => { if (latex && e.key === 'Escape') e.stopPropagation() })
@@ -122,17 +145,12 @@ export function focusFirst(box, sel) {
   return true
 }
 
-function intervalControls([lb, lf, hf, hb]) {
-  const bracket = o => { const b = el('button', 'p-br', o.s); b.title = o.tip; b.onclick = () => act(o.k); return b }
-  return [bracket(lb), textField(lf, 'p-num'), el('span', 'p-sep', ','), textField(hf, 'p-num'), bracket(hb)]
-}
-
 function textField(r, cls = '') {
   const i = el('input', cls); i.type = r.tip === 'secret' ? 'password' : 'text'; i.value = r.v; i.placeholder = keys(r.u || ''); i.dataset.k = r.k; i.spellcheck = false; i.autocomplete = 'off'
   i.setAttribute('aria-label', plainMath(r.s))
   if (r.on) i.oninput = () => act(r.k, i.value)
   else i.onchange = () => act(r.k, i.value)
-  i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else if (i.closest('#curve')) ui.curveEnter(); else { i.blur(); ui.focusCanvas() } } }
+  i.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.stopPropagation(); if (!r.on) act(r.k, i.value); if (i.closest('.sheet')) document.getElementById('sheet-ok')?.click(); else { i.blur(); ui.focusCanvas() } } }
   return i
 }
 
@@ -145,6 +163,7 @@ function hoverItem(item) {
 }
 addEventListener('blur', () => hoverItem(null))
 
+let editingKey = ''   // 刚变成输入框的那个数：选中里面的字，直接打
 const makers = {
   section(r) {
     const h = el('h3', r.on ? 'fold' : '')
@@ -153,6 +172,24 @@ const makers = {
     return h
   },
   check(r) { const d = el('label', 'chk-tool'), i = el('input'); i.type = 'checkbox'; i.checked = r.on; i.disabled = r.d; i.dataset.k = r.k; i.onchange = () => act(r.k, i.checked); d.title = r.s; d.append(i); d.insertAdjacentHTML('beforeend', ui.icon(r.u)); d.append(el('span', '', r.s)); return d },
+  value(r) {
+    const d = el('div', 'row value'); d.append(say('span', 'lab', r.s), el('span', 'sp'))
+    if (r.d) { const v = say('span', 'val', r.v), i = el('span', 'why', 'ⓘ'); i.title = r.tip; i.setAttribute('aria-label', r.tip); i.setAttribute('role', 'img'); d.append(v, i); return d }
+    const b = say('button', 'num-box', r.v), l = el('button', r.on ? 'icon lock on' : 'icon lock')
+    b.title = '点一下修改'; b.setAttribute('aria-label', '修改 ' + r.tip); b.setAttribute('aria-description', r.o[0].s); b.onclick = () => { editingKey = ''; act(r.k) }
+    l.title = r.on ? '已锁定，拖动时保持不变；点一下解锁' : '锁定：拖动时保持这个数'; l.setAttribute('aria-label', (r.on ? '解锁 ' : '锁定 ') + r.tip); l.onclick = () => act(r.u)
+    l.innerHTML = `<svg viewBox="0 0 16 16"><rect x="3.500" y="7" width="9" height="6.500" rx="1.500"${r.on ? ' fill="currentColor"' : ''}/><path d="M5.500 7V5a2.500 2.500 0 0 1 ${r.on ? '5 0v2' : '4.900-.6'}"/></svg>`
+    d.append(b, l); return d
+  },
+  editing(r) {
+    const d = el('div', 'row value'), i = el('input'); d.append(say('span', 'lab', r.s), i); if (r.u) d.append(el('span', 'unit', r.u))
+    i.type = 'text'; i.value = r.v; i.dataset.k = r.k; i.placeholder = '数或式子'; i.spellcheck = false; i.autocomplete = 'off'; i.setAttribute('aria-label', r.tip)
+    i.oninput = () => act(r.k, i.value)
+    i.onkeydown = e => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); act(r.o[0].k) } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); act(r.o[1].k) } }
+    if (editingKey !== r.k) { editingKey = r.k; requestAnimationFrame(() => { if (i.isConnected) { i.focus(); i.select() } }) }
+    return d
+  },
+  chips(r) { const d = el('div', 'chips'); for (const o of r.o) { const b = el('button', o.on ? 'chip on' : 'chip', o.s); b.title = o.tip; b.setAttribute('aria-pressed', !!o.on); b.onclick = () => act(o.k); d.append(b) } return d },
   text(r) { const d = el('div', 'row'); d.append(say('span', 'lab', keys(r.s)), say('span', 'val', r.v)); return d },
   // 工作区的分栏、分组：拖动工具换组、换栏、隐藏（HTML 拖放，iPad 上也能拖）
   layout(r) {
@@ -263,43 +300,26 @@ const makers = {
     d.onclick = () => { hoverItem(null); act(r.k) }
     return d
   },
-  area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.placeholder = r.u; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
+  area(r) { const t = el('textarea'); t.value = r.v; t.rows = r.lo; t.placeholder = r.u; t.dataset.k = r.k; t.spellcheck = false; t.setAttribute('aria-label', 'LaTeX'); t.oninput = () => act(r.k, t.value); t.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || r.on && !e.shiftKey)) { e.preventDefault(); e.stopPropagation(); document.getElementById('sheet-ok')?.click() } }; return t },
   keys(r) { const d = el('div', 'keys'); for (const o of r.o) { const b = el('button', '', o.s); b.title = o.tip || o.v.replace('#', 'x'); b.tabIndex = -1; b.onmousedown = e => e.preventDefault(); b.onclick = () => insertTemplate(o.v, o.u); d.append(b) } return d },
   math(r) { const m = mathField(r); if (!r.s) return m; const d = el('div', 'row'); d.append(say('span', 'lab', r.s), m); return d },
-  piece(r) {
-    const d = el('div', 'row piece-row')
-    const e = r.o[0], del = r.o[5]
-    const b = el('button', 'icon p-del', del.s); b.disabled = del.d; b.title = del.tip; b.onclick = () => act(del.k)
-    d.append(e.t === 'math' ? mathField(e) : textField(e, 'p-expr'), ...intervalControls(r.o.slice(1)), b)
-    return d
-  },
-  period(r) {
-    const d = el('div', 'row piece-row period-row')
-    d.append(say('span', 'lab', r.s), ...intervalControls(r.o), el('span', 'dim', r.v))
-    return d
-  },
-  periodRange(r) {
-    const [lo, hi, toggle] = r.o
-    const d = makers.fields({ o: [lo, hi] })
-    d.classList.add('period-row')
-    d.append(makers.toggle(toggle))
-    return d
-  },
-  periodHint(r) { return el('p', r.on ? 'cap period-warning' : 'cap', r.s) },
   code(r) { return el('pre', 'code', r.v) },
   figure(r) { const d = el('div', r.v === 'surface' ? 'figure half' : 'figure'), c = el('canvas'); d.append(c); callPaint('thumb', { v: r.v, x: 480, y: 320 }, c, 480, 320); return d },
+  figures(r) { const d = el('div', 'figures'); for (const v of r.v.split('\n')) { const f = el('div', 'figure'), c = el('canvas'); f.append(c); callPaint('thumb', { v, x: 440, y: 280 }, c, 440, 280); d.append(f) } return d },
   card(r) {
-    const d = el('div', 'card'), b = el('button', 'thumb'), c = el('canvas'); b.append(c); b.title = `插入“${r.s}”`; b.onclick = () => act(r.k); d.append(b)
-    const key = r.v + ':' + r.lo; if (thumbs.has(key)) { c.replaceWith(clone(thumbs.get(key))) } else { callPaint('thumb', { v: r.v, x: 330, y: 220 }, c, 330, 220); thumbs.set(key, c) }
+    const d = el('div', 'card' + (r.st ? ' look' : '') + (r.hi ? ' on' : '')), b = el('button', 'thumb'), c = el('canvas'); b.append(c)
+    const [tip, badge] = r.st ? r.u.split('\n') : [`插入“${r.s}”`, r.u]; b.title = tip; if (r.st) { b.setAttribute('aria-label', r.s); b.setAttribute('aria-pressed', !!r.hi) }
+    b.onclick = () => act(r.k); d.append(b)
+    const key = r.v + ':' + r.lo; if (thumbs.has(key)) { c.replaceWith(clone(thumbs.get(key))) } else { const [w, h] = r.st ? [120, 80] : [330, 220]; callPaint('thumb', { v: r.v, x: w, y: h }, c, w, h); thumbs.set(key, c) }
     if (r.tip) { const s = el('button', r.on ? 'star on' : 'star', r.on ? '★' : '☆'); s.title = r.on ? '取消收藏' : '收藏'; s.setAttribute('aria-label', s.title); s.onclick = () => act(r.tip); d.append(s) }
     if (r.o?.length) {
       const conv = l => l.map(o => ({ t: o.s, sep: o.t === 'sep', off: o.d, sub: o.o ? conv(o.o) : null, run: () => act(o.k) }))
-      const m = el('button', 'more', '⋯'); m.title = '收藏、编辑、移动分类、重命名、删除…'; m.setAttribute('aria-label', m.title)
+      const m = el('button', 'more', '⋯'); m.title = r.st ? '更多' : '收藏、编辑、移动分类、重命名、删除…'; m.setAttribute('aria-label', m.title)
       m.onclick = () => { const q = m.getBoundingClientRect(); popupMenu(q.left, q.bottom + 2, conv(r.o)) }
       d.oncontextmenu = e => { e.preventDefault(); popupMenu(e.clientX, e.clientY, conv(r.o)) }
       d.append(m)
     }
-    if (r.s || r.u) { const n = el('div', 'cname'); n.append(el('span', '', r.s)); if (r.u) n.append(el('i', '', r.u)); d.append(n) }
+    if (r.s || badge) { const n = el('div', 'cname'); n.append(el('span', '', r.s)); if (badge) n.append(el('i', '', badge)); d.append(n) }
     return d
   },
   shortcut(r) {
@@ -347,7 +367,6 @@ export function renderRows(box, rows) {
     if (!group) { group = el('div', 'group'); frag.append(group) }
     if (r.t === 'check') { let g = group.lastElementChild; if (!g?.classList.contains('checks')) { g = el('div', 'checks'); group.append(g) } g.append(makers.check(r)) }
     else if (r.t === 'card') { let g = group.lastElementChild; if (!g?.classList.contains('cards')) { g = el('div', 'cards'); group.append(g) } g.append(makers.card(r)) }
-    else if (r.t === 'piece') { let g = group.lastElementChild; if (!g?.classList.contains('piece-list')) { g = el('div', 'piece-list'); group.append(g) } g.append(makeRow(r)) }
     else group.append(makeRow(r))
   }
   for (const g of frag.querySelectorAll('.group:empty')) g.remove()
@@ -368,7 +387,7 @@ function morph(from, to, keep) {
   if (!oldK || !newK) return false
   if (oldK !== keep && newK.childNodes.length && !morph(oldK, newK, keep)) return false
   // 输入公式时，保留同一组里没变的行。参数方程、分段函数有多个 MathLive，反复挂载会先显示空框。
-  if (keep.tagName === 'MATH-FIELD' && (from.classList.contains('group') || from.classList.contains('piece-list'))) {
+  if (keep.tagName === 'MATH-FIELD' && from.classList.contains('group')) {
     if (rowData.has(newK)) rowData.set(oldK, rowData.get(newK))
     function patch(before, after, anchor) {
       after.forEach((n, i) => {
@@ -393,17 +412,19 @@ function morph(from, to, keep) {
 
 // ---------- 弹出菜单 ----------
 let openMenus = []
-export function closeMenus() { for (const m of openMenus) m.remove(); openMenus = [] }
+export function closeMenus() { for (const m of openMenus) { m.remove(); m.owner?.classList.remove('open') } openMenus = [] }
 // ui.pressClosed：这一下按下去收起的菜单（再点一次弹出它的按钮时，只收起、不重新弹出）
 addEventListener('pointerdown', e => { ui.pressClosed = null; if (!e.target.closest('.menu')) { ui.pressClosed = openMenus[0] || null; closeMenus() } }, true)
 addEventListener('blur', closeMenus)
-export function popupMenu(x, y, items, depth = 0) {
+/** owner：从哪个按钮弹出来的，开着时它亮着 */
+export function popupMenu(x, y, items, depth = 0, owner = null) {
+  if (!depth) closeMenus()
   while (openMenus.length > depth) openMenus.pop().remove()
-  const m = el('div', 'menu'); m.setAttribute('role', 'menu')
+  const m = el('div', 'menu'); m.owner = owner; owner?.classList.add('open'); m.setAttribute('role', 'menu')
   for (const it of items) {
     if (it.sep) { m.append(el('hr')); continue }
     const b = el('button'); b.setAttribute('role', 'menuitem'); b.disabled = !!it.off
-    b.append(el('span', 'chk', it.on ? '✓' : '')); if (it.c) { const s = el('span', 'dot'); s.style.background = it.c; b.append(s) }
+    if (it.i) { const s = el('span', 'mi'); s.innerHTML = it.i; b.append(s) } else b.append(el('span', 'chk', it.on ? '✓' : '')); if (it.c) { const s = el('span', 'dot'); s.style.background = it.c; b.append(s) }
     b.append(el('span', 'mt', keys(it.t))); if (it.k) b.append(el('span', 'mk', keys(it.k))); if (it.sub) b.append(el('span', 'mk', '›'))
     if (it.sub) { const open = () => { const r = b.getBoundingClientRect(); popupMenu(r.right - 4, r.top - 5, it.sub, depth + 1) }; b.onmouseenter = open; b.onclick = open }
     else { b.onmouseenter = () => { while (openMenus.length > depth + 1) openMenus.pop().remove() }; b.onclick = () => { closeMenus(); it.run?.(); ui.changed() } }

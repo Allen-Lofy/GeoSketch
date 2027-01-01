@@ -90,9 +90,10 @@ import GeoKernel
                 }
                 print("FLAT \(name) 差 \(Int(d)) \(Int(try difference(before, after, over: 4))) 对象 \(e.sketch.objects.filter { !$0.hidden }.count)+\(e.sketch.objects.filter(\.hidden).count)")
             }
-            #expect(d < 40, "\(name) 差 \(d)")
+            // 线加粗到 2 以后，边上的差别跟着多三分之一
+            #expect(d < 54, "\(name) 差 \(d)")
             let pale = try difference(before, after, over: 4)     // 浅色的填充
-            #expect(pale < 120, "\(name) 填充差 \(pale)")
+            #expect(pale < 160, "\(name) 填充差 \(pale)")
             #expect(e.sketch != old)
         }
     }

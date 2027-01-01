@@ -63,14 +63,18 @@ public enum FixedValue {
         choose(s, [(c, [a, v]), (a, [c, v])])?.x
     }
 
+    static func movable(_ s: Sketch, _ point: UUID, keeping: [UUID]) -> Bool {
+        freedom(s, point, keeping: keeping) != nil
+    }
+
     private static func name(_ s: Sketch, _ id: UUID) -> String { s[id]?.name ?? "" }
 
     // MARK: 设长度
 
     /// 线段 AB 的长度设为 value（表达式，可以引用滑块）。改写的点放到以另一个端点为圆心的辅助圆上
     @discardableResult
-    public static func setLength(_ s: inout Sketch, _ a: UUID, _ b: UUID, value: String) throws -> Outcome {
-        guard let pick = choose(s, [(b, [a]), (a, [b])]) else {
+    public static func setLength(_ s: inout Sketch, _ a: UUID, _ b: UUID, value: String, moving: UUID? = nil) throws -> Outcome {
+        guard let pick = choose(s, [(b, [a]), (a, [b])].filter { moving == nil || $0.0 == moving }) else {
             throw Failure.noMovablePoint("\(name(s, a))、\(name(s, b)) 都不能改：它们由别的对象确定（中点、交点等）、被锁定，或者改了会形成循环")
         }
         var t = s
@@ -87,8 +91,8 @@ public enum FixedValue {
     /// ∠AVC 设为 value 度（0 < value < 180，可以引用滑块）。改写的点放到从 V 出发、和另一边成这个角的辅助射线上；
     /// 转的方向和现在一样（现在是逆时针就逆时针）
     @discardableResult
-    public static func setAngle(_ s: inout Sketch, _ a: UUID, vertex v: UUID, _ c: UUID, value: String) throws -> Outcome {
-        guard let pick = choose(s, [(c, [a, v]), (a, [c, v])]) else {
+    public static func setAngle(_ s: inout Sketch, _ a: UUID, vertex v: UUID, _ c: UUID, value: String, moving: UUID? = nil, counterclockwise: Bool? = nil) throws -> Outcome {
+        guard let pick = choose(s, [(c, [a, v]), (a, [c, v])].filter { moving == nil || $0.0 == moving }) else {
             throw Failure.noMovablePoint("\(name(s, a))、\(name(s, c)) 都不能改：它们由别的对象确定（中点、交点等）、被锁定，或者改了会形成循环")
         }
         let g = Solver.evaluate(s)
@@ -97,7 +101,7 @@ public enum FixedValue {
               po.distance(to: pv) > geoEpsilon else {
             throw Failure.noPosition("这个角现在没有定义（有两个点重合）")
         }
-        let ccw = (po - pv).cross(px - pv) >= 0
+        let ccw = counterclockwise ?? ((po - pv).cross(px - pv) >= 0)
         var t = s
         let rotated = helper(&t, .transformed(source: o, transform: .rotate(center: v, angle: ccw ? value : "-(\(value))"), kind: .point))
         let ray = helper(&t, .lineThrough(a: v, b: rotated, kind: .ray))
@@ -112,7 +116,10 @@ public enum FixedValue {
     /// 这个点是不是被“设为定值”改写过（定义里用到了辅助圆 / 辅助射线）
     public static func isFixed(_ s: Sketch, _ x: UUID) -> Bool {
         guard let d = s[x]?.definition else { return false }
-        return d.dependencies.contains { s[$0].map(SmartSnap.isHelper) ?? false }
+        return d.dependencies.contains { id in
+            guard let h = s[id] else { return false }
+            return SmartSnap.isHelper(h) && !h.name.hasPrefix(PolygonEdit.prefix)
+        }
     }
 
     /// 取消定值：点回到原来的状态（原来在线上的仍在那条线上，否则变回自由点），位置不变；用不到的辅助对象删掉
@@ -120,7 +127,7 @@ public enum FixedValue {
         guard isFixed(s, x), let d = s[x]?.definition else { return }
         let g = Solver.evaluate(s)
         guard let p = g[x]?.asPoint else { return }
-        let track = d.dependencies.first { !(s[$0].map(SmartSnap.isHelper) ?? true) }
+        let track = d.dependencies.first { s[$0]?.name.hasPrefix(PolygonEdit.prefix) == true || !(s[$0].map(SmartSnap.isHelper) ?? true) }
         if let track, let new = pointOn(track, at: p, g) {
             s[x]?.definition = new
         } else {
@@ -171,17 +178,17 @@ public enum FixedValue {
     }
 
     /// p 处、在线 / 圆 t 上的点
-    private static func pointOn(_ t: UUID, at p: Vec2, _ g: [UUID: Geometry]) -> Definition? {
+    static func pointOn(_ t: UUID, at p: Vec2, _ g: [UUID: Geometry]) -> Definition? {
         if let l = g[t]?.asLine { return .pointOnLine(line: t, t: l.clamp(l.parameter(of: p))) }
         if let (c, _) = g[t]?.asCircle { let d = p - c; return .pointOnCircle(circle: t, angle: atan2(d.y, d.x)) }
         return nil
     }
 
     /// 删掉没人用的辅助对象（射线用着旋转出来的点，所以要一轮轮删到没有为止）
-    private static func removeUnusedHelpers(_ s: inout Sketch) {
+    static func removeUnusedHelpers(_ s: inout Sketch, only candidates: Set<UUID>? = nil) {
         while true {
             let used = Set(s.objects.flatMap(\.definition.dependencies))
-            let dead = Set(s.objects.filter { SmartSnap.isHelper($0) && !used.contains($0.id) }.map(\.id))
+            let dead = Set(s.objects.filter { SmartSnap.isHelper($0) && !used.contains($0.id) && (candidates?.contains($0.id) ?? true) }.map(\.id))
             if dead.isEmpty { return }
             s.objects.removeAll { dead.contains($0.id) }
         }

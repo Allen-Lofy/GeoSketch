@@ -214,7 +214,7 @@ import GeoKernel
 
         func subTitles(at pt: CGPoint) -> [String] {
             let menu = e.contextMenu(at: pt)
-            guard let sub = menu.first(where: { $0.title == "添加按钮" }),
+            guard let sub = menu.flattened.first(where: { $0.title == "添加按钮" }),
                   case .submenu(let items) = sub.kind else { return [] }
             return items.map(\.title)
         }

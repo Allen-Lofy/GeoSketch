@@ -38,6 +38,7 @@ extension EditorModel {
     func drawOverlay(in ctx: CGContext) {
         let vp = viewport
         drawAlignmentGrid(in: ctx)
+        if imageEdit != nil { drawPictureEdit(in: ctx) }
         defer { if prefs.rulerUnit != .off && !Self.hidesSnapText { drawRulers(in: ctx) } }
         // 追踪痕迹
         for t in shownTraces() { SketchRenderer.drawTrace(t.points, t.color, vp, in: ctx) }
@@ -161,7 +162,17 @@ extension EditorModel {
             ctx.restoreGState()
         }
         guard !pending.isEmpty, let m = mouseScreen else { return }
-        let mw = smart?.point ?? vp.toWorld(m)
+        let aim = smart == nil ? aim(at: m) : nil
+        let mw = smart?.point ?? aim?.point ?? vp.toWorld(m)
+        if let aim, aim.isAttached {
+            // 吸在线、圆或交点上：在落点画个小圈
+            let q = vp.toScreen(aim.point), dot = CGRect(x: q.x - 4.5, y: q.y - 4.5, width: 9, height: 9)
+            ctx.setFillColor(.white)
+            ctx.fillEllipse(in: dot)
+            ctx.setStrokeColor(SketchRenderer.accent.cgColor)
+            ctx.setLineWidth(1.8)
+            ctx.strokeEllipse(in: dot)
+        }
         let g = geometry
         let pts = pending.compactMap { g[$0]?.asPoint }
         ctx.saveGState()

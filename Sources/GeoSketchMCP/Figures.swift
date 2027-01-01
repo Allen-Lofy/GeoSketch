@@ -82,6 +82,9 @@ let figureTools: [[String: Any]] = [
      "inputSchema": schema([
         "scene": sceneArg,
         "template": sourceProps["template"]!, "path": sourceProps["path"]!,
+        "polygon": ["type": "object", "description": "二维多边形保留第一条边，设为特殊图形。corner 为顶角或直角的顶点名，默认第三点。free 恢复任意。",
+                    "properties": ["name": ["type":"string"], "shape": ["type":"string", "enum": PolygonInfo.Shape.allCases.map { $0.rawValue }], "corner": ["type":"string"]],
+                    "required": ["name","shape"]],
         "set": ["type": "string", "description": "构造脚本行，例如 \"B = point(3, 1)\\ns = segment(A, B) [color=red]\""],
         "remove": stringList.merging(["description": "要删除的对象名字"]) { a, _ in a },
         "cascade": ["type": "boolean", "description": "连依赖它们的对象一起删，默认 false（有依赖时报错）"],
@@ -127,7 +130,7 @@ let figureTools: [[String: Any]] = [
         "group": stringList.merging(["description": "把这几个工具收成一格，放在第一个工具现在的位置；还没显示的会加进来"]) { a, _ in a },
         "ungroup": stringList.merging(["description": "把这些工具从所在的格里拆出来，各占一格"]) { a, _ in a },
         "reset_layout": ["type": "boolean", "description": "分栏、分组回到默认排列（显示哪些工具不变）"],
-        "folded": ["type": "boolean", "description": "折叠（一格只显示一个）还是全部展开；对所有工作区和三维工具栏生效"],
+        "folded": ["type": "boolean", "description": "折叠（一格只显示一个）还是全部展开；对所有工作区和三维工具栏生效。只要一列（单栏）用 update_settings 的 toolbarSingle"],
         "use": ["type": "boolean", "description": "同时切换到这个工作区"],
      ], required: ["action"]), "annotations": ["destructiveHint": true]],
 ]
@@ -374,11 +377,21 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         let relabel = args["relabel"] as? Bool ?? false
         func edit(_ s: inout Sketch) throws -> String {
             let labels = relabel ? s.relabel() : 0
-            if relabel, args["set"] == nil, args["remove"] == nil, args["rename"] == nil { return labels > 0 ? "重新排了 \(labels) 个字母" : "字母已经都是自动避让的" }
+            if relabel, args["polygon"] == nil, args["set"] == nil, args["remove"] == nil, args["rename"] == nil { return labels > 0 ? "重新排了 \(labels) 个字母" : "字母已经都是自动避让的" }
             do {
                 let c = try SketchEdit.apply(remove: args["remove"] as? [String] ?? [], cascade: args["cascade"] as? Bool ?? false,
                                              rename: rename, script: str(args, "set") ?? "", to: &s)
-                guard !c.isEmpty else { throw ToolError(message: "没有要改的内容（set、remove、rename）") }
+                if let arg = args["polygon"] as? [String: Any] {
+                    guard let name = arg["name"] as? String, let obj = s.objects.first(where: { $0.name == name }),
+                          let poly = PolygonEdit(s, obj.id), let shape = PolygonInfo.Shape(rawValue: arg["shape"] as? String ?? "") else {
+                        throw ToolError(message: "请检查多边形名称和 shape")
+                    }
+                    let corner = (arg["corner"] as? String).map { poly.names.firstIndex(of: $0) ?? -1 } ?? 2
+                    do { s = try poly.reshape(s, to: shape, corner: corner) }
+                    catch { throw ToolError(message: String(describing: error)) }
+                    return (c.isEmpty ? "" : c.text + "；") + name + " · " + shape.title
+                }
+                guard !c.isEmpty else { throw ToolError(message: "没有要改的内容（set、remove、rename、polygon）") }
                 return c.text + (labels > 0 ? "；重新排了 \(labels) 个字母" : "") + c.drag.text
             } catch let e as EditError { throw ToolError(message: e.description) }
         }
@@ -474,7 +487,7 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
         let space = describe(out["space"] as? [String: Any] ?? [:], names("allSpaceTools"))
         let only = out["only"] as? String == "space", listing = name == "list_workspaces"
         var text = (out["text"] as? String).map { $0 + "\n\n" } ?? ""
-        text += "工具栏现在是\(out["folded"] as? Bool == true ? "折叠" : "展开")的。每行一栏；方括号里的工具同在一格。"
+        text += "工具栏现在是\(out["folded"] as? Bool == true ? "折叠" : "展开")的\(out["single"] as? Bool == true ? "，单栏，一组一格" : "")。每行一栏；方括号里的工具同在一格。"
         if !only { text += "\n## 工作区\n" + (out["workspaces"] as? [[String: Any]] ?? []).map { describe($0, names("allTools")) }.joined(separator: "\n") }
         if only || listing { text += "\n## 三维画板\n" + space }
         if listing { text += "\n\n## 全部工具\n" + every(names("allTools")) + "\n\n## 全部三维工具\n" + every(names("allSpaceTools")) }
