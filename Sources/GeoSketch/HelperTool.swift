@@ -201,8 +201,10 @@ enum HelperTool {
 
     static func workspaceDump(_ p: Preferences) -> [String: Any] {
         func dump(_ w: ToolWorkspace) -> [String: Any] {
-            ["id": w.id, "name": w.name, "note": w.note ?? "", "builtin": w.builtin || w.isSpace, "modified": p.workspaces.state.isModified(w.id), "tools": w.tools,
-             "sections": keepingPlugins(w.layout, of: w).filter { !$0.groups.isEmpty }.map { ["name": $0.name, "groups": $0.groups] as [String: Any] }]
+            var out: [String: Any] = ["id": w.id, "name": w.name, "note": w.note ?? "", "builtin": w.builtin || w.isSpace, "modified": p.workspaces.state.isModified(w.id), "tools": w.tools,
+             "sections": keepingPlugins(w.layout, of: w).filter { w.fixedSections > 0 || !$0.groups.isEmpty }.map { ["name": $0.name, "groups": $0.groups] as [String: Any] }]
+            if w.fixedSections > 0 { out["fixed"] = w.layout.prefix(w.fixedSections).flatMap(\.tools) }
+            return out
         }
         return ["current": p.workspaces.currentID,
          "folded": p.settings.value.toolbarFolds, "single": p.settings.value.toolbarSingle,
@@ -234,12 +236,15 @@ enum HelperTool {
         return rest.isEmpty ? s : s + [ToolSection(id: "plugins", name: "插件工具", groups: rest.map { [$0] })]
     }
 
+    private static let fixedWorkspace = Failure(message: "标准模式上面的部分是固定的，不能改。可以在“自选”里加减工具，或者先用 create 另建一套再改")
+
     /// 分栏和分组：sections 整份换；group 把几个工具收成一格，ungroup 拆开。没有写这些时返回 nil
     static func arranged(_ w: ToolWorkspace, _ req: [String: Any]) throws -> [ToolSection]? {
         let select = Tool.select.rawValue
         func title(_ raw: String) -> String { w.catalog.first { $0.id == raw }?.title ?? raw }
         var out: [ToolSection]?
         if let raw = req["sections"] {
+            if w.fixedSections > 0, let list = raw as? [[String: Any]], list.isEmpty { throw fixedWorkspace }
             guard let list = raw as? [[String: Any]], !list.isEmpty else { throw Failure(message: "sections 写成 [{\"name\": \"栏名\", \"groups\": [[\"circle\", \"circle3\"], [\"segment\"]]}]") }
             let old = w.layout
             var used = Set<String>(), seen = Set<String>()
@@ -248,17 +253,31 @@ enum HelperTool {
                 guard !name.isEmpty else { throw Failure(message: "每一栏都要有 name") }
                 guard let groups = s["groups"] as? [Any] else { throw Failure(message: "“\(name)”没有写 groups：一格一个列表，例如 [[\"circle\", \"circle3\"], [\"segment\"]]") }
                 let g = try groups.map { try tools(($0 as? String).map { [$0] } ?? $0, for: w) ?? [] }
-                for t in g.flatMap({ $0 }) where !seen.insert(t).inserted { throw Failure(message: "“\(title(t))”写了两遍，一个工具只能放一处") }
+                for t in g.flatMap({ $0 }) where !seen.insert(t).inserted {
+                    if w.isFixed(t) { throw fixedWorkspace }
+                    throw Failure(message: "“\(title(t))”写了两遍，一个工具只能放一处")
+                }
                 // 编号沿用同名的栏：以后往工作区里加工具，还会放回它原来的那一栏
                 let id = old.first { $0.name == name && !used.contains($0.id) }?.id ?? w.defaultTitles.firstIndex(of: name).map { "s\($0)" } ?? ""
                 let free = id.isEmpty || used.contains(id) ? "c" + String(UUID().uuidString.prefix(8)) : id
                 used.insert(free)
                 return ToolSection(id: free, name: name, groups: g)
             }
-            guard !seen.subtracting([select]).isEmpty else { throw Failure(message: "工具栏里至少要有一个工具") }
-            out = secs
+            if w.fixedSections > 0 {
+                let fixed = old.prefix(w.fixedSections)
+                if secs.count == 1, secs[0].name == old.last?.name, !seen.contains(where: w.isFixed) {
+                    out = Array(fixed) + secs
+                } else {
+                    guard secs.prefix(w.fixedSections).elementsEqual(fixed) else { throw fixedWorkspace }
+                    out = secs
+                }
+            } else {
+                guard !seen.subtracting([select]).isEmpty else { throw Failure(message: "工具栏里至少要有一个工具") }
+                out = secs
+            }
         }
         if let list = try tools(req["group"], for: w) {
+            if list.contains(where: w.isFixed) { throw fixedWorkspace }
             guard Set(list).count == list.count, list.count > 1 else { throw Failure(message: "group 要写两个以上不同的工具") }
             guard !list.contains(select) else { throw Failure(message: "“选择”总是单独一格") }
             var s = out ?? keepingPlugins(w.layout, of: w)
@@ -271,6 +290,7 @@ enum HelperTool {
             out = s
         }
         if let list = try tools(req["ungroup"], for: w) {
+            if list.contains(where: w.isFixed) { throw fixedWorkspace }
             guard !list.isEmpty else { throw Failure(message: "ungroup 要写至少一个工具") }
             var s = out ?? keepingPlugins(w.layout, of: w)
             for t in list where !s.contains(where: { $0.tools.contains(t) }) { throw Failure(message: "“\(title(t))”不在工具栏里") }
@@ -287,7 +307,8 @@ enum HelperTool {
 
     static func changeWorkspace(_ req: [String: Any], _ p: Preferences) throws -> [String: Any] {
         func find() throws -> ToolWorkspace {
-            let k = req["workspace"] as? String ?? ""
+            let name = req["workspace"] as? String ?? ""
+            let k = name == "标准" ? ToolWorkspace.standard.id : name
             if let w = p.workspaces.all.first(where: { $0.id == k || $0.name == k }) { return w }
             guard k == ToolWorkspace.space.id || k == ToolWorkspace.space.name else {
                 throw Failure(message: "没有“\(k)”这个工作区。现有：" + (p.workspaces.all.map(\.name) + [ToolWorkspace.space.name]).joined(separator: "、"))
@@ -317,15 +338,21 @@ enum HelperTool {
         case "update":
             let w = try find()
             if w.isSpace, req["name"] != nil || req["use"] as? Bool == true { throw Failure(message: "三维工具栏只有一份，所有三维画板都用它：不能改名，也不用切换") }
+            if w.fixedSections > 0, req["name"] != nil { throw fixedWorkspace }
+            let replacement = try tools(req["tools"], for: w)
+            let added = try tools(req["add"], for: w) ?? [], removed = try tools(req["remove"], for: w) ?? []
             var t = Set(w.tools)
-            if let all = try tools(req["tools"], for: w) { t = Set(all) }
-            t.formUnion(try tools(req["add"], for: w) ?? [])
-            t.subtract(try tools(req["remove"], for: w) ?? [])
+            if let replacement { t = Set(replacement) }
+            t.formUnion(added)
+            t.subtract(removed)
+            if removed.contains(where: w.isFixed) || w.tools.contains(where: { w.isFixed($0) && !t.contains($0) }) { throw fixedWorkspace }
             let list = ordered(t, w)
             guard !list.isEmpty else { throw Failure(message: "工具栏里至少要有一个工具") }
             var next = w
             if req["reset_layout"] as? Bool == true { next.sections = nil }
-            if Set(next.tools) != t { next.tools = list; next.syncSections() }
+            if w.fixedSections > 0 {
+                next.normalizeStandard(tools: (replacement ?? w.tools).filter(t.contains) + added.filter(t.contains))
+            } else if Set(next.tools) != t { next.tools = list; next.syncSections() }
             if let s = try arranged(next, req) { next.setLayout(s) }
             p.workspaces.change { $0.update(w.id) { x in
                 x.tools = next.tools
@@ -337,6 +364,7 @@ enum HelperTool {
             text = w.isSpace ? "已修改三维工具栏" : "已修改工作区“\(p.workspaces.state[w.id]?.name ?? "")”"
         case "delete":
             let w = try find()
+            if w.fixedSections > 0 { throw fixedWorkspace }
             guard !w.isSpace else { throw Failure(message: "三维工具栏不能删除；想恢复原样用 restore") }
             var ok = false
             p.workspaces.change { ok = $0.delete(w.id) }

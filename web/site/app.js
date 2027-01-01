@@ -8,6 +8,8 @@ import { record } from './video.js'
 import { setupProblem, drawProblem, importWord } from './problem.js'
 import { setupPlugins, pluginAsk } from './plugin.js'
 import { setupTabs, dim } from './tabs.js'
+import { drawFloats, fitPanels } from './floats.js'
+import { manage, dragCell, drawManaged, drawManageBar } from './manage.js'
 
 const BUILD = document.documentElement.dataset.build || 'dev'   // BUILD-TAG
 const $ = id => document.getElementById(id)
@@ -71,6 +73,7 @@ try {
 } catch (e) { $('load-text').textContent = '打不开：' + (e.message || e) + '。请换用较新的 Chrome、Edge、Firefox 或 Safari。'; throw e }
 $('app').hidden = false; $('loading').remove()
 window.geo = { call, X }
+if (!native || native.first) call('panels', { v: 'start' })   // 上次开着的浮窗不再自动出来
 
 // ---------- 画布 ----------
 const cv = $('canvas'), ctx = cv.getContext('2d')
@@ -81,7 +84,7 @@ function resize() {
   dpr = scale; W = r.width; H = r.height
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'
   // ResizeObserver 在动画帧之后执行，改宽高会清空位图。等下一帧再画，中间就会白一帧。
-  X.resize(W, H); draw(); dirty &= ~1
+  X.resize(W, H); draw(); dirty = dirty & ~1 | 2   // 浮窗、两边的宽度跟着重排
 }
 new ResizeObserver(resize).observe($('wrap')); resize()
 hooks.redraw = () => { dirty |= 1; resetThumbs(); if (state.picture) queuePicture() }
@@ -275,6 +278,7 @@ picCanvas.onpointercancel = picCanvas.onlostpointercapture = e => {
 }
 picCanvas.onpointerleave = e => { if (picPointer == null) picPoint(e, 4) }
 
+let wasManaging = false
 function refresh() {
   state = call('state', { p: [tab === 't' ? 1 : 0, $('prefs').hidden ? 0 : 1] })
   const is3D = !!state.is3D
@@ -288,10 +292,12 @@ function refresh() {
   const shownMap = is3D ? foldShown3D : foldShown
   // 折叠时显示的工具跟着当前工具变（用快捷键换工具时，它所在的组显示它）
   if (state.folded) for (const sec of state.sections) for (const g of sec.groups) if (g.includes(state.tool)) shownMap[g[0]] = state.tool
-  const sig = JSON.stringify([is3D, state.sections, state.toolCards, state.shortcutRevision, state.toolNames, state.folded, state.single, state.folded ? shownMap : 0, is3D ? 0 : localStorage.getItem(PRE + 'shortcuts')])
+  const sig = JSON.stringify([is3D, state.sections, state.toolCards, state.shortcutRevision, state.toolNames, state.folded, state.single, state.manage ?? 0, state.folded ? shownMap : 0, is3D ? 0 : localStorage.getItem(PRE + 'shortcuts')])
   if ((state.plugins ?? pluginsSeen) !== pluginsSeen) { pluginsSeen = state.plugins; loadIcons(); paletteSig = '' }
   if (sig !== paletteSig) { paletteSig = sig; drawPalette(); if (!$('toolpanel').hidden) drawToolPanel() }
-  drawToolEnds(is3D)
+  // 管理工具栏时“全部工具”一直开着，从里面拖
+  if (!!state.manage !== wasManaging) { wasManaging = !!state.manage; if (wasManaging && state.panels.bare) runBare(); if (!is3D) wasManaging ? openTools() : closeTools() }
+  drawManageBar(state, t => svg(t, is3D)); drawToolEnds(is3D)
   $('blank').hidden = is3D || !!guideEnd || !!state.objects || state.tool !== 'select' || state.input?.new != null
   $('side-title').textContent = tab === 't' ? '模板' : state.sideTitle; $('side-back').hidden = tab !== 't'
   for (const b of $('palette').querySelectorAll('button')) { const open = b.dataset.t === 'function' && !is3D && !!state.input?.new, on = b.dataset.t === state.tool; b.classList.toggle('on', on); b.classList.toggle('open', open); b.setAttribute('aria-pressed', on || open) }
@@ -340,7 +346,7 @@ function refresh() {
   // 三维状态没有二维属性请求，保留上次已处理的编号，切回来时不要重复打开属性页。
   if (!is3D && state.properties !== propertiesSeen) { propertiesSeen = state.properties; if (propertiesSeen) showTab('i') }
   if ((state.templatesAsk ?? templatesSeen) !== templatesSeen) { templatesSeen = state.templatesAsk; if (templatesSeen) showTab('t') }
-  if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; $('side').hidden = !$('side').hidden }
+  if (state.sideToggle !== sideSeen) { sideSeen = state.sideToggle; toggleSide() }
   if (state.pluginPick !== pluginSeen) { pluginSeen = state.pluginPick; if (pluginSeen) pick('.gsplugin,.json,.js,application/json', async f => { const err = call('installPlugin', { v: await f.text() }); if (err) alert(err); ui.changed() }) }
   if ((state.pluginAsk ?? pluginAskSeen) !== pluginAskSeen) { pluginAskSeen = state.pluginAsk; pluginAsk(pick) }
   if (state.prefs !== prefsSeen) { prefsSeen = state.prefs; if (prefsSeen) { $('prefs').hidden = false; $('prefs-rows').scrollTop = 0; ui.changed() } }
@@ -368,7 +374,7 @@ function refresh() {
       if (!focusFirst(rows, 'textarea,input[type=text],math-field')) $('sheet-ok').focus()
     }
   } else if (sheetID) { sheetID = ''; ui.focusCanvas() }
-  drawInput(is3D ? null : state.input)
+  drawInput(is3D ? null : state.input); fitPanels(state); drawFloats(state, svg)
   syncKeypad()
   autosave()
 }
@@ -376,13 +382,16 @@ let templatesSeen = 0
 let lastTab = 'i'   // 关掉说明后回到原来的页
 function showTab(t) {
   if (t !== 'h' && t !== 'a') lastTab = t
+  if (state.panels?.bare) runBare()
   tab = t; $('side').hidden = false; $('side-head').hidden = t === 'h' || t === 'a'; $('help-head').hidden = t !== 'h'; $('ai-head').hidden = t !== 'a'
   for (const k of 'itha') $('p-' + k).hidden = k !== t
   if (t === 'h') drawHelp(); if (t === 'a') ai.focus()
   dirty |= 2
 }
 $('side-back').onclick = () => showTab('i')
-$('b-side').onclick = () => { $('side').hidden = !$('side').hidden }
+const toggleSide = () => { if (state.panels.bare) { runBare(); $('side').hidden = false } else $('side').hidden = !$('side').hidden; ui.changed() }
+const runBare = () => { call('run', { v: 'cmd:canvasOnly' }); ui.changed() }
+$('b-side').onclick = toggleSide
 const toggleHelp = () => showTab(tab === 'h' && !$('side').hidden ? lastTab : 'h')
 $('b-help').onclick = toggleHelp; $('b-motion').onclick = () => { call('motionConsole'); ui.changed() }; $('help-close').onclick = () => showTab(lastTab)
 // AI 助手：只在桌面版里有（要经桌面程序联网）
@@ -578,46 +587,40 @@ $('b-input').onclick = () => { call('curvePanel'); ui.changed() }
 const openTools = () => { dismissHint(); $('toolpanel').hidden = false; $('tp-q').value = ''; drawToolPanel(); $('tp-q').focus(); ui.changed() }
 function closeTools() { if ($('toolpanel').hidden) return; $('toolpanel').hidden = true; ui.changed() }
 $('b-tools').onclick = () => $('toolpanel').hidden ? openTools() : closeTools()
-document.addEventListener('pointerdown', e => { if (!e.target.closest('#toolpanel, #tools, .menu, #guide')) closeTools() }, true)
+document.addEventListener('pointerdown', e => { if (!state.manage && !e.target.closest('#toolpanel, #tools, .menu, #guide')) closeTools() }, true)
+$('tp-manage').onclick = () => manage('begin')
 $('tp-q').oninput = () => drawToolPanel()
 $('toolpanel').addEventListener('keydown', e => {
   if (e.isComposing) return
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if ($('tp-q').value) { $('tp-q').value = ''; drawToolPanel(); $('tp-q').focus() } else { closeTools(); ui.focusCanvas() } }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if ($('tp-q').value) { $('tp-q').value = ''; drawToolPanel(); $('tp-q').focus() } else { state.manage ? manage('end') : closeTools(); ui.focusCanvas() } }
   else if (e.key === 'Enter' && e.target === $('tp-q')) { e.preventDefault(); $('tp-list').querySelector('button')?.click() }
 })
 $('tp-fold').onchange = () => { call('toggleFolded'); ui.changed() }; $('tp-single').onchange = () => { call('toggleSingle'); ui.changed() }; $('tp-names').onchange = () => { call('toggleNames'); ui.changed() }
 function drawToolPanel() {
   const q = $('tp-q').value, P = call('toolPanel', { v: q }), names = call('shortNames'), tips = call('tools'), act = (n, x) => { call(n, x); ui.changed(); drawToolPanel() }
   $('tp-single').checked = state.single; $('tp-fold').checked = state.folded; $('tp-fold').disabled = state.single; $('tp-names').checked = !!state.toolNames; $('tp-note').textContent = P.note; $('tp-note').hidden = !P.note
-  $('tp-ws').replaceChildren(el('span', 'dim', '工作区'), ...call('workspaces').map(([id, name, on]) => {
+  $('tp-hint').textContent = state.manage ? '单击或拖到左边，放进工具栏' : '蓝色的已经在工具栏里'; $('tp-manage').hidden = !!state.manage
+  const all = call('workspaces'), fixed = all.filter(w => P.fixed.includes(w[0])), chips = ([id, name, on]) => {
     const b = el('button', on ? 'chip on' : 'chip', name); b.setAttribute('aria-pressed', !!on); b.onclick = () => act('workspace', { v: id })
     b.oncontextmenu = e => { e.preventDefault(); popupMenu(e.clientX, e.clientY, [
       { t: '改名、重新排列…', run: () => { closeTools(); openPrefs(7); act('focusWorkspace', { v: id }) } },
       P.custom.includes(id) ? { t: `删除“${name}”`, run: () => { if (confirm(`删除工作区“${name}”？`)) act('deleteWorkspace', { v: id }) } } : { t: '恢复成自带的样子', off: !P.changed.includes(id), run: () => act('restoreWorkspace', { v: id }) }]) }
     return b
-  }), (() => { const b = el('button', 'chip', '＋ 新建'); b.title = '以现在这套为底，另存一套自己的'; b.onclick = () => act('newWorkspace'); return b })())
+  }
+  $('tp-ws').replaceChildren(...fixed.map(chips), el('span', 'dim', '自定义'), ...all.filter(w => !P.fixed.includes(w[0])).map(chips), (() => { const b = el('button', 'chip', '＋ 新建'); b.title = '以现在这套为底，另存一套自己的'; b.onclick = () => act('newWorkspace'); return b })())
   const list = $('tp-list'); list.replaceChildren()
   if (!P.sections.length) list.append(el('p', 'cap', `没有找到“${q}”。换个叫法试试，或在“说明”里搜。`))
   for (const s of P.sections) {
     const g = el('div', 'tp-g'); list.append(el('h3', '', s.name), g)
     for (const t of s.tools) {
       const pinned = P.shown.includes(t), b = el('button', (pinned ? 'pinned' : '') + (t === state.tool ? ' on' : '')); b.innerHTML = svg(t); b.append(el('span', '', names[t] ?? t))
-      b.dataset.t = t; b.title = keys(tips[t] ?? ''); b.draggable = true
-      b.ondragstart = e => { e.dataTransfer.setData('text/plain', t); e.dataTransfer.effectAllowed = 'copy' }
-      b.onclick = () => { closeTools(); pickTool(t) }
-      b.oncontextmenu = e => { e.preventDefault(); popupMenu(e.clientX, e.clientY, [pinned ? { t: `从工具栏去掉“${names[t]}”`, run: () => act('hideTool', { v: t }) } : { t: '放进工具栏', run: () => act('placeTool', { v: t }) }]) }
+      b.dataset.t = t; b.title = keys(tips[t] ?? ''); if (state.manage) dragCell(b, [t])
+      const add = () => { const on = P.shown.includes(t); if (!on) act('placeTool', { v: t }); call('say', { v: `“${names[t]}”${on ? '已经在工具栏里了' : '放进工具栏了'}` }); ui.changed() }
+      b.onclick = () => { if (state.manage) return add(); closeTools(); pickTool(t) }
+      b.oncontextmenu = e => { e.preventDefault(); popupMenu(e.clientX, e.clientY, [!state.manage ? { t: '管理工具栏…', run: () => manage('begin') } : pinned ? { t: `从工具栏去掉“${names[t]}”`, off: P.fixedTools.includes(t), run: () => act('hideTool', { v: t }) } : { t: '放进工具栏', run: add }]) }
       g.append(b)
     }
   }
-}
-// 拖到某个工具上：放在它后面单独一格；拖到别处：放回默认的那一栏
-const dropMark = b => { for (const x of $('palette').querySelectorAll('.drop')) if (x !== b) x.classList.remove('drop'); b?.classList.add('drop') }
-$('tools').ondragover = e => { if (state.is3D) return; e.preventDefault(); e.stopPropagation(); dropMark(e.target.closest('#palette button')) }
-$('tools').ondragleave = e => { if (!$('tools').contains(e.relatedTarget)) dropMark() }
-$('tools').ondrop = e => {
-  const t = e.dataTransfer.getData('text/plain'); if (state.is3D || !t || e.dataTransfer.files.length) return
-  e.preventDefault(); e.stopPropagation(); const b = e.target.closest('#palette button'); dropMark()
-  call('placeTool', { v: t, k: b?.dataset.t }); ui.changed()
 }
 // 新引导：把要讲的地方照亮，小手示范一遍。文字在 GuideSteps.swift，Mac 版在 GuideView.swift
 let guideEnd = null
@@ -659,7 +662,7 @@ function startGuide(steps) {
   }
   function lay(s) {
     const last = at === steps.length - 1, nav = el('div', 'g-nav'), btn = (t, f, c = '') => { const b = el('button', c, t); b.onclick = f; return b }
-    if (s.id === 'ask') nav.append(el('span', 'sp'), btn('保持原来的', () => answer(false)), btn('换成“标准”', () => answer(true), 'primary'))
+    if (s.id === 'ask') nav.append(el('span', 'sp'), btn('保持原来的', () => answer(false)), btn('换成标准模式', () => answer(true), 'primary'))
     else {
       const dots = el('span', 'g-dots'); dots.setAttribute('aria-label', `第 ${at + 1} 步，共 ${steps.length} 步`); steps.forEach((_, i) => dots.append(el('i', i === at ? 'on' : '')))
       nav.append(dots, el('span', 'sp')); if (!last) nav.append(btn('跳过', end, 'plain')); if (at) nav.append(btn('上一步', () => go(-1))); nav.append(btn(last ? '开始画图' : '下一步', () => go(1), 'primary'))
@@ -741,6 +744,7 @@ function fitPalette() {
 new ResizeObserver(() => { if (state?.sections) { closeFly(); fitPalette() } }).observe($('tools'))
 function drawPalette() {
   dismissHint(); closeFly()
+  if (state.manage) { drawManaged(state, $('palette'), t => svg(t, !!state.is3D)); return fitPalette() }
   const is3D = !!state.is3D, shownMap = is3D ? foldShown3D : foldShown
   const tips = call('tools'), cards = state.toolCards ? call('toolCards') : {}, names = !is3D && state.toolNames ? call('shortNames') : null, P = $('palette'); P.replaceChildren()
   for (const sec of state.sections) {
@@ -788,15 +792,16 @@ $('tools').oncontextmenu = e => {
   const btn = e.target.closest('#palette button'), t = btn?.dataset.t, tips = call('tools')
   const g = btn?.dataset.group ? btn.dataset.group.split(',') : null, shownMap = state.is3D ? foldShown3D : foldShown
   // 点在工具上：只有和它有关的；工作区、折叠在空白处
-  if (btn && !g && (!t || t === 'select')) return
+  if (state.manage && btn) return
+  const managing = { t: '管理工具栏…', off: !!state.manage, run: () => manage('begin') }
   if (btn) return popupMenu(e.clientX, e.clientY, [
     ...(g ? [...g.map(x => ({ t: tips[x], on: x === state.tool, run: () => { shownMap[g[0]] = x; pickTool(x) } })), { sep: 1 }] : []),
-    ...(t && t !== 'select' ? [{ t: `从工具栏去掉“${tips[t].replace(/（[^（]*）$/, '')}”`, run: () => call('hideTool', { v: t }) }, ...(t.startsWith('plugin:') ? [{ t: '管理自定义工具和插件…', run: () => pickTool('custom') }] : [])] : [])])
+    ...(t?.startsWith('plugin:') ? [{ t: '管理自定义工具和插件…', run: () => pickTool('custom') }] : []), managing])
   popupMenu(e.clientX, e.clientY, [
     { t: '单栏（鼠标停上去展开同组的工具）', on: !!state.single, run: () => { call('toggleSingle'); ui.changed() } },
     { t: '折叠工具栏（双击或长按换同组工具）', on: state.folded, off: !!state.single, run: () => { call('toggleFolded'); ui.changed() } },
     ...(state.is3D ? [] : [{ t: '显示工具名字', on: !!state.toolNames, run: () => { call('toggleNames'); ui.changed() } }]),
-    ...(state.is3D ? [{ t: '编辑三维工具栏…', run: editSpaceBar }] : [{ sep: 1 }, ...workspaceMenu()])])
+    managing, ...(state.is3D ? [{ t: '编辑三维工具栏…', run: editSpaceBar }] : [{ sep: 1 }, ...workspaceMenu()])])
 }
 // 三维画板：顶栏视角预设 / 投影 / 坐标轴 / 网格，画布底部场景标签与回到斜二测
 for (const b of $('space-presets').children) b.onclick = () => { call('spacePreset', { v: b.dataset.p }); ui.changed(); ui.focusCanvas() }
@@ -1018,16 +1023,18 @@ const menus = {
        { t: '显示坐标轴', on: !!state.space?.showAxes, run: () => { call('spaceToggleAxes'); ui.changed() } },
        { t: '显示网格', on: !!state.space?.showGrid, run: () => { call('spaceToggleGrid'); ui.changed() } }, { sep: 1 },
        { t: '运动控制台', on: !!state.motion, run: () => { call('motionConsole'); ui.changed() } },
-       { t: '显示 / 隐藏右侧栏', run: () => { $('side').hidden = !$('side').hidden } }, { t: '编辑三维工具栏…', run: editSpaceBar }]
-    : [{ t: '显示哪些图形', off: !state.objects, sub: call('layers').map(([id, t, on]) => ({ t, on: !!on, run: () => { call('toggleLayer', { k: id }); ui.changed() } })) }, { sep: 1 }, ...commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector motionConsole').map(m => m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m)],
+       { t: '显示 / 隐藏右侧栏', run: toggleSide }, ...commandMenu('canvasOnly').map(bareItem), manageItem(), { t: '编辑三维工具栏…', run: editSpaceBar }]
+    : [{ t: '显示哪些图形', off: !state.objects, sub: call('layers').map(([id, t, on]) => ({ t, on: !!on, run: () => { call('toggleLayer', { k: id }); ui.changed() } })) }, { sep: 1 }, ...commandMenu('zoomIn zoomOut standardView zoomFit toggleShowHidden toggleShowInk - ' + (native ? 'assistant ' : '') + 'toggleInspector canvasOnly motionConsole').flatMap(m => m.id === 'canvasOnly' ? [manageItem(), bareItem(m)] : m.id === 'toggleShowHidden' ? { ...m, t: state.showHidden ? '不显示隐藏对象' : '显示隐藏对象' } : m.id === 'toggleShowInk' ? { ...m, t: '显示手写批注', on: state.showInk } : m)],
   构造: () => toolItems('构造'),
   变换: () => toolItems('变换'),
   插件: () => { const list = pluginItems(false); return [...list, ...(list.length ? [{ sep: 1 }] : []), { t: '新建命令…', run: () => { call('newPlugin'); ui.changed() } }, { t: '管理插件…', run: () => pickTool('custom') }] },
   帮助: () => state.is3D ? [{ t: '三维画板说明', run: () => showTab('h') }] : [{ t: '新手引导', run: () => startGuide(call('guide', { v: 'again' })) }, { t: '入门', run: showIntro }, ...commandMenu('help'), ...(native?.version ? [{ t: '检查更新…', run: () => checkUpdate(true) }] : [])],
 }
+const manageItem = () => ({ t: '管理工具栏…', off: !!state.manage, run: () => manage('begin') })
+const bareItem = m => ({ ...m, on: state.panels.bare })
 function commandMenu(ids) { const all = Object.fromEntries(call('commands').map(c => [c[0].slice(4), c])); return ids.split(' ').map(id => id === '-' ? { sep: 1 } : { id, t: all[id][1], k: all[id][2], run: run(all[id][0]) }) }
 // “构造”“变换”：图标、名字、快捷键，选了就换成那个工具
-const toolItems = title => call('toolMenus').find(m => m.title === title).groups.flatMap((g, i) => [...(i ? [{ sep: 1 }] : []), ...g.map(([t, name, k]) => ({ i: svg(t), t: name, k, id: t, run: () => pickTool(t) }))])
+const toolItems = title => [{ t: '展开成浮窗', on: state.panels.open.includes(title), run: () => { call('panels', { v: 'toggle', k: title }); ui.changed() } }, ...call('toolMenus').find(m => m.title === title).groups.flatMap(g => [{ sep: 1 }, ...g.map(([t, name, k]) => ({ i: svg(t), t: name, k, id: t, run: () => { call('use', { v: t }); ui.changed(); ui.focusCanvas() } }))])]
 // 菜单栏：开着一个时移到旁边的名字上直接换过去；再点一次收起
 let barMenu = null
 for (const n in menus) {
@@ -1206,7 +1213,7 @@ addEventListener('keydown', e => {
   }
   const fixed = { 'cmd+z': () => call('undo'), 'shift+cmd+z': () => call('redo'), 'cmd+y': () => call('redo'), 'cmd+a': () => call('selectAll'), 'cmd+s': () => save(), 'cmd+o': openFile, ...(native ? { 'cmd+n': newDoc, 'shift+cmd+n': newSpaceDoc, 'shift+cmd+s': () => save(true), 'cmd+w': () => native.close() } : {}), 'cmd+,': () => openPrefs(-1),
     return: () => call('return'),
-    delete: () => call('delete'), forwardDelete: () => call('delete'), escape: () => { closeMenus(); call('escape') } }[c]
+    delete: () => call('delete'), forwardDelete: () => call('delete'), escape: () => { closeMenus(); state.manage ? manage('end') : call('escape') } }[c]
   if (fixed) { e.preventDefault(); fixed(); return ui.changed() }
   if (e.key === ' ') { if (!e.repeat) { space = true; dirty |= 2 } return e.preventDefault() }
   const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
@@ -1382,7 +1389,9 @@ document.addEventListener('paste', e => {
 
 // ---------- 文件 ----------
 let handle = null, savedJSON = ''
-const docName = () => ($('doc-name').value.trim() || '未命名').replace(/[\\/:*?"<>|]/g, '-')
+// 新画板的名字。Windows 版由窗口分配没在用的“图纸 N”；浏览器里一次只有一张
+const firstName = native?.name || '图纸 1'
+const docName = () => ($('doc-name').value.trim() || firstName).replace(/[\\/:*?"<>|]/g, '-')
 async function save(as = false) {
   const j = call('save')
   try {
@@ -1408,12 +1417,12 @@ function setFile(p, name) { path = p; $('doc-name').value = name.replace(/\.(geo
 function newDoc() {
   if (native) return void native.newWindow({})
   if (changed() && !confirm('现在的画板还没有存成文件，新建会清空它。继续吗？')) return
-  if (state.banner) call('bannerEnd'); call('new'); handle = null; savedJSON = ''; $('doc-name').value = '未命名'; ui.changed()
+  if (state.banner) call('bannerEnd'); call('new'); handle = null; savedJSON = ''; $('doc-name').value = firstName; ui.changed()
 }
 function newSpaceDoc() {
-  if (native) return void native.newWindow({ path: '', name: '未命名', text: call('newSpaceJSON') })
+  if (native) return void native.newWindow({ path: '', name: '', text: call('newSpaceJSON') })
   if (changed() && !confirm('现在的画板还没有存成文件，新建会清空它。继续吗？')) return
-  if (state.banner) call('bannerEnd'); call('newSpace'); handle = null; savedJSON = ''; $('doc-name').value = '未命名'; ui.changed()
+  if (state.banner) call('bannerEnd'); call('newSpace'); handle = null; savedJSON = ''; $('doc-name').value = firstName; ui.changed()
 }
 /** 三维场景放进一张新的二维画板。浏览器不让开新标签页时，换掉现在这张 */
 function putOnBoard() {
@@ -1421,7 +1430,7 @@ function putOnBoard() {
   if (!text) return
   if (openBeside(text)) return
   if (changed() && !confirm('浏览器里一次只能开一张画板，三维画板还没有存成文件，继续会清空它。\n想留着的话，先点“取消”再存储。')) return
-  if (openText(text, '未命名')) savedJSON = ''
+  if (openText(text, firstName)) savedJSON = ''
 }
 function pick(accept, f) { const i = $('file'); i.accept = accept; i.value = ''; i.onchange = () => i.files[0] && f(i.files[0]); i.click() }
 function openText(text, name, p = '') {
@@ -1456,7 +1465,7 @@ setupPlugins(() => ui.changed())
 setupProblem({
   native, note, state: () => state, open: openBeside,
   pickWord: () => pick('.docx', f => importFile(f)),
-  named: t => { if (!path && $('doc-name').value === '未命名') $('doc-name').value = t },
+  named: t => { if (!path && /^(未命名|图纸 \d+)$/.test($('doc-name').value)) $('doc-name').value = t },
   plainImage: async b => { const p = await plainImage(bytes(b)); return p && b64(p) },
 })
 const insertFile = () => pick('image/*,.docx,.svg,.emf,.wsd', f => importFile(f))   // [改动] 也收 .svg / .emf / .wsd（带 GeoSketch 数据 / EduEditor 文档的能还原成对象）
@@ -1502,9 +1511,13 @@ function autosave() {
   }, 1200)
 }
 const kept = localStorage.getItem('geosketch-autosave' + slot)
-if (native?.initial && kept) { const other = '.' + (100 + Date.now() % 1e9); localStorage.setItem('geosketch-autosave' + other, kept); localStorage.setItem('geosketch-name' + other, localStorage.getItem('geosketch-name' + slot) || '未命名') }
+if (native?.initial && kept) { const other = '.' + (100 + Date.now() % 1e9); localStorage.setItem('geosketch-autosave' + other, kept); localStorage.setItem('geosketch-name' + other, localStorage.getItem('geosketch-name' + slot) || '') }
 if (native?.initial) { if (openText(native.initial.text, native.initial.name, native.initial.path) && !native.initial.path && hasContent()) savedJSON = '' }   // 没有文件却有内容（从三维画板放过来的）：关窗口时要问
-else if (kept) { call('load', { v: kept }); $('doc-name').value = localStorage.getItem('geosketch-name' + slot) || '未命名' }
+else {
+  const old = kept && localStorage.getItem('geosketch-name' + slot)
+  $('doc-name').value = old && old !== '未命名' ? old : firstName
+  if (kept) { call('load', { v: kept }); native?.title({ name: $('doc-name').value, changed: changed() }) }
+}
 addEventListener('beforeunload', () => { if (!closing) try { backup() } catch {} })
 if (native) {
   // 关窗口：没存的先问

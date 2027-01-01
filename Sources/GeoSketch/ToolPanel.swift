@@ -29,6 +29,8 @@ struct ToolPanel: View {
             .padding(.horizontal, 10).frame(height: 32)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor)))
+            .padding(.trailing, workspaces.managing ? 0 : 108)
+            .overlay(alignment: .trailing) { if !workspaces.managing { Button("管理工具栏…") { workspaces.beginManaging() }.help("增减工具、换位置") } }
             .padding(12)
             workspaceRow.padding(.horizontal, 12).padding(.bottom, 10)
             Divider()
@@ -48,7 +50,7 @@ struct ToolPanel: View {
             }
             Divider()
             HStack(spacing: 14) {
-                Text("蓝色的已在左边，拖过去就能加").foregroundStyle(.secondary).lineLimit(1)
+                Text(workspaces.managing ? "单击或拖到左边，放进工具栏" : "蓝色的已经在工具栏里").foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
                 Toggle("单栏", isOn: $settings.value.toolbarSingle).help("工具栏只有一列，鼠标停上去展开同组的工具")
                 Toggle("同类收在一格", isOn: Binding(get: { settings.value.toolbarFolds }, set: { settings.value.toolbarFolded = $0 }))
@@ -72,12 +74,18 @@ struct ToolPanel: View {
         isOpen = false
     }
 
+    private func add(_ t: Tool) {
+        guard !workspaces.current.tools.contains(t.rawValue) else { editor.status.message = "“\(t.shortName)”已经在工具栏里了"; return }
+        workspaces.place(t.rawValue)
+        editor.status.message = "“\(t.shortName)”放进工具栏了"
+    }
+
     private var workspaceRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             FlowLayout(spacing: 6) {
-                Text("工作区").foregroundStyle(.secondary).padding(.vertical, 4)
-                ForEach(workspaces.all) { w in
+                ForEach(Array(workspaces.byKind.enumerated()), id: \.element.id) { i, w in
                     let on = w.id == workspaces.shown.id
+                    if i == workspaces.fixedCount { Text("自定义").foregroundStyle(.secondary).padding(.vertical, 4).padding(.leading, i > 0 ? 6 : 0) }
                     chip(w.name, on: on) { workspaces.currentID = w.id }
                         .guideAnchor(w.id == ToolWorkspace.solid.id ? "workspace" : "workspace:" + w.id)
                         .contextMenu {
@@ -118,14 +126,24 @@ struct ToolPanel: View {
         .background(RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(editor.isOn(t) ? 0.18 : hovered == t ? 0.10 : 0)))
         .contentShape(Rectangle())
         .guideAnchor(t == GuideStep.demoTool ? "demo" : "panel:" + t.rawValue)
-        .onTapGesture { pick(t) }
-        .draggable(t.rawValue) { ToolIcon(tool: t).frame(width: 22, height: 22).padding(6) }
+        .onTapGesture { if workspaces.managing { add(t) } else { pick(t) } }
+        .modifier(DragWhenManaging(tool: t, on: workspaces.managing))
         .onHover { if $0 { hovered = t } else if hovered == t { hovered = nil } }
         .contextMenu {
-            if pinned { Button("从工具栏去掉“\(t.shortName)”") { workspaces.hide(t) } } else { Button("放进工具栏") { workspaces.place(t.rawValue) } }
+            if !workspaces.managing { Button("管理工具栏…") { workspaces.beginManaging() } }
+            else if !pinned { Button("放进工具栏") { add(t) } }
+            else if !workspaces.current.isFixed(t.rawValue) { Button("从工具栏去掉“\(t.shortName)”") { workspaces.hide(t) } }
         }
         .help(t.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(t.title).accessibilityAddTraits(.isButton).accessibilityAction { pick(t) }
+    }
+}
+
+/// 只有管理工具栏时才能拖
+private struct DragWhenManaging: ViewModifier {
+    let tool: Tool, on: Bool
+    func body(content: Content) -> some View {
+        if on { content.onDrag { PaletteDrop.provider([tool.rawValue]) } preview: { ToolIcon(tool: tool).frame(width: 24, height: 24).padding(6) } } else { content }
     }
 }

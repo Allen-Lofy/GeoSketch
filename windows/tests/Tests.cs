@@ -72,6 +72,23 @@ static class Tests
         finally { SharedStore.Changed -= hear; SharedStore.Folder = old; SharedStore.Forget(); if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
 
+    /// 新画板起名：“图纸 1”“图纸 2”…，跳过已占用的，保留已有文件名和自定义名字
+    static void BoardNameTests()
+    {
+        Check(BoardNames.Free(Array.Empty<string>()) == "图纸 1", "新画板起名：空列表取 1 号");
+        Check(BoardNames.Free(new[] { "图纸 1", "图纸 3" }) == "图纸 2", "新画板起名：中间有空号补最小空号");
+        Check(BoardNames.Free(new[] { "图纸 2", "图纸 3" }) == "图纸 1", "新画板起名：缺 1 号补 1 号");
+        Check(BoardNames.Free(new[] { "图纸 1", "圆的切线", "未命名" }) == "图纸 2", "新画板起名：忽略改过名和未命名");
+        Check(BoardNames.Free(new[] { "图纸 1", "图纸 1", "图纸 2" }) == "图纸 3", "新画板起名：重复名字不乱跳");
+        Check(BoardNames.Pick(null, null, new[] { "图纸 1" }) == "图纸 2", "新建空白画板：分配下一个空号");
+        Check(BoardNames.Pick("", "未命名", new[] { "图纸 1", "图纸 3" }) == "图纸 2", "新建未命名三维/放过来的画板：分配空号");
+        Check(BoardNames.Pick("", "第 1 题", new[] { "图纸 1" }) == "第 1 题", "无路径但已有名字：保留原名");
+        Check(BoardNames.Pick("", "正方体.ggb", new[] { "图纸 1" }) == "正方体", "打开 .ggb：保留原名并去掉后缀");
+        Check(BoardNames.Pick(@"C:\a\图纸 2.geosketch", "图纸 2.geosketch", new[] { "图纸 1" }) == "图纸 2", "打开已存文件：保留文件名");
+        Check(BoardNames.Pick(@"C:\a\未命名.geosketch", "未命名.geosketch", new[] { "图纸 1" }) == "未命名", "已存文件恰好叫“未命名”：不改名");
+        Check(BoardNames.NeedsName("", "") && BoardNames.NeedsName("", "未命名") && !BoardNames.NeedsName("", "正方体.ggb") && !BoardNames.NeedsName(@"C:\a\未命名.geosketch", "未命名.geosketch"), "NeedsName 边界");
+    }
+
     /// 标签栏：标签放不下时滚动，当前这张和 ＋ 总能看到、点到
     static void CaptionTests()
     {
@@ -112,6 +129,7 @@ static class Tests
 
     static int Main(string[] args)
     {
+        BoardNameTests();
         CaptionTests();
         OpsTests();
         SvgTests(args.Length > 2 ? args[2] : null);

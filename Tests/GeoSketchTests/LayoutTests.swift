@@ -6,7 +6,7 @@ import WebKit
 @testable import GeoSketch
 
 /// 放在屏幕外面，不会被系统挪回来
-private final class HiddenWindow: NSWindow {
+final class HiddenWindow: NSWindow {
     override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
 }
 
@@ -84,16 +84,20 @@ private final class HiddenWindow: NSWindow {
     /// “标准”：双栏和单栏是同一批工具；加上“构造”“变换”两个菜单，除了网格、坐标轴什么都点得到
     @Test func standardAndMenus() {
         let w = ToolWorkspace.standard, menus = Tool.menus.flatMap(\.groups).flatMap { $0 }, bar = w.layout.flatMap(\.tools)
-        #expect(w.layout[0].groups.prefix(2) == [["trim"], ["select"]] && Set(bar).count == bar.count)
+        #expect(w.layout.map(\.id) == ["s0a", "s0", "s4"] && w.layout[0].groups == [["trim"], ["select"]])
+        #expect(w.layout[1].groups.count == 18 && Set(bar).count == bar.count)
         #expect(w.layout(single: true).flatMap(\.tools).sorted() == bar.sorted() && w.layout(single: false) == w.layout)
         #expect(Set(menus).count == menus.count && Set(menus.map(\.menuName)).count == menus.count && !Tool.menus.contains { $0.groups.joined().map(\.menuName).contains($0.title) })
         #expect(Set(menus.map(\.rawValue) + bar) == Set(Tool.allCases.map(\.rawValue)).subtracting(["grid", "frame"]))
-        // 改过的“标准”，单栏照改过的排
+        // 固定格不动，改过的自选同时用在单双栏
         var st = WorkspaceState()
         st.update(w.id) { $0.setLayout($0.layout) }
         #expect(!st.isModified(w.id))
         st.update(w.id) { $0.moveTool("arc", to: .pool) }
-        #expect(st.isModified(w.id) && st[w.id]!.layout(single: true) == st[w.id]!.layout)
+        #expect(st[w.id] == w && !st.isModified(w.id))
+        st.update(w.id) { $0.moveTool("locus", to: .pool) }
+        #expect(st.isModified(w.id) && st[w.id]!.layout(single: true).last?.groups == [["slider"], ["custom"]])
+        #expect(st[w.id]!.layout(single: true).dropLast() == ToolWorkspace.standardSingle.dropLast())
         var s = AppSettings()
         s.toolbarMode = .single; #expect(s.toolbarFolds && s.toolbarMode == .single && AppSettings(merging: AppSettings.dictionary(s)!) == s)
         s.toolbarMode = .expanded; #expect(!s.toolbarFolds && !s.toolbarSingle)
@@ -118,11 +122,14 @@ private final class HiddenWindow: NSWindow {
     @Test func paletteFits() {
         let two = ToolWorkspace.standard.layout.map { ($0.groups.count + 1) / 2 }, one = ToolWorkspace.standard.layout(single: true).map(\.groups.count)
         func used(_ f: PaletteFit, _ r: [Int]) -> CGFloat { r.reduce(8) { $0 + CGFloat($1) * f.cell.height + CGFloat($1 - 1) * f.spacing } + CGFloat(r.count - 1) * 11 }
+        let singleMin = CGFloat(one.reduce(0, +) * 28 + (one.count - 1) * 11 + 8)
         #expect(PaletteFit(rows: two, names: true, single: false, height: 0).cell.height == 46)
         for h in stride(from: 520.0, through: 1100, by: 10) {
             let a = PaletteFit(rows: two, names: true, single: false, height: h), b = PaletteFit(rows: one, names: true, single: true, height: h)
-            #expect(a.names && used(a, two) <= h && used(b, one) <= h && b.cell.height >= 28, "\(h)")
+            #expect(a.names && used(a, two) <= h && b.cell.height >= 28, "\(h)")
+            #expect((used(b, one) <= h) == (h >= singleMin), "\(h)")
         }
+        #expect(used(PaletteFit(rows: one, names: true, single: true, height: singleMin), one) == singleMin)
         #expect(!PaletteFit(rows: one, names: true, single: true, height: 600).names && PaletteFit(rows: one, names: true, single: true, height: 1000).names)
     }
 

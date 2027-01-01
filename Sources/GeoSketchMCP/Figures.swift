@@ -115,17 +115,17 @@ let figureTools: [[String: Any]] = [
         "restore_all": ["type": "boolean", "description": "全部快捷键恢复默认"],
      ]), "annotations": ["destructiveHint": true]],
     ["name": "list_workspaces", "title": "列出工作区",
-     "description": "工具栏的全部工作区、三维工具栏、各自的分栏和分组，以及可用的工具。",
+     "description": "列出工作区、三维工具栏、分栏分组和可用工具。标准模式列出固定工具的 id。",
      "inputSchema": schema([:]), "annotations": ["readOnlyHint": true]],
     ["name": "change_workspace", "title": "新建 / 修改 / 删除工作区",
-     "description": "工作区决定工具栏显示哪些工具。create 新建；update 改名、改工具（tools 整份替换，或 add / remove 增减）；delete 删除；restore 恢复自带的（写了 workspace 只恢复那一个，不写就全部恢复）。正在运行的 App 立即生效。\n整理工具栏：工作区分成几栏，一栏里有几格，一格放一个或几个同类的工具；折叠时一格只显示一个图标，双击或长按换同格的。只收几个工具用 group，全部重排用 sections。先用 list_workspaces 看现在怎么分的。\n三维画板的工具栏只有一份：workspace 写“三维工具栏”，action 用 update，其余写法一样，工具用三维工具的名字。",
+     "description": "create 新建，update 改名或排工具，delete 删除，restore 恢复自带的（省略 workspace 则全部恢复）。标准模式只能改自选，想全套重排可用 create。先用 list_workspaces 看分栏分组。三维工具栏写“三维工具栏”，用 update 编辑。",
      "inputSchema": schema([
         "action": ["type": "string", "enum": ["create", "update", "delete", "restore"]],
         "workspace": ["type": "string", "description": "工作区的 id 或名字（update、delete、restore）；三维画板的写“三维工具栏”"],
         "name": ["type": "string", "description": "新名字"],
         "tools": stringList.merging(["description": "工具的 id 或中文名"]) { a, _ in a },
         "add": stringList, "remove": stringList,
-        "sections": ["type": "array", "description": "整份重排（没写到的工具不再显示），例如 [{\"name\": \"作图\", \"groups\": [[\"点\"], [\"线段\", \"直线\", \"射线\"]]}]",
+        "sections": ["type": "array", "description": "整份重排（没写到的工具不再显示），标准模式可以只写“自选”栏，例如 [{\"name\": \"自选\", \"groups\": [[\"滑块\"]]}]",
                      "items": ["type": "object", "properties": ["name": ["type": "string"], "groups": ["type": "array", "items": stringList] as [String: Any]] as [String: Any], "required": ["name", "groups"]] as [String: Any]] as [String: Any],
         "group": stringList.merging(["description": "把这几个工具收成一格，放在第一个工具现在的位置；还没显示的会加进来"]) { a, _ in a },
         "ungroup": stringList.merging(["description": "把这些工具从所在的格里拆出来，各占一格"]) { a, _ in a },
@@ -481,7 +481,8 @@ func callFigureTool(_ name: String, _ args: [String: Any]) throws -> ToolResult?
                     return t.count == 1 ? t[0] : "[" + t.joined(separator: "、") + "]"
                 }.joined(separator: " ")
             }
-            return "- \(w["name"] ?? "")（\(mark)，\(tools.filter { $0 != "select" }.count) 个工具）id: \(w["id"] ?? "")\n" + secs.joined(separator: "\n")
+            let fixed = (w["fixed"] as? [String]).map { "\n  固定工具 id：" + $0.joined(separator: "、") } ?? ""
+            return "- \(w["name"] ?? "")（\(mark)，\(tools.filter { $0 != "select" }.count) 个工具）id: \(w["id"] ?? "")\n" + secs.joined(separator: "\n") + fixed
         }
         func every(_ all: [(String, String)]) -> String { all.map { "\($0.1)（\($0.0)）" }.joined(separator: "、") }
         let space = describe(out["space"] as? [String: Any] ?? [:], names("allSpaceTools"))

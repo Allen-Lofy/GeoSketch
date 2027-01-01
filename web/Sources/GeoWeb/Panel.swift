@@ -39,11 +39,11 @@ final class Panel {
     /// 工作区的分栏、分组编辑（网页里拖动工具）：v 是排列的 JSON，操作回调收到一条 JSON 指令（见 WebApp.layoutOp）
     func layout(_ w: ToolWorkspace, _ f: @escaping (String) -> Void) {
         struct Sec: Codable { var name: String, groups: [[String]] }
-        struct L: Codable { var sections: [Sec], pool: [String], titles: [String: String], custom: Bool, space: Bool }
+        struct L: Codable { var sections: [Sec], pool: [String], titles: [String: String], custom: Bool, space: Bool, fixedSections: Int }
         let secs = w.layout
         let shown = Set(secs.flatMap(\.tools))
         let l = L(sections: secs.map { Sec(name: $0.name, groups: $0.groups) }, pool: w.available.map(\.id).filter { !shown.contains($0) },
-                  titles: Dictionary(uniqueKeysWithValues: w.available.map { ($0.id, $0.title) }), custom: w.sections != nil, space: w.isSpace)
+                  titles: Dictionary(uniqueKeysWithValues: w.available.map { ($0.id, $0.title) }), custom: w.sections != nil, space: w.isSpace, fixedSections: w.fixedSections)
         let enc = JSONEncoder(); enc.outputFormatting = .sortedKeys   // 顺序固定，内容没变就不重画
         let json = (try? enc.encode(l)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         rows.append(Row(t: "layout", k: key("layout", f), v: json))

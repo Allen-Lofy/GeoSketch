@@ -40,8 +40,6 @@ struct ToolPalette: View, Equatable {
     @State private var press = ToolGroupPress<String>()
     @StateObject private var hints = PaletteHints()
     @State private var hovered: Tool?
-    /// 从面板里拖过来，正停在哪个工具上
-    @State private var dropping: Tool?
     /// 弹出的同组工具里正指着的那个
     @State private var preview: Tool?
 
@@ -71,7 +69,8 @@ struct ToolPalette: View, Equatable {
         return VStack(spacing: 0) {
             wide("输入", icon: "function", on: editor.inputArea?.isOpen == true, names: names, width: width, help: "写函数、方程、点、滑块、数列，一行一个") { editor.toggleCurvePanel() }
                 .guideAnchor("input").padding(.top, 8).padding(.bottom, 2)
-            tools(fit, width)
+            if workspaces.managing { ManagedPalette(space: false, single: single, names: names) { editor.status.message = $0 } }
+            else { tools(fit, width) }
             // 正在用的工具不在工具栏里：这里写着它
             let away = !workspaces.current.layout.contains { $0.tools.contains(editor.tool.rawValue) }
             wide(away ? editor.tool.shortName : "全部工具", icon: "plus", tool: away ? editor.tool : nil, on: showsAll || away, names: names, width: width, help: "搜索全部工具，换工作区") { showsAll.toggle() }
@@ -87,7 +86,6 @@ struct ToolPalette: View, Equatable {
             Toggle("显示工具名字", isOn: $settings.value.toolNames)
             workspaceItems
         }
-        .dropDestination(for: String.self) { items, _ in place(items.first, after: nil) }
         .guideAnchor("tools")
         .paletteHints(hints)
         .paletteFlyout(row)
@@ -98,13 +96,6 @@ struct ToolPalette: View, Equatable {
             // 用快捷键换了工具：折叠时让它所在的组显示它
             for sec in workspaces.current.layout { for g in sec.groups where g.contains(t.rawValue) { if let k = g.first { shown[k] = t } } }
         }
-    }
-
-    private func place(_ raw: String?, after: Tool?) -> Bool {
-        guard let raw, let t = Tool(rawValue: raw) else { return false }
-        workspaces.place(raw, after: after?.rawValue)
-        editor.status.message = "“\(t.shortName)”放进工具栏了。右键它可以去掉"
-        return true
     }
 
     /// 最上面、最下面那两个通栏的按钮
@@ -166,10 +157,6 @@ struct ToolPalette: View, Equatable {
                 }
             }
             .foregroundStyle(active || highlight ? Color.accentColor : Color.primary)
-            .overlay(alignment: .bottom) { if dropping == tool { Capsule().fill(Color.accentColor).frame(height: 3).offset(y: 3) } }
-            .dropDestination(for: String.self) { items, _ in place(items.first, after: tool) } isTargeted: { on in
-                if on { dropping = tool } else if dropping == tool { dropping = nil }
-            }
             .contentShape(Rectangle())
             .onHover { inside in
                 if inside { hovered = tool } else if hovered == tool { hovered = nil }
@@ -189,17 +176,15 @@ struct ToolPalette: View, Equatable {
             }
             .flyoutCell(key, row, row: single && grouped ? AnyView(rest(slot)) : nil)
             .contextMenu {
-                // 只放和这个工具有关的；折叠、换工作区在工具栏空白处右键
+                // 去掉、换位置要先进“管理工具栏”，免得误点；折叠、换工作区在工具栏空白处右键
                 if grouped {
                     ForEach(slot.group) { t in
                         Button(t.title) { shown[slot.group[0].rawValue] = t; editor.tool = t }
                     }
-                    if tool != .select { Divider() }
+                    Divider()
                 }
-                if tool != .select {
-                    Button("从工具栏去掉“\(tool.title)”") { workspaces.hide(tool); editor.status.message = "去掉了“\(tool.title)”。从“全部工具”里拖过来可以放回去" }
-                    if tool.isPlugin { Button("管理自定义工具和插件…") { editor.tool = .custom } }
-                }
+                if tool.isPlugin { Button("管理自定义工具和插件…") { editor.tool = .custom } }
+                Button("管理工具栏…") { workspaces.beginManaging() }
             }
     }
 
@@ -225,6 +210,7 @@ struct ToolPalette: View, Equatable {
         Picker("工作区", selection: $workspaces.currentID) {
             ForEach(workspaces.all) { Text($0.name).tag($0.id) }
         }
+        Button("管理工具栏…") { workspaces.beginManaging() }
         Button("编辑工作区和分栏…") { SettingsWindow.show(.workspaces) }
     }
 }

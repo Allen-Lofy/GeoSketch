@@ -213,7 +213,7 @@ struct GuideOverlay: View {
                 if asks {
                     Spacer()
                     Button("保持原来的") { guide.answer(false) }
-                    Button("换成“标准”") { guide.answer(true) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    Button("换成标准模式") { guide.answer(true) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 } else {
                     HStack(spacing: 5) {
                         ForEach(guide.steps.indices, id: \.self) { i in

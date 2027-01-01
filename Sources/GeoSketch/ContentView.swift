@@ -12,6 +12,12 @@ struct ContentView: View {
     @State private var page: SidePage?
     /// “全部工具”面板
     @State private var showsAllTools = false
+    @ObservedObject private var panels = BoardPanels.shared
+    @ObservedObject private var workspaces = WorkspaceStore.shared
+    /// 工具栏右边、右侧栏左边这一块多宽
+    @State private var room: CGFloat = 10_000
+    /// 打开输入区时地方不够，替用户收起了右侧栏；关掉输入区再放回来
+    @State private var tucked = false
     @StateObject private var guide: Guide
     @StateObject private var assistant = Assistant()
     @ObservedObject private var settings = SettingsStore.shared
@@ -26,6 +32,10 @@ struct ContentView: View {
             showInspector = true
             page = p
         }
+    }
+
+    private func toggleInspector() {
+        if panels.bare { panels.toggleBare(); showInspector = true } else { showInspector.toggle() }
     }
 
     /// 打开说明页，入门展开在最上面
@@ -100,70 +110,91 @@ struct ContentView: View {
         )
     }
 
-    var body: some View {
-        HStack(spacing: 0) {
-            ToolPalette(editor: editor, showsAll: $showsAllTools).equatable()
-            Divider()
-            if let area = editor.inputArea, area.isOpen { InputAreaView(editor: editor, area: area); Divider() }
-            if editor.showsProblem { ProblemPanel(host: editor, importWord: { editor.importWord() }) }
-            VStack(spacing: 0) {
-                if let tid = document.sketch.templateID {
-                    TemplateEditBanner(editor: editor, document: document, templateID: tid)
-                }
-                ZStack(alignment: .bottom) {
-                    CanvasRepresentable(editor: editor)
-                        .overlay { if guide.step == nil { BlankHint(editor: editor) } }
-                        .guideAnchor("canvas")
-                        .overlay(alignment: .top) { FreeTransformBar(editor: editor) }
-                        .overlay(alignment: .top) { if editor.freeTransform == nil { UpdateBanner() } }
-                        .overlay(alignment: .topTrailing) {
-                            if let prompt = editor.floatingAnglePrompt {
-                                FloatingPromptCard { ValuePromptSheet(editor: editor, prompt: prompt) }
-                            }
-                        }
-                    VStack(spacing: 0) {
-                        if editor.showMotionConsole {
-                            MotionConsole(editor: editor)
-                                .padding(.horizontal, 10)
-                                .padding(.bottom, 6)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
-                        StatusBar(editor: editor, status: editor.status)
-                    }
-                    .animation(.easeOut(duration: 0.15), value: editor.showMotionConsole)
-                }
+    /// 画布和盖在上面的东西，底下是状态栏
+    private var canvasColumn: some View {
+        VStack(spacing: 0) {
+            if let tid = document.sketch.templateID {
+                TemplateEditBanner(editor: editor, document: document, templateID: tid)
             }
+            ZStack(alignment: .bottom) {
+                CanvasRepresentable(editor: editor)
+                    .overlay { if guide.step == nil { BlankHint(editor: editor) } }
+                    .guideAnchor("canvas")
+                    .overlay(alignment: .topLeading) { FloatTools(editor: editor) }
+                    .overlay(alignment: .top) { FreeTransformBar(editor: editor) }
+                    .overlay(alignment: .top) { BareHint() }
+                    .overlay(alignment: .top) { if workspaces.managing { ManageBar(space: false) { editor.status.message = $0 } } }
+                    .overlay(alignment: .top) { if editor.freeTransform == nil { UpdateBanner() } }
+                    .overlay(alignment: .topTrailing) {
+                        if let prompt = editor.floatingAnglePrompt {
+                            FloatingPromptCard { ValuePromptSheet(editor: editor, prompt: prompt) }
+                        }
+                    }
+                VStack(spacing: 0) {
+                    if editor.showMotionConsole {
+                        MotionConsole(editor: editor)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if !panels.bare { StatusBar(editor: editor, status: editor.status) }
+                }
+                .animation(.easeOut(duration: 0.15), value: editor.showMotionConsole)
+            }
+        }
+    }
+
+    /// 工具栏、输入区、画布一排
+    private var mainRow: some View {
+        HStack(spacing: 0) {
+            if !panels.bare { ToolPalette(editor: editor, showsAll: $showsAllTools).equatable(); Divider() }
+            HStack(spacing: 0) {
+                if !panels.bare, let area = editor.inputArea, area.isOpen { InputAreaView(editor: editor, area: area, room: room); Divider() }
+                if editor.showsProblem { ProblemPanel(host: editor, importWord: { editor.importWord() }) }
+                canvasColumn
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
             .overlay(alignment: .bottomLeading) {
-                if showsAllTools {
+                if showsAllTools, !panels.bare {
                     ZStack(alignment: .bottomLeading) {
                         // 点面板外面收起
-                        Color.clear.contentShape(Rectangle()).onTapGesture { showsAllTools = false }
-                        ToolPanel(editor: editor, isOpen: $showsAllTools, focuses: !guide.showsPanel).frame(maxHeight: 640, alignment: .bottom).padding(8)
+                        if !workspaces.managing { Color.clear.contentShape(Rectangle()).onTapGesture { showsAllTools = false } }
+                        ToolPanel(editor: editor, isOpen: $showsAllTools, focuses: !guide.showsPanel).frame(maxHeight: 640, alignment: .bottom).padding(8).padding(.top, workspaces.managing ? 52 : 0)
                     }
-                }
-            }
-            .sheet(item: modalSheet) { sheet in
-                switch sheet {
-                case .solid(let p): SolidPickerSheet(editor: editor, at: p)
-                case .slider(let p): SliderSheet(editor: editor, at: p)
-                case .transformParam(let r, let src, let c):
-                    TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
-                case .matrix(let src): MatrixSheet(editor: editor, sources: src)
-                case .tikz: TikZSheet(editor: editor)
-                case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
-                case .divide(let t): DivideSheet(editor: editor, target: t)
-                case .iteration: IterationSheet(editor: editor)
-                case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
-                case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
-                case .feedback: FeedbackSheet(sketch: editor.sketch)
-                case .recordVideo: RecordVideoSheet(editor: editor)
-                case .plugin(let c, let f): PluginRunSheet(editor: editor, command: c, file: f)
-                case .pluginCode(let c): PluginCodeSheet(editor: editor, command: c)
                 }
             }
         }
+    }
+
+    /// 加上各种弹窗
+    private var board: some View {
+        mainRow
+        .sheet(item: modalSheet) { sheet in
+            switch sheet {
+            case .solid(let p): SolidPickerSheet(editor: editor, at: p)
+            case .slider(let p): SliderSheet(editor: editor, at: p)
+            case .transformParam(let r, let src, let c):
+                TransformParamSheet(editor: editor, rotate: r, sources: src, center: c)
+            case .matrix(let src): MatrixSheet(editor: editor, sources: src)
+            case .tikz: TikZSheet(editor: editor)
+            case .valuePrompt(let v): ValuePromptSheet(editor: editor, prompt: v)
+            case .divide(let t): DivideSheet(editor: editor, target: t)
+            case .iteration: IterationSheet(editor: editor)
+            case .region(let u, let l): RegionSheet(editor: editor, upper: u, lower: l)
+            case .triangleCenters(let a, let b, let c): TriangleCenterSheet(editor: editor, a: a, b: b, c: c)
+            case .feedback: FeedbackSheet(sketch: editor.sketch)
+            case .recordVideo: RecordVideoSheet(editor: editor)
+            case .plugin(let c, let f): PluginRunSheet(editor: editor, command: c, file: f)
+            case .pluginCode(let c): PluginCodeSheet(editor: editor, command: c)
+            }
+        }
+    }
+
+    /// 加上右侧栏、顶栏按钮
+    private var chrome: some View {
+        board
         .onChange(of: settings.value.showInspector) { _, v in showInspector = v }   // 设置里、MCP 改了马上生效
-        .inspector(isPresented: $showInspector) {
+        .inspector(isPresented: Binding(get: { showInspector && !panels.bare }, set: { if !panels.bare { showInspector = $0 } })) {
             InspectorView(editor: editor, assistant: assistant, tab: $inspectorTab, page: $page)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
         }
@@ -196,15 +227,33 @@ struct ContentView: View {
                 }
                 moreMenu
                 if settings.value.toolbarInspector {
-                    Button { showInspector.toggle() } label: { Label("右侧栏", systemImage: "sidebar.right") }
+                    Button(action: toggleInspector) { Label("右侧栏", systemImage: "sidebar.right") }
                         .help("显示 / 隐藏右侧栏" + hint(.toggleInspector))
                 }
             }
         }
+        .onChange(of: editor.inputArea?.isOpen) { _, open in
+            if open == true {
+                if panels.bare { panels.toggleBare() }
+                guard showInspector, room - panels.value.input < BoardPanels.cozy else { return }
+                showInspector = false
+                tucked = true
+            } else if tucked {
+                tucked = false
+                showInspector = true
+            }
+        }
+        .onChange(of: showInspector) { _, on in if on { tucked = false; if panels.bare { panels.toggleBare() } } }
+    }
+
+    var body: some View {
+        chrome
+        // 管理工具栏时“全部工具”一直开着，从里面拖
+        .onChange(of: workspaces.managing) { _, on in if on, panels.bare { panels.toggleBare() }; showsAllTools = on }
         .onChange(of: editor.helpRequest) { _, _ in toggle(.help) }
         .onChange(of: editor.assistantRequest) { _, _ in toggle(.assistant) }
         .onChange(of: editor.revealProperties) { _, _ in page = nil; inspectorTab = 0; showInspector = true }
-        .onChange(of: editor.inspectorRequest) { _, _ in showInspector.toggle() }
+        .onChange(of: editor.inspectorRequest) { _, _ in toggleInspector() }
         .onChange(of: editor.introRequest) { _, _ in showIntro() }
         .onChange(of: editor.guideRequest) { _, _ in guide.start() }
         .onDisappear { guide.end() }
@@ -416,6 +465,7 @@ struct NewSpaceBoardButton: View {
 }
 
 struct EditorCommands: Commands {
+    @ObservedObject private var panels = BoardPanels.shared
     @FocusedObject var editor: EditorModel?
     /// 前面的窗口是三维画板时：缩放、标准视图、坐标轴、AI 助手几项归它
     @FocusedObject var space: SpaceEditorModel?
@@ -444,12 +494,13 @@ struct EditorCommands: Commands {
 
     /// “构造”“变换”菜单：图标、名字、快捷键，选了就换成那个工具
     @ViewBuilder
-    private func toolItems(_ groups: [[Tool]]) -> some View {
-        ForEach(Array(groups.enumerated()), id: \.offset) { i, g in
-            if i > 0 { Divider() }
+    private func toolItems(_ menu: (title: String, groups: [[Tool]])) -> some View {
+        Toggle("展开成浮窗", isOn: Binding(get: { panels.isOpen(menu.title) }, set: { _ in panels.toggle(menu.title) })).disabled(editor == nil)
+        ForEach(Array(menu.groups.enumerated()), id: \.offset) { _, g in
+            Divider()
             ForEach(g) { t in
                 let combo = shortcuts.combo(t), key = combo?.menuShortcut
-                Button { editor?.run(.tool(t)) } label: {
+                Button { editor?.use(t) } label: {
                     Label { Text(t.menuName + (key == nil ? combo.map { "（\($0.display)）" } ?? "" : "")) } icon: { if let i = ToolMenuIcon.image(t) { Image(nsImage: i) } }
                 }
                 .labelStyle(.titleAndIcon).keyboardShortcut(key).disabled(editor == nil)
@@ -506,6 +557,9 @@ struct EditorCommands: Commands {
             Divider()
             Button("设置快捷键…") { SettingsWindow.show(.shortcuts) }
         }
+        CommandGroup(after: .saveItem) {
+            Button("画板改名…") { BoardTabs.askName(NSApp.keyWindow) }.disabled(editor == nil && space == nil)
+        }
         CommandGroup(after: .importExport) {
             if let space {
                 PutOnBoardMenu(editor: space)
@@ -523,8 +577,8 @@ struct EditorCommands: Commands {
             item(.exportVideo)
         }
         Group {   // 一处最多写十组菜单
-            CommandMenu(Tool.menus[0].title) { toolItems(Tool.menus[0].groups) }
-            CommandMenu(Tool.menus[1].title) { toolItems(Tool.menus[1].groups) }
+            CommandMenu(Tool.menus[0].title) { toolItems(Tool.menus[0]) }
+            CommandMenu(Tool.menus[1].title) { toolItems(Tool.menus[1]) }
             CommandMenu("插件") {
                 PluginMenuItems(editor: editor)
                 Divider()
@@ -551,6 +605,8 @@ struct EditorCommands: Commands {
             viewItem(.zoomOut)
             viewItem(.standardView)
             viewItem(.zoomFit)
+            Button("管理工具栏…") { WorkspaceStore.shared.beginManaging() }.disabled(editor == nil && space == nil)
+            viewItem(.canvasOnly, title: panels.bare ? "退出“只看画布”" : nil)
             viewItem(.assistant)
             item(.toggleInspector)
             item(.motionConsole, title: editor?.showMotionConsole == true ? "隐藏运动控制台" : "显示运动控制台")

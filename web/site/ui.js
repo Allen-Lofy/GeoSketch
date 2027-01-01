@@ -214,21 +214,27 @@ const makers = {
     L.sections.forEach((sec, s) => {
       const h = el('div', 'lhead'), name = el('input'); name.type = 'text'; name.value = sec.name; name.dataset.k = r.k + '#name' + s; name.setAttribute('aria-label', '分栏名字')
       name.onchange = () => send({ op: 'rename', s, name: name.value })
+      const fixed = s < L.fixedSections, standard = L.fixedSections > 0
+      if (standard) name.readOnly = true
       const btn = (txt, tip, o, off) => { const b = el('button', '', txt); b.title = tip; b.disabled = !!off; b.onclick = () => send(o); return b }
-      h.append(name, btn('↑', '上移这一栏', { op: 'moveSection', s, d: -1 }, s === 0), btn('↓', '下移这一栏', { op: 'moveSection', s, d: 1 }, s === L.sections.length - 1),
+      h.append(name)
+      if (fixed) h.append(el('span', 'lfix', '固定'))
+      else if (standard) h.append(btn('清空', '去掉自选的工具', { op: 'removeSection', s }))
+      else h.append(btn('↑', '上移这一栏', { op: 'moveSection', s, d: -1 }, s === 0), btn('↓', '下移这一栏', { op: 'moveSection', s, d: 1 }, s === L.sections.length - 1),
         btn('删除', '删除这一栏（里面的工具挪到右边“未用的工具”）', { op: 'removeSection', s }))
-      const groups = el('div', 'lgroups')
+      const groups = el('div', fixed ? 'lgroups fixed' : 'lgroups')
       sec.groups.forEach((g, gi) => {
+        if (fixed) { const z = el('div', 'lzone'); for (const t of g) { const c = chip(t); c.draggable = false; z.append(c) } groups.append(z); return }
         const z = zone('', t => send({ op: 'move', t, kind: 'group', s, g: gi }))
         for (const t of g) z.append(chip(t, x => send({ op: 'move', t: x, kind: 'group', s, g: gi, before: t })))
         groups.append(z)
       })
-      const n = zone('lnew', t => send({ op: 'move', t, kind: 'new', s })); n.textContent = '+'; n.title = '拖到这里另起一组'; groups.append(n)
+      if (!fixed) { const n = zone('lnew', t => send({ op: 'move', t, kind: 'new', s })); n.textContent = '+'; n.title = '拖到这里另起一组'; groups.append(n) }
       main.append(h, groups)
     })
     const b = el('div', 'row btns'), add = el('button', '', '新建分栏'), reset = el('button', '', '恢复默认排列')
     add.onclick = () => send({ op: 'addSection' }); reset.disabled = !L.custom; reset.onclick = () => send({ op: 'reset' }); reset.title = '按默认的分栏、分组重新排（显示哪些工具不变）'
-    b.append(add, reset); main.append(b)
+    b.append(...(L.fixedSections ? [] : [add]), reset); main.append(b)
     side.append(hint, el('div', 'lhead', `未用的工具（${L.pool.length}）`))
     const pool = zone('lall', t => send({ op: 'move', t, kind: 'pool' }))
     for (const t of L.pool) pool.append(chip(t, x => send({ op: 'move', t: x, kind: 'pool' })))

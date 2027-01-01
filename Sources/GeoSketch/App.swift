@@ -45,6 +45,7 @@ struct GeoSketchApp: App {
         FilmTool.runIfRequested()
         #endif
         // 打开 App 直接是一张新画板，不先弹出选文件的窗口
+        BoardPanels.shared.start()
         UserDefaults.standard.register(defaults: ["NSShowAppCentricOpenPanelInsteadOfUntitledFile": false])
     }
 

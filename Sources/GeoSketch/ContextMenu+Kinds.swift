@@ -239,6 +239,28 @@ extension EditorModel {
         return [center, takePoint(id, at: p), start(.tangent, "过点作切线…", id), radius, .submenu("内接正多边形", shapes)]
     }
 
+    func lineAngleSides(_ a: UUID, _ c: UUID, at hit: Vec2) -> (Double, Double)? {
+        guard let x = geometry[a]?.asLine, let y = geometry[c]?.asLine else { return nil }
+        // 两线上的辅助点取远离交点的一端，位置始终依赖原线。
+        func parameter(_ l: LineGeom) -> Double { l.p.distance(to: hit) > l.point(at: 1).distance(to: hit) ? 0 : 1 }
+        return (parameter(x), parameter(y))
+    }
+
+    static func addLineAngle(_ a: UUID, _ c: UUID, _ u: Double, _ v: Double, bisect: Bool,
+                             in s: inout Sketch, reuse: Bool = false) -> UUID {
+        let left = Definition.pointOnLine(line: a, t: u), right = Definition.pointOnLine(line: c, t: v)
+        let vertex = Definition.intersection(a: a, b: c, branch: 0)
+        if reuse, let old = s.objects.first(where: { o in
+            guard !o.hidden, case .angleBisector(let x, let b, let y) = o.definition else { return false }
+            return (s[b]?.definition == vertex || s[b]?.definition == .intersection(a: c, b: a, branch: 0))
+                && ((s[x]?.definition == left && s[y]?.definition == right) || (s[x]?.definition == right && s[y]?.definition == left))
+        }) { return old.id }
+        let x = s.add(left, hidden: true)
+        let b = s.add(vertex, hidden: true)
+        let y = s.add(right, hidden: true)
+        return s.add(bisect ? .angleBisector(a: x, vertex: b, c: y) : .angleMark(a: x, vertex: b, c: y, radius: 20))
+    }
+
     private func pairActions(_ objs: [GeoObject]) -> [MenuEntry] {
         let ids = objs.map(\.id)
         if let pt = objs.first(where: { $0.kind == .point }), let other = objs.first(where: { $0.kind != .point }) {
@@ -248,20 +270,14 @@ extension EditorModel {
             }
         }
         guard objs.allSatisfy({ [.line,.circle,.function,.conic,.arc].contains($0.kind) }) else { return [] }
-        let g = ids.map { geometry[$0] ?? .undefined }
-        let hits = GeoMath.intersections(g[0], g[1]).compactMap { $0 }
+        let a = ids[0], c = ids[1]
+        let hits = intersectionCandidates(a, c).compactMap { $0 }
         guard let hit = hits.first else { return [.note("交点（当前不相交）")] }
         var m = [construct(.intersection, "交点", ids)]
-        if let x = g[0].asLine, let y = g[1].asLine {
-            // 两线上的辅助点取远离交点的一端，位置始终依赖原线。
-            func parameter(_ l: LineGeom) -> Double { l.p.distance(to: hit) > l.point(at: 1).distance(to: hit) ? 0 : 1 }
-            let u = parameter(x), v = parameter(y)
+        if let (u, v) = lineAngleSides(a, c, at: hit) {
             for bisect in [true,false] {
                 m.append(add(bisect ? "角平分线" : "标夹角") { s in
-                    let a = s.add(.pointOnLine(line: ids[0], t: u), hidden: true)
-                    let b = s.add(.intersection(a: ids[0], b: ids[1], branch: 0), hidden: true)
-                    let c = s.add(.pointOnLine(line: ids[1], t: v), hidden: true)
-                    return s.add(bisect ? .angleBisector(a: a, vertex: b, c: c) : .angleMark(a: a, vertex: b, c: c, radius: 20))
+                    Self.addLineAngle(a, c, u, v, bisect: bisect, in: &s)
                 })
             }
         }

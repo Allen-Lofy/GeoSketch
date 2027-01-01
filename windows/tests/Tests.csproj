@@ -11,6 +11,7 @@
     <Compile Include="../Formats.cs" />
     <Compile Include="../SvgScene.cs" />
     <Compile Include="../Caption.cs" />
+    <Compile Include="../BoardNames.cs" />
     <Compile Include="../TikzWsd.cs" />
     <Compile Include="../TikzWsdData.cs" />
     <Compile Include="../SdeImport.cs" />

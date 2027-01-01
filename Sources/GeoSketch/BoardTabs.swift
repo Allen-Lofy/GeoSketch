@@ -5,12 +5,70 @@ import GeoKernel
 /// 用系统自带的窗口标签：拖出去就是单独的窗口，“窗口”菜单里有合并、移到新窗口
 @MainActor
 enum BoardTabs {
+    /// 已给未存盘文稿定下的名字（自动编号、题目导入、手动改名）；防止 SwiftUI 把标题刷回“未命名”
+    private static let named = NSMapTable<NSDocument, NSString>.weakToStrongObjects()
+    /// 已经处理过初始起名的文稿（含打开的文件、.ggb、已编号的）
+    private static let handled = NSHashTable<NSDocument>.weakObjects()
+    /// 观察窗口标题变化，不用轮询
+    private static let titleObservers = NSMapTable<NSWindow, NSKeyValueObservation>.weakToStrongObjects()
+    private static var guarding = false
+
+    /// 没存过盘的新画板的名字：“图纸 1”“图纸 2”…，取没在用的最小正整数
+    nonisolated static func freeName(_ used: [String]) -> String {
+        let set = Set(used)
+        var n = 1
+        while set.contains("图纸 \(n)") { n += 1 }
+        return "图纸 \(n)"
+    }
+
+    /// 还没存成文件的画板可以改名
+    static func canRename(_ window: NSWindow?) -> Bool {
+        guard let window, let d = document(of: window) else { return false }
+        return d.fileURL == nil
+    }
+
+    /// 弹出小窗口改没存过盘的画板的名字；已经存成文件的不弹，在状态栏提示
+    static func askName(_ window: NSWindow?) {
+        guard let window, let d = document(of: window) else { return }
+        guard d.fileURL == nil else {
+            notify(window, "已经存成文件，在访达里或用“文件 → 重新命名”改名")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "给画板改名"
+        alert.informativeText = "存盘时会用它作为默认文件名。"
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = d.displayName ?? window.title
+        field.placeholderString = "输入画板名字"
+        field.lineBreakMode = .byTruncatingTail
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return }
+            MainActor.assumeIsolated {
+                name(d, title)
+                OpenBoards.shared.refresh()
+            }
+        }
+        alert.window.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+
     /// 画布进窗口时调用（这时窗口还没显示出来，系统显示它时会并进现有窗口）
     static func adopt(_ window: NSWindow?) {
         guard let window, window.tabbingMode != .preferred else { return }
         window.tabbingMode = .preferred
         // 二维、三维画板可以并在一起
         window.tabbingIdentifier = "GeoSketch.board"
+        watchTitle(window)
+        if !nameIfNeeded(window) {
+            // SwiftUI 有时在视图进窗口后才把文稿挂上：下一轮主线程再补一次
+            DispatchQueue.main.async { [weak window] in if let window { _ = nameIfNeeded(window) } }
+        }
         showBar(window)
         // 已经显示出来了（SwiftUI 先开窗口后放内容）：自己并
         if window.isVisible { join(window) }
@@ -108,10 +166,108 @@ enum BoardTabs {
         g.insertWindow(w, at: k + 1)
     }
 
-    /// 还没存过盘的画板先用题目的名字，存盘时也用它作文件名
-    private static func name(_ d: NSDocument, _ title: String) {
+    /// 还没存过盘的画板先用指定名字（题目导入、手动改名），存盘时也用它作文件名
+    static func name(_ d: NSDocument, _ title: String) {
         guard d.fileURL == nil else { return }
+        handled.add(d)
+        named.setObject(title as NSString, forKey: d)
+        if let w = window(of: d) { watchTitle(w) }
+        applyName(d, title)
+    }
+
+    // MARK: 起名和标题保持
+
+    private static func document(of window: NSWindow) -> NSDocument? {
+        if let d = window.windowController?.document as? NSDocument { return d }
+        return NSDocumentController.shared.document(for: window)
+    }
+
+    /// 首次进窗口时给没存过盘、还没起过名的画板分配“图纸 N”
+    @discardableResult
+    private static func nameIfNeeded(_ window: NSWindow) -> Bool {
+        guard let d = document(of: window) else { return false }
+        guard !handled.contains(d) else { return true }
+        handled.add(d)
+        guard d.fileURL == nil, isUntitled(d) else { return true }
+        let title = freeName(usedNames(excluding: d))
+        named.setObject(title as NSString, forKey: d)
+        applyName(d, title)
+        return true
+    }
+
+    private static func applyName(_ d: NSDocument, _ title: String) {
+        guarding = true
+        defer { guarding = false }
         d.displayName = title
         d.windowControllers.forEach { $0.synchronizeWindowTitleWithDocumentName() }
+        for w in d.windowControllers.compactMap(\.window) where w.title != title { w.title = title }
+    }
+
+    private static func watchTitle(_ window: NSWindow) {
+        guard titleObservers.object(forKey: window) == nil else { return }
+        let obs = window.observe(\.title, options: [.new]) { w, _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { syncTitle(w) }
+            } else {
+                DispatchQueue.main.async { [weak w] in if let w { syncTitle(w) } }
+            }
+        }
+        titleObservers.setObject(obs, forKey: window)
+    }
+
+    private static func syncTitle(_ window: NSWindow) {
+        guard !guarding, let d = document(of: window) else { return }
+        if d.fileURL != nil {
+            // 存成文件后由系统跟着文件名走，不再干涉
+            named.removeObject(forKey: d)
+            return
+        }
+        if let expected = named.object(forKey: d) as String? {
+            let title = window.title
+            // SwiftUI 的 DocumentGroup 有时会把标题刷回“未命名”：补回去
+            if title != expected, isDefaultName(title, draft: d.defaultDraftName()) || d.displayName == expected {
+                applyName(d, expected)
+            } else if let cur = d.displayName, !cur.isEmpty, cur != expected, !isDefaultName(cur, draft: d.defaultDraftName()) {
+                named.setObject(cur as NSString, forKey: d)
+            }
+        } else if !handled.contains(d) {
+            _ = nameIfNeeded(window)
+        }
+    }
+
+    private static func usedNames(excluding d: NSDocument) -> [String] {
+        var names: [String] = []
+        for doc in NSDocumentController.shared.documents where doc !== d {
+            if let n = doc.displayName, !n.isEmpty { names.append(n) }
+            if let url = doc.fileURL {
+                let stem = url.deletingPathExtension().lastPathComponent
+                if !stem.isEmpty { names.append(stem) }
+            }
+            if let t = window(of: doc)?.title, !t.isEmpty { names.append(t) }
+        }
+        return names
+    }
+
+    private static func isUntitled(_ d: NSDocument) -> Bool {
+        guard d.fileURL == nil else { return false }
+        return isDefaultName(d.displayName ?? "", draft: d.defaultDraftName())
+    }
+
+    private static func isDefaultName(_ name: String, draft: String) -> Bool {
+        if name.isEmpty { return true }
+        for base in [draft, "未命名", "Untitled"] where !base.isEmpty {
+            if name == base { return true }
+            if name.hasPrefix(base + " "), Int(name.dropFirst(base.count + 1)) != nil { return true }
+        }
+        return false
+    }
+
+    private static func notify(_ window: NSWindow, _ message: String) {
+        func walk(_ v: NSView) -> Bool {
+            if let c = v as? CanvasNSView { c.editor.status.message = message; return true }
+            if let s = v as? SpaceCanvasNSView { s.editor.status.message = message; return true }
+            return v.subviews.contains(where: walk)
+        }
+        if let root = window.contentView { _ = walk(root) }
     }
 }

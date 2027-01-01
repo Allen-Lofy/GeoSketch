@@ -41,7 +41,8 @@ import GeoKernel
         let a = ShortcutAction.tool(.trim)
         _ = s.shortcuts.assign(KeyCombo("x", []), to: a)
         #expect(s.dirty && sc.combo(a) == nil)
-        let id = s.workspaces.currentID
+        let id = ToolWorkspace.common.id   // 标准模式不能改名
+        ws.currentID = id; s.workspaces.currentID = id
         s.workspaces.change { $0.update(id) { $0.name = "我的" } }
         #expect(ws.current.name != "我的")
         s.save()

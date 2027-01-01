@@ -496,7 +496,10 @@ async function checkSpaceToolbar(page) {
   const before = await bar(); assert.equal(before.length, 31)
   await page.locator('#palette button[data-t="text"]').click({ button: 'right' })
   assert.equal(await page.locator('.menu .mt', { hasText: '编辑三维工具栏' }).count(), 0)      // 点在工具上只有和它有关的
-  await page.getByText('从工具栏去掉“LaTeX 文本”').click()
+  assert.equal(await page.locator('.menu .mt', { hasText: '去掉' }).count(), 0)               // 平时去不掉，免得误点
+  await page.locator('.menu .mt', { hasText: '管理工具栏' }).click(); await page.locator('#managebar').waitFor()
+  await page.click('#palette [data-t="text"] .minus'); await page.locator('#managebar .pool button').waitFor()
+  await page.locator('#managebar button', { hasText: '完成' }).click(); await page.locator('#managebar').waitFor({ state: 'detached' })
   await page.locator('#palette button[data-t="text"]').waitFor({ state: 'detached' })
   await page.evaluate(() => document.getElementById('palette').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 200 })))
   await page.getByText('编辑三维工具栏…').click()
@@ -899,11 +902,11 @@ async function checkUpgrade(browser) {
     await open(); assert.equal(await ws(), '常用')
     await page.locator('.g-card b', { hasText: '界面重新排过了' }).waitFor()
     if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/w-ask.png' })
-    await page.getByRole('button', { name: yes ? '换成“标准”' : '保持原来的' }).click()
-    await page.locator('.g-card b', { hasText: '选工具' }).waitFor(); assert.equal(await ws(), yes ? '标准' : '常用')
+    await page.getByRole('button', { name: yes ? '换成标准模式' : '保持原来的' }).click()
+    await page.locator('.g-card b', { hasText: '选工具' }).waitFor(); assert.equal(await ws(), yes ? '标准模式' : '常用')
     await page.getByRole('button', { name: '跳过' }).click(); await page.locator('#guide').waitFor({ state: 'detached' })
     await open(); await page.waitForTimeout(300)
-    assert.equal(await page.locator('#guide').count(), 0); assert.equal(await ws(), yes ? '标准' : '常用')
+    assert.equal(await page.locator('#guide').count(), 0); assert.equal(await ws(), yes ? '标准模式' : '常用')
     await ctx.close()
   }
 }
@@ -913,7 +916,7 @@ async function checkMenusAndSingle(page, native) {
   const menu = page.locator('.menu'), cells = () => page.locator('#palette button').evaluateAll(l => l.map(b => b.dataset.t)), fly = page.locator('.fly'), tool = () => page.evaluate(() => geo.call('state', { p: [0, 0] }).tool)
   const shot = async n => { if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/' + n + (native ? '-win' : '') + '.png' }) }
   await page.click('#menus [data-m="构造"]'); await menu.waitFor(); await shot('bar-menu')
-  assert.deepEqual((await menu.locator('.mt').allInnerTexts()).slice(0, 4), ['中点', '等分点', '交点', '垂线']); assert.ok(await menu.locator('.mi path, .mi circle').count() > 10)
+  assert.deepEqual((await menu.locator('.mt').allInnerTexts()).slice(0, 5), ['展开成浮窗', '中点', '等分点', '交点', '垂线']); assert.ok(await menu.locator('.mi path, .mi circle').count() > 10)
   await page.hover('#menus [data-m="变换"]'); await menu.locator('.mt', { hasText: '自由变换' }).waitFor(); assert.equal(await menu.count(), 1); assert.equal(await page.locator('#menus .open').innerText(), '变换')
   await page.click('#menus [data-m="变换"]'); assert.equal(await menu.count(), 0); assert.equal(await page.locator('#menus .open').count(), 0)
   await page.click('#menus [data-m="构造"]'); await menu.locator('.mt', { hasText: '平行线' }).click(); assert.equal(await tool(), 'parallel')
@@ -941,7 +944,7 @@ async function checkMenusAndSingle(page, native) {
 
 // Windows：第一行顶栏，第二行标签；切换、关闭、换位置、改名、拖动窗口都交给窗口那边
 async function checkTabs(page) {
-  const tabs = page.locator('#tabs .tab'), log = async () => page.evaluate(() => host.log.splice(0).filter(l => l[0] !== 'title' || l[1].name !== '未命名')), item = t => page.locator('.menu .mt', { hasText: t }).first()
+  const tabs = page.locator('#tabs .tab'), log = async () => page.evaluate(() => host.log.splice(0).filter(l => l[0] !== 'title' || l[1].name !== '图纸 1')), item = t => page.locator('.menu .mt', { hasText: t }).first()
   const box = q => page.locator(q).first().boundingBox(), names = () => page.locator('#tabs .tab span').allInnerTexts()
   // 按钮的大小跟着网页；引导开着时一起变暗，结束后恢复
   const start = await log(); assert.deepEqual(start[0], ['window', { op: 'scale', scale: 1.25 }]); assert.deepEqual(start.slice(1).map(l => l[1].op + l[1].v), ['dim60', 'dim0', 'dim60', 'dim0'])
@@ -983,7 +986,7 @@ async function checkLayout(page, native) {
   const bar = () => page.locator('#palette button').evaluateAll(l => l.map(b => b.dataset.t)), item = t => page.locator('.menu .mt', { hasText: t }).first()
   const visible = id => page.locator('#' + id).isVisible(), ws = () => page.evaluate(() => geo.call('workspaces').find(w => w[2] === '1')[1])
   let first = await bar()
-  assert.equal(await ws(), '标准'); assert.equal(first.length, 22); assert.deepEqual(first.slice(0, 4), ['trim', 'select', 'ellipse', 'point'])
+  assert.equal(await ws(), '标准模式'); assert.equal(first.length, 22); assert.deepEqual(first.slice(0, 4), ['trim', 'select', 'ellipse', 'point'])
   assert.equal(await page.locator('#palette [data-t="segment"] .tname').innerText(), '线段')
   for (const id of ['b-motion', 'b-help']) assert.ok(!await visible(id), id)
   // 新用户：六步引导，不问工作区；演示时工具栏临时换成“立体几何”，演示完换回来，设置没动
@@ -994,7 +997,7 @@ async function checkLayout(page, native) {
   await next(); await page.locator('#palette [data-t="section"]').waitFor(); assert.ok(await visible('toolpanel')); await page.locator('#palette [data-t="triangleCenters"]').waitFor()
   await page.keyboard.press('ArrowRight'); await page.locator('.g-card b', { hasText: '放进试卷' }).waitFor(); assert.ok(!await visible('toolpanel'))
   await next(); await page.locator('#guide').waitFor({ state: 'detached' }); await page.waitForTimeout(60)
-  assert.deepEqual(await bar(), first); assert.equal(await ws(), '标准')
+  assert.deepEqual(await bar(), first); assert.equal(await ws(), '标准模式')
   assert.equal(await page.evaluate(() => geo.call('guide').length), 0)                 // 看过就不再来
   await page.click('#b-more'); await item('新手引导').click(); await page.locator('#guide').waitFor(); await page.keyboard.press('Escape'); await page.locator('#guide').waitFor({ state: 'detached' })
   await page.locator('#blank').waitFor()
@@ -1011,8 +1014,8 @@ async function checkLayout(page, native) {
   await page.keyboard.press('Escape'); assert.equal(await page.locator('#tp-list h3').count(), 6)
   await page.keyboard.press('Escape'); assert.ok(!await visible('toolpanel'))
   await page.click('#b-tools'); await page.mouse.click(1000, 300); assert.ok(!await visible('toolpanel'))
-  // 拖到“中点”上：放在它后面；右键去掉；恢复
-  await page.click('#b-tools'); await page.locator('#tp-list [data-t="solid"]').dragTo(page.locator('#palette [data-t="midpoint"]'))
+  // 平时拖不动；管理工具栏时拖到“中点”右半边，放在它后面；右键去掉；恢复
+  await page.click('#b-tools'); assert.ok(!await page.locator('#tp-list [data-t="solid"]').evaluate(b => b.draggable)); await page.click('#tp-manage'); await page.locator('#managebar').waitFor(); await page.locator('#tp-list [data-t="solid"]').dragTo(page.locator('#palette [data-t="midpoint"]'), { targetPosition: { x: 40, y: 20 } })
   await page.locator('#palette [data-t="solid"]').waitFor()
   let now = await bar(); assert.equal(now.indexOf('solid'), now.indexOf('midpoint') + 1); assert.ok(await visible('toolpanel'))
   await page.locator('#tp-list [data-t="solid"].pinned').click({ button: 'right' }); await item('从工具栏去掉').click()
@@ -1022,9 +1025,9 @@ async function checkLayout(page, native) {
   await page.locator('#tp-ws .chip.on').click({ button: 'right' }); await item('删除').click()
   await page.locator('#tp-ws .chip', { hasText: '简洁' }).click()
   await page.locator('#tp-list [data-t="solid"]').click({ button: 'right' }); await item('放进工具栏').click(); await page.locator('#palette [data-t="solid"]').waitFor()
-  await page.locator('#tp-ws .chip.on', { hasText: '简洁' }).click({ button: 'right' }); await item('恢复').click(); await page.waitForTimeout(50); assert.deepEqual(await bar(), first)
+  await page.locator('#tp-ws .chip.on', { hasText: '简洁' }).click({ button: 'right' }); await item('恢复').click(); await page.locator('#palette [data-t="solid"]').waitFor({ state: 'detached' })
   await page.click('#tp-names'); await page.locator('.tname').first().waitFor({ state: 'hidden' }); await page.click('#tp-names')
-  await page.keyboard.press('Escape')
+  await page.locator('#managebar button', { hasText: '完成' }).click(); await page.locator('#managebar').waitFor({ state: 'detached' }); assert.ok(!await visible('toolpanel')); assert.deepEqual(await bar(), first)
   // 单击空白处，在画板属性里开关坐标轴、网格，各管各的；全关了再开不会多出一套
   const sw = n => page.locator('#p-i .tog', { hasText: n }).filter({ hasNotText: '对齐' }).locator('input').first(), axes = () => page.evaluate(() => [...document.querySelectorAll('#p-i .tog')].filter(x => /^(坐标轴|网格)/.test(x.textContent)).map(x => x.querySelector('input').checked).join())
   assert.equal(await axes(), 'false,false')

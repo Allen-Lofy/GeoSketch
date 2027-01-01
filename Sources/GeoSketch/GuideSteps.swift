@@ -30,7 +30,7 @@ struct GuideStep: Codable, Identifiable {
         var out: [GuideStep] = []
         if asks {
             out.append(.init(id: .ask, title: "界面重新排过了",
-                             body: "工具栏可以换成新的“标准”：常用的收成两列，尺规构造和变换在菜单栏里，其余都在“全部工具”里。你现在用的“\(ws.name)”会留着，随时能换回来。"))
+                             body: "工具栏可以换成“标准模式”：上面的工具位置固定，最下面一栏可以自己排。尺规构造和变换在菜单栏里。你现在用的“\(ws.name)”会留着，随时能换回来。"))
         }
         out += [
             .init(id: .tools, title: "选工具，到画布上点",
@@ -39,13 +39,13 @@ struct GuideStep: Codable, Identifiable {
             .init(id: .snap, title: "点会自己吸过去",
                   body: "拖点时自动吸到网格和对齐线。按住 \(s.relationKey.name) 吸中点、垂足、平行；按住 \(s.directionKey.name) 吸水平、竖直和四心。不想吸就按住 \(s.pauseKey.name)。这些键在“设置 → 吸附”里能改。"),
             .init(id: .tips, title: "不会用？指着它停一下", body: "会出来用法和小图。所有工具的说明在“更多”（⋯）→“说明”里，可以搜。", tool: first(s.toolbarSingle ? [.point] : [.perpendicular, .midpoint, .segment])),
-            .init(id: .workspace, title: "换工作区", body: "一套工作区就是一套工具。讲立体几何时换成“立体几何”，左边整套换掉，画好的图不变。少哪个工具，从这里拖到左边；不要的，在工具栏里右键去掉。"),
+            .init(id: .workspace, title: "换工作区", body: "一套工作区就是一套工具。讲立体几何时换成“立体几何”，左边整套换掉，画好的图不变。少哪个工具，先点“管理工具栏”，再从这里拖到左边；不要的点 −。"),
             .init(id: .export, title: "放进试卷", body: "右上角的“导出”。打印前先打开“黑白（打印用）”，线条才是实的。直接按 ⌘C 也能贴进 Word。"),
         ]
         return out
     }
 
-    /// 要不要问：以前用过，而且现在不是“标准”
+    /// 要不要问：以前用过，而且现在用的不是折叠的标准模式
     @MainActor
     static func asks(_ defaults: UserDefaults = .standard) -> Bool {
         WorkspaceStore.usedBefore(defaults) && !(WorkspaceStore.shared.currentID == ToolWorkspace.standard.id && SettingsStore.shared.value.toolbarFolds)

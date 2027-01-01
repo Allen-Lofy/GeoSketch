@@ -150,8 +150,40 @@ import GeoKernel
         #expect(message(["op": "workspace.change", "action": "x"]).contains("action"))
         _ = try call(["op": "workspace.change", "action": "restore"])
         #expect(p.workspaces.state["builtin.common"] == .common)
-        for x in p.workspaces.all.dropLast() { _ = try call(["op": "workspace.change", "action": "delete", "workspace": x.id]) }
-        #expect(message(["op": "workspace.change", "action": "delete", "workspace": p.workspaces.all[0].id]).contains("至少要留"))
+        for x in p.workspaces.all where x.fixedSections == 0 { _ = try call(["op": "workspace.change", "action": "delete", "workspace": x.id]) }
+        #expect(p.workspaces.all == [.standard])
+        #expect(message(["op": "workspace.change", "action": "delete", "workspace": "标准模式"]).contains("固定"))
+    }
+
+    @Test func standardModeRules() throws {
+        let base = ToolWorkspace.standard
+        func request(_ args: [String: Any]) -> [String: Any] {
+            ["op": "workspace.change", "action": "update", "workspace": "标准"].merging(args) { $1 }
+        }
+        let failure = "标准模式上面的部分是固定的，不能改。可以在“自选”里加减工具，或者先用 create 另建一套再改"
+        for args: [String: Any] in [
+            ["name": "换名字"], ["action": "delete"], ["remove": ["点"], "add": ["grid"]], ["tools": ["slider"]],
+            ["group": ["slider", "circle"]], ["ungroup": ["fixedSegment"]],
+            ["sections": [[String: Any]]()],
+            ["sections": [["name": "作图和曲线", "groups": [["point"]]]]],
+            ["sections": [["name": "自选", "groups": [["point", "custom"]]]]],
+        ] { #expect(message(request(args)) == failure) }
+        #expect(p.workspaces.state[base.id] == base)
+        _ = try call(request(["add": ["grid", "frame"], "remove": ["locus"], "use": true]))
+        #expect(p.workspaces.currentID == base.id)
+        #expect(p.workspaces.current.layout.last?.groups == [["slider"], ["custom"], ["grid"], ["frame"]])
+        _ = try call(request(["group": ["grid", "frame"]]))
+        #expect(p.workspaces.current.layout.last?.groups.last == ["grid", "frame"])
+        let sections = base.layout.prefix(2).map { ["name": $0.name, "groups": $0.groups] as [String: Any] }
+        _ = try call(request(["sections": sections + [["name": "自选", "groups": [["frame"], ["grid"]]]]]))
+        #expect(p.workspaces.current.layout.last?.groups == [["frame"], ["grid"]])
+        let out = try call(request(["sections": [["name": "自选", "groups": [[String]]()]]]))
+        let items = try #require(out["workspaces"] as? [[String: Any]])
+        let standard = try #require(items.first { $0["id"] as? String == base.id })
+        #expect(standard["fixed"] as? [String] == base.layout.prefix(2).flatMap(\.tools))
+        #expect(p.workspaces.current.layout.last?.groups == [])
+        _ = try call(request(["action": "restore"]))
+        #expect(p.workspaces.current == base)
     }
 
     @Test func shortcuts() throws {

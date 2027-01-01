@@ -14,6 +14,12 @@ struct SpaceContentView: View {
     @State private var page: SidePage?
     @StateObject private var assistant = Assistant()
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var panels = BoardPanels.shared
+    @ObservedObject private var workspaces = WorkspaceStore.shared
+
+    private func toggleInspector() {
+        if panels.bare { panels.toggleBare(); showInspector = true } else { showInspector.toggle() }
+    }
 
     /// 顶栏的 ✦ 按钮、⌘K：打开 / 关闭 AI 助手
     private func toggleAssistant() {
@@ -32,16 +38,17 @@ struct SpaceContentView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            SpaceToolPalette(editor: editor)
-            Divider()
+            if !panels.bare { SpaceToolPalette(editor: editor); Divider() }
             if editor.showsProblem { ProblemPanel(host: editor) }
             VStack(spacing: 0) {
                 if let tid = editor.sketch.templateID { TemplateEditBanner(editor: editor, document: document, templateID: tid) }
                 SpaceCanvasRepresentable(editor: editor)
+                    .overlay(alignment: .top) { BareHint() }
+                    .overlay(alignment: .top) { if workspaces.managing { ManageBar(space: true) { editor.status.message = $0 } } }
                     .overlay(alignment: .bottom) {
                         if editor.showMotion { SpaceMotionConsole(editor: editor).padding(10) }
                     }
-                SpaceBottomBar(editor: editor, status: editor.status)
+                if !panels.bare { SpaceBottomBar(editor: editor, status: editor.status) }
             }
         }
         .sheet(item: $editor.activeSheet) { sheet in
@@ -57,7 +64,8 @@ struct SpaceContentView: View {
         }
         .sheet(item: $editor.editRequest) { req in SpaceLabelSheet(editor: editor, request: req) }
         .onChange(of: settings.value.showInspector) { _, v in showInspector = v }   // 设置里、MCP 改了马上生效
-        .inspector(isPresented: $showInspector) {
+        .onChange(of: showInspector) { _, on in if on, panels.bare { panels.toggleBare() } }
+        .inspector(isPresented: Binding(get: { showInspector && !panels.bare }, set: { if !panels.bare { showInspector = $0 } })) {
             SpaceSidePanel(editor: editor, assistant: assistant, page: $page)
                 .inspectorColumnWidth(min: 250, ideal: 280, max: 420)
         }
@@ -100,7 +108,7 @@ struct SpaceContentView: View {
                 } label: { Label("更多", systemImage: "ellipsis") }
                 .menuIndicator(.hidden).help("坐标轴、网格、运动、说明、设置")
                 .popover(isPresented: $showHelp, arrowEdge: .bottom) { SpaceHelpPopover() }
-                Button { showInspector.toggle() } label: { Label("右侧栏", systemImage: "sidebar.right") }
+                Button(action: toggleInspector) { Label("右侧栏", systemImage: "sidebar.right") }
                     .help("显示 / 隐藏右侧栏")
             }
         }

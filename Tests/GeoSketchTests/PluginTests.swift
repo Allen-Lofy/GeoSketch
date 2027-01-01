@@ -46,6 +46,7 @@ import GeoKernel
         let store = PluginStore.shared, before = (store.mine.tools, store.currentID)
         let ws = WorkspaceStore.shared, w0 = (ws.state, ws.currentID)
         defer { store.changeMine { $0 = before.0 }; store.currentID = before.1; ws.replace(w0.0, current: w0.1) }
+        ws.currentID = ToolWorkspace.common.id   // 标准模式里放进“自选”，不单独成栏
         store.changeMine { $0 = [circum] }
         store.currentID = circum.id
         let e = try makeEditor("P = (-3, 0)")
@@ -199,7 +200,9 @@ import GeoKernel
 
     /// 装、停用、移除：工具栏、快捷键、设置都跟着走
     @Test func installingAPlugin() throws {
-        let store = PluginStore.shared, ws = WorkspaceStore.shared, st = SettingsStore.shared, keys = ShortcutStore.shared
+        let store = PluginStore.shared, ws = WorkspaceStore.shared, st = SettingsStore.shared, keys = ShortcutStore.shared, used = ws.currentID
+        defer { ws.currentID = used }
+        ws.currentID = ToolWorkspace.common.id
         let before = (store.currentID, ws.state, ws.currentID, st.value, keys.overrides)
         defer {
             for id in ["test.p"] { store.remove(id) }
@@ -219,6 +222,11 @@ import GeoKernel
         _ = try plan.install(into: e, preset: false)
         #expect(e.tool == .plugin("test.t") && st.value == before.3 && ws.currentID == before.2 && ws.current.tools.contains(raw) && ws.state["builtin.all"]!.tools.contains(raw))
         #expect(ws.current.layout.last?.name == "测试" && ws.current.layout.last?.groups.count == 2)
+        // 标准模式：进“自选”，固定的部分不动；一个插件最多占四格
+        ws.currentID = ToolWorkspace.standard.id
+        ws.show(["test.t", "test.u"])
+        #expect(ws.current.layout.dropLast() == ToolWorkspace.standard.layout.dropLast() && ws.current.layout.last!.groups.suffix(2) == [[raw], [Tool.plugin("test.u").rawValue]])
+        ws.currentID = ToolWorkspace.common.id
         #expect(keys.combo(.plugin("test.t")) == KeyCombo("9", [.shift, .command]) && keys.combo(.plugin("test.u")) == nil && keys.combo(.select) == KeyCombo("v"))
         #expect(keys.assign(KeyCombo("7", [.shift, .command]), to: .tool(.plugin("test.u"))) == .done)
         // 停用：按钮、快捷键没了，位置和设过的快捷键留着

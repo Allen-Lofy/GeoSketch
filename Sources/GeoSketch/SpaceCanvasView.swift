@@ -130,7 +130,11 @@ final class SpaceCanvasNSView: NSView, NSMenuItemValidation {
 
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 49 { spaceDown = true; updateCursor(); return }          // 空格：按住拖动平移
-        if e.keyCode == 53 { editor.cancelSession(); return }                    // Esc
+        if e.keyCode == 53 {                                                     // Esc：手上没事了才退出“只看画布”
+            if BoardPanels.shared.bare, editor.tool == .select, editor.selection.isEmpty, editor.pending.isEmpty { BoardPanels.shared.toggleBare() }
+            else { editor.cancelSession() }
+            return
+        }
         if e.keyCode == 51 || e.keyCode == 117 { editor.deleteSelection(); return }
         if e.modifierFlags.intersection([.command, .control, .option]).isEmpty,
            let ch = e.charactersIgnoringModifiers?.lowercased(),

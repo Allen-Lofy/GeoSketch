@@ -34,7 +34,7 @@ namespace GeoSketch
         DateTime? asked;
 
         /// 标签上的名字；有没有没存的改动
-        public string Title { get; private set; } = "未命名";
+        public string Title { get; private set; } = BoardNames.Default;
         public bool Changed { get; private set; }
         /// 对应的文件；还没存过为空
         public string FilePath { get; private set; } = "";
@@ -46,12 +46,12 @@ namespace GeoSketch
         /// 网页里的标签栏、顶栏要窗口做的事（MainWindow.FromPage）
         public Func<Board, string, Args, object> Ask;
 
-        public Board(int slot, bool first, Document initial)
+        public Board(int slot, bool first, Document initial, string title = null)
         {
             Slot = slot;
             this.first = first;
             this.initial = initial;
-            if (initial?.Name is string n && n != "") Title = Path.GetFileNameWithoutExtension(n);
+            Title = !string.IsNullOrEmpty(title) ? title : BoardNames.Pick(initial?.Path, initial?.Name, null);
             FilePath = initial?.Path ?? "";
             Dock = DockStyle.Fill;
             dark = LastDark();
@@ -211,7 +211,7 @@ namespace GeoSketch
             core.WebMessageReceived += Received;
             core.ProcessFailed += (o, e) => { if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) BeginInvoke((Action)core.Reload); };
             core.NavigationCompleted += (o, e) => { ready = e.IsSuccess; if (Visible) web.Focus(); };
-            var boot = new Args { ["slot"] = Slot, ["first"] = first, ["version"] = Application.ProductVersion, ["exe"] = Application.ExecutablePath, ["installed"] = Updater.Installed };
+            var boot = new Args { ["slot"] = Slot, ["first"] = first, ["name"] = Title, ["version"] = Application.ProductVersion, ["exe"] = Application.ExecutablePath, ["installed"] = Updater.Installed };
             if (Updater.Test != null) boot["updateApi"] = Updater.Test;
             if (initial != null) boot["initial"] = initial.Json;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(Resource("bridge.js").Replace("__BOOT__", Json.Serialize(boot)));

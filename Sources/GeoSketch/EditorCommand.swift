@@ -17,6 +17,9 @@ enum EditorCommand: String, CaseIterable {
     case selectParents, selectChildren, selectSameKind, selectAllPoints, invertSelection
     // 显示
     case zoomIn, zoomOut, standardView, zoomFit, toggleShowHidden, toggleShowInk, assistant, toggleInspector, help, motionConsole, toggleAxes
+    #if !os(iOS)
+    case canvasOnly
+    #endif
 
     enum Group: String, CaseIterable {
         case file = "文件", operate = "操作", view = "显示与帮助"
@@ -27,6 +30,9 @@ enum EditorCommand: String, CaseIterable {
         case .insertImage, .exportPDF, .exportPNG, .exportSVG, .copyPDF, .copySVG, .exportTikZ, .exportVideo: return .file
         #if os(macOS)
         case .exportWSD: return .file
+        #endif
+        #if !os(iOS)
+        case .canvasOnly: return .view
         #endif
         case .zoomIn, .zoomOut, .standardView, .zoomFit, .toggleShowHidden, .toggleShowInk, .assistant, .toggleInspector, .help, .motionConsole, .toggleAxes: return .view
         default: return .operate
@@ -80,6 +86,9 @@ enum EditorCommand: String, CaseIterable {
         case .help: return "GeoSketch 使用说明"
         case .motionConsole: return "显示 / 隐藏运动控制台"
         case .toggleAxes: return "显示 / 隐藏坐标系"
+        #if !os(iOS)
+        case .canvasOnly: return "只看画布"
+        #endif
         }
     }
 
@@ -100,6 +109,9 @@ enum EditorCommand: String, CaseIterable {
         case .toggleInspector: return KeyCombo("i", [.command, .option])
         case .help: return KeyCombo("/", [.command, .shift])
         case .motionConsole: return KeyCombo("m", [.command, .option])
+        #if !os(iOS)
+        case .canvasOnly: return KeyCombo("f", [.command, .option])
+        #endif
         default: return nil
         }
     }
@@ -167,6 +179,9 @@ extension EditorModel {
         case .toggleInspector: inspectorRequest += 1
         case .help: helpRequest += 1
         case .motionConsole: showMotionConsole.toggle()
+        #if !os(iOS)
+        case .canvasOnly: BoardPanels.shared.toggleBare()
+        #endif
         }
     }
 
@@ -285,6 +300,9 @@ extension SpaceEditorModel {
         case .zoomFit: zoomToFit()
         case .toggleAxes: toggleAxes()
         case .assistant: assistantRequest += 1
+        #if !os(iOS)
+        case .canvasOnly: BoardPanels.shared.toggleBare()
+        #endif
         default: return false
         }
         return true

@@ -162,9 +162,9 @@ import GeoKernel
 
     @Test func lastOneStays() {
         var s = WorkspaceState()
-        for w in s.list.dropLast() { s.delete(w.id) }
+        for w in s.list where w.fixedSections == 0 { s.delete(w.id) }
         let last = s.delete(s.list[0].id)
-        #expect(s.list.count == 1 && !last)
+        #expect(s.list == [.standard] && !last)
     }
 
     @Test func namesStayUnique() {
@@ -204,6 +204,7 @@ import GeoKernel
 
     @Test func hideToolInBuiltinEditsIt() {
         let s = WorkspaceStore(defaults: scratchDefaults())
+        s.currentID = common
         let n = s.all.count
         s.hide(.circle)
         #expect(s.all.count == n && !s.current.contains(.circle) && s.current.contains(.select))

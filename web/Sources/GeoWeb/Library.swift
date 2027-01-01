@@ -366,13 +366,26 @@ extension WebApp {
             for x in all { p.item((x.id == ws.currentID ? "✓ " : "　") + x.name, ws.state.isModified(x.id) ? "已改" : "", on: x.id == w.id) { self.workspaceID = x.id } }
             p.item("　" + ToolWorkspace.space.name + "（三维画板用）", ws.state.space != nil ? "已改" : "", on: w.isSpace) { self.workspaceID = ToolWorkspace.space.id }
             let base = w.isSpace ? ws.current : w
-            p.buttons([("＋ 新建", { var id = ""; ws.change { id = $0.create(name: base.name + " 副本", tools: base.tools, sections: base.sections) }; self.workspaceID = id }),
-                       ("－ 删除", { if all.count > 1 { ws.change { $0.delete(w.id) } } }), ("上移", { order(-1) }), ("下移", { order(1) })].prefix(w.isSpace ? 1 : 4).map { $0 })
+            func copyWorkspace() {
+                var id = ""
+                ws.change { id = $0.create(name: base.fixedSections > 0 ? "我的工作区" : base.name + " 副本", tools: base.tools, sections: base.sections) }
+                self.workspaceID = id
+            }
+            p.buttons([("＋ 新建", copyWorkspace)])
+            if !w.isSpace {
+                p.button("－ 删除", disabled: w.fixedSections > 0 || all.count < 2) { ws.change { $0.delete(w.id) } }
+                p.buttons([("上移", { order(-1) }), ("下移", { order(1) })])
+            }
             p.button("恢复自带…", disabled: !ws.state.builtinsChanged) { self.confirm("恢复自带工作区？", "自带工作区的改名、增减工具和删除，还有三维工具栏都会还原；自己新建的工作区不受影响。", "恢复") { ws.change { $0.restoreBuiltins() } } }
             if !w.isSpace {
             p.section("“\(w.name)”")
             if let note = w.note { p.caption(note) }
-            p.field("名字", w.name) { n in if !n.trimmingCharacters(in: .whitespaces).isEmpty { ws.change { $0.update(w.id) { $0.name = n } } } }
+            if w.fixedSections > 0 {
+                p.caption("标准模式上面的部分固定。想全部自己排，用它另建一套。")
+                p.button("另存一套", copyWorkspace)
+            } else {
+                p.field("名字", w.name) { n in if !n.trimmingCharacters(in: .whitespaces).isEmpty { ws.change { $0.update(w.id) { $0.name = n } } } }
+            }
             if w.id == ws.currentID {
                 p.text(w.id == WorkspaceStore.shared.currentID ? "✓ 当前工作区" : "保存后启用", "")
             } else { p.button("设为当前工作区") { ws.currentID = w.id } }
@@ -394,6 +407,11 @@ extension WebApp {
         if o.op == "reset" { ws.change { $0.update(id) { $0.sections = nil } }; return }
         ws.change { st in
             st.update(id) { w in
+                let si = o.s ?? 0
+                if w.fixedSections > 0 {
+                    if ["rename", "moveSection", "addSection"].contains(o.op) { return }
+                    if o.op == "removeSection", si < w.fixedSections { return }
+                }
                 switch o.op {
                 case "move":
                     guard let t = o.t else { return }

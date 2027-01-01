@@ -12,7 +12,7 @@
 <div id="app" hidden>
   <header>
     <nav id="menus" aria-label="菜单"></nav>
-    <div class="title"><input id="doc-name" type="text" value="未命名" aria-label="画板名字" spellcheck="false"></div>
+    <div class="title"><input id="doc-name" type="text" value="图纸 1" aria-label="画板名字" spellcheck="false"></div>
     <div id="space-controls" hidden>
       <div id="space-presets" class="seg" role="group" aria-label="视角预设" title="视角预设；拖动画布空白处可以自由旋转">
         <button data-p="oblique" title="课本斜二测画法（x 向左下 45°、长度减半，y 向右，z 向上）">斜二测</button>
@@ -47,8 +47,8 @@
     </div>
     <div id="toolpanel" hidden role="dialog" aria-label="全部工具">
       <input id="tp-q" type="text" placeholder="搜索工具，例如 外接圆、中垂线" aria-label="搜索工具" spellcheck="false" autocomplete="off">
-      <div id="tp-ws"></div><div id="tp-note"></div><div id="tp-list"></div>
-      <div id="tp-foot"><span>蓝色的已在左边，拖过去就能加</span><label title="工具栏只有一列，鼠标停上去展开同组的工具">单栏<input id="tp-single" type="checkbox"></label><label title="一格只显示一个工具，右下角有小三角的，双击或长按换同组的">同类收在一格<input id="tp-fold" type="checkbox"></label><label>显示名字<input id="tp-names" type="checkbox"></label></div>
+      <button id="tp-manage" title="增减工具、换位置">管理工具栏…</button><div id="tp-ws"></div><div id="tp-note"></div><div id="tp-list"></div>
+      <div id="tp-foot"><span id="tp-hint"></span><label title="工具栏只有一列，鼠标停上去展开同组的工具">单栏<input id="tp-single" type="checkbox"></label><label title="一格只显示一个工具，右下角有小三角的，双击或长按换同组的">同类收在一格<input id="tp-fold" type="checkbox"></label><label>显示名字<input id="tp-names" type="checkbox"></label></div>
     </div>
     <aside id="input" hidden aria-label="输入"></aside>
     <aside id="problem" hidden aria-label="题目">

@@ -279,7 +279,8 @@ final class CanvasNSView: NSView, NSMenuItemValidation {
             else if editor.rotating != nil { editor.cancelDragRotation() }
             else if !editor.pending.isEmpty || editor.iterationDraft != nil { editor.cancelSession() }
             else if editor.tool != .select { editor.tool = .select }
-            else { editor.selection = [] }
+            else if !editor.selection.isEmpty { editor.selection = [] }
+            else if BoardPanels.shared.bare { BoardPanels.shared.toggleBare() }
             return
         case 49: // space
             if !e.isARepeat { spaceDown = true; updateCursor() }

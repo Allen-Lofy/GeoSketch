@@ -37,18 +37,8 @@ struct SpaceToolPalette: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 4) {
-                ForEach(Array(sections.enumerated()), id: \.offset) { i, sec in
-                    if i > 0 { Divider().frame(width: single ? 32 : 64).padding(.top, 3) }
-                    Text(sec.name).font(.system(size: 9)).foregroundStyle(.tertiary).lineLimit(1).minimumScaleFactor(0.8).frame(width: single ? 46 : 72)
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(sec.slots) { slot in button(slot) }
-                    }
-                }
-            }
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .top)
+        Group {
+            if workspaces.managing { ManagedPalette(space: true, single: single, names: false) { editor.status.message = $0 } } else { tools }
         }
         .frame(width: single ? 48 : 84)
         .background(.background)
@@ -56,6 +46,7 @@ struct SpaceToolPalette: View {
         .contextMenu {
             Toggle("单栏（鼠标停上去展开同组的工具）", isOn: $settings.value.toolbarSingle)
             Toggle("折叠工具栏（双击或长按换同组工具）", isOn: $settings.value.toolbarFolded).disabled(single)
+            Button("管理工具栏…") { workspaces.beginManaging() }
             Button("编辑三维工具栏…") {
                 SettingsWindow.show(.workspaces)
                 SettingsWindow.session.workspaces.focus = ToolWorkspace.space.id
@@ -68,6 +59,22 @@ struct SpaceToolPalette: View {
         .onChange(of: settings.value.toolCards) { _, _ in hints.dismiss() }
         .onChange(of: editor.tool) { _, t in
             for sec in workspaces.state.spaceBar.spaceLayout { for g in sec.groups where g.contains(t) { shown[g[0]] = t } }
+        }
+    }
+
+    private var tools: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 4) {
+                ForEach(Array(sections.enumerated()), id: \.offset) { i, sec in
+                    if i > 0 { Divider().frame(width: single ? 32 : 64).padding(.top, 3) }
+                    Text(sec.name).font(.system(size: 9)).foregroundStyle(.tertiary).lineLimit(1).minimumScaleFactor(0.8).frame(width: single ? 46 : 72)
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(sec.slots) { slot in button(slot) }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
@@ -106,9 +113,9 @@ struct SpaceToolPalette: View {
             .contextMenu {
                 if grouped {
                     ForEach(slot.group) { t in Button(t.title) { shown[slot.group[0]] = t; editor.tool = t } }
-                    if tool != .select { Divider() }
+                    Divider()
                 }
-                if tool != .select { Button("从工具栏去掉“\(tool.title)”") { workspaces.hideSpace(tool) } }
+                Button("管理工具栏…") { workspaces.beginManaging() }
             }
     }
 

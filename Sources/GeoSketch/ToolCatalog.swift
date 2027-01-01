@@ -124,21 +124,23 @@ extension WorkspaceStore {
     /// 从“全部工具”面板拖进工具栏：放在 after 后面单独一格；没拖到工具上就放回它默认的那一栏
     func place(_ raw: String, after: String? = nil) {
         guard Tool(rawValue: raw) != nil, raw != after, raw != Tool.select.rawValue else { return }
+        if let after, current.layout.contains(where: { $0.tools.contains(after) }) {
+            move([raw], to: current.isFixed(after) ? .end(section: nil) : .after(after))
+            return
+        }
+        guard !current.tools.contains(raw) else { return }
+        if current.fixedSections > 0 {
+            move([raw], to: .end(section: nil))
+            return
+        }
         change { $0.update(currentID) { w in
-            guard let after, w.layout.contains(where: { $0.tools.contains(after) }) else {
-                if !w.tools.contains(raw) { w.tools.append(raw) }
-                return
-            }
-            w.editSections { secs in
-                for i in secs.indices { secs[i].groups = secs[i].groups.map { $0.filter { $0 != raw } }.filter { !$0.isEmpty } }
-                for i in secs.indices {
-                    guard let g = secs[i].groups.firstIndex(where: { $0.contains(after) }) else { continue }
-                    secs[i].groups.insert([raw], at: g + 1)
-                    return
-                }
-            }
+            w.tools.append(raw)
         } }
     }
+
+    /// 排在前面的是“标准模式”，后面都是能随便改的
+    var byKind: [ToolWorkspace] { all.filter { $0.fixedSections > 0 } + all.filter { $0.fixedSections == 0 } }
+    var fixedCount: Int { all.filter { $0.fixedSections > 0 }.count }
 
     /// 以现在这套为底另存一套，并换过去
     @discardableResult

@@ -92,14 +92,17 @@ namespace GeoSketch
         /// slot：自动备份的编号，恢复上次没正常关闭的画板时指定
         public void NewBoard(Document doc, int? slot)
         {
-            var used = windows.SelectMany(w => w.Boards).Select(b => b.Slot).ToList();
+            var all = windows.SelectMany(w => w.Boards).ToList();
+            var used = all.Select(b => b.Slot).ToList();
             if (slot is int s && used.Contains(s)) return;
             // 这个文件已经开着：切过去，不开第二份
             if (doc != null && !string.IsNullOrEmpty(doc.Path))
                 foreach (var w in windows)
                     if (w.Boards.FirstOrDefault(b => string.Equals(b.FilePath, doc.Path, StringComparison.OrdinalIgnoreCase)) is Board open) { w.Show(open); return; }
             var n = slot ?? Enumerable.Range(0, 100000).First(i => !used.Contains(i));
-            var board = new Board(n, !started, doc);
+            var title = BoardNames.Pick(doc?.Path, doc?.Name, all.Select(b => b.Title));
+            if (doc != null && BoardNames.NeedsName(doc.Path, doc.Name)) doc.Name = title;
+            var board = new Board(n, !started, doc, title);
             started = true;
             board.CloseCancelled += () => updating = false;
             var window = windows.LastOrDefault() ?? NewWindow(null);

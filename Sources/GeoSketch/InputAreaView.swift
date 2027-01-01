@@ -13,7 +13,9 @@ struct InputAreaView: View {
     @State private var showsKeys = false
     @FocusState private var batchFocused: Bool
 
-    static let width: CGFloat = 288
+    @ObservedObject private var panels = BoardPanels.shared
+    /// 输入区和画布一共有多宽
+    var room: CGFloat = 10_000
     private static let gutter: CGFloat = 38
     private var visual: Bool { settings.value.visualFormula && VisualMathField.available }
 
@@ -24,9 +26,16 @@ struct InputAreaView: View {
             if let n = area.notice { notice(n) }
             if area.batch != nil { batchBox } else { list }
         }
-        .frame(width: Self.width)
+        .frame(width: panels.input(in: room))
         .background(.background)
         .guideAnchor("inputArea")
+        // 压在右边的分隔线上
+        .overlay(alignment: .trailing) {
+            WidthGrip(width: { panels.input(in: room) }, set: { panels.setInput(min($0, max(BoardPanels.inputWidth.min, room - BoardPanels.canvasMin))) },
+                      reset: { panels.setInput(BoardPanels.inputWidth.ideal) })
+                .offset(x: 5)
+        }
+        .zIndex(1)
     }
 
     private var header: some View {
@@ -186,7 +195,7 @@ struct InputAreaView: View {
     @ViewBuilder private func formula(_ r: InputRow) -> some View {
         if let t = r.latex {
             // 放得下就按正常大小；太长的缩一点，再长就横着滚
-            let max = Self.width - Self.gutter - 60
+            let max = panels.input(in: room) - Self.gutter - 60
             MathText("$\(t)$", size: 15, maxWidth: max).padding(.vertical, 6)
         } else if r.group == .shape { Text(r.title).font(.system(size: 14)) }
         else {

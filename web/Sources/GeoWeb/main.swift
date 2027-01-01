@@ -215,6 +215,23 @@ final class WebApp {
         /// 自由变换的数值条（没在变换时没有）
         var transform: TransformState? = nil
         var picture: PictureState? = nil
+        /// 浮窗、两边的宽度、只看画布（BoardPanels.swift）
+        var panels = BoardPanels.Saved()
+        /// 正在管理工具栏
+        var manage: ManageState? = nil
+    }
+    struct ManageState: Codable {
+        /// 每栏的格子（空栏也在）；前 fixed 栏不能动；before：前面那一格的第一个工具
+        var sections: [[[String]]], fixed: Int, fixedTools: [String], before: [String: String], pool: [String], undo, restore: Bool
+    }
+    private func manageState(space: Bool) -> ManageState? {
+        let ws = WorkspaceStore.shared
+        guard ws.managing else { return nil }
+        let w = space ? ws.state.spaceBar : ws.current, secs = w.layout(single: SettingsStore.shared.value.toolbarSingle).map(\.groups)
+        var before: [String: String] = [:]
+        for g in secs.joined() { if let b = ws.cell(before: g, space: space) { before[g[0]] = b[0] } }
+        return ManageState(sections: secs, fixed: w.fixedSections > 0 ? secs.count - 1 : 0, fixedTools: w.tools.filter(w.isFixed), before: before,
+                           pool: space ? w.available.map(\.id).filter { !w.tools.contains($0) } : [], undo: ws.canUndo, restore: ws.canRestoreCurrent(space: space))
     }
     struct PictureState: Codable {
         var tools: [String], active: String, hint: String, controls: [Row]
@@ -270,6 +287,7 @@ final class WebApp {
                 hint: mode.hint, controls: p.rows, undo: session.undo.canUndo, redo: session.undo.canRedo,
                 edited: d.picture?.1.edited == true)
         }
+        state.panels = BoardPanels.shared.value; state.manage = manageState(space: false)
         state.sideTitle = editor.sidebarTitle; state.templatesAsk = templatesAsk; state.toolNames = SettingsStore.shared.value.toolNames
         state.properties = editor.revealProperties
         state.exportBlack = SettingsStore.shared.value.exportBlack
@@ -381,7 +399,7 @@ final class WebApp {
         st.sections = WorkspaceStore.shared.state.spaceBar.spaceLayout.map { sec in
             PaletteSection(name: sec.name, groups: sec.groups.map { $0.map(\.rawValue) })
         }
-        st.folded = settings.toolbarFolds; st.single = settings.toolbarSingle
+        st.folded = settings.toolbarFolds; st.single = settings.toolbarSingle; st.panels = BoardPanels.shared.value; st.manage = manageState(space: true)
         st.templatesAsk = templatesAsk
         let picked = sp.selectedObjects
         st.sideTitle = picked.isEmpty ? s.name : picked.count == 1 ? picked[0].name : "选中了 \(picked.count) 个"
@@ -755,7 +773,7 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         UserDefaults.standard.onChange = nil
         defer { UserDefaults.standard.onChange = write; UserDefaults.standard.storage[r.k ?? ""] = r.v }
         UserDefaults.standard.storage[r.k ?? ""] = r.v
-        SettingsStore.shared.reload(); ShortcutStore.shared.reload(); WorkspaceStore.shared.reload()
+        SettingsStore.shared.reload(); ShortcutStore.shared.reload(); WorkspaceStore.shared.reload(); BoardPanels.shared.reload()
         if r.k == "templates" { app.templates.reload() }
         return done()
     case "state":
@@ -847,16 +865,58 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
     case "toolMenus":
         struct Menu: Encodable { let title: String, groups: [[[String]]] }
         return reply(Tool.menus.map { m in Menu(title: m.title, groups: m.groups.map { $0.map { [$0.rawValue, $0.menuName, ShortcutStore.shared.combo($0)?.display ?? ""] } }) })
+    case "panels":   // 浮窗、宽度：v 是做什么，k 是哪个浮窗
+        let p = BoardPanels.shared
+        switch r.v ?? "" {
+        case "start": p.start()
+        case "toggle": p.toggle(r.k ?? "")
+        case "put": p.put(r.k ?? "", at: CGPoint(x: r.x ?? 0, y: r.y ?? 0), canvas: CGSize(width: Double(r.p?[0] ?? 0), height: Double(r.p?[1] ?? 0)), bar: CGSize(width: Double(r.p?[2] ?? 0), height: Double(r.p?[3] ?? 0)))
+        case "input": p.setInput(r.x ?? 288)
+        case "side": p.setSide(r.x ?? 290)
+        default: break
+        }
+        return done()
+    case "floats":   // 开着的浮窗：名字、左上角、每行的工具（画布 p[0]×p[1]，浮窗的大小 x×y）
+        struct Bar: Encodable { let title: String, rows: [[[[String]]]] }
+        let p = BoardPanels.shared, fit = max(3, ((r.p?[0] ?? 800) - 106) / 57)
+        return reply(p.value.open.compactMap { n in Tool.menus.first { $0.title == n } }.map { m in
+            Bar(title: m.title, rows: BoardPanels.rows(m.groups, fit: fit).map { $0.map { $0.map { [$0.rawValue, $0.menuName, $0.title + (ShortcutStore.shared.combo($0).map { "（\($0.display)）" } ?? "")] } } })
+        })
+    case "floatAt":
+        let p = BoardPanels.shared.origin(r.k ?? "", canvas: CGSize(width: Double(r.p?[0] ?? 0), height: Double(r.p?[1] ?? 0)), bar: CGSize(width: Double(r.p?[2] ?? 0), height: Double(r.p?[3] ?? 0)))
+        return reply([Double(p.x), Double(p.y)])
+    case "manage":   // 管理工具栏：v 是 JSON，op 是做什么，g 是哪一格
+        struct Op: Decodable { var op: String, g: [String]?, before, after, join: String?, end, n: Int? }
+        guard let o = try? JSONDecoder().decode(Op.self, from: Data((r.v ?? "").utf8)) else { return reply(false) }
+        let ws = WorkspaceStore.shared, sp = app.space != nil, g = o.g ?? []
+        _ = done()
+        switch o.op {
+        case "begin": ws.beginManaging(); return reply(true)
+        case "end": ws.endManaging(); return reply(true)
+        case "undo": ws.undoManaging(); return reply(true)
+        case "restore": ws.restoreCurrent(space: sp); return reply(true)
+        case "copy": return reply(ws.duplicateCurrent())
+        case "remove": return reply(ws.remove(g, space: sp))
+        case "split": return reply(ws.split(g, space: sp))
+        case "step": return reply(ws.step(g, by: o.n ?? 0, space: sp))
+        case "move":
+            let to: WorkspaceStore.Spot = o.before.map { .before($0) } ?? o.after.map { .after($0) } ?? o.join.map { .join($0) } ?? .end(section: o.end.flatMap { $0 < 0 ? nil : $0 })
+            return reply(ws.move(g, to: to, space: sp))
+        default: return reply(false)
+        }
+    case "say": if let sp = app.space { sp.status.message = r.v } else { e.status.message = r.v }; return done()
+    case "use": if let t = Tool(rawValue: r.v ?? "") { e.use(t) }; return done()
     case "toggleNames": SettingsStore.shared.value.toolNames.toggle(); return done()
     case "curvePanel": e.toggleCurvePanel(); return done()
     case "shortNames": return reply(Dictionary(uniqueKeysWithValues: Tool.available.map { ($0.rawValue, $0.shortName) }))
     // “全部工具”面板（见 app.js 的 drawToolPanel）
     case "toolPanel":
         struct Sec: Encodable { let name: String, tools: [String] }
-        struct Panel: Encodable { let sections: [Sec], shown: [String], note: String, custom: [String], changed: [String] }
+        struct Panel: Encodable { let sections: [Sec], shown: [String], note: String, custom: [String], changed: [String], fixed: [String], fixedTools: [String] }
         let ws = WorkspaceStore.shared
         return reply(Panel(sections: Tool.search(r.v ?? "").map { Sec(name: $0.name, tools: $0.tools.map(\.rawValue)) }, shown: ws.shown.layout.flatMap(\.tools), note: ws.shown.note ?? "",
-                           custom: ws.all.filter { !$0.builtin }.map(\.id), changed: ws.all.map(\.id).filter(ws.state.isModified)))
+                           custom: ws.all.filter { !$0.builtin }.map(\.id), changed: ws.all.map(\.id).filter(ws.state.isModified),
+                           fixed: ws.all.filter { $0.fixedSections > 0 }.map(\.id), fixedTools: ws.current.tools.filter(ws.current.isFixed)))
     case "placeTool":
         WorkspaceStore.shared.place(r.v ?? "", after: r.k)
         if let t = Tool(rawValue: r.v ?? "") { e.status.message = "“\(t.shortName)”放进工具栏了。右键它可以去掉" }
@@ -900,9 +960,10 @@ struct Request: Codable { var m: String; var k: String?; var v: String?; var x: 
         if let sp = app.space {
             if !sp.pending.isEmpty || sp.drag != nil || sp.activeSheet != nil || sp.editRequest != nil { sp.cancelSession() }
             else if sp.tool != .select { sp.tool = .select }
-            else { sp.selection = [] }
+            else if !sp.selection.isEmpty { sp.selection = [] }
+            else if BoardPanels.shared.bare { BoardPanels.shared.toggleBare() }
         } else {
-            if e.freeTransform != nil { e.cancelFreeTransform() } else if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else { e.selection = [] }
+            if e.freeTransform != nil { e.cancelFreeTransform() } else if e.rotating != nil { e.cancelDragRotation() } else if !e.pending.isEmpty || e.iterationDraft != nil { e.cancelSession() } else if e.tool != .select { e.tool = .select } else if !e.selection.isEmpty { e.selection = [] } else if BoardPanels.shared.bare { BoardPanels.shared.toggleBare() }
         }
         return done()
     case "nudge":

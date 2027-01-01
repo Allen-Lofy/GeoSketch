@@ -58,7 +58,7 @@ struct WorkspacePane: View {
                     }
                     .help("新建工作区（以选中的为底）")
                     Button(action: remove) { Image(systemName: "minus").frame(width: 18, height: 18) }
-                        .disabled(workspace?.isSpace != false || store.all.count < 2)
+                        .disabled(workspace?.isSpace != false || workspace?.fixedSections != 0 || store.all.count < 2)
                         .help("删除选中的工作区")
                     Spacer()
                     Button("恢复自带…") { confirmRestore = true }
@@ -93,25 +93,29 @@ struct WorkspacePane: View {
                     Text(w.name).font(.headline)
                     Text("所有三维画板共用").foregroundStyle(.secondary).fixedSize()
                 } else {
-                // 每次输入都更新草稿，避免直接点保存或按 ⌘S 漏掉改名。
-                // 编辑时保留原始输入，结束后再显示去重、去空格后的名字。
-                TextField("工作区名称", text: Binding(get: { nameInput?.text ?? w.name }, set: { text in
-                    let original = nameInput?.original ?? w.name
-                    nameInput = (original, text)
-                    let name = text.trimmingCharacters(in: .whitespaces).isEmpty ? original : text
-                    store.change { $0.update(w.id) { $0.name = name } }
-                }))
-                .frame(minWidth: 70, maxWidth: 220)
-                .focused($nameFocused)
-                .onSubmit { nameInput = nil }
-                .onChange(of: nameFocused) { if !nameFocused { nameInput = nil } }
-                if w.id == store.currentID {
-                    Text(w.id == active.currentID ? "当前工作区" : "保存后启用")
-                        .foregroundStyle(.secondary).fixedSize()
-                } else {
-                    Button("设为当前工作区") { store.currentID = w.id }
-                        .fixedSize().help("保存设置后切换到这个工作区")
-                }
+                    if w.fixedSections > 0 {
+                        Text(w.name).font(.headline)
+                    } else {
+                        // 每次输入都更新草稿，避免直接点保存或按 ⌘S 漏掉改名。
+                        // 编辑时保留原始输入，结束后再显示去重、去空格后的名字。
+                        TextField("工作区名称", text: Binding(get: { nameInput?.text ?? w.name }, set: { text in
+                            let original = nameInput?.original ?? w.name
+                            nameInput = (original, text)
+                            let name = text.trimmingCharacters(in: .whitespaces).isEmpty ? original : text
+                            store.change { $0.update(w.id) { $0.name = name } }
+                        }))
+                        .frame(minWidth: 70, maxWidth: 220)
+                        .focused($nameFocused)
+                        .onSubmit { nameInput = nil }
+                        .onChange(of: nameFocused) { if !nameFocused { nameInput = nil } }
+                    }
+                    if w.id == store.currentID {
+                        Text(w.id == active.currentID ? "当前工作区" : "保存后启用")
+                            .foregroundStyle(.secondary).fixedSize()
+                    } else {
+                        Button("设为当前工作区") { store.currentID = w.id }
+                            .fixedSize().help("保存设置后切换到这个工作区")
+                    }
                 }
                 Spacer(minLength: 12)
                 Text("工具栏").fixedSize()
@@ -124,6 +128,12 @@ struct WorkspacePane: View {
                 .help("展开、折叠都是两列：折叠时每组只显示一个图标，右下角有小三角，双击、长按或右键换同组的。单栏只有一列，鼠标停上去展开同组的")
             }
             if let note = w.note { Text(note).font(.callout).foregroundStyle(.secondary) }
+            if w.fixedSections > 0 {
+                HStack {
+                    Text("标准模式上面的部分固定。想全部自己排，用它另建一套。").font(.callout).foregroundStyle(.secondary)
+                    Button("另存一套") { add(from: w) }
+                }
+            }
             SectionEditor(store: store, workspaceID: w.id)
                 .id(w.id)
             Text("拖到图标前插入，拖到 + 新建组，拖到右侧隐藏工具。保存设置后生效。")
@@ -134,7 +144,7 @@ struct WorkspacePane: View {
 
     private func add(from w: ToolWorkspace) {
         var id = ""
-        store.change { id = $0.create(name: w.name + " 副本", tools: w.tools, sections: w.sections) }
+        store.change { id = $0.create(name: w.fixedSections > 0 ? "我的工作区" : w.name + " 副本", tools: w.tools, sections: w.sections) }
         selected = id
     }
 
@@ -171,17 +181,28 @@ struct SectionEditor: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(Array(secs.enumerated()), id: \.offset) { si, sec in
+                            let fixed = si < w.fixedSections
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 6) {
-                                    TextField("分栏名字", text: Binding(get: { sec.name }, set: { n in update { $0.renameSection(si, n) } }))
-                                        .textFieldStyle(.plain).font(.callout.weight(.semibold)).frame(maxWidth: 200)
+                                    if w.fixedSections > 0 {
+                                        Text(sec.name).font(.callout.weight(.semibold))
+                                    } else {
+                                        TextField("分栏名字", text: Binding(get: { sec.name }, set: { n in update { $0.renameSection(si, n) } }))
+                                            .textFieldStyle(.plain).font(.callout.weight(.semibold)).frame(maxWidth: 200)
+                                    }
                                     Spacer()
-                                    Button { update { $0.moveSection(si, by: -1) } } label: { Image(systemName: "chevron.up") }
-                                        .disabled(si == 0).help("上移这一栏")
-                                    Button { update { $0.moveSection(si, by: 1) } } label: { Image(systemName: "chevron.down") }
-                                        .disabled(si == secs.count - 1).help("下移这一栏")
-                                    Button { update { $0.removeSection(si) } } label: { Image(systemName: "trash") }
-                                        .help("删除这一栏（里面的工具挪到右边“未用的工具”）")
+                                    if fixed {
+                                        Text("固定").font(.caption).foregroundStyle(.secondary)
+                                    } else {
+                                        if w.fixedSections == 0 {
+                                            Button { update { $0.moveSection(si, by: -1) } } label: { Image(systemName: "chevron.up") }
+                                                .disabled(si == 0).help("上移这一栏")
+                                            Button { update { $0.moveSection(si, by: 1) } } label: { Image(systemName: "chevron.down") }
+                                                .disabled(si == secs.count - 1).help("下移这一栏")
+                                        }
+                                        Button { update { $0.removeSection(si) } } label: { Image(systemName: "trash") }
+                                            .help(w.fixedSections > 0 ? "清空自选工具" : "删除这一栏（里面的工具挪到右边“未用的工具”）")
+                                    }
                                 }
                                 .buttonStyle(.borderless)
                                 // 一个虚线框是一组；折叠工具栏时一组只显示一个图标
@@ -191,16 +212,20 @@ struct SectionEditor: View {
                                             ForEach(g, id: \.self) { raw in chip(raw, before: (si, gi)) }
                                         }
                                     }
-                                    zone("n\(si)", target: .newGroup(si)) {
-                                        Image(systemName: "plus").foregroundStyle(.tertiary).frame(width: Self.chipSide, height: Self.chipSide)
+                                    if !fixed {
+                                        zone("n\(si)", target: .newGroup(si)) {
+                                            Image(systemName: "plus").foregroundStyle(.tertiary).frame(width: Self.chipSide, height: Self.chipSide)
+                                        }
+                                        .help("拖到这里另起一组")
                                     }
-                                    .help("拖到这里另起一组")
                                 }
+                                .allowsHitTesting(!fixed)
                             }
+                            .opacity(fixed ? 0.6 : 1)
                             Divider()
                         }
                         HStack {
-                            Button("新建分栏") { update { $0.addSection() } }
+                            if w.fixedSections == 0 { Button("新建分栏") { update { $0.addSection() } } }
                             Spacer()
                             Button("恢复默认排列") { store.change { $0.update(workspaceID) { $0.sections = nil } } }
                                 .disabled(w.sections == nil)
