@@ -30,6 +30,7 @@ struct AIProvider: Identifiable, Hashable {
               keyPage: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"),
         .init(id: "siliconflow", name: "硅基流动", baseURL: "https://api.siliconflow.cn/v1", keyPage: "https://cloud.siliconflow.cn/account/ak"),
         .init(id: "openrouter", name: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", keyPage: "https://openrouter.ai/settings/keys", overseas: true),
+        .init(id: "aiapi-network", name: "AI API (aiapi.network)", baseURL: "https://api.aiapi.network/v1", keyPage: "https://aiapi.network/keys", overseas: true),
         .init(id: "ollama", name: "Ollama（本机）", baseURL: "http://localhost:11434/v1", vision: false, needsKey: false,
               keyPage: "https://ollama.com/download"),
         .init(id: "custom", name: "自定义", baseURL: "", vision: false, needsKey: false),

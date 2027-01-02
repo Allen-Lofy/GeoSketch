@@ -27,6 +27,7 @@ struct AIParameterTests {
         #expect(json("off", "deepseek") == #"{"thinking":{"type":"disabled"}}"#)
         #expect(json("off", "qwen") == #"{"enable_thinking":false}"#)
         #expect(json("off", "openai") == #"{"reasoning_effort":"none"}"#)
+        #expect(json("off", "aiapi-network", "glm-5.3-flash") == json("off", "openai"))
         #expect(json("off", "custom", "deepseek-ai/DeepSeek-V4") == json("off", "deepseek"))
         #expect(json("off", "anthropic") == "{}" && !AIEffort.choices("anthropic").contains { $0.value == "off" })
         #expect(json("low", "deepseek") == #"{"reasoning_effort":"low"}"#)
